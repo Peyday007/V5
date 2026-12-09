@@ -103,9 +103,11 @@ export interface ObjectiveConstraint {
   id: string;
   kind: ConstraintKind;
   statement: string;
-  /** BUDGET and SPEND_BEFORE_PAYMENT in dollars, DEADLINE in days, QUANTITY a count, RATE a percentage. */
+  /** BUDGET and SPEND_BEFORE_PAYMENT in dollars, DEADLINE in days or slots, QUANTITY a count, RATE a percentage. */
   value: number | null;
   unit: string | null;
+  /** Inclusive numbered slot bound when a fixed slot length also gives this deadline in days. */
+  slotCount?: number;
   /** EXCLUSION only: the class excluded, whose `matches` code checks a strategy against. */
   excludes?: ExclusionClass;
 }
@@ -196,8 +198,8 @@ function statedOperationalResult(clauses: string[]): string | null {
 
 /** Convert a numbered operating cutoff only when the owner states an unambiguous fixed slot length. */
 function statedSlotDeadline(result: string | null, clauses: string[]): ObjectiveConstraint | null {
-  const end = /\b(?:by|before)\s+(?:the\s+)?end\s+of\s+slot\s+([1-9]\d*)$/i.exec(result ?? '');
-  const slots = Number(end?.[1]);
+  const end = /\b(by|before)\s+(?:the\s+)?end\s+of\s+slot\s+([1-9]\d*)$/i.exec(result ?? '');
+  const slots = Number(end?.[2]);
   if (!Number.isSafeInteger(slots)) return null;
   const ordinal: ObjectiveConstraint = {
     id: 'deadline_ordinal_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots}`, value: slots, unit: 'slots',
@@ -214,7 +216,8 @@ function statedSlotDeadline(result: string | null, clauses: string[]): Objective
   if (lengths.size !== 1) return ordinal;
   const value = slots * [...lengths][0]!;
   return Number.isFinite(value) && value > 0
-    ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots} (${value} days of stated slots)`, value, unit: 'days' }
+    ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots} (${value} days of stated slots)`, value, unit: 'days',
+        ...(end?.[1]?.toLowerCase() === 'by' ? { slotCount: slots } : {}) }
     : ordinal;
 }
 
@@ -719,14 +722,13 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
         });
     }
     if (c.kind === 'DEADLINE' && c.value !== null) {
-      if (c.unit === 'slots') {
-        if (s.timeDays !== null) {
-          out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'it does not provide a schedule in the stated ordinal slots', constraint: null, unknown: true, by: 'CODE' });
-        } else {
-          const finish = Math.max(...s.steps.map((step) => step.endSlot!));
-          if (finish > c.value)
-            out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `it finishes in slot ${finish}, after the stated cutoff (${c.statement})`, constraint: c.id, by: 'CODE' });
-        }
+      const slotCount = deadlineSlotCount(c);
+      if (s.timeDays === null && slotCount !== null) {
+        const finish = Math.max(...s.steps.map((step) => step.endSlot!));
+        if (finish > slotCount)
+          out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `it finishes in slot ${finish}, after the stated cutoff (${c.statement})`, constraint: c.id, by: 'CODE' });
+      } else if (c.unit === 'slots') {
+        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'it does not provide a schedule in the stated ordinal slots', constraint: null, unknown: true, by: 'CODE' });
       } else if (s.timeDays && s.timeDays.low > c.value) {
         out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
       }
@@ -1502,8 +1504,12 @@ function casePremises(goalId: string, intent: string): ObjectiveEvidence[] {
     .map((line, i) => ({ ref: `goal:${goalId}:premise:${i + 1}`, text: line, given: true }));
 }
 
+function deadlineSlotCount(c: ObjectiveConstraint): number | null {
+  return c.unit === 'slots' ? c.value : c.slotCount ?? null;
+}
+
 function ordinalSchedule(interp: ObjectiveInterpretation): boolean {
-  return !interp.commercial && interp.constraints.some((c) => c.kind === 'DEADLINE' && c.unit === 'slots');
+  return !interp.commercial && interp.constraints.some((c) => c.kind === 'DEADLINE' && deadlineSlotCount(c) !== null);
 }
 
 function strategyShape(interp: ObjectiveInterpretation): string {
@@ -1516,8 +1522,8 @@ function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence
   return [
     `Objective: ${interp.objective}`,
     `Stated constraints: ${interp.constraints.length ? interp.constraints.map((c) => `[${c.id}] ${c.statement}`).join('; ') : 'none stated'}.`,
-    interp.constraints.some((c) => c.id === 'deadline_slots') ? 'Use fractional days for each step’s days and for timeDays. For example, 1 hour is 1/24 day and 1 minute is 1/1440 day. Write numeric values in the JSON.' : '',
-    ordinalSchedule(interp) ? 'Schedule each step at numbered startSlot and endSlot, both inclusive. A one-slot step has equal startSlot and endSlot. Its successors start in later slots. Keep timeDays null. Do not assume a calendar length for a slot.' : '',
+    interp.constraints.some((c) => c.id === 'deadline_slots' && c.slotCount === undefined) ? 'Use fractional days for each step’s days and for timeDays. For example, 1 hour is 1/24 day and 1 minute is 1/1440 day. Write numeric values in the JSON.' : '',
+    ordinalSchedule(interp) ? 'Schedule each step at numbered startSlot and endSlot, both inclusive. A one-slot step has equal startSlot and endSlot. Its successors start in later slots. Keep timeDays null. Use slot numbers in the schedule, and use a stated slot length only to explain time totals.' : '',
     `Success measure: ${interp.successMeasure ? interp.successMeasure.statement : 'NOT STATED (treat as an open question, never assume one)'}.`,
     `Resources stated: ${interp.resources.length ? interp.resources.join(', ') : 'none stated'}.`,
     interp.industry ? `Industry: ${interp.industry}${interp.geography ? `, in ${interp.geography}` : ''}.` : '',
