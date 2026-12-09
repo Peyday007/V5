@@ -53,6 +53,20 @@ export function carriedGaps(round: number, gaps: readonly string[]): string[] {
   return round < MAX_GAP_ROUNDS ? [...gaps] : [];
 }
 
+/** Keep a standing gap until the same requirement has survived three harvested investigations. */
+export function standingCarriedGaps(
+  current: readonly string[],
+  previous: readonly (readonly string[])[],
+): string[] {
+  if (previous.length < MAX_GAP_ROUNDS - 1) return [...current];
+  const identity = (gap: string) => gap.replace(/\s+/g, ' ').trim().toLowerCase();
+  const previousKeys = previous.map((gaps) => new Set(gaps.map(identity)));
+  return current.filter((gap) => {
+    const key = identity(gap);
+    return !previousKeys.every((keys) => keys.has(key));
+  });
+}
+
 /** The yield of one way of looking, as `discoveryYield` counts it. */
 export interface SubjectYield {
   openings: number;
