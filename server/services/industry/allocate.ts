@@ -349,6 +349,7 @@ export function allocate(input: AllocationInput): Allocation {
     const productiveUnasked = unasked.filter((one) => productive.has(one.id) && productiveOn(snapshot.rounds, one.id, nodeId));
     const standing = standingOf(coverage, snapshot.opportunities, {
       now: snapshot.at,
+      goalIndependent: input.standing,
       goalReachedAt: signals.goalReachedAt.get(nodeId) ?? null,
       adjacentOpeningAt: adjacentOpeningAt(coverage, byId, snapshot.opportunities),
       productiveUnasked: allowed('SCAN') ? productiveUnasked.map((one) => one.id) : [],
@@ -363,7 +364,7 @@ export function allocate(input: AllocationInput): Allocation {
     }
     const reopened = standing.watch?.reopenedBy ?? null;
 
-    const goals = signals.goalsReaching.get(nodeId) ?? 0;
+    const goals = input.standing ? 0 : (signals.goalsReaching.get(nodeId) ?? 0);
     const unpriced = Math.min(1, (signals.unpriced.get(nodeId) ?? 0) / UNPRICED_SATURATION);
     const relevance = Math.min(
       1,
