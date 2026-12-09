@@ -911,6 +911,18 @@ describe('the eligible pool is read once while nothing it depends on changed (IN
 
     const scope = { excludeProjectId: ben.projectId };
     expect((await eligibleFindings(scope)).map((row) => row.claimId)).toContain(claimId);
+    const db = getDb();
+    const run = db.run.bind(db);
+    const failedMarker = vi.spyOn(db, 'run').mockImplementation((sql, params) => {
+      if (sql.startsWith('UPDATE shared_findings SET updated_at')) throw new Error('Shared cache marker write failed');
+      return run(sql, params);
+    });
+    try {
+      await expect(recordClaimInvalidationMet(claimId!, 'The county published a replacement rule.')).rejects.toThrow('Shared cache marker write failed');
+    } finally {
+      failedMarker.mockRestore();
+    }
+    expect(await eligibleClaimIds(produced.claimIds)).toEqual(new Set([claimId, otherId]));
     expect(await recordClaimInvalidationMet(claimId!, 'The county published a replacement rule.')).toMatchObject({
       accepted: true, invalidationNote: 'The county published a replacement rule.',
     });
@@ -919,6 +931,8 @@ describe('the eligible pool is read once while nothing it depends on changed (IN
     expect((await listFindings()).map((row) => row.claimId)).toContain(claimId);
     const withheld = (await sharedPoolForReader(personFor(ben))).find((row) => row.provenance.claimId === claimId);
     expect(withheld?.withheldReason).toContain('invalidating condition has been met');
+    expect(withheld).not.toHaveProperty('claimInvalidated');
+    expect(withheld).not.toHaveProperty('claimExpiresAt');
     expect(JSON.stringify(withheld)).not.toContain('The county published a replacement rule.');
   });
 
