@@ -234,6 +234,32 @@ describe('standing discovery with no goal and no sprint', () => {
     expect(deeper!.why).toMatch(/deepened before new ground/);
   });
 
+  it('retains the subject and complete yield of a scan that exceeds one harvest pass', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id)!;
+    await answer(scan.candidateId, {
+      openings: Array.from({ length: 11 }, (_, index) => ({
+        claim: `Hotels pay ${index + 10} EUR per kg for outsourced linen under annual contract ${index}.`,
+        url: `https://buyer-${index}.example.test/linen`,
+        population: seed.node.name,
+      })),
+    });
+
+    const capped = await runIndustryKernel(projectId);
+    expect(capped.failures ?? []).toEqual([]);
+    expect(capped.harvested).toBe(10);
+    const remainder = await runIndustryKernel(projectId);
+    expect(remainder.failures ?? []).toEqual([]);
+    expect(remainder.harvested).toBe(1);
+    const filed = await listOpportunities({ projectId });
+    expect(filed).toHaveLength(11);
+    expect(filed.map((opening) => opening.industryNodeId)).toEqual(Array(11).fill(seed.node.id));
+    const settled = (await listIndustryRounds(projectId)).find((round) => round.candidateId === scan.candidateId);
+    expect(settled).toMatchObject({ state: 'HARVESTED', found: 11 });
+  });
+
   it('files nothing with neither a sprint row nor a live standing grant', async () => {
     const { harvest } = await import('../server/services/cash/discovery.ts');
     expect(await harvest({ projectId })).toEqual([]);

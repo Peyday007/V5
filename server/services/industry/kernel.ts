@@ -283,18 +283,22 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
    * with no sprint row and no live standing grant.
    */
   let harvested = 0;
+  let standingHarvestPending = false;
   if (!mode) {
     onPhase?.('harvest');
     try {
-      harvested = (await harvest({ projectId, limit: 10 })).length;
+      const harvestLimit = 10;
+      harvested = (await harvest({ projectId, limit: harvestLimit })).length;
+      standingHarvestPending = harvested >= harvestLimit;
     } catch (error) {
+      standingHarvestPending = true;
       failures.push(`harvest: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   onPhase?.('absorb');
   let absorbed: Absorbed;
   try {
-    absorbed = await absorb({ projectId });
+    absorbed = await absorb({ projectId, deferScanSettlement: standingHarvestPending });
   } catch (error) {
     failures.push(`absorb: ${error instanceof Error ? error.message : String(error)}`);
     absorbed = NOTHING_ABSORBED;
