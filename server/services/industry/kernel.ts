@@ -70,6 +70,7 @@ import {
 import { absorb, backfillClaimFacts, mapPricedPayers, openAsks, type Absorbed, type OpenedRound } from './expand.ts';
 import { graphSnapshot, type GraphSnapshot } from './graph.ts';
 import { hasEconomicContext, standingCommercialScope } from './standingScope.ts';
+import { isSystemCommercialDiscoveryProject } from './systemCommercialAuthority.ts';
 import type { CashMode, IndustryRoundPurpose, RussellGoal } from '../../domain/types.ts';
 import type { Workstream } from '../../domain/register.ts';
 
@@ -176,6 +177,17 @@ export async function kernelAuthority(
 ): Promise<KernelAuthority> {
   const now = input.now ?? new Date().toISOString();
   const mode = input.mode !== undefined ? input.mode : await getCashMode(projectId);
+  if (mode && await isSystemCommercialDiscoveryProject(projectId)) {
+    return {
+      allowed: false,
+      basis: null,
+      cashModeId: null,
+      objective: null,
+      grantCap: null,
+      purposes: undefined,
+      reason: 'The dedicated commercial discovery project requires a goal-free project without Cash Mode.',
+    };
+  }
   if (mode?.state === 'ACTIVE') {
     const grant = await liveGoalNamed(projectId, CASH_DISCOVERY_AUTHORITY_NAME);
     return {

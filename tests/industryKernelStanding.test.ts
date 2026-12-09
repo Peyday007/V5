@@ -13,16 +13,17 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
-import { getProject } from '../server/repos/projects.ts';
+import { createProject, getProject } from '../server/repos/projects.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { getCandidate, listCandidates } from '../server/repos/russellCandidates.ts';
 import { activate, setLifecycle, launchableUnderCashMode } from '../server/services/cash/lifecycle.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
-import { deepeningSignals, runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
+import { deepeningSignals, mayRunStandingIndustry, runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import {
   allocate,
   BOOTSTRAP_REFRESH_MS,
@@ -70,6 +71,26 @@ async function standingGrant(): Promise<string> {
 }
 
 describe('the map grows with no sprint, under the standing authority', () => {
+  it('refuses to run the dedicated economy map under generic standing research', async () => {
+    const reserved = await createProject({ name: 'Standing commercial research', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, SYSTEM_COMMERCIAL_PROJECT_ID);
+    const grant = await createGoal({
+      projectId: reserved.id,
+      ownerUserId: userId,
+      createdByUserId: userId,
+      name: 'Standing commercial discovery',
+      allowedWork: ['RESEARCH'],
+      maxMissions: 0,
+      maxFragments: 0,
+      maxConcurrent: 1,
+      maxProbes: 0,
+      workPolicy: 'UNCAPPED',
+    });
+    await seedSubject({ projectId: reserved.id, name: 'Commercial laundry services', actorRef: userId });
+
+    expect((await runIndustryKernel(reserved.id)).opened).toHaveLength(0);
+    expect(await mayRunStandingIndustry(reserved.id, false, grant)).toBe(false);
+  });
+
   it('reads only standing scan history for goal-free follow-up and yield', async () => {
     const subject = node('ind_subject', 'Commercial laundry services');
     const standingBucket = SEARCH_BUCKETS[0]!.id;
