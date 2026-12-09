@@ -241,6 +241,29 @@ describe('the repair loop', () => {
     expect(s1(reading).status).toBe('SURVIVED');
   });
 
+  it.each([true, false])('retries an unusable reply on the last repair round (retry usable: %s)', async (usable) => {
+    const id = await goal('Write the operations handbook for our team within 120 days', 'A handbook the team uses');
+    const { model, calls } = lane({
+      revise: (attempt) => attempt === 6 || (attempt === 7 && !usable) ? 'garbage' : 'fixed',
+      critic: (round) => round < 6 ? [{
+        strategy: 'S1',
+        kind: round % 2 ? 'OTHER' : 'UNHANDLED_OBLIGATION',
+        severity: 'CRITICAL',
+        detail: round % 2 ? 'no reviewer signs off the chapters' : 'no owner is assigned to publish the handbook',
+      }] : [],
+    });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const revisions = calls.filter((call) => call.role === 'REVISER');
+    expect(revisions).toHaveLength(6);
+    expect(revisions[5]!.prompt).toContain('No parseable revision in the preceding attempt');
+    expect(iterationsOf(reading)).toHaveLength(6);
+    expect(iterationsOf(reading)[5]).toMatchObject(usable
+      ? { round: 6, revised: ['S1'], unparsed: [], stopped: 'NO_CRITICAL' }
+      : { round: 6, revised: [], unparsed: ['S1'], stopped: 'MAX_ROUNDS' });
+    expect(s1(reading).status).toBe(usable ? 'SURVIVED' : 'REJECTED');
+    expect(reading.verdict).not.toBe('DEGRADED');
+  });
+
   it('a reading left with confirmed critical findings is due again after the retry interval, and the next one repairs what it rejected', async () => {
     const id = await goal('Write the operations handbook for our team within 45 days', 'A handbook the team uses');
     const stuck = lane({ revise: () => 'broken' });

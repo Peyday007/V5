@@ -637,6 +637,7 @@ export function parseStrategies(text: string, sources: StrategySources, held: Ob
 }
 
 type CritiqueRefusal = 'EMPTY_ANSWER' | 'INVALID_JSON_OBJECT' | 'NO_FINDINGS_ARRAY';
+type AnswerRefusal = CritiqueRefusal | 'NO_ACTIONABLE_REVISIONS';
 
 /** The critic's findings, or null when the answer is off-shape. A finding about an unknown strategy is refused. */
 export function parseCritique(
@@ -1747,7 +1748,7 @@ interface CallLog {
   /** Within this reading, which critic route last recovered a timeout. */
   preferAlternateCritic?: boolean;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
-  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; refusalCategory?: CritiqueRefusal }[];
+  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; refusalCategory?: AnswerRefusal }[];
 }
 
 /** A model call that could not be had: who failed, how many times it was asked, and the last reason. */
@@ -1772,9 +1773,11 @@ async function ask<T>(
   system: string,
   prompt: string,
   accept: (answer: string, onRefused: (category: CritiqueRefusal) => void) => T | null,
+  retryNoProgress?: (value: T) => string | null,
 ): Promise<{ ok: true; value: T } | { ok: false; unavailable: ModelUnavailable }> {
   let reason = 'the reading spent its budget before the call';
   let attempts = 0;
+  let noProgress: { value: T; retryHint: string } | null = null;
   let timedOutCritic: string | undefined;
   const preferAlternateCritic = log.preferAlternateCritic ?? false;
   for (let attempt = 0; attempt < OBJECTIVE_CALL_ATTEMPTS; attempt++) {
@@ -1788,13 +1791,13 @@ async function ask<T>(
     const started = Date.now();
     let requestedModel: string | undefined;
     let servedModel: string | undefined;
-    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED', refusalCategory?: CritiqueRefusal) =>
+    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED', refusalCategory?: AnswerRefusal) =>
       (log.attempts ??= []).push({
         role, ms: Date.now() - started, outcome, requestedModel, servedModel, ...(refusalCategory ? { refusalCategory } : {}),
       });
     let answer: string;
     try {
-      answer = await model(role, system, prompt, {
+      answer = await model(role, system, noProgress ? `${prompt}\n${noProgress.retryHint}` : prompt, {
         timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left),
         retry: attempt > 0,
         preferAlternateCritic,
@@ -1813,6 +1816,12 @@ async function ask<T>(
     let refusalCategory: CritiqueRefusal | undefined;
     const value = accept(answer, (category) => { refusalCategory = category; });
     if (value !== null) {
+      const retryHint = retryNoProgress?.(value);
+      if (retryHint) {
+        noProgress = { value, retryHint };
+        record('REFUSED', 'NO_ACTIONABLE_REVISIONS');
+        continue;
+      }
       record('ANSWERED');
       if (timedOutCritic && requestedModel && requestedModel !== timedOutCritic && servedModel === requestedModel) {
         log.preferAlternateCritic = !preferAlternateCritic;
@@ -1823,6 +1832,9 @@ async function ask<T>(
     reason = 'answer refused (off-shape)';
     log.errors.push(`${role}: ${reason}`);
   }
+  // A shaped revision reply with no applicable changes is still a no-progress
+  // round if the bounded retry cannot improve it. Keep the last judged plans.
+  if (noProgress) return { ok: true, value: noProgress.value };
   return { ok: false, unavailable: { role, attempts, reason } };
 }
 
@@ -2025,6 +2037,9 @@ async function repairLoop(
     }
     round += 1;
     const started = performance.now();
+    // Earlier replies can still be repaired in another round. Reserve the
+    // remaining attempt for a reply that would otherwise end this reading.
+    const lastRepairChance = round === OBJECTIVE_MAX_REPAIR_ROUNDS || stalled + 1 >= OBJECTIVE_REPAIR_STALL_ROUNDS;
     const answer = await ask(
       model,
       log,
@@ -2039,8 +2054,20 @@ async function repairLoop(
       ),
       (text) => {
         const body = jsonBody(text);
-        return Array.isArray(body?.['strategies']) ? (body!['strategies'] as unknown[]) : null;
+        const strategies = body?.['strategies'];
+        if (!Array.isArray(strategies)) return null;
+        const parsed = new Map<string, ObjectiveStrategy>();
+        let refused = 0;
+        for (const { strategy } of toRevise) {
+          const raw = strategies.find((one) => str((one as Record<string, unknown> | null)?.['key'], 20) === strategy.key);
+          const revision = raw ? parseStrategy(raw, sources, strategy.key, ordinalSchedule(interp)) : null;
+          if (revision) parsed.set(strategy.key, revision);
+          else if (raw) refused += 1;
+        }
+        return { parsed, refused };
       },
+      ({ parsed }) => !lastRepairChance || parsed.size ? null :
+        `No parseable revision in the preceding attempt. Return a complete top-level strategy object for each original key: ${toRevise.map(({ strategy }) => strategy.key).join(', ')}.`,
     );
     if (!answer.ok) {
       for (const j of toRevise) rejectOnLast(j);
@@ -2050,11 +2077,10 @@ async function repairLoop(
     const revised: ObjectiveStrategy[] = [];
     const unparsed: string[] = [];
     const before = new Map<string, ObjectiveStrategy>();
+    log.refused += answer.value.refused;
     for (const j of toRevise) {
-      const raw = answer.value.find((one) => str((one as Record<string, unknown> | null)?.['key'], 20) === j.strategy.key);
-      const parsed = raw ? parseStrategy(raw, sources, j.strategy.key, ordinalSchedule(interp)) : null;
+      const parsed = answer.value.parsed.get(j.strategy.key);
       if (!parsed) {
-        if (raw) log.refused += 1;
         unparsed.push(j.strategy.key);
         continue;
       }
