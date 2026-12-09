@@ -108,6 +108,8 @@ export interface Ask {
   gaps?: string[];
   /** True when this ask deepens a subject whose last round paid off or left a gap. */
   deepens?: boolean;
+  /** Repeat the starting survey when a standing bootstrap left the economy map empty. */
+  retriesBootstrap?: boolean;
 }
 
 /**
@@ -218,6 +220,8 @@ export interface AllocationInput {
    * the sprint's. Omitted, every purpose.
    */
   purposes?: readonly IndustryRoundPurpose[];
+  /** The kernel is allocating under standing research authority. */
+  standing?: boolean;
 }
 
 export interface Allocation {
@@ -253,20 +257,30 @@ export function allocate(input: AllocationInput): Allocation {
 
   /*
    * The bootstrap: the whole economy, first asked when the map is empty and
-   * asked again past `BOOTSTRAP_REFRESH_MS` (W-3). There is no list of
-   * industries in this codebase; the sectors arrive as gated claims.
+   * asked again past `BOOTSTRAP_REFRESH_MS` (W-3). A standing bootstrap
+   * that leaves no map can retry after the ordinary discovery cooldown.
+   * The sectors arrive as gated claims.
    */
   if (allowed('BOOTSTRAP')) {
     const mine = snapshot.rounds.filter((one) => one.purpose === 'BOOTSTRAP');
     const last = latest(mine.filter((one) => one.state !== 'OPEN').map((one) => one.harvestedAt ?? one.openedAt));
+    const retry = input.standing === true && snapshot.bootstrap.found === 0 &&
+      !snapshot.nodes.some((one) => one.retiredAt === null);
+    const cooldown = retry ? ROUND_COOL_OFF_MS : BOOTSTRAP_REFRESH_MS;
     if (snapshot.bootstrap.open) {
       declined.push({
         subject: 'the industry bootstrap',
         why: 'It is already running, and asking again would duplicate its spending.',
       });
-    } else if (!snapshot.bootstrap.asked || (last !== null && nowMs - Date.parse(last) >= BOOTSTRAP_REFRESH_MS)) {
+    } else if (!snapshot.bootstrap.asked || (last !== null && nowMs - Date.parse(last) >= cooldown)) {
       const first = !snapshot.bootstrap.asked;
-      const parts = scored({ information: first ? 1 : 0.5, relevance: 0, transfer: 0, novelty: 1 / (1 + mine.length) });
+      const parts = scored({ information: first || retry ? 1 : 0.5, relevance: 0, transfer: 0, novelty: 1 / (1 + mine.length) });
+      const why = first
+        ? 'The industry map is empty, so nothing has been asked what the economy contains.'
+        : retry
+          ? 'The last whole-economy survey left the map empty, and the discovery cooldown has passed.'
+          : `What the economy contains was last asked ${days(nowMs - Date.parse(last!))} days ago, ` +
+            'past the refresh, so classification revisions since then are unread.';
       candidates.push({
         key: 'bootstrap',
         asked: mine.length,
@@ -281,11 +295,9 @@ export function allocate(input: AllocationInput): Allocation {
           rank: rankOf(parts),
           subject: 'the whole economy',
           since: snapshot.at,
-          why: first
-            ? 'The industry map is empty, so nothing has been asked what the economy contains.'
-            : `What the economy contains was last asked ${days(nowMs - Date.parse(last!))} days ago, ` +
-              'past the refresh, so classification revisions since then are unread.',
+          why,
           score: parts,
+          ...(retry ? { retriesBootstrap: true } : {}),
         },
       });
     }

@@ -402,7 +402,7 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
 
   onPhase?.('allocation');
   const cap = kernelConcurrency({ spare: await spareSurfaces(projectId), grantCap: authority.grantCap });
-  const plan = await planFrom(snapshot, { cap, purposes: authority.purposes });
+  const plan = await planFrom(snapshot, { cap, purposes: authority.purposes, standing: authority.basis === 'STANDING' });
   /*
    * The §82 transfer (W-8), under either authority and with no live goal: a
    * design a held opening shows working, carried to a buyer population on the
@@ -466,7 +466,7 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
  */
 export async function planFrom(
   snapshot: GraphSnapshot,
-  options: { cap?: number; purposes?: readonly IndustryRoundPurpose[]; signals?: SubjectSignals } = {},
+  options: { cap?: number; purposes?: readonly IndustryRoundPurpose[]; signals?: SubjectSignals; standing?: boolean } = {},
 ): Promise<{ asks: Ask[]; declined: { subject: string; why: string }[] }> {
   const openRounds = snapshot.rounds.filter((one) => one.state === 'OPEN').length;
   const capital = await listCapitalForProject(snapshot.projectId);
@@ -477,6 +477,7 @@ export async function planFrom(
     capitalDecomposed: new Set(capital.map((one) => one.opportunityId)),
     signals: options.signals ?? (await subjectSignals(snapshot)),
     purposes: options.purposes,
+    standing: options.standing,
   });
 }
 
