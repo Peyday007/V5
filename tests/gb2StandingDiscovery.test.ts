@@ -18,7 +18,7 @@
  *
  * Three industries in three markets: Germany, Texas, Kenya.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -26,14 +26,14 @@ import { getProject } from '../server/repos/projects.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
-import { listIndustryRounds } from '../server/repos/industry.ts';
+import { listIndustryRounds, openIndustryRound } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
 import { createRequirements } from '../server/repos/reconciliation.ts';
 import { listLayers } from '../server/repos/layers.ts';
-import { getCandidate } from '../server/repos/russellCandidates.ts';
+import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
@@ -331,6 +331,42 @@ describe('standing discovery with sprint history', () => {
     const next = await runIndustryKernel(projectId);
     expect(next.opened.find((one) => one.nodeId === seed.node.id && one.purpose === 'SCAN')?.why)
       .toMatch(/deepened before new ground/);
+  });
+});
+
+describe('dedicated system harvest provenance', () => {
+  it('files only a standing scan mission recorded against the audited system grant', async () => {
+    vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+    try {
+      const { provisionSystemCommercialDiscoveryAuthority } = await import('../server/services/industry/systemCommercialAuthority.ts');
+      const { harvest } = await import('../server/services/cash/discovery.ts');
+      const scope = await provisionSystemCommercialDiscoveryAuthority();
+      expect(scope).not.toBeNull();
+      projectId = scope!.projectId;
+      const subject = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+      const candidate = await createCandidate({ projectId, title: 'Laundry contracts', statement: 'Who buys outsourced laundry?' });
+      await openIndustryRound({
+        projectId, cashModeId: null, nodeId: subject.node.id, purpose: 'SCAN',
+        bucketId: SEARCH_BUCKETS[0]!.id, round: 1, candidateId: candidate.id,
+      });
+      const orchestrationId = await answer(candidate.id, {
+        openings: [{
+          claim: 'Hotels buy outsourced laundry every week at 900 EUR a month.',
+          url: 'https://buyer.example.test/laundry',
+          population: subject.node.name,
+        }],
+      });
+      expect(await harvest({ projectId })).toEqual([]);
+
+      // The ordinary launch attaches the grant to the mission. This fixture
+      // changes just that provenance while keeping the same accepted claim.
+      await getDb().run('UPDATE russell_missions SET goal_id = ? WHERE orchestration_id = ?', [scope!.grantId, orchestrationId]);
+      expect(await harvest({ projectId })).toMatchObject([{
+        opportunity: { cashModeId: null, industryNodeId: subject.node.id, orchestrationId },
+      }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
