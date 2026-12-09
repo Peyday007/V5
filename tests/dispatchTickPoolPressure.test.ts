@@ -156,3 +156,83 @@ describe("the dispatch tick's maintenance under database pressure", () => {
     expect(brainOnly.calls).toBe(2);
   }, 60_000);
 });
+
+describe('planning judge work displaced to the free lane', () => {
+  /*
+   * EXECUTION:dispatch_idle_with_executable_work#2: watchDisplacedWork counts a PLAN_VERIFY item under a free-lane bin
+   * as displaced and names a free-lane tick as the replacement, but the free lane answers only RESEARCH_* kinds, so
+   * that tick never drains it. The dispatch tick must run the planning judge sweep, which does.
+   */
+  it('a PLAN_VERIFY item stranded under a spent free-lane bin is moved to a live review bin by the dispatch tick itself', async () => {
+    const project = await freshProject();
+    const db = getDb();
+    const { createWorkstream } = await import('../server/repos/register.ts');
+    const { createBin, getBin } = await import('../server/repos/bins.ts');
+    const { enqueueWork, getWorkItem } = await import('../server/repos/workQueue.ts');
+    const { laneCoverage } = await import('../server/services/freeLane/coverage.ts');
+    const { FREE_LANE_WORK_TYPES } = await import('../server/services/freeLane/worker.ts');
+    const { PLAN_VERIFY_WORK } = await import('../server/services/planning/sessionPlanning.ts');
+
+    const goal = await createWorkstream({ projectId: project.project.id, title: 'Displaced verification', intent: 'synthetic', purpose: 'CAPABILITY', createdByUserId: null });
+    const spent = await createBin({
+      projectId: project.project.id,
+      kind: 'PLAN_REVIEW',
+      title: 'Verify research need-1 (attempt 1)',
+      objective: 'Independent verification of research submitted for one planning question.',
+      manifest: {
+        objective: 'Independent verification of research submitted for one planning question.',
+        why: 'test',
+        independentOf: ['wkr_researcher'],
+        lineage: { projectId: project.project.id, layerId: null, goal: null, orchestrationId: null },
+        units: [],
+        acceptableSources: [],
+        excludedSources: [],
+        evidence: [],
+        outputs: [],
+        authorizedActions: [],
+        prohibitedActions: [],
+        budgetUnits: 1,
+        retry: { maxAttempts: 6, backoffSeconds: 60 },
+        stoppingConditions: [],
+      } as never,
+      completionContract: 'PLAN_REVIEW_V1' as never,
+      createdByType: 'SYSTEM',
+      createdById: 'session-planning',
+    });
+    // Tagged as the free lane's and spent: the condition production recorded.
+    await db.run(`UPDATE bins SET purpose = 'PLAY_RESEARCH', state = 'NEEDS_HUMAN', attempt_count = max_attempts WHERE id = ?`, [spent.id]);
+    const item = await enqueueWork({
+      projectId: project.project.id,
+      binId: spent.id,
+      workType: PLAN_VERIFY_WORK,
+      payload: { goalId: goal.id, needId: 'need-1', attempt: 1, researcherPrincipal: 'wkr_researcher', claimIds: [], instructions: 'verify' },
+      requiredScopes: ['project:read', 'queue:complete'],
+      correlationId: `plan-verify:need-1:1:${goal.id}:unbound`,
+      createdByType: 'SYSTEM',
+      createdById: 'session-planning',
+    });
+
+    // The recorded class: displaced, and of a kind the free lane's tick cannot answer.
+    const before = await laneCoverage();
+    expect(before.displaced[PLAN_VERIFY_WORK]).toBe(1);
+    expect((FREE_LANE_WORK_TYPES as readonly string[]).includes(PLAN_VERIFY_WORK)).toBe(false);
+
+    // Far past any earlier maintenance pass or judge sweep in this worker.
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+    vi.setSystemTime(Date.now() + 2 * 365 * 24 * 60 * 60_000);
+    resetPressure();
+    await dispatchTick();
+
+    const moved = (await getWorkItem(item.id))!;
+    expect(moved.state).toBe('QUEUED');
+    expect(moved.binId).not.toBe(spent.id);
+    const fresh = (await getBin(moved.binId!))!;
+    expect(fresh.state).toBe('READY');
+    expect(fresh.manifest.independentOf).toEqual(['wkr_researcher']);
+    // The spent bin keeps its history.
+    expect((await getBin(spent.id))!.state).toBe('NEEDS_HUMAN');
+    // Live, and admitted to a lane that answers PLAN_VERIFY: the same purpose gate as every other item, not lowered.
+    const { workItemPurposeAdmits } = await import('../server/services/bins/brainOnly.ts');
+    expect(await workItemPurposeAdmits({ bin_id: moved.binId, orchestration_id: null, project_id: project.project.id, work_type: PLAN_VERIFY_WORK })).toBe(true);
+  }, 60_000);
+});
