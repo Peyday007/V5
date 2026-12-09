@@ -1033,22 +1033,46 @@ async function attributionFacts(orchestrationIds: readonly string[], projectIds:
   const paid = new Set((await inChunks(openingIds, (c, m) => db.all<{ id: string }>(`SELECT DISTINCT opportunity_id AS id FROM cash_money_entries WHERE kind = 'CUSTOMER_PAYMENT' AND opportunity_id IN (${m})`, c))).map((one) => one.id));
   const goalIds = [...orchestrations.map((o) => o.goal_id), ...missions.map((one) => one.goal_id), ...rounds.map((r) => goalOfBucket(r.bucket_id))].filter((one): one is string => !!one);
   const goals = new Map((await inChunks(goalIds, (c, m) => db.all<{ id: string; target_set_at: string | null; target_amount_cents: number | null }>(`SELECT id, target_set_at, target_amount_cents FROM workstreams WHERE id IN (${m})`, c))).map((g) => [g.id, g.target_amount_cents !== null && g.target_amount_cents !== undefined]));
-  const byOrchestration = new Map<string, PurposeFacts>();
+  // Index the research links once. Walk the rounds in their returned order so
+  // multiple linked candidates still choose the same first bucket naming a goal.
+  type OrchestrationFacts = PurposeFacts & { buckets: string[] };
+  const byOrchestration = new Map<string, OrchestrationFacts>();
   for (const o of orchestrations) {
-    const mine = missions.filter((one) => one.orchestration_id === o.id);
-    const cands = new Set(mine.map((one) => one.candidate_id).filter(Boolean));
-    const openings = [...aboutDirect, ...aboutNeed].filter((one) => cands.has(one.candidate_id) && one.id).map((one) => one.id!);
-    // A goal's own rounds are bucketed `goal-<id>-…` and their missions need not name it, so the bucket names it too.
-    const goalId = o.goal_id ?? mine.find((one) => one.goal_id)?.goal_id ?? rounds.filter((r) => cands.has(r.candidate_id)).map((r) => goalOfBucket(r.bucket_id)).find((one) => !!one) ?? null;
     byOrchestration.set(o.id, {
       projectSlug: o.slug,
       projectPurpose: o.purpose,
-      goalId,
-      ...(goalId ? { goalHasTarget: goals.get(goalId) ?? false } : {}),
-      buckets: rounds.filter((r) => cands.has(r.candidate_id)).map((r) => r.bucket_id),
-      aboutOpening: openings.length > 0,
-      openingPaid: openings.some((id) => paid.has(id)),
+      goalId: o.goal_id,
+      buckets: [],
+      aboutOpening: false,
+      openingPaid: false,
     });
+  }
+  // Two missions linking the same candidate and orchestration count that
+  // relationship once. Repeated round rows still appear in the result.
+  const byCandidate = new Map<string, Set<OrchestrationFacts>>();
+  for (const mission of missions) {
+    const facts = byOrchestration.get(mission.orchestration_id);
+    if (!facts) continue;
+    if (facts.goalId == null && mission.goal_id) facts.goalId = mission.goal_id;
+    if (!mission.candidate_id) continue;
+    const linked = byCandidate.get(mission.candidate_id);
+    if (linked) linked.add(facts);
+    else byCandidate.set(mission.candidate_id, new Set([facts]));
+  }
+  for (const round of rounds) {
+    for (const facts of byCandidate.get(round.candidate_id) ?? []) facts.buckets.push(round.bucket_id);
+  }
+  for (const opening of [...aboutDirect, ...aboutNeed]) {
+    if (!opening.id) continue;
+    for (const facts of byCandidate.get(opening.candidate_id) ?? []) {
+      facts.aboutOpening = true;
+      if (paid.has(opening.id)) facts.openingPaid = true;
+    }
+  }
+  for (const facts of byOrchestration.values()) {
+    // A goal's own round can name it even when the orchestration and missions don't.
+    facts.goalId ??= facts.buckets.map(goalOfBucket).find((id) => id !== null) ?? null;
+    if (facts.goalId) facts.goalHasTarget = goals.get(facts.goalId) ?? false;
   }
   return { byOrchestration, byProject };
 }
