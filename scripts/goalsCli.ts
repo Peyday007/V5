@@ -1453,10 +1453,10 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${readAt}`,
     `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint; ${standing.sourcedScanOpenings} distinct sourced opening(s) from autonomous standing scans, ${standing.evidencedScanOpenings} with sourced payer, price and fulfiller`,
     `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}] (all filings)`,
-    `X2 standing breadth among ${standing.sourcedScanOpenings} distinct sourced scan opening(s): ` +
+    `X2 standing breadth among ${standing.sourcedScanOpenings} distinct scan opening(s) filed in the window with accepted sourced claims: ` +
       `${observedBreadth(standingBreadth.roots, standing.sourcedScanOpenings, 'mapped subject root')}; ` +
       `${observedBreadth(standingBreadth.markets, standing.sourcedScanOpenings, 'named market')}; ` +
-      observedBreadth(standingBreadth.mechanisms, standing.sourcedScanOpenings, 'mechanism class'),
+      observedBreadth(standingBreadth.mechanisms, standing.sourcedScanOpenings, 'mechanism type'),
     `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
     `X4 verification: ${verified} of ${openings} opening(s) have current direct sourced evidence for payer, price and fulfiller (${pct(verified, openings)}); evidence by field [${VERIFIED_FIELDS.map((field) => `${field} ${verifiedFields.get(field) ?? 0}/${openings}`).join(', ')}]; contradictions opened ${opened}, resolved ${resolved}`,
     `X5 duplicates: ${dup.created} created, ${dup.caught} caught (${pct(dup.caught, dup.created)}); ${dup.marked} marked as duplicates in the window`,

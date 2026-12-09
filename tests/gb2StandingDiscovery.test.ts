@@ -491,9 +491,10 @@ describe('goals inventory', () => {
     expect(archiveBreadth).toContain('CA 1');
     expect(archiveBreadth).toContain('unplaced 1');
     const standingBreadth = lines.find((line) => line.startsWith('X2 standing breadth'));
-    expect(standingBreadth).toContain('among 1 distinct sourced scan opening(s)');
+    expect(standingBreadth).toContain('among 1 distinct scan opening(s) filed in the window with accepted sourced claims');
     expect(standingBreadth).toContain(`1 known mapped subject root(s) [${seed.name} 1], 0 unknown`);
     expect(standingBreadth).toContain(`1 known named market(s) [${seed.market} 1], 0 unknown, leading share 1/1 known openings (100.0%)`);
+    expect(standingBreadth).toContain('1 known mechanism type(s) [PRODUCTIZED_SERVICE 1], 0 unknown');
     expect(standingBreadth).not.toContain('CA 1');
     expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
     expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
