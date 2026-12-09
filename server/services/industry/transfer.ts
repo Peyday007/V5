@@ -24,6 +24,7 @@ import { designToPosition } from './construction/designs.ts';
 import { positionKey } from './construction/businesses.ts';
 import { pathOf } from '../../domain/industry.ts';
 import { EQUIPMENT_WORDS } from '../../domain/construction.ts';
+import { normalizeName } from '../../domain/naming.ts';
 import type { Ask } from './allocate.ts';
 import type { GraphSnapshot } from './graph.ts';
 import type { CashOpportunity } from '../../domain/types.ts';
@@ -55,8 +56,8 @@ export interface HeldPrecedent {
   design: Design;
 }
 
-function norm(text: string | null | undefined): string {
-  return (text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function transferNameKey(text: string | null | undefined): string {
+  return normalizeName(text?.normalize('NFKC').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' '));
 }
 
 /** Held precedents in portfolio order, retaining choices for target-specific eligibility. */
@@ -100,8 +101,8 @@ export function transferAsks(input: { snapshot: GraphSnapshot; precedents: reado
     const group = byDesign.get(key) ?? [];
     group.push({
       ...one,
-      payer: norm(one.opportunity.payer),
-      industry: norm(one.opportunity.industry),
+      payer: transferNameKey(one.opportunity.payer),
+      industry: transferNameKey(one.opportunity.industry),
       root: rootOf(one.opportunity.industryNodeId),
     });
     byDesign.set(key, group);
@@ -112,12 +113,13 @@ export function transferAsks(input: { snapshot: GraphSnapshot; precedents: reado
   const out: Ask[] = [];
   for (const node of populations) {
     const root = rootOf(node.id);
-    const rootName = root ? norm(byId.get(root)?.name) : '';
-    const payer = norm(node.name);
+    const rootName = root ? transferNameKey(byId.get(root)?.name) : '';
+    const payer = transferNameKey(node.name);
     for (const [design, precedents] of byDesign) {
       const one = precedents.find((candidate) =>
-        candidate.payer !== payer && (!candidate.opportunity.industryNodeId || candidate.root !== root) &&
-        (!candidate.opportunity.industry || candidate.industry !== rootName),
+        (!candidate.payer || candidate.payer !== payer) &&
+        (!candidate.opportunity.industryNodeId || candidate.root !== root) &&
+        (!candidate.industry || candidate.industry !== rootName),
       );
       if (!one) continue;
       const precedent = one.opportunity;

@@ -152,6 +152,27 @@ describe('W-8: one adapter between a design and a position', () => {
     const byTarget = new Map(asks.map((one) => [one.nodeId, transferOfBucket(one.bucketId)?.precedentId]));
     expect(byTarget.get(restaurants.id)).toBe(dentalPrecedent.id);
     expect(byTarget.get(dentalPractices.id)).toBe(kitchenPrecedent.id);
+
+    // The two sectors and buyer names are distinct. A donor's same buyer name
+    // still matches when its punctuation and character width differ.
+    const localNames = new Map([
+      [kitchens.id, '厨房産業'], [dentistry.id, '歯科産業'],
+      [restaurants.id, '独立・Ａレストラン'], [dentalPractices.id, '歯科医院'],
+    ]);
+    const localSnapshot = {
+      ...snapshot,
+      nodes: snapshot.nodes.map((one) => ({ ...one, name: localNames.get(one.id) ?? one.name })),
+      opportunities: [
+        { ...kitchenPrecedent, payer: 'ホテル厨房運営会社' },
+        { ...dentalPrecedent, payer: '独立 Aレストラン' },
+        { ...olderDentalPrecedent, payer: '矯正歯科医院' },
+      ],
+    };
+    const localAsks = transferAsks({ snapshot: localSnapshot, precedents: await precedentsIn(localSnapshot), limit: 10 });
+    expect(localAsks).toHaveLength(2);
+    const localByTarget = new Map(localAsks.map((one) => [one.nodeId, transferOfBucket(one.bucketId)?.precedentId]));
+    expect(localByTarget.get(restaurants.id)).toBe(olderDentalPrecedent.id);
+    expect(localByTarget.get(dentalPractices.id)).toBe(kitchenPrecedent.id);
   });
 });
 
