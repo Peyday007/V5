@@ -144,6 +144,7 @@ import {
 } from '../services/connect/sites.ts';
 import { recordEvent } from '../repos/events.ts';
 import { hasEconomicContext, STANDING_COMMERCIAL_DISCOVERY } from '../services/industry/standingScope.ts';
+import { isSystemCommercialDiscoveryProject } from '../services/industry/systemCommercialAuthority.ts';
 import {
   badRequest,
   bodyOf,
@@ -1672,6 +1673,9 @@ russellRouter.post(
   handler(async (req) => {
     const principal = requirePerson();
     const project = await requireProject(pathId(req, 'projectId'));
+    if (await isSystemCommercialDiscoveryProject(project.id)) {
+      throw badRequest('This internal project uses Brain’s system authority and its deployment stop control.');
+    }
     const body = bodyOf(req);
 
     const name = requiredString(body['name'], 'name');
@@ -1779,6 +1783,9 @@ russellRouter.post(
   handler(async (req) => {
     const principal = requirePerson();
     const project = await requireProject(pathId(req, 'projectId'));
+    if (await isSystemCommercialDiscoveryProject(project.id)) {
+      throw badRequest('This internal project uses Brain’s system authority and its deployment stop control.');
+    }
     const goal = await getGoal(pathId(req, 'goalId'));
     // A grant belonging to another project is refused as absent, like every
     // other cross-scope reference on this router.
