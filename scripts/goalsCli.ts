@@ -1170,6 +1170,17 @@ const top = (counts: Map<string, number>, n = 6) =>
   [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
 const bump = (counts: Map<string, number>, key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
 
+function observedBreadth(counts: Map<string, number>, total: number, label: string): string {
+  let known = 0;
+  let largest = 0;
+  for (const count of counts.values()) {
+    known += count;
+    largest = Math.max(largest, count);
+  }
+  const share = known > 0 ? `${largest}/${known} known openings (${pct(largest, known)})` : 'n/a (0 known openings)';
+  return `${counts.size} known ${label}(s) [${top(counts)}], ${total - known} unknown, leading share ${share}`;
+}
+
 /** The card's EVIDENCE label records provenance at filing. X4 reads the source's standing today. */
 function hasCurrentObservedEvidence(claim: ResearchClaim | undefined, now: string): boolean {
   if (!claim?.accepted || !claim.sourced || claim.validationState !== 'SOURCED' || claim.derived || !claim.sourceUrl?.trim() || !claim.evidenceExcerpt?.trim()) return false;
@@ -1225,6 +1236,11 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const sectors = new Map<string, number>();
   const countries = new Map<string, number>();
   const mechanisms = new Map<string, number>();
+  const standingBreadth = {
+    roots: new Map<string, number>(),
+    markets: new Map<string, number>(),
+    mechanisms: new Map<string, number>(),
+  };
   const subjects = { asked: 0, deepened: 0 };
   const gapSubjects: { candidateId: string; nextCandidateId: string | null }[] = [];
   let openings = 0;
@@ -1261,14 +1277,15 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
 
     // X2: breadth of what was filed, by the root subject, the market its words name, and the mechanism.
     const byNode = new Map(nodes.map((one) => [one.id, one]));
-    const rootOf = (id: string | null): string | null => {
+    const rootOf = (id: string | null) => {
       let node = id ? byNode.get(id) : undefined;
       for (let guard = 0; node?.parentId && guard < 50; guard += 1) node = byNode.get(node.parentId) ?? node;
-      return node?.name ?? null;
+      return node;
     };
+    const marketOf = (one: (typeof fresh)[number]) => marketCodeIn([one.title, one.industry ?? '', one.payer ?? ''].join(' '));
     for (const one of fresh) {
-      bump(sectors, rootOf(one.industryNodeId) ?? one.industry ?? 'unplaced');
-      bump(countries, marketCodeIn([one.title, one.industry ?? '', one.payer ?? ''].join(' ')) ?? 'unstated');
+      bump(sectors, rootOf(one.industryNodeId)?.name ?? one.industry ?? 'unplaced');
+      bump(countries, marketOf(one) ?? 'unstated');
       bump(mechanisms, one.mechanism);
     }
 
@@ -1345,6 +1362,11 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     for (const one of fromStandingScans) {
       if (!sourced(one.sourceClaimId)) continue;
       standing.sourcedScanOpenings += 1;
+      const root = rootOf(one.industryNodeId);
+      const market = marketOf(one);
+      if (root?.parentId === null) bump(standingBreadth.roots, root.name);
+      if (market) bump(standingBreadth.markets, market);
+      if (one.mechanism !== 'OTHER') bump(standingBreadth.mechanisms, one.mechanism);
       if (VERIFIED_FIELDS.every((field) => (facts.get(one.id) ?? []).some((fact) =>
         fact.field === field && fact.kind === 'EVIDENCE' && sourced(fact.claimId),
       ))) standing.evidencedScanOpenings += 1;
@@ -1430,7 +1452,11 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   return [
     `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${readAt}`,
     `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint; ${standing.sourcedScanOpenings} distinct sourced opening(s) from autonomous standing scans, ${standing.evidencedScanOpenings} with sourced payer, price and fulfiller`,
-    `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}]`,
+    `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}] (all filings)`,
+    `X2 standing breadth among ${standing.sourcedScanOpenings} distinct sourced scan opening(s): ` +
+      `${observedBreadth(standingBreadth.roots, standing.sourcedScanOpenings, 'mapped subject root')}; ` +
+      `${observedBreadth(standingBreadth.markets, standing.sourcedScanOpenings, 'named market')}; ` +
+      observedBreadth(standingBreadth.mechanisms, standing.sourcedScanOpenings, 'mechanism class'),
     `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
     `X4 verification: ${verified} of ${openings} opening(s) have current direct sourced evidence for payer, price and fulfiller (${pct(verified, openings)}); evidence by field [${VERIFIED_FIELDS.map((field) => `${field} ${verifiedFields.get(field) ?? 0}/${openings}`).join(', ')}]; contradictions opened ${opened}, resolved ${resolved}`,
     `X5 duplicates: ${dup.created} created, ${dup.caught} caught (${pct(dup.caught, dup.created)}); ${dup.marked} marked as duplicates in the window`,

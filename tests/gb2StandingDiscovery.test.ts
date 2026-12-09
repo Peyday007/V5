@@ -477,7 +477,7 @@ describe('goals inventory', () => {
     });
     await runIndustryKernel(projectId);
     // And one opening a person entered by hand: X10 counts it.
-    const byHand = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'A hand-entered opening', mechanism: 'SERVICE' as never, currency: 'USD' });
+    const byHand = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'A hand-entered opening in Canada', mechanism: 'OTHER', currency: 'USD' });
     await recordCashEvent({ projectId, opportunityId: byHand.id, kind: 'CASH_OPPORTUNITY_CREATED', actorRef: `person:${userId}`, summary: 'entered by hand' });
 
     const lines = await inventoryLines({ days: 7 });
@@ -487,7 +487,14 @@ describe('goals inventory', () => {
     expect(text).toMatch(new RegExp(`X1 standing discovery: ${standingRounds} round\\(s\\) opened with no sprint .*SCAN`));
     expect(text).toMatch(/X1 .* 2 opening\(s\) filed with no sprint/);
     expect(text).toContain('1 distinct sourced opening(s) from autonomous standing scans, 0 with sourced payer, price and fulfiller');
-    expect(text).toContain(seed.market);
+    const archiveBreadth = lines.find((line) => line.startsWith('X2 breadth:'));
+    expect(archiveBreadth).toContain('CA 1');
+    expect(archiveBreadth).toContain('unplaced 1');
+    const standingBreadth = lines.find((line) => line.startsWith('X2 standing breadth'));
+    expect(standingBreadth).toContain('among 1 distinct sourced scan opening(s)');
+    expect(standingBreadth).toContain(`1 known mapped subject root(s) [${seed.name} 1], 0 unknown`);
+    expect(standingBreadth).toContain(`1 known named market(s) [${seed.market} 1], 0 unknown, leading share 1/1 known openings (100.0%)`);
+    expect(standingBreadth).not.toContain('CA 1');
     expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
     expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
   });
