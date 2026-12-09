@@ -8,7 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject, restartDatabase } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
-import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
+import { getObjectiveReadingByKey, latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
+import { insertIntent, listIntents } from '../server/repos/intents.ts';
+import { headerOf, nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import {
   advanceObjectivePlans,
   OBJECTIVE_DEGRADED_RETRY_MS,
@@ -155,6 +157,84 @@ describe('the repair loop', () => {
     expect(reading.interpretation.commercial).toBe(true);
     expect(reading.verdict).not.toBe('PLAN_READY');
     expect(reading.strategies).toContainEqual(expect.objectContaining({ strategy: expect.objectContaining({ assumptions: [{ statement: payment, basis: 'ASSUMPTION', source: null }] }) }));
+  });
+
+  it('stores the governing snapshot with the new reading when the header changes during model work', async ({ onTestFinished }) => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const gate = await import('../server/services/intent/gate.ts');
+    gate.forgetIntentCache();
+    onTestFinished(gate.forgetIntentCache);
+    const governing = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
+    const revision = '1234567890abcdef1234567890abcdef12345678';
+    const correction = nextIntentVersion({
+      ...governing, verbatim: `${governing.verbatim}\nTest-fixture correction while the reading is underway.`, sourceLocator: 'local test fixture', createdAt: new Date().toISOString(),
+    }, governing);
+    const healthy = lane({ revise: () => 'fixed' });
+    let changed = false;
+    const model: ObjectiveModel = async (...args) => {
+      if (!changed) {
+        changed = true;
+        await insertIntent(correction);
+        expect((await listIntents(gate.PLANNING_SYSTEM_INTENT)).at(-1)).toEqual(correction);
+      }
+      return healthy.model(...args);
+    };
+    const options = { now, revision, model, construction: false, sendNeeds: async () => [] };
+    expect(await advanceObjectivePlans(now, options)).toMatchObject({ read: 1, goalId: id });
+    const first = (await latestObjectiveReading(id))!;
+    expect(changed).toBe(true);
+    const exact = await getObjectiveReadingByKey(id, first.readingKey);
+    expect(exact).toMatchObject({ id: first.id, decision: { schedulerTurn: 'REGULAR', provenance: { governingIntent: headerOf(governing), codeRevision: revision } } });
+
+    const firstModelCalls = healthy.calls.length;
+    const capture = vi.spyOn(gate, 'storedIntents');
+    try {
+      expect(await planObjective(id, options)).toEqual({ reading: exact, created: false });
+      expect(await advanceObjectivePlans(now, options)).toMatchObject({ read: 0, skipped: 'no goal due' });
+      // Reproduce the row shape of a held reading written before this field existed.
+      const legacyDecision = { ...exact!.decision };
+      delete legacyDecision.provenance;
+      await getDb().run('UPDATE goal_objective_readings SET decision = ? WHERE id = ?', [JSON.stringify(legacyDecision), exact!.id]);
+      const legacy = await planObjective(id, options);
+      expect(legacy).toMatchObject({ reading: { id: exact!.id, decision: legacyDecision }, created: false });
+      expect(legacy?.reading.decision).not.toHaveProperty('provenance');
+      expect(capture).not.toHaveBeenCalled();
+      expect(healthy.calls).toHaveLength(firstModelCalls);
+    } finally {
+      capture.mockRestore();
+    }
+    const nextRevision = '9'.repeat(40);
+    const second = (await planObjective(id, { ...options, revision: nextRevision }))!;
+    expect(second.created).toBe(true);
+    expect(second.reading.id).not.toBe(first.id);
+    expect(second.reading.decision).toMatchObject({ provenance: { governingIntent: headerOf(correction), codeRevision: nextRevision } });
+    expect(second.reading.decision).not.toHaveProperty('schedulerTurn');
+  });
+
+  it.each(['missing', 'broken', 'unavailable'])('leaves a %s stored governing header and a partial revision visibly unknown without seeding', async (origin) => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const gate = await import('../server/services/intent/gate.ts');
+    gate.forgetIntentCache();
+    if (origin === 'broken') {
+      await gate.seedOwnerIntents();
+      await getDb().run('UPDATE owner_intents SET digest = ? WHERE intent_id = ? AND version = 1', ['invalid digest', gate.PLANNING_SYSTEM_INTENT]);
+    }
+    const before = await listIntents(gate.PLANNING_SYSTEM_INTENT);
+    expect(before.some((intent) => intent.digest === 'invalid digest')).toBe(origin === 'broken');
+    if (origin === 'missing') expect(before).toEqual([]);
+    const capture = vi.spyOn(gate, 'storedIntents');
+    if (origin === 'unavailable') capture.mockRejectedValueOnce(new Error('governing header store unavailable'));
+    try {
+      const result = await planObjective(id, { now, revision: '1234567890ab', model: null, construction: false });
+      expect(result).toMatchObject({ created: true, reading: { verdict: 'DEGRADED' } });
+      const exact = await getObjectiveReadingByKey(id, result!.reading.readingKey);
+      expect(exact).toMatchObject({ id: result!.reading.id, decision: { provenance: { governingIntent: null, codeRevision: null } } });
+      expect(capture.mock.calls).toEqual([[gate.PLANNING_SYSTEM_INTENT]]);
+      expect(await listIntents(gate.PLANNING_SYSTEM_INTENT)).toEqual(before);
+    } finally {
+      capture.mockRestore();
+      gate.forgetIntentCache();
+    }
   });
 
   it('repairs a strategy in round 3 and accepts it, recording found, fixed and introduced for each round', async () => {

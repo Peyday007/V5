@@ -50,6 +50,7 @@ import { daysLeftOf } from '../../domain/executionWindow.ts';
 import { sendNeeds, type Need } from '../quant/needs.ts';
 import { claimsAnsweringScope } from '../../repos/research.ts';
 import { BRAIN_REVISION } from '../../env.ts';
+import { currentVersion, headerOf } from '../../domain/instructionFidelity.ts';
 
 /** §91 in the critic's terms: what the rule forbids, and the selling, brokering and coordination it leaves the owner. */
 export const NO_PHYSICAL_WORK =
@@ -2165,16 +2166,26 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
 }
 
 async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, schedulerTurn?: 'REGULAR' | 'PREFERRED_REPAIR'): Promise<ObjectivePlanResult | null> {
-  const scheduled = schedulerTurn ? { schedulerTurn } : {};
   const readingStarted = performance.now();
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
   if (!goal || goal.target || !goal.intent.trim()) return null;
-  const base = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
+  const revision = options.revision === undefined ? BRAIN_REVISION : options.revision;
+  const base = await readInputs(goal, now, options.claimsAnsweringScope, revision);
   // A DEGRADED reading is a failure to read, not a plan: it is never held, and the key is read again as `<key>~<n>`.
   const stored = await objectiveReadingsForKey(goal.id, base.readingKey);
   if (stored.latest && stored.latest.verdict !== 'DEGRADED' && !repairDue(stored.latest, now)) return { reading: stored.latest, created: false };
   const inputs: Inputs = stored.count ? { ...base, readingKey: `${base.readingKey}~${stored.count}` } : base;
+  // Anchor new work before construction and model calls. Returning a held key above keeps its original provenance,
+  // including older readings with no stamp. The exact reading row's id is the evidence reference for this header.
+  const governing = await import('../intent/gate.ts')
+    .then((gate) => gate.storedIntents(gate.PLANNING_SYSTEM_INTENT))
+    .then(({ intents }) => currentVersion(intents))
+    .catch(() => null);
+  const readingContext = {
+    provenance: { governingIntent: governing ? headerOf(governing) : null, codeRevision: revision && /^[0-9a-f]{40}$/i.test(revision) ? revision : null },
+    ...(schedulerTurn ? { schedulerTurn } : {}),
+  };
   const { interp, evidence: given } = inputs;
   const construction = options.construction === false ? { evidence: [], questions: [], note: null } : await constructionFor(goal.id, interp, now);
   const evidence = [...given, ...construction.evidence];
@@ -2189,7 +2200,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       chosen: null,
       strategies,
       critique: critiqueRounds,
-      decision: { ...scheduled, constructionNote: construction.note, elapsedMs: Math.round(performance.now() - readingStarted), ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
+      decision: { ...readingContext, constructionNote: construction.note, elapsedMs: Math.round(performance.now() - readingStarted), ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
       log,
       error,
     });
@@ -2268,7 +2279,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     chosen: decision.chosen,
     strategies: judged,
     critique: rounds,
-    decision: { ...decision, ...scheduled, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
+    decision: { ...decision, ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
     log,
     error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
   });
