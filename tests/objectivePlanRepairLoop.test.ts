@@ -120,6 +120,44 @@ describe('the repair loop', () => {
     expect(grounded.map(({ strategy: one }) => one.assumptions[0]?.basis)).toEqual(['GIVEN', 'ASSUMPTION', 'ASSUMPTION', 'ASSUMPTION']);
   });
 
+  it('asks writers to re-ground case assumptions while retaining unsupported schedule claims', async () => {
+    const staff = 'Two staff members are available for each of the five slots.';
+    const checks = 'Four canisters require a one-slot surface check by one person in the staging area, and one person can check two at a time.';
+    const transfer = 'Transfer can occur only after all canisters in that batch have passed a surface check.';
+    const id = await goal(`Move the collection. All case facts follow and are authoritative. ${staff} ${checks} ${transfer}`, 'The collection is sealed.');
+    const prompts: string[] = [];
+    const criticPrompts: string[] = [];
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      if (role === 'CRITIC') {
+        criticPrompts.push(prompt);
+        return '{"findings":[]}';
+      }
+      prompts.push(prompt);
+      const assumptions = [
+        { statement: 'All four canisters requiring checks can be handled by two staff in one slot', basis: 'ASSUMPTION' },
+        { statement: 'Transfer can occur immediately after checks', basis: 'GIVEN', source: `goal:${id}:premise:3` },
+      ];
+      if (role === 'STRATEGIST') return JSON.stringify({ strategies: [0, 1, 2, 3].map((n) => ({ ...strategy(n, true), assumptions })) });
+      return '{"strategies":[]}';
+    };
+    const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+    expect(prompts.length).toBeGreaterThan(1);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('Replace restatements of a given premise with its exact quote and ref.');
+      expect(prompt).toContain('Show combinations or calculations separately, and keep any extra condition as an ASSUMPTION.');
+    }
+    expect(criticPrompts).not.toHaveLength(0);
+    for (const prompt of criticPrompts) {
+      expect(prompt).toContain('Given premises for this case only');
+      expect(prompt).not.toContain('In each returned strategy');
+      expect(prompt).not.toContain('Show combinations or calculations separately');
+    }
+    expect(s1(reading).strategy).toMatchObject({ assumptions: [
+      { basis: 'ASSUMPTION', source: null },
+      { basis: 'ASSUMPTION', source: null },
+    ] });
+  });
+
   it('checks a premise against the full submitted statement before clipping its display text', () => {
     const premise = `${'Existing procedure identifier '.padEnd(299, 'x')}.`;
     const source = 'goal:fixture:premise:1';
