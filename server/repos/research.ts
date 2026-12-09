@@ -2054,6 +2054,8 @@ export function patternDescribesRepeatBuyingSql(column = 'c.claim'): { sql: stri
 export async function signalledClaims(input: {
   projectId: string;
   limit?: number;
+  /** A caller's filing rule, applied before a claim takes a slot in the bounded result. */
+  eligible?: (claim: ResearchClaim) => boolean;
   /**
    * An ISO date: a point-in-time observation (`POINT_IN_TIME_SIGNALS`, or an
    * untagged request-lane claim) with no published deadline whose ISO-dated
@@ -2106,7 +2108,7 @@ export async function signalledClaims(input: {
   for (let page = 0; page < SIGNALLED_MAX_PAGES && out.length < want; page += 1) {
     const rows = await signalledPage(input.projectId, staleSql, staleParams, want, page * want);
     for (const one of keepSignalled(rows)) {
-      if (out.length < want && !isStale(one.claim)) out.push(one);
+      if (out.length < want && !isStale(one.claim) && (input.eligible?.(one.claim) ?? true)) out.push(one);
     }
     if (rows.length < want) break;
   }
