@@ -16,6 +16,7 @@
  */
 import { getDb } from '../../db/database.ts';
 import { cashEventsOfKind, cashEventsOfKindInProject, recordCashEvent } from '../../repos/cashMode.ts';
+import { CLAIMABLE_SQL } from '../../repos/workQueue.ts';
 import type { DecisionVerdict } from '../../domain/cashDecisions.ts';
 
 /** The cash event kind a caller writes when a question is skipped for want of any decision it could change. */
@@ -215,17 +216,30 @@ export interface TelemetryFigure {
   note: string | null;
 }
 
+interface QueueWorkType {
+  key: string;
+  ready: number;
+  delayed: number;
+  queuedExhausted: number;
+  leasedUnexpired: number;
+  leasedExpired: number;
+  oldestReadyAt: string | null;
+}
+
 export interface RollingTelemetry {
   at: string;
   windows: Record<TelemetryWindowKey, TelemetryFigure[]>;
+  /** Work queue state at the reading time. Leases describe queue records, not worker processes. */
+  queue?: QueueWorkType[];
 }
 
-type Reader = (since: string, until: string) => Promise<{ numeratorUnit?: 'MINOR_UNITS'; numerator: number; denominator: number | null; groups?: Array<{ key: string; count: number }>; note?: string }>;
+type Reader = (since: string, until: string) => Promise<{ numeratorUnit?: 'MINOR_UNITS'; numerator: number; denominator: number | null; groups?: Array<{ key: string; count: number }>; queue?: QueueWorkType[]; note?: string }>;
 
 interface Measure {
   measure: string;
   label: string;
   denominatorIs: string;
+  pointInTime?: true;
   read: Reader;
 }
 
@@ -239,6 +253,51 @@ async function one(sql: string, params: unknown[]): Promise<number> {
 async function grouped(sql: string, params: unknown[]): Promise<Array<{ key: string; count: number }>> {
   const rows = await getDb().all<{ k: string | null; n: number | string }>(sql, params as never[]);
   return rows.map((row) => ({ key: row.k ?? '(none)', count: n(row.n) })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+}
+
+async function readQueue(at: string): ReturnType<Reader> {
+  const rows = await getDb().all<{
+    work_type: string;
+    queued: number | string;
+    unfinished: number | string;
+    ready: number | string;
+    delayed: number | string;
+    leased_unexpired: number | string;
+    leased_expired: number | string;
+    oldest_ready_at: string | null;
+  }>(
+    `WITH queue_rows AS (
+       SELECT work_type, state, available_at, lease_expires_at, attempt_count, max_attempts,
+              (${CLAIMABLE_SQL}) AS claimable
+         FROM work_items WHERE state IN ('QUEUED', 'LEASED')
+     )
+     SELECT work_type, COUNT(*) AS unfinished,
+            COUNT(CASE WHEN state = 'QUEUED' THEN 1 END) AS queued,
+            COUNT(CASE WHEN state = 'QUEUED' AND claimable THEN 1 END) AS ready,
+            COUNT(CASE WHEN state = 'QUEUED' AND available_at > ? AND attempt_count < max_attempts THEN 1 END) AS delayed,
+            COUNT(CASE WHEN state = 'LEASED' AND lease_expires_at > ? THEN 1 END) AS leased_unexpired,
+            COUNT(CASE WHEN state = 'LEASED' AND lease_expires_at <= ? THEN 1 END) AS leased_expired,
+            MIN(CASE WHEN state = 'QUEUED' AND claimable THEN available_at END) AS oldest_ready_at
+       FROM queue_rows GROUP BY work_type ORDER BY work_type`,
+    [at, at, at, at, at],
+  );
+  return {
+    numerator: rows.reduce((total, row) => total + Number(row.queued), 0),
+    denominator: rows.reduce((total, row) => total + Number(row.unfinished), 0),
+    groups: rows.filter((row) => Number(row.queued) > 0)
+      .map((row) => ({ key: row.work_type, count: Number(row.queued) }))
+      .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)),
+    queue: rows.map((row) => ({
+      key: row.work_type,
+      ready: Number(row.ready),
+      delayed: Number(row.delayed),
+      queuedExhausted: Number(row.queued) - Number(row.ready) - Number(row.delayed),
+      leasedUnexpired: Number(row.leased_unexpired),
+      leasedExpired: Number(row.leased_expired),
+      oldestReadyAt: row.oldest_ready_at,
+    })),
+    note: 'one queue reading as of now; ready rows have reached available_at and have attempts left',
+  };
 }
 
 /** A constructed arrangement's round: `openConstructedRound` names its bucket `goal-<goalId>-mx-<key>` (§81). */
@@ -617,12 +676,8 @@ const MEASURES: readonly Measure[] = [
     measure: 'queue',
     label: 'work waiting in the queue now',
     denominatorIs: 'work items that exist and are not finished (queued or leased), at the time of reading',
-    read: async () => ({
-      numerator: await one(`SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED'`, []),
-      denominator: await one(`SELECT COUNT(*) AS n FROM work_items WHERE state IN ('QUEUED', 'LEASED')`, []),
-      groups: await grouped(`SELECT work_type AS k, COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' GROUP BY work_type`, []),
-      note: 'a queue is a state, so every window reads it as of now',
-    }),
+    pointInTime: true,
+    read: (_since, until) => readQueue(until),
   },
   {
     measure: 'utilization',
@@ -836,13 +891,17 @@ const MEASURES: readonly Measure[] = [
 export async function rollingTelemetry(now: Date = new Date()): Promise<RollingTelemetry> {
   const until = now.toISOString();
   const windows = {} as Record<TelemetryWindowKey, TelemetryFigure[]>;
+  let queue: QueueWorkType[] | undefined;
   for (const window of TELEMETRY_WINDOWS) {
     const since = new Date(now.getTime() - window.ms).toISOString();
     windows[window.key] = await Promise.all(
-      MEASURES.map(async (m): Promise<TelemetryFigure> => {
+      MEASURES.map(async (m, index): Promise<TelemetryFigure> => {
         const base = { measure: m.measure, label: m.label, window: { key: window.key, since, until }, denominatorIs: m.denominatorIs };
+        const snapshot = m.pointInTime ? windows[TELEMETRY_WINDOWS[0].key]?.[index] : undefined;
+        if (snapshot) return { ...snapshot, window: base.window };
         try {
           const read = await m.read(since, until);
+          if (read.queue) queue = read.queue;
           const numeratorUnit = read.numeratorUnit ?? 'COUNT';
           const rate = numeratorUnit === 'COUNT' && read.denominator !== null && read.denominator > 0 ? read.numerator / read.denominator : null;
           return { ...base, numeratorUnit, numerator: read.numerator, denominator: read.denominator, rate, basis: 'ROWS', groups: read.groups ?? null, note: read.note ?? null };
@@ -861,7 +920,7 @@ export async function rollingTelemetry(now: Date = new Date()): Promise<RollingT
       }),
     );
   }
-  return { at: until, windows };
+  return { at: until, windows, ...(queue ? { queue } : {}) };
 }
 
 /** The measures a reading must carry, for whoever checks it is complete. */
