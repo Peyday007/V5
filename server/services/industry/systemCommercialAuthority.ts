@@ -5,7 +5,7 @@ import { getCashMode } from '../../repos/cashMode.ts';
 import { listEventsByEntity, recordEvent } from '../../repos/events.ts';
 import { provisionSystemCommercialFilingLayer } from '../../repos/layers.ts';
 import { createProject, getProject, getProjectBySlug } from '../../repos/projects.ts';
-import { ALWAYS_PROHIBITED, authorityNow, createGoal, getGoal, listGoals } from '../../repos/russellAuthority.ts';
+import { ALWAYS_PROHIBITED, authorityNow, createGoal, getGoal } from '../../repos/russellAuthority.ts';
 import { systemCommercialDiscoveryEnabled } from './systemCommercialControl.ts';
 
 const PROJECT_NAME = 'GB2 Standing Commercial Research';
@@ -58,10 +58,17 @@ async function hasOwnerDecisionEvent(): Promise<boolean> {
     event.payload['releaseAcknowledgement'] === RELEASE_ACKNOWLEDGEMENT);
 }
 
+/** Read the reserved grant directly without considering other project grant history. */
+export async function getActiveSystemCommercialDiscoveryGrant(projectId: string): Promise<RussellGoal | null> {
+  if (!systemCommercialDiscoveryEnabled() || projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return null;
+  const grant = await getGoal(GRANT_ID);
+  if (!hasExactGrantTerms(grant) || !isDedicatedProject(await getProject(projectId)) ||
+      await getCashMode(projectId) || !(await hasDisabledAttribution()) || !(await hasOwnerDecisionEvent())) return null;
+  return grant;
+}
+
 export async function isSystemCommercialDiscoveryGrant(projectId: string, grantId: string): Promise<boolean> {
-  if (!systemCommercialDiscoveryEnabled() || projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || grantId !== GRANT_ID) return false;
-  return hasExactGrantTerms(await getGoal(GRANT_ID)) && isDedicatedProject(await getProject(projectId)) &&
-    !(await getCashMode(projectId)) && await hasDisabledAttribution() && await hasOwnerDecisionEvent();
+  return grantId === GRANT_ID && (await getActiveSystemCommercialDiscoveryGrant(projectId)) !== null;
 }
 
 /** Apply the released owner decision to one dedicated project and existing research-only grant mechanism. */
@@ -81,17 +88,15 @@ export async function provisionSystemCommercialDiscoveryAuthority(): Promise<{
     if (recorded) {
       // A durable stop or invalidated grant must never be repaired by minting
       // another. An ordinary restart can replay the original live decision.
-      return await isSystemCommercialDiscoveryGrant(projectId, GRANT_ID)
-        ? { projectId, grantId: GRANT_ID, created: false }
-        : null;
+      if (!(await getActiveSystemCommercialDiscoveryGrant(projectId))) return null;
+      await provisionSystemCommercialFilingLayer(projectId);
+      return { projectId, grantId: GRANT_ID, created: false };
     }
 
     const project = await getProject(projectId);
     const bySlug = await getProjectBySlug(SYSTEM_COMMERCIAL_PROJECT_SLUG);
     if ((project && !isDedicatedProject(project)) || (bySlug && bySlug.id !== projectId)) return null;
-    if (project && (await getCashMode(projectId) || (await listGoals(projectId)).some((goal) =>
-      (goal.state === 'ACTIVE' || goal.state === 'PAUSED') && (!goal.expiresAt || goal.expiresAt > authorityNow()),
-    ))) return null;
+    if (project && await getCashMode(projectId)) return null;
 
     const at = authorityNow();
     await db.run(
