@@ -56,6 +56,7 @@ import { createCandidate } from '../../repos/russellCandidates.ts';
 import { byClaimTime, everyPage, missionsForRounds } from '../russell/roundMissions.ts';
 import { claimsByIds, constructedRoundBuckets, goalPriceIdeasOfClaims, structuralClaims, undeclaredGoalPriceClaims, unfiledConstructedRoundClaims, unfiledUnitEconomicClaims } from '../../repos/research.ts';
 import { closeNeed } from '../cash/needs.ts';
+import { ROUND_COOL_OFF_MS } from '../cash/discovery.ts';
 import { goalPriceQuestionOf } from '../goals/goalWork.ts';
 import { arrangementForLegacyKey } from '../../repos/monetization.ts';
 import { ARRANGEMENT_BUCKET_MARK, arrangementKeyOfBucket } from '../cash/arrangementLibrary.ts';
@@ -195,38 +196,55 @@ export function unrepresentedRoleAsks(input: {
 }
 
 /**
- * The role asks Brain has not opened yet, read from the snapshot it already holds.
+ * The unanswered role asks Brain can open, read from the snapshot it already holds.
  *
  * One pass per subject on the map (a root node): its recorded subtree and
  * constraints become evidence exactly as the r01.com-13-1 probe reads them
  * (`evidenceFromMap` → `assembleEvidence` → `commercialRoles`), and
- * `unrepresentedRoleAsks` names the roles no record represents. A subject and
- * role that already have a round of any state are skipped: the round key is
- * the subject and the bucket, so it is asked once and its answer is absorbed
- * like any other. Ordered by when Brain came to know the subject, then by
- * role order. At most `limit`. Reads nothing beyond the snapshot.
+ * `unrepresentedRoleAsks` names the roles no record represents. An open role
+ * round or a completed answer excludes another ask. Under standing authority,
+ * an abandoned probe with no findings can return after the discovery cooldown.
+ * Prefer roles with no attempt so failures cannot crowd out fresh coverage.
  */
-export async function roleAsksFromSnapshot(snapshot: GraphSnapshot, limit: number): Promise<Ask[]> {
+export async function roleAsksFromSnapshot(snapshot: GraphSnapshot, limit: number, standing = false): Promise<Ask[]> {
   const room = Math.max(0, Math.trunc(limit));
   if (room === 0) return [];
   const { assembleEvidence, evidenceFromMap, subtreeFor } = await import('./construction/service.ts');
-  const asked = new Set(snapshot.rounds.filter((one) => one.nodeId && one.bucketId).map((one) => `${one.nodeId}|${one.bucketId}`));
+  const history = new Map<string, IndustryRound[]>();
+  for (const round of snapshot.rounds) {
+    if (!round.nodeId || roleIdOfBucket(round.bucketId) === null) continue;
+    const key = `${round.nodeId}|${round.bucketId}`;
+    const attempts = history.get(key);
+    if (attempts) attempts.push(round);
+    else history.set(key, [round]);
+  }
   const roots = snapshot.nodes
     .filter((one) => one.parentId === null && one.retiredAt === null)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const out: Ask[] = [];
+  const retries: Ask[] = [];
   for (const root of roots) {
     const map = evidenceFromMap(subtreeFor(snapshot.nodes, root.name), snapshot.constraints);
     if (map.flows.length === 0) continue;
     const evidence = assembleEvidence({ text: root.name, industry: root.name, geography: null, map, recorded: [] });
     const asks = unrepresentedRoleAsks({ nodeId: root.id, subject: root.name, since: root.createdAt, sets: commercialRoles(evidence) });
     for (const ask of asks) {
-      if (asked.has(`${ask.nodeId}|${ask.bucketId}`)) continue;
-      out.push(ask);
-      if (out.length >= room) return out;
+      const attempts = history.get(`${ask.nodeId}|${ask.bucketId}`);
+      if (!attempts) {
+        out.push(ask);
+        if (out.length >= room) return out;
+        continue;
+      }
+      if (!standing || retries.length >= room) continue;
+      if (attempts.some((one) => one.state !== 'ABANDONED' || (one.found ?? 0) > 0)) continue;
+      const last = attempts.reduce((latest, one) => one.round > latest.round ? one : latest);
+      if (last.cashModeId !== null) continue;
+      const elapsed = Date.parse(snapshot.at) - Date.parse(last.harvestedAt ?? last.openedAt);
+      if (!Number.isFinite(elapsed) || elapsed < ROUND_COOL_OFF_MS) continue;
+      retries.push({ ...ask, round: last.round + 1, why: `${ask.why} The previous standing probe ended without findings and its retry cooldown has passed.` });
     }
   }
-  return out;
+  return [...out, ...retries.slice(0, room - out.length)];
 }
 
 function roleTitle(label: string, path: readonly string[]): string {
@@ -325,7 +343,8 @@ export async function openAsks(input: {
   const roleOpen = open.some((one) => roleIdOfBucket(one.bucketId) !== null);
   const reserve = !roleOpen && free <= 0 && input.asks.length >= 2 && open.length + 1 <= cap;
   const given = new Set(input.asks.map((one) => `${one.nodeId}|${one.bucketId}`));
-  const roleAsks = (await roleAsksFromSnapshot(input.snapshot, reserve ? 1 : free)).filter((one) => !given.has(`${one.nodeId}|${one.bucketId}`));
+  const roleAsks = (await roleAsksFromSnapshot(input.snapshot, reserve ? 1 : free, filing.cashModeId === null))
+    .filter((one) => !given.has(`${one.nodeId}|${one.bucketId}`));
   const allocated = reserve && roleAsks.length > 0 ? input.asks.slice(0, Math.max(0, cap - open.length - 1)) : input.asks;
   const asks = [...allocated, ...roleAsks];
   // Which map buyers an observed unit economic already prices (F3): read once, only when a MAP ask needs it.

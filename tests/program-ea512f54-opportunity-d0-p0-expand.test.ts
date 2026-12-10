@@ -24,16 +24,19 @@ import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { listCandidates } from '../server/repos/russellCandidates.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
+import { ROUND_COOL_OFF_MS } from '../server/services/cash/discovery.ts';
 import { OPPORTUNITY_ORIGINS } from '../server/services/industry/construction/origins.ts';
 import { rolesForFlow, type FlowRoles } from '../server/services/industry/construction/roles.ts';
 import { assembleEvidence, evidenceFromMap } from '../server/services/industry/construction/service.ts';
 import {
   originOfFinding,
+  roleAsksFromSnapshot,
   roleBucketId,
   roleIdOfBucket,
   unrepresentedRoleAsks,
 } from '../server/services/industry/expand.ts';
-import type { IndustryNode } from '../server/domain/types.ts';
+import type { GraphSnapshot } from '../server/services/industry/graph.ts';
+import type { IndustryNode, IndustryRound } from '../server/domain/types.ts';
 
 function node(id: string, kind: IndustryNode['kind'], name: string, parentId: string | null): IndustryNode {
   return {
@@ -51,18 +54,50 @@ function node(id: string, kind: IndustryNode['kind'], name: string, parentId: st
   } as IndustryNode;
 }
 
-function mappedSets(extra: IndustryNode[] = []): FlowRoles[] {
-  const nodes = [
+function mappedNodes(extra: IndustryNode[] = []): IndustryNode[] {
+  return [
     node('root', 'SECTOR', 'Commercial cleaning', null),
     node('buyer', 'BUYER_TYPE', 'Office managers', 'root'),
     node('tx', 'TRANSACTION_TYPE', 'Monthly cleaning contract', 'buyer'),
     node('op', 'FULFILMENT_SOURCE', 'Independent cleaning crews', 'root'),
     ...extra,
   ];
+}
+
+function mappedSets(extra: IndustryNode[] = []): FlowRoles[] {
+  const nodes = mappedNodes(extra);
   const map = evidenceFromMap(nodes, []);
   const evidence = assembleEvidence({ text: 'Commercial cleaning', industry: 'Commercial cleaning', geography: null, map, recorded: [] });
   return evidence.flows.map((flow, i) => rolesForFlow(evidence, flow, i)).filter((set) => set.flow.source.kind === 'MAP');
 }
+
+it('returns an unanswered standing role to exploration after its failure cooldown', async () => {
+  const at = '2026-12-08T00:00:00.000Z';
+  const snapshot: GraphSnapshot = {
+    at, projectId: 'prj_x', nodes: mappedNodes(), rounds: [], coverage: [], opportunities: [], constraints: [],
+    bootstrap: { asked: false, open: false, found: null },
+  };
+  const first = (await roleAsksFromSnapshot(snapshot, 99))[0]!;
+  const attempt: IndustryRound = {
+    id: 'ir_1', projectId: snapshot.projectId, cashModeId: null, nodeId: first.nodeId, purpose: 'SCAN', bucketId: first.bucketId,
+    opportunityId: null, round: 1, candidateId: 'cand_1', state: 'ABANDONED', openedAt: at, harvestedAt: at,
+    found: 0, createdAt: at, updatedAt: at,
+  };
+  const before = new Date(Date.parse(at) + ROUND_COOL_OFF_MS - 1).toISOString();
+  const due = new Date(Date.parse(at) + ROUND_COOL_OFF_MS).toISOString();
+  const isPrior = (ask: { bucketId: string | null }) => ask.bucketId === first.bucketId;
+  expect((await roleAsksFromSnapshot({ ...snapshot, at: before, rounds: [attempt] }, 99, true)).some(isPrior)).toBe(false);
+  const asks = await roleAsksFromSnapshot({ ...snapshot, at: due, rounds: [attempt] }, 99, true);
+  expect(asks.at(-1)).toMatchObject({ bucketId: first.bucketId, round: 2 });
+  expect((await roleAsksFromSnapshot({ ...snapshot, at: due, rounds: [attempt] }, 99)).some(isPrior)).toBe(false);
+  for (const prior of [
+    { ...attempt, state: 'OPEN' as const, found: null, harvestedAt: null },
+    { ...attempt, state: 'HARVESTED' as const },
+    { ...attempt, found: 1 },
+  ]) {
+    expect((await roleAsksFromSnapshot({ ...snapshot, at: due, rounds: [prior] }, 99, true)).some(isPrior)).toBe(false);
+  }
+});
 
 describe('E01: origin of an absorbed finding', () => {
   it('is CONSTRAINT for a constraint and WORLD for every other declared kind', () => {
