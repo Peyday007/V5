@@ -498,6 +498,9 @@ async function liveness(): Promise<void> {
     for (const key of ['memory', 'pools', 'checkouts', 'infraFailures', 'databaseFailures', 'eventLoop', 'stalls', 'pressure', 'statements', 'holds']) {
       if (readings[key] !== undefined) console.log(`    ${key}: ${JSON.stringify(readings[key]).slice(0, 1500)}`);
     }
+    // Print only the bounded scheduler marker carried with planner liveness.
+    const russell = (readings['goalPlanning'] as { russell?: unknown } | null | undefined)?.russell;
+    if (russell !== undefined) console.log(`    russell: ${JSON.stringify(russell).slice(0, 400)}`);
   }
 }
 
