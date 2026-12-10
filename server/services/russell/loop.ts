@@ -132,7 +132,7 @@ import {
   reconcileCompletedMission,
 } from './completionLinks.ts';
 import { outcomeOf, writeBack } from './writeback.ts';
-import { launch, repairLaunches, researchMissionSlotsByProject, type LaunchInput } from './launch.ts';
+import { launch, repairLaunches, researchMissionSlots, researchMissionSlotsByProject, type LaunchInput } from './launch.ts';
 import { applyTurn } from './turn.ts';
 import {
   applyDeclaredLaunchOrdinals,
@@ -2967,10 +2967,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
       const fillMax = databasePressure().state === 'SHEDDING' ? SLOT_FILL_PER_TICK : SLOT_FILL_MAX_PER_TICK;
       const fill = Math.min(fillMax, launchable.filter((entry) => entry.fitsFreeSlot).length);
       const limit = Math.max(cycle.maxLaunchesPerCycle, fill);
+      const window = await withReservedBootstrapLaunchTurn(report, launchable, cycle.maxEventsPerCycle);
       const launchStarted = Date.now();
       let started = 0;
       let followOns = 0;
-      for (const entry of launchable) {
+      for (const entry of window) {
         if (entry.followOnOfMissionId && followOns >= cycle.maxLaunchesPerCycle) continue;
         const overBudget =
           started >= Math.max(cycle.maxLaunchesPerCycle, SLOT_FILL_PER_TICK) && Date.now() - launchStarted >= LAUNCH_FILL_BUDGET_MS;
@@ -3262,6 +3263,19 @@ export async function launchableByProject(): Promise<ProjectLaunchSlots[]> {
   });
 }
 
+export interface LaunchWindowEntry {
+  candidateId: string;
+  /** The mission this idea follows on from, when it is a follow-on. */
+  followOnOfMissionId: string | null;
+  /**
+   * Whether this idea is one of its project's best ideas that fit the free
+   * slots of the project's research grant now — the ones `launch()` will not
+   * refuse `AT_ONCE`. The capacity reader counts exactly these.
+   */
+  fitsFreeSlot: boolean;
+  spec: Omit<LaunchInput, 'candidateId'>;
+}
+
 /**
  * The next candidates that could become missions, best first.
  *
@@ -3280,20 +3294,7 @@ export async function launchableByProject(): Promise<ProjectLaunchSlots[]> {
 export async function nextLaunchable(
   limit: number,
   projectSlots?: readonly ProjectLaunchSlots[],
-): Promise<
-  {
-    candidateId: string;
-    /** The mission this idea follows on from, when it is a follow-on. */
-    followOnOfMissionId: string | null;
-    /**
-     * Whether this idea is one of its project's best ideas that fit the free
-     * slots of the project's research grant now — the ones `launch()` will not
-     * refuse `AT_ONCE`. The capacity reader counts exactly these.
-     */
-    fitsFreeSlot: boolean;
-    spec: Omit<LaunchInput, 'candidateId'>;
-  }[]
-> {
+): Promise<LaunchWindowEntry[]> {
   /*
    * Ideas that fit a free slot come first, whatever their rank Brain-wide.
    *
@@ -3386,12 +3387,7 @@ export async function nextLaunchable(
   }
   const rows = ranked.map((row) => ({ ...row, judgment: judgments.get(row.id) ?? '{}' }));
 
-  const out: {
-    candidateId: string;
-    followOnOfMissionId: string | null;
-    fitsFreeSlot: boolean;
-    spec: Omit<LaunchInput, 'candidateId'>;
-  }[] = [];
+  const out: LaunchWindowEntry[] = [];
   /*
    * One mode lookup per project rather than per candidate. The cache lives for
    * this call only: a mode a person reactivates mid-tick is read on the next
@@ -3434,6 +3430,60 @@ export async function nextLaunchable(
     });
   }
   return out;
+}
+
+// The optional scoped read cannot hold the existing full launch pass or repeat while unsettled.
+const RESERVED_BOOTSTRAP_WINDOW_READ_MS = 5_000;
+let deferReservedBootstrapLaunch = false;
+
+async function reservedBootstrapLaunchEntry(): Promise<LaunchWindowEntry | null> {
+  if (!systemCommercialDiscoveryEnabled()) return null;
+  const row = await getDb().get<{ id: string }>(
+    `SELECT c.id FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?
+       AND EXISTS (
+         SELECT 1 FROM industry_rounds r WHERE r.candidate_id = c.id AND r.project_id = c.project_id
+           AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP' AND r.cash_mode_id IS NULL
+           AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-'
+           AND COALESCE(r.opportunity_id, '-') = '-'
+       ) ORDER BY c.created_at, c.rowid LIMIT 1`,
+    [SYSTEM_COMMERCIAL_PROJECT_ID],
+  );
+  if (!row) return null;
+
+  const slots = await researchMissionSlots(SYSTEM_COMMERCIAL_PROJECT_ID);
+  if (!slots || slots.live >= slots.cap) return null;
+  const candidate = await getCandidate(row.id);
+  if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'QUEUED') return null;
+  const round = await industryRoundForCandidate(candidate.id);
+  const envelope = systemCommercialRoundEnvelope(candidate, round);
+  const spec = candidate.judgment['missionSpec'] as Partial<LaunchWindowEntry['spec']> | null | undefined;
+  if (round?.purpose !== 'BOOTSTRAP' || !envelope || !spec || typeof spec !== 'object' || Array.isArray(spec) ||
+    spec.projectId !== candidate.projectId || spec.envelopeId !== envelope) return null;
+  return { candidateId: candidate.id, followOnOfMissionId: null, fitsFreeSlot: true, spec: spec as LaunchWindowEntry['spec'] };
+}
+
+/** Give only the launch pass one alternating turn inside its existing window. */
+export async function withReservedBootstrapLaunchTurn(
+  report: Pick<TickReport, 'passFailures' | 'deferred'>,
+  ordinary: LaunchWindowEntry[],
+  windowLimit: number,
+  readLimitMs = RESERVED_BOOTSTRAP_WINDOW_READ_MS,
+): Promise<LaunchWindowEntry[]> {
+  const ordinaryOnly = deferReservedBootstrapLaunch;
+  deferReservedBootstrapLaunch = false;
+  if (ordinaryOnly || windowLimit <= 0) return ordinary;
+  const result: { entry?: LaunchWindowEntry | null } = {};
+  const read = await runPass(report, 'reserved-bootstrap-launch-window', async () => {
+    result.entry = await reservedBootstrapLaunchEntry();
+  }, readLimitMs);
+  if (!read) {
+    deferReservedBootstrapLaunch = true;
+    return ordinary;
+  }
+  const reserved = result.entry;
+  if (!reserved || ordinary[0]?.candidateId === reserved.candidateId) return ordinary;
+  deferReservedBootstrapLaunch = true;
+  return [reserved, ...ordinary.filter(({ candidateId }) => candidateId !== reserved.candidateId)].slice(0, windowLimit);
 }
 
 /**
