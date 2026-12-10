@@ -161,6 +161,7 @@ import { cashNow, getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { launchableUnderCashMode } from '../cash/lifecycle.ts';
 import { runDiscovery } from '../cash/discovery.ts';
 import { runIndustryKernel as runProjectIndustryKernel } from '../industry/kernel.ts';
+import { provisionSystemCommercialDiscoveryAuthority } from '../industry/systemCommercialAuthority.ts';
 import { runLaborKernel } from '../labor/kernel.ts';
 import { runManufacturingKernel } from '../manufacturing/kernel.ts';
 import { runDealflowKernel } from '../dealflow/kernel.ts';
@@ -1034,14 +1035,21 @@ function passLimitMs(): number {
 const industrySweepVisited = new Set<string>();
 
 export async function runIndustryProjectSlice<Project extends { id: string }>(
-  projects: readonly Project[],
+  loadProjects: () => Promise<readonly Project[]>,
   visited: Set<string>,
-  shouldYield: () => boolean,
+  limitMs: number,
   visit: (project: Project) => Promise<void>,
+  now: () => number = () => performance.now(),
 ): Promise<number> {
+  // Provisioning and listing projects share the hard pass budget. Preserve
+  // time for the last in-flight project without forfeiting the first turn.
+  const deadline = now() + limitMs;
+  const yieldAt = deadline - Math.min(60_000, limitMs / 2);
+  const projects = await loadProjects();
   const pending = projects.filter((project) => !visited.has(project.id));
   for (const [index, project] of pending.entries()) {
-    if (index > 0 && shouldYield()) return pending.length - index;
+    const at = now();
+    if (at >= deadline || (index > 0 && at >= yieldAt)) return pending.length - index;
     await visit(project);
     visited.add(project.id);
   }
@@ -2660,14 +2668,26 @@ async function tickOnce(owner: string): Promise<TickReport> {
     const runIndustryKernel = (projectId: string) => runProjectIndustryKernel(projectId, industryPhase);
     const industryLimit = passLimitMs();
     await runPass(report, 'industry-kernels', async () => {
-      // Leave time for the last in-flight project to settle before the hard guard.
-      const yieldAt = performance.now() + industryLimit - Math.min(60_000, industryLimit / 2);
-      // Preserve the ordinary sprint discovery entrance before the industry scan.
-      // A timed-out project pass still returns here, and later ticks skip its
-      // outstanding run without skipping standing discovery.
-      const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
-      industryProgress.total = projects.length;
-      const remaining = await runIndustryProjectSlice(projects, industrySweepVisited, () => performance.now() >= yieldAt, async (project) => {
+      const remaining = await runIndustryProjectSlice(async () => {
+        // Retry startup provisioning if storage was temporarily unavailable.
+        industryPhase('GB2 initialization');
+        const gb2 = await provisionSystemCommercialDiscoveryAuthority().catch((error: unknown) => {
+          report.passFailures.push({
+            pass: 'GB2 initialization',
+            error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+          });
+          return null;
+        });
+        industryPhase('project list');
+        // Preserve the ordinary sprint discovery entrance before the industry scan.
+        // A timed-out project pass still returns here, and later ticks skip its
+        // outstanding run without skipping standing discovery.
+        const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
+        const gb2Index = gb2 ? projects.findIndex((project) => project.id === gb2.projectId) : -1;
+        if (gb2Index > 0) projects.unshift(...projects.splice(gb2Index, 1));
+        industryProgress.total = projects.length;
+        return projects;
+      }, industrySweepVisited, industryLimit, async (project) => {
         industryProgress.projectId = project.id;
         try {
           const kernel = await runIndustryKernel(project.id);

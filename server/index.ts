@@ -63,6 +63,7 @@ import { recoverDispatchAtBoot, startDispatcher } from './services/dispatch/loop
 import { recordProcessStart, startInfraIncidentRecorder } from './services/infra/incidents.ts';
 import { settleTokenTouches } from './services/identity/tokenTouch.ts';
 import { afterBootGrace, BOOT_GRACE_STAGGER_MS, startRussell } from './services/russell/loop.ts';
+import { provisionSystemCommercialDiscoveryAuthority } from './services/industry/systemCommercialAuthority.ts';
 import { databasePressure } from './db/pressure.ts';
 import { startConnectRefresh } from './services/connect/loop.ts';
 import { startIntegrationsLoop } from './services/integrations/loop.ts';
@@ -972,6 +973,7 @@ async function continueBoot(migrations: MigrationReport): Promise<void> {
      * left missing is the step that runs, and a second implementation of a
      * recovery path is the one nobody tests.
      */
+    await afterListenStep('GB2 initialization', provisionSystemCommercialDiscoveryAuthority);
     const repaired = (await afterListenStep('repair launches', repairLaunches)) ?? {
       completed: [],
       orphaned: [],
