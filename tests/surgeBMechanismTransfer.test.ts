@@ -17,7 +17,7 @@ import { createGoal } from '../server/repos/russellAuthority.ts';
 import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, updateOpportunity } from '../server/repos/cashPortfolio.ts';
-import { recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { recordMoney } from '../server/repos/cashLedger.ts';
 import { listNodes, listIndustryRounds } from '../server/repos/industry.ts';
 import { createWorkstream, listWorkstreams } from '../server/repos/register.ts';
 import { listConstructedArrangements } from '../server/repos/monetization.ts';
@@ -71,7 +71,7 @@ describe('W-8: one adapter between a design and a position', () => {
   });
 
   it('a standing kernel pass with no live goal asks to carry a held precedent design to a different population', async () => {
-    // A held precedent: payer and way of being paid established by gated claims.
+    // A held precedent established by a recorded customer payment.
     expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize additional usable cash over the next few weeks.' })).ok).toBe(true);
     const mode = (await getCashMode(projectId))!;
     const precedent = await createOpportunity({
@@ -80,11 +80,7 @@ describe('W-8: one adapter between a design and a position', () => {
       mechanism: 'SUBCONTRACTED_FULFILMENT', sourceClaimId: 'clm_precedent', source: 'A publisher',
     });
     await updateOpportunity(precedent.id, { payer: 'Dental practices', industry: 'Dentistry' });
-    // Payer and price as gated claims established them (F1: the shape the deep dive writes;
-    // tests/productionPrecedentAndFacts.test.ts writes it through applyValidationAnswers itself).
-    for (const field of ['payer', 'revenueRange']) {
-      await recordCardFact({ projectId, opportunityId: precedent.id, field, kind: 'EVIDENCE', value: field === 'payer' ? 'Dental practices' : 'Practices pay $350 per audit.', claimId: `clm_${field}`, decidedBy: 'BRAIN' });
-    }
+    await recordMoney({ projectId, opportunityId: precedent.id, kind: 'CUSTOMER_PAYMENT', amountCents: 35_000, currency: 'USD', recordedBy: 'PERSON', idempotencyKey: 'transfer-audit', verifiedReference: 'fixture-payment' });
     // The sprint ends; only a standing research grant remains, and no goal is live.
     await setLifecycle({ projectId, to: 'WINDING_DOWN', actorUserId: userId, reason: 'the sprint is over' });
     await createGoal({ projectId, ownerUserId: userId, createdByUserId: userId, name: 'Standing research', allowedWork: ['RESEARCH'], maxMissions: 0, maxFragments: 0, maxConcurrent: 6, maxProbes: 0, workPolicy: 'UNCAPPED' });
@@ -135,9 +131,7 @@ describe('W-8: one adapter between a design and a position', () => {
         projectId, cashModeId: mode.id, ownerUserId: userId, currency: 'USD', requiredCapabilities: [],
         title, mechanism: 'SUBCONTRACTED_FULFILMENT', source: 'A publisher', industryNodeId,
       });
-      for (const field of ['payer', 'revenueRange']) {
-        await recordCardFact({ projectId, opportunityId: opening.id, field, kind: 'EVIDENCE', value: title, claimId: `${opening.id}_${field}`, decidedBy: 'BRAIN' });
-      }
+      await recordMoney({ projectId, opportunityId: opening.id, kind: 'CUSTOMER_PAYMENT', amountCents: 35_000, currency: 'USD', recordedBy: 'PERSON', idempotencyKey: opening.id, verifiedReference: `fixture-${opening.id}` });
       return opening;
     };
     const kitchenPrecedent = await precedent(kitchens.id, 'Hotel kitchens purchase independent safety audits');

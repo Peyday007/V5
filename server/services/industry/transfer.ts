@@ -18,16 +18,20 @@
  * One ask per (population, design, precedent), ever: the round key is the
  * subject and the bucket.
  */
-import { heldPrecedents, shownWorkingIn, TRANSFER_MATERIAL } from '../cash/construct.ts';
+import { heldPrecedents, PRICE_SHOWN_FIELDS, shownWorking, TRANSFER_MATERIAL } from '../cash/construct.ts';
 import { defaultDesign, describeDesign, designKey, FUNDING, AGGREGATION, REPEAT, STRUCTURE_KEYS, type Design } from '../cash/properties.ts';
 import { designToPosition } from './construction/designs.ts';
 import { positionKey } from './construction/businesses.ts';
 import { pathOf } from '../../domain/industry.ts';
 import { EQUIPMENT_WORDS } from '../../domain/construction.ts';
 import { normalizeName } from '../../domain/naming.ts';
+import { epistemicStatusOf } from '../../domain/researchIntegrity.ts';
+import { cardFactsForProject } from '../../repos/cashCardFacts.ts';
+import { paidOpportunityIds } from '../../repos/cashLedger.ts';
+import { claimsByIds } from '../../repos/research.ts';
 import type { Ask } from './allocate.ts';
 import type { GraphSnapshot } from './graph.ts';
-import type { CashOpportunity } from '../../domain/types.ts';
+import type { CashOpportunity, ResearchClaim } from '../../domain/types.ts';
 
 const TRANSFER_BUCKET = 'transfer:';
 
@@ -60,11 +64,48 @@ function transferNameKey(text: string | null | undefined): string {
   return normalizeName(text?.normalize('NFKC').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' '));
 }
 
+/** A card's filing label can outlive the claim that established it. */
+function currentTransferEvidence(claim: ResearchClaim, now: string): boolean {
+  if (!claim.accepted || !claim.sourced || claim.validationState !== 'SOURCED' || claim.derived ||
+      !claim.sourceUrl?.trim() || !claim.evidenceExcerpt?.trim()) return false;
+  if (claim.contradictionState === 'CONTESTED' ||
+      (claim.reconciliation === 'CONTRADICTS' && claim.contradictionKind === 'DIRECT_FACTUAL_CONFLICT')) return false;
+  const status = epistemicStatusOf({
+    id: claim.id,
+    claim_type: claim.claimType,
+    accepted: Number(claim.accepted),
+    contradiction_state: claim.contradictionState,
+    retrieval_state: claim.retrievalState,
+    valid_until: claim.validUntil,
+    invalidation_met_at: claim.invalidationMetAt,
+    derived: Number(claim.derived),
+    source_url: claim.sourceUrl,
+    evidence_excerpt: claim.evidenceExcerpt,
+    source_date: claim.sourceDate,
+    retrieved_at: claim.retrievedAt,
+    primary_source: Number(claim.primarySource),
+    source_group: claim.sourceGroup,
+  }, claim.validUntil?.length === 10 ? now.slice(0, 10) : now);
+  return status === 'OBSERVED' || status === 'VERIFIED';
+}
+
 /** Held precedents in portfolio order, retaining choices for target-specific eligibility. */
 export async function precedentsIn(snapshot: GraphSnapshot): Promise<HeldPrecedent[]> {
   const held = snapshot.opportunities.filter((one) => !one.duplicateOfId && one.state !== 'DECLINED' && one.state !== 'ARCHIVED');
   if (held.length === 0) return [];
-  const shown = await shownWorkingIn(snapshot.projectId);
+  const heldIds = new Set(held.map((one) => one.id));
+  const [facts, paid] = await Promise.all([
+    cardFactsForProject(snapshot.projectId),
+    paidOpportunityIds(snapshot.projectId),
+  ]);
+  const linked = facts.filter((fact) =>
+    heldIds.has(fact.opportunityId) && !paid.has(fact.opportunityId) &&
+    fact.kind === 'EVIDENCE' && fact.claimId && (fact.field === 'payer' || PRICE_SHOWN_FIELDS.includes(fact.field)),
+  );
+  const claimIds = [...new Set(linked.map((fact) => fact.claimId!))];
+  const claims = await claimsByIds(claimIds);
+  const current = new Set(claims.filter((claim) => currentTransferEvidence(claim, snapshot.at)).map((claim) => claim.id));
+  const shown = shownWorking(linked.filter((fact) => current.has(fact.claimId!)), paid);
   return held.flatMap((opportunity) =>
     Array.from(heldPrecedents([opportunity], shown).keys(), (base) => ({ opportunity, design: defaultDesign(base) })),
   );

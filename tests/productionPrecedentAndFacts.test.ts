@@ -35,7 +35,8 @@ import { clearConstructionMemo, constructArrangements, heldPrecedents, shownWork
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, resetBackfillIdle } from '../server/services/industry/kernel.ts';
 import { backfillClaimFacts, unpricedBuyersUnder } from '../server/services/industry/expand.ts';
-import { transferOfBucket } from '../server/services/industry/transfer.ts';
+import { graphSnapshot } from '../server/services/industry/graph.ts';
+import { precedentsIn, transferOfBucket } from '../server/services/industry/transfer.ts';
 import { mapQuestion } from '../server/services/industry/questions.ts';
 import { listNodes } from '../server/repos/industry.ts';
 import { buyerNameKey, matchBuyerType } from '../server/domain/industry.ts';
@@ -112,6 +113,42 @@ async function settle(): Promise<void> {
 }
 
 describe('F1: a precedent from the rows production writes', () => {
+  it('withdraws adverse donor cards and retains independent payment proof until refunded', async () => {
+    const one = await dive('scratch-donor-admission', [
+      { lane: 'payer', text: 'Dental practices' },
+      { lane: 'price_evidence', text: 'Dental practices pay contractors $350 per after-hours sterilisation audit.' },
+    ]);
+    const id = await opening(one, 'Dental practices outsource after-hours sterilisation audits to contractors');
+    await settle();
+    const payer = (await cardFact(id, 'payer'))!;
+    const price = (await cardFact(id, 'revenueRange'))!;
+    expect(payer.claimId).toBeTruthy();
+    expect(price.claimId).toBeTruthy();
+    expect(payer.kind).toBe('EVIDENCE');
+    expect(price.kind).toBe('EVIDENCE');
+    const donor = async () => (await precedentsIn(await graphSnapshot(projectId, '2026-12-10T00:00:00.000Z')))
+      .some((one) => one.opportunity.id === id);
+    expect(await donor()).toBe(true);
+
+    await getDb().run('UPDATE research_claims SET valid_until = ? WHERE id = ?', ['2026-12-08', price.claimId]);
+    expect(await donor()).toBe(false);
+    await getDb().run('UPDATE research_claims SET valid_until = NULL, invalidation_met_at = ? WHERE id = ?', ['2026-12-09T00:00:00.000Z', price.claimId]);
+    expect(await donor()).toBe(false);
+    await getDb().run('UPDATE research_claims SET invalidation_met_at = NULL, contradiction_state = ? WHERE id = ?', ['REFUTED', price.claimId]);
+    expect(await donor()).toBe(false);
+    await getDb().run('UPDATE research_claims SET contradiction_state = ? WHERE id = ?', ['SUPPORTED', price.claimId]);
+    await getDb().run('UPDATE research_claims SET contradiction_state = ? WHERE id = ?', ['CONTESTED', payer.claimId]);
+    expect(await donor()).toBe(false);
+
+    await recordMoney({ projectId, opportunityId: id, kind: 'CUSTOMER_PAYMENT', amountCents: 35_000, currency: 'USD', recordedBy: 'PERSON', idempotencyKey: 'donor-pay-1', verifiedReference: 'donor-bank-1' });
+    expect(await donor()).toBe(true);
+    await recordMoney({ projectId, opportunityId: id, kind: 'REFUND', amountCents: 35_000, currency: 'USD', recordedBy: 'PERSON', idempotencyKey: 'donor-refund-1' });
+    expect(await donor()).toBe(false);
+    expect(await cardFact(id, 'payer')).toMatchObject({ kind: 'EVIDENCE', claimId: payer.claimId });
+    await getDb().run('UPDATE research_claims SET contradiction_state = ? WHERE id = ?', ['SUPPORTED', payer.claimId]);
+    expect(await donor()).toBe(true);
+  });
+
   it('a dive that established the payer and the price makes a precedent; the capture thesis on it is only Brain’s recommendation', async () => {
     const one = await dive('dental', [
       { lane: 'payer', text: 'Dental practices' },
