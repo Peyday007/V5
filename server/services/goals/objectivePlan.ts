@@ -1604,10 +1604,10 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
 
 export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[], reviewDeliverables: boolean | 'per-strategy' = false): string {
   const findingsShape = '{"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}';
-  const completeShape = `${findingsShape.slice(0, -1)},"deliverableReview":{"verdict":"COMPLETE|INCOMPLETE","detail":"the requested outputs and brief quotes of their actual candidate fields or figures, or what is missing"}}`;
+  const receiptShape = '{"verdict":"COMPLETE|INCOMPLETE","detail":"what was verified or what is missing","outputQuotes":["verbatim excerpt from this strategy"]}';
   const reviewShape = reviewDeliverables === 'per-strategy'
-    ? `${findingsShape.slice(0, -1)},"deliverableReviews":{"<strategy key>":{"verdict":"COMPLETE|INCOMPLETE","detail":"brief quotes of the actual outputs, or what is missing"}}}`
-    : completeShape;
+    ? `${findingsShape.slice(0, -1)},"deliverableReviews":{"<strategy key>":${receiptShape}}}`
+    : `${findingsShape.slice(0, -1)},"deliverableReview":${receiptShape}}`;
   return [
     ...briefLines(interp, evidence),
     '',
@@ -1626,6 +1626,7 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
     `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
     ...(reviewDeliverables ? [
       'Check that each cited given premise supports the strategy. Verify requested totals against the steps and return INCOMPLETE if a requested output, total or condition check is absent or unsupported. An empty findings array alone does not verify the deliverables.',
+      'For COMPLETE, put verbatim excerpts supporting every requested output in outputQuotes, using only this strategy’s summary, mechanism, step actions, resources, obligations or kill criteria. Copy claimed totals with their units. Use at most 12 excerpts, grouping outputs in one excerpt where possible. For INCOMPLETE, give the missing or unsupported output in detail and use an empty outputQuotes array.',
     ] : []),
     ...(reviewDeliverables === 'per-strategy' ? ['Return a separate deliverable review keyed by each strategy id, even when findings is empty.'] : []),
     `Reply exactly: ${reviewDeliverables ? reviewShape : findingsShape}`,
@@ -1950,6 +1951,18 @@ const unavailableText = (u: ModelUnavailable, stage: string): string =>
 interface DeliverableReview {
   verdict: 'COMPLETE' | 'INCOMPLETE';
   detail: string;
+  outputQuotes?: string[];
+}
+
+/** Match the words in this candidate. Their correctness still belongs to the independent review and structural checks. */
+function candidateOutputQuotes(strategy: ObjectiveStrategy, raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 12) return null;
+  const fields = [
+    strategy.summary, strategy.mechanism, ...strategy.steps.map((step) => step.action),
+    ...strategy.resources, ...(strategy.obligations ?? []), ...strategy.killCriteria,
+  ];
+  return raw.every((quote): quote is string => typeof quote === 'string' && quote.length <= 600 &&
+    /[\p{L}\p{N}]/u.test(quote) && fields.some((field) => field.includes(quote))) ? raw : null;
 }
 
 /** Critique strategies: the model's findings plus code's, or why the critic could not be had. */
@@ -1972,11 +1985,19 @@ async function critique(
       const deliverableReviews = new Map<string, DeliverableReview>();
       const body = requireDeliverableReview && parsed.refused === 0 ? jsonBody(text) : null;
       const reviews = body?.['deliverableReviews'] as Record<string, unknown> | undefined;
-      for (const key of keys) {
+      for (const strategy of strategies) {
+        const key = strategy.key;
         const review = (requireDeliverableReview === 'per-strategy' ? reviews?.[key] : body?.['deliverableReview']) as Partial<DeliverableReview> | undefined;
         const verdict = review?.verdict;
         const detail = str(review?.detail, 600);
-        if (detail && (verdict === 'COMPLETE' || verdict === 'INCOMPLETE')) deliverableReviews.set(key, { verdict, detail });
+        if (verdict === 'COMPLETE') {
+          const outputQuotes = candidateOutputQuotes(strategy, review?.outputQuotes);
+          deliverableReviews.set(key, detail && outputQuotes
+            ? { verdict, detail, outputQuotes }
+            : { verdict: 'INCOMPLETE', detail: 'The independent critique did not quote the requested outputs from this exact candidate.' });
+        } else if (verdict === 'INCOMPLETE' && detail) {
+          deliverableReviews.set(key, { verdict, detail });
+        }
       }
       return { ...parsed, deliverableReviews };
     });
