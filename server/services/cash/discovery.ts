@@ -67,6 +67,8 @@
  * never a favourable assumption, arriving at the moment an opportunity is born
  * rather than being asserted away by whoever created it.
  */
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { getActiveSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
 import { joinRouteEvidence } from './routeEvidence.ts';
 import { OPERATING_MODEL_SENTENCE, ownerLabourOffer, ownerLabourWithHours } from '../../domain/operatingModel.ts';
 import { constructedCapFor, freeLaneOwnsResearch, routineFocus } from './researchRoom.ts';
@@ -2131,10 +2133,11 @@ export const STANDING_OPENING_CURRENCY = 'USD';
  * standing research grant (the authority the industry kernel searches under),
  * its owner as attribution, and no sprint. Null when no such grant is live.
  */
-async function standingFiling(projectId: string): Promise<{ cashModeId: string | null; ownerUserId: string; currency: string } | null> {
-  const { standingWorldGrant } = await import('../industry/kernel.ts');
-  const grant = standingWorldGrant(await listGoals(projectId), new Date().toISOString());
-  return grant ? { cashModeId: null, ownerUserId: grant.ownerUserId, currency: STANDING_OPENING_CURRENCY } : null;
+async function standingFiling(projectId: string): Promise<{ cashModeId: null; ownerUserId: string; currency: string; grantId: string } | null> {
+  const grant = projectId === SYSTEM_COMMERCIAL_PROJECT_ID
+    ? await getActiveSystemCommercialDiscoveryGrant(projectId)
+    : (await import('../industry/kernel.ts')).standingWorldGrant(await listGoals(projectId), new Date().toISOString());
+  return grant ? { cashModeId: null, ownerUserId: grant.ownerUserId, currency: STANDING_OPENING_CURRENCY, grantId: grant.id } : null;
 }
 
 async function liveRounds(
@@ -2206,7 +2209,9 @@ export async function harvest(input: {
   limit?: number;
   now?: Date;
 }): Promise<Harvested[]> {
+  const dedicatedSystemProject = input.projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
   const mode = await getCashMode(input.projectId);
+  if (dedicatedSystemProject && mode) return [];
   const sprintFiling = mode && { cashModeId: mode.id, ownerUserId: mode.ownerUserId, currency: mode.currency };
   let standingAttribution: ReturnType<typeof standingFiling> | undefined;
   const standing = () => (standingAttribution ??= standingFiling(input.projectId));
@@ -2311,7 +2316,8 @@ export async function harvest(input: {
     limit: limit * 4,
     // Market totals stay as archive context. Filter them while paging so
     // they cannot take the window ahead of claims about actual transactions.
-    eligible: (claim) => !!claim.opportunitySignal && !!claim.sourceUrl && !isMarketLevelFigure(claim.claim),
+    eligible: (claim) => !!claim.opportunitySignal && !!claim.sourceUrl && !isMarketLevelFigure(claim.claim) &&
+      (!dedicatedSystemProject || claim.sourced),
     staleBefore: new Date(now.getTime() - freshDays * 86_400_000).toISOString(),
   });
 
@@ -2361,6 +2367,14 @@ export async function harvest(input: {
     // A standing SCAN still belongs to the grant when the project has a
     // sprint row. The producing round distinguishes it from past sprint work.
     const scan = context ? null : await scanFor(entry.orchestrationId);
+    if (dedicatedSystemProject) {
+      // A claim in this project does not by itself identify the system as its
+      // producer. Its own standing scan and mission must name the audited grant.
+      const systemFiling = await standing();
+      const mission = await missionFor(entry.orchestrationId);
+      if (!systemFiling || scan?.cashModeId !== null || !scan.nodeId ||
+          mission?.projectId !== input.projectId || mission.goalId !== systemFiling.grantId) continue;
+    }
     const filing = scan?.cashModeId === null ? await standing() : sprintFiling ?? (await standing());
     if (!filing) continue;
 
