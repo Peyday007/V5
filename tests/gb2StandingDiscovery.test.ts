@@ -37,6 +37,8 @@ import { listLayers } from '../server/repos/layers.ts';
 import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
+import { transferBucketId } from '../server/services/industry/transfer.ts';
+import { defaultDesign } from '../server/services/cash/properties.ts';
 import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
 import { runDiscovery, SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
@@ -466,6 +468,50 @@ describe('a queued round is not retired while the backlog holds it', () => {
 // Measurement through operation.
 
 describe('goals inventory', () => {
+  it('counts standing transfer trials separately from non-fixture sourced target filings', async () => {
+    await standingGrant();
+    const donor = await createOpportunity({
+      projectId, cashModeId: null, ownerUserId: userId, currency: 'USD',
+      title: 'Established contract arrangement', mechanism: 'SUBCONTRACTED_FULFILMENT',
+    });
+    const makeRound = async (name: string) => {
+      const { node } = await seedSubject({ projectId, name, kind: 'BUYER_TYPE', actorRef: userId });
+      const candidate = await createCandidate({ projectId, visibility: 'SHARED', title: name, statement: `Would this design work for ${name}?` });
+      return (await openIndustryRound({
+        projectId, cashModeId: null, nodeId: node.id, purpose: 'SCAN', round: 1,
+        bucketId: transferBucketId(defaultDesign('SUBCONTRACT'), donor.id), candidateId: candidate.id,
+      })).round;
+    };
+    const prior = await makeRound('Dental laboratories');
+    const current = await makeRound('Independent restaurants');
+    const abandoned = await makeRound('Commercial clinics');
+    await closeIndustryRound({ id: abandoned.id, to: 'ABANDONED', found: 0 });
+    await getDb().run('UPDATE industry_rounds SET opened_at = ? WHERE id = ?', [new Date(Date.now() - 2 * 86_400_000).toISOString(), prior.id]);
+    const answerTransfer = (candidateId: string, population: string, path: string) => answer(candidateId, {
+      openings: [{ population, claim: `${population} pay a published monthly service fee.`, url: `https://buyers.example.test/${path}` }],
+    });
+    const priorPacket = await answerTransfer(prior.candidateId, 'Dental laboratories', 'transfer-dental');
+    const currentPacket = await answerTransfer(current.candidateId, 'Independent restaurants', 'transfer-restaurant');
+    const pass = await runIndustryKernel(projectId);
+    expect(pass.failures ?? []).toEqual([]);
+    const openings = await listOpportunities({ projectId });
+    expect(openings.find((one) => one.orchestrationId === priorPacket)?.industryNodeId).toBe(prior.nodeId);
+    const currentOpening = openings.find((one) => one.orchestrationId === currentPacket)!;
+    expect(currentOpening.industryNodeId).toBe(current.nodeId);
+
+    const line = async (now?: Date) => (await inventoryLines({ days: 1, now })).find((entry) => entry.startsWith('X1 standing transfer:'));
+    expect(await line()).toBe('X1 standing transfer: 2 hypothesis trial(s) opened; 3 round(s) settled (2 harvested, 1 abandoned); 2 distinct sourced target filing(s) created and receipted in the window from 2 round(s); corroboration unmeasured');
+    await getDb().run('UPDATE research_orchestrations SET fixture = 1 WHERE id = ?', [priorPacket]);
+    expect(await line()).toContain('1 distinct sourced target filing(s) created and receipted in the window from 1 round(s)');
+    const receipt = await getDb().get<{ created_at: string }>("SELECT created_at FROM cash_events WHERE opportunity_id = ? AND kind = 'CASH_OPPORTUNITY_HARVESTED'", [currentOpening.id]);
+    const receiptMs = Date.parse(receipt!.created_at);
+    await getDb().run('UPDATE industry_rounds SET opened_at = ? WHERE id = ?', [new Date(receiptMs + 1).toISOString(), current.id]);
+    expect(await line(new Date(receiptMs + 1000))).toContain('0 distinct sourced target filing(s)');
+    await getDb().run('UPDATE industry_rounds SET opened_at = ? WHERE id = ?', [current.openedAt, current.id]);
+    await getDb().run('UPDATE cash_opportunities SET industry_node_id = ? WHERE id = ?', [prior.nodeId, currentOpening.id]);
+    expect(await line()).toContain('0 distinct sourced target filing(s) created and receipted in the window from 0 round(s); corroboration unmeasured');
+  });
+
   it('prints X1–X10 from the rows, Brain-wide and with no goal', async () => {
     await standingGrant();
     const seeds: IndustryNode[] = [];

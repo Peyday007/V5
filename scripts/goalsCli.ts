@@ -1216,12 +1216,14 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const { listOpportunities } = await import('../server/repos/cashPortfolio.ts');
   const { cardFactsForProject } = await import('../server/repos/cashCardFacts.ts');
   const { contradictionCounts } = await import('../server/repos/commercialKnowledge.ts');
-  const { claimsByIds } = await import('../server/repos/research.ts');
+  const { claimsByIds, getOrchestrations } = await import('../server/repos/research.ts');
+  const { getMissions } = await import('../server/repos/russellMissions.ts');
   const { cashEventsOfKindInProject, opportunityFilingActors } = await import('../server/repos/cashMode.ts');
   const { listGoals } = await import('../server/repos/russellAuthority.ts');
   const { missionsForRounds } = await import('../server/services/russell/roundMissions.ts');
   const { ROUND_GAPS_READ_LIMIT, roundGaps } = await import('../server/services/research/goalContinuation.ts');
   const { standingWorldGrant } = await import('../server/services/industry/kernel.ts');
+  const { transferOfBucket } = await import('../server/services/industry/transfer.ts');
   const { openingSourceKey } = await import('../server/services/cash/duplicates.ts');
   const { marketCodeIn } = await import('../server/domain/commercialKnowledge.ts');
   const { PASS_FAILURE_PREFIX } = await import('../server/services/russell/loop.ts');
@@ -1233,6 +1235,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const inWindow = (at: string | null | undefined) => !!at && at >= since && at <= readAt;
 
   const standing = { rounds: new Map<string, number>(), openings: 0, sourcedScanOpenings: 0, evidencedScanOpenings: 0, followupsHarvested: 0, followupsWithOpenings: 0 };
+  const transfers = { opened: 0, harvested: 0, abandoned: 0, sourcedFilings: 0, roundsWithFilings: new Set<string>() };
   const sectors = new Map<string, number>();
   const countries = new Map<string, number>();
   const mechanisms = new Map<string, number>();
@@ -1329,8 +1332,18 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     // X1, X4 and X5 share one batched read of source and verification claims.
     const sourceClaimIds = opportunities.map((one) => one.sourceClaimId).filter((id): id is string => !!id);
     const standingScans = kernelRounds.filter((round) => round.cashModeId === null && round.purpose === 'SCAN');
+    const transferScans = new Map(standingScans.filter((round) =>
+      round.nodeId && transferOfBucket(round.bucketId),
+    ).map((round) => [round.candidateId, round]));
+    for (const round of transferScans.values()) {
+      if (inWindow(round.openedAt)) transfers.opened += 1;
+      if (!inWindow(round.harvestedAt)) continue;
+      if (round.state === 'HARVESTED') transfers.harvested += 1;
+      if (round.state === 'ABANDONED') transfers.abandoned += 1;
+    }
     const potentialStandingOpenings = fresh.filter((one) => one.cashModeId === null && !one.duplicateOfId && one.sourceClaimId);
     let scanOpenings = new Set<string>();
+    const transferRoundsByOpening = new Map<string, string | null>();
     if (potentialStandingOpenings.length > 0 && standingScans.length > 0) {
       const missions = await missionsForRounds(standingScans.map((round) => round.candidateId));
       const scanPackets = new Set([...missions.values()].flatMap((mission) => mission.orchestrationIds));
@@ -1339,6 +1352,34 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
         event.actorRef === 'BRAIN' && event.opportunityId && typeof event.detail.orchestrationId === 'string' &&
         scanPackets.has(event.detail.orchestrationId) ? [event.opportunityId] : [],
       ));
+      if (transferScans.size > 0) {
+        // Only receipts from known transfer attempts warrant additional batched reads.
+        const transferPackets = new Set([...transferScans.keys()].flatMap((id) => missions.get(id)?.orchestrationIds ?? []));
+        const openingsById = new Map(potentialStandingOpenings.map((one) => [one.id, one]));
+        const receipts = events.flatMap((event) => {
+          const opening = event.opportunityId ? openingsById.get(event.opportunityId) : undefined;
+          const { missionId, orchestrationId, claimId, fragmentId } = event.detail;
+          return opening && event.actorRef === 'BRAIN' && inWindow(event.createdAt) && typeof missionId === 'string' &&
+            typeof orchestrationId === 'string' && transferPackets.has(orchestrationId) &&
+            opening.orchestrationId === orchestrationId && opening.sourceClaimId === claimId &&
+            opening.fragmentId && opening.fragmentId === fragmentId
+            ? [{ opening, missionId, orchestrationId, receiptAt: event.createdAt }] : [];
+        });
+        const [receiptMissions, receiptPackets] = await Promise.all([
+          getMissions(receipts.map((one) => one.missionId)),
+          getOrchestrations(receipts.map((one) => one.orchestrationId)),
+        ]);
+        for (const { opening, missionId, orchestrationId, receiptAt } of receipts) {
+          const mission = receiptMissions.get(missionId);
+          const packet = receiptPackets.get(orchestrationId);
+          const round = mission?.candidateId ? transferScans.get(mission.candidateId) : undefined;
+          if (mission?.projectId !== projectId || mission.orchestrationId !== orchestrationId ||
+              packet?.projectId !== projectId || packet.fixture || !round?.nodeId || round.openedAt > receiptAt ||
+              round.nodeId !== opening.industryNodeId) continue;
+          const prior = transferRoundsByOpening.get(opening.id);
+          transferRoundsByOpening.set(opening.id, prior === undefined || prior === round.id ? round.id : null);
+        }
+      }
     }
     const fromStandingScans = potentialStandingOpenings.filter((one) => scanOpenings.has(one.id));
     const verificationClaimIds = freshDistinct.flatMap((one) => (facts.get(one.id) ?? []).flatMap((fact) =>
@@ -1425,6 +1466,12 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
       if (!actor) actors.unrecorded += 1;
       else if (actor === 'BRAIN') actors.brain += 1;
       else actors.other += 1;
+      const roundId = transferRoundsByOpening.get(one.id);
+      if (!roundId || actor !== 'BRAIN' || !sourced(one.sourceClaimId)) continue;
+      const claim = claims.get(one.sourceClaimId!);
+      if (claim?.orchestrationId !== one.orchestrationId || claim?.fragmentId !== one.fragmentId) continue;
+      transfers.sourcedFilings += 1;
+      transfers.roundsWithFilings.add(roundId);
     }
   }
 
@@ -1463,6 +1510,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   return [
     `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${readAt}`,
     `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint; ${standing.sourcedScanOpenings} distinct sourced opening(s) from autonomous standing scans, ${standing.evidencedScanOpenings} with sourced payer, price and fulfiller`,
+    `X1 standing transfer: ${transfers.opened} hypothesis trial(s) opened; ${transfers.harvested + transfers.abandoned} round(s) settled (${transfers.harvested} harvested, ${transfers.abandoned} abandoned); ${transfers.sourcedFilings} distinct sourced target filing(s) created and receipted in the window from ${transfers.roundsWithFilings.size} round(s); corroboration unmeasured`,
     `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}] (all filings)`,
     `X2 standing breadth among ${standing.sourcedScanOpenings} distinct scan opening(s) filed in the window with accepted sourced claims: ` +
       `${observedBreadth(standingBreadth.roots, standing.sourcedScanOpenings, 'mapped subject root')}; ` +
