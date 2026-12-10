@@ -335,6 +335,7 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
     readAt: reading.createdAt,
     verdict: reading.verdict,
     elapsedMs: reading.decision.elapsedMs ?? null,
+    modelAttempts: Array.isArray(reading.calls.attempts) ? reading.calls.attempts : null,
     iterations: reading.decision.iterations ?? null,
     failedRound: reading.decision.failedRound ?? null,
     acrossReadings: reading.decision.acrossReadings ?? null,

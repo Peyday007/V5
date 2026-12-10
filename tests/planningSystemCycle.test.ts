@@ -430,6 +430,23 @@ describe('the planning cycle on real Brain services', () => {
     expect('error' in report.forecast ? null : report.forecast.requestedDeadline).toMatchObject({ at: null, kind: 'UNKNOWN' });
     expect(report.progress.readiness.goalStatus).toBe('NO_PUBLISHED_PLAN');
     expect(report.objectiveLoop).toMatchObject({ readingId: reading.id, verdict: 'NEEDS_EVIDENCE', elapsedMs: null, iterations, research });
+    expect(report.objectiveLoop).toHaveProperty('modelAttempts', null);
+
+    const later = new Date(Date.parse(reading.createdAt) + 1);
+    const attempts = [
+      { role: 'STRATEGIST', ms: 16572, outcome: 'ANSWERED' },
+      { role: 'STRATEGIST', ms: 15665, outcome: 'ANSWERED' },
+    ];
+    const { reading: degraded } = await insertObjectiveReading({
+      goalId, readingKey: 'meter-generation-failure', inputsDigest: 'fixture', verdict: 'DEGRADED', chosenStrategy: null,
+      interpretation: {}, strategies: [], critique: [], decision: { elapsedMs: 32808 }, calls: { attempts },
+      error: 'No valid plan candidates returned', createdAt: later.toISOString(),
+    });
+    const degradedReport = await planningReport(goalId, later);
+    expect(degradedReport.objectiveLoop).toMatchObject({
+      readingId: degraded.id, verdict: 'DEGRADED', elapsedMs: 32808,
+      modelAttempts: attempts, iterations: null, failedRound: null,
+    });
     await (await import('../server/repos/register.ts')).archiveWorkstream(goalId, 'next test case');
   }, 300_000);
 
