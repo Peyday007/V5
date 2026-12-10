@@ -62,6 +62,7 @@ import { CASH_DISCOVERY_AUTHORITY_NAME } from '../cash/discoveryAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../russell/launch.ts';
 import {
   allocate,
+  EXPLORE_EVERY,
   kernelConcurrency,
   NO_SIGNALS,
   type Ask,
@@ -412,7 +413,8 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
    * design a held opening shows working, carried to a buyer population on the
    * map that is not its own, asked as a hypothesis. In the slots the plan
    * leaves free; while none is open, one slot is held for one, taken from the
-   * plan's lowest-ranked ask — the same reservation role questions get.
+   * plan's lowest-ranked ask. A one-slot standing grant has no such tail;
+   * give a transfer one ordinary turn after enough ordinary work settles.
    */
   onPhase?.('transfer');
   let planned = plan.asks;
@@ -423,7 +425,11 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
     if (precedents.length > 0) {
       const free = cap - counts.openRounds - planned.length;
       const transferOpen = snapshot.rounds.some((one) => one.state === 'OPEN' && transferOfBucket(one.bucketId) !== null);
-      const reserve = !transferOpen && free <= 0 && planned.length >= 2 && counts.openRounds + 1 <= cap;
+      const singleSlotTurn = authority.basis === 'STANDING' && cap === 1 && counts.openRounds === 0 &&
+        planned.length === 1 && planned[0]?.score?.pick !== 'EXPLORE' &&
+        standingTransferTurnDue(snapshot.rounds, (bucketId) => transferOfBucket(bucketId) !== null);
+      const reserve = !transferOpen && free <= 0 && counts.openRounds + 1 <= cap &&
+        (planned.length >= 2 || singleSlotTurn);
       transfers = transferAsks({ snapshot, precedents, limit: reserve ? 1 : free });
       if (reserve && transfers.length > 0) planned = planned.slice(0, Math.max(0, cap - counts.openRounds - 1));
     }
@@ -458,6 +464,20 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
     libraryStored,
     harvested,
   };
+}
+
+/** Count standing admissions in newest-first order, as read by graphSnapshot. */
+function standingTransferTurnDue(
+  rounds: GraphSnapshot['rounds'],
+  isTransfer: (bucketId: string | null) => boolean,
+): boolean {
+  let ordinary = 0;
+  for (const round of rounds) {
+    if (round.cashModeId !== null || round.state === 'OPEN') continue;
+    if (isTransfer(round.bucketId)) break;
+    if (++ordinary >= EXPLORE_EVERY) return true;
+  }
+  return false;
 }
 
 /**
