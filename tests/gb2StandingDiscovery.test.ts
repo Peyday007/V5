@@ -22,19 +22,20 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
-import { getProject } from '../server/repos/projects.ts';
+import { createProject, getProject } from '../server/repos/projects.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
-import { listIndustryRounds } from '../server/repos/industry.ts';
+import { listIndustryRounds, openIndustryRound } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
 import { createRequirements } from '../server/repos/reconciliation.ts';
 import { listLayers } from '../server/repos/layers.ts';
-import { getCandidate } from '../server/repos/russellCandidates.ts';
+import { createCandidate, getCandidate, recordJudgment } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
@@ -170,6 +171,60 @@ async function answer(
   await getDb().run("UPDATE russell_missions SET state = 'DONE' WHERE id = ?", [mission.id]);
   return orchestration.id;
 }
+
+it('reports the reserved bootstrap before a packet exists and refuses cross-project links', async () => {
+  const reserved = SYSTEM_COMMERCIAL_PROJECT_ID;
+  await createProject({ name: 'Standing commercial research', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, reserved);
+  const bootstrap = async () => (await standingYieldLines(reserved)).at(-1);
+  const line = (value: unknown) => `GB2_BOOTSTRAP ${JSON.stringify(value)}`;
+
+  expect(await bootstrap()).toBe(line(null));
+  const older = await createCandidate({ projectId: reserved, title: 'Historical bootstrap', statement: 'An older round.' });
+  const { round: historical } = await openIndustryRound({
+    projectId: reserved, purpose: 'BOOTSTRAP', nodeId: null, cashModeId: null, candidateId: older.id, round: 1,
+  });
+  await getDb().run('UPDATE industry_rounds SET opened_at = ? WHERE id = ?', ['2026-01-01T00:00:00.000Z', historical.id]);
+
+  const candidate = await createCandidate({ projectId: reserved, title: 'Bootstrap', statement: 'Map the standing research scope.' });
+  const { round } = await openIndustryRound({
+    projectId: reserved, purpose: 'BOOTSTRAP', nodeId: null, cashModeId: null, candidateId: candidate.id, round: 2,
+  });
+  const exactRound = { id: round.id, purpose: 'BOOTSTRAP', state: 'OPEN', openedAt: round.openedAt };
+  expect(await bootstrap()).toBe(line({
+    round: exactRound, candidate: { id: candidate.id, state: 'CAPTURED', missionSpecPresent: false }, mission: null,
+  }));
+
+  await recordJudgment({
+    candidateId: candidate.id, state: 'QUEUED', priority: 'WORTH_DOING', reason: 'Test specification',
+    judgment: { missionSpec: { assignment: 'This fixture prose must not be printed.' } },
+  });
+  const queued = { id: candidate.id, state: 'QUEUED', missionSpecPresent: true };
+  expect(await bootstrap()).toBe(line({ round: exactRound, candidate: queued, mission: null }));
+
+  const { mission } = await launchMission({
+    projectId: reserved, visibility: 'SHARED', objective: 'Bootstrap', whyNow: 'Test', idempotencyKey: 'bootstrap-report', candidateId: candidate.id,
+  });
+  const pending = { id: mission.id, state: 'PLANNED', orchestrationId: null };
+  expect(await bootstrap()).toBe(line({ round: exactRound, candidate: queued, mission: pending }));
+
+  const layer = (await listLayers(projectId))[0]!;
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'test' });
+  const packet = await createOrchestration({
+    projectId, layerId: layer.id, runId: run.id, title: 'Test packet', assignment: 'Test assignment', provider: 'WORKER', autoApprove: false,
+  });
+  await linkMission({ missionId: mission.id, orchestrationId: packet.id });
+  expect(await bootstrap()).toBe(line({ round: exactRound, candidate: queued, mission: pending }));
+  await getDb().run('UPDATE research_orchestrations SET project_id = ? WHERE id = ?', [reserved, packet.id]);
+  expect(await bootstrap()).toBe(line({
+    round: exactRound, candidate: queued, mission: { ...pending, orchestrationId: packet.id },
+  }));
+
+  await getDb().run('UPDATE russell_missions SET project_id = ? WHERE id = ?', [projectId, mission.id]);
+  expect(await bootstrap()).toBe(line({ round: exactRound, candidate: queued, mission: null }));
+  await getDb().run('UPDATE russell_missions SET project_id = ? WHERE id = ?', [reserved, mission.id]);
+  await getDb().run('UPDATE russell_candidates SET project_id = ? WHERE id = ?', [projectId, candidate.id]);
+  expect(await bootstrap()).toBe(line({ round: exactRound, candidate: null, mission: null }));
+});
 
 describe('standing discovery with no goal and no sprint', () => {
   it('opens SCAN rounds under the standing grant, worded neutrally with the market each subject names, and files their openings with no sprint', async () => {

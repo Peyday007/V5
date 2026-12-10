@@ -57,6 +57,7 @@ import { getMission } from '../server/repos/russellMissions.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { getOrchestration } from '../server/repos/research.ts';
 import { getProject, listProjects } from '../server/repos/projects.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { WORKSTREAM_PURPOSES, type LinkKind, type WorkstreamPurpose } from '../server/domain/register.ts';
 import { GOAL_COMMITMENTS, type GoalCommitment } from '../server/domain/goals.ts';
 import { assembleGoals, type GoalView } from '../server/services/goals/model.ts';
@@ -1458,11 +1459,50 @@ export async function standingYieldLines(projectId: string, hours = 24, now = ne
   if (rows.length > maxRows) throw new Error('Standing yield exceeded its harvest read limit. Use a shorter window.');
   const sourced = rows.filter((row) => parseJson<{ orchestrationId?: string } | null>(row.detail, null)?.orchestrationId === row.orchestration_id);
   const evidenced = sourced.filter((row) => Number(row.evidence_fields) === VERIFIED_FIELDS.length).length;
-  return [
+  const lines = [
     `GB2 standing yield ${projectId}: ${from} to ${to} (${hours}h)`,
     `Sourced openings: ${sourced.length} (${(sourced.length / hours).toFixed(2)}/h) from Brain's standing scans`,
     `Openings with sourced payer, price and fulfiller: ${evidenced} (${(evidenced / hours).toFixed(2)}/h)`,
   ];
+
+  // A zero harvest does not identify where the reserved bootstrap is waiting.
+  // Expose only state and exact same-project links, without inspecting any prose.
+  if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    const bootstrap = await getDb().get<{
+      id: string; purpose: string; state: string; opened_at: string;
+      candidate_id: string | null; candidate_state: string | null; judgment: string | null;
+      mission_id: string | null; mission_state: string | null; orchestration_id: string | null;
+    }>(
+      `SELECT r.id, r.purpose, r.state, r.opened_at, c.id AS candidate_id, c.state AS candidate_state, c.judgment,
+              m.id AS mission_id, m.state AS mission_state, o.id AS orchestration_id
+         FROM (
+           SELECT id, project_id, purpose, state, opened_at, candidate_id
+             FROM industry_rounds
+            WHERE project_id = ? AND purpose = 'BOOTSTRAP' AND cash_mode_id IS NULL
+            ORDER BY opened_at DESC, round DESC, id DESC LIMIT 1
+         ) r
+         LEFT JOIN russell_candidates c ON c.id = r.candidate_id AND c.project_id = r.project_id
+         LEFT JOIN russell_missions m ON m.id = (
+           SELECT id FROM russell_missions
+            WHERE candidate_id = c.id AND project_id = r.project_id
+            ORDER BY attempt DESC, created_at DESC, id DESC LIMIT 1
+         )
+         LEFT JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = r.project_id AND o.fixture = 0`,
+      [projectId],
+    );
+    const spec = parseJson<Record<string, unknown> | null>(bootstrap?.judgment, null)?.['missionSpec'];
+    lines.push(`GB2_BOOTSTRAP ${JSON.stringify(bootstrap ? {
+      round: { id: bootstrap.id, purpose: bootstrap.purpose, state: bootstrap.state, openedAt: bootstrap.opened_at },
+      candidate: bootstrap.candidate_id ? {
+        id: bootstrap.candidate_id, state: bootstrap.candidate_state,
+        missionSpecPresent: !!spec && typeof spec === 'object' && !Array.isArray(spec),
+      } : null,
+      mission: bootstrap.mission_id ? {
+        id: bootstrap.mission_id, state: bootstrap.mission_state, orchestrationId: bootstrap.orchestration_id,
+      } : null,
+    } : null)}`);
+  }
+  return lines;
 }
 
 async function inventory(): Promise<void> {
