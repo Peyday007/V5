@@ -1298,6 +1298,8 @@ export interface JudgedStrategy {
   /** The findings of the last critique this strategy received. */
   findings: CritiqueFinding[];
   rejectedBecause: string[];
+  /** From the independent critique of this exact closed-case strategy version. */
+  deliverableReview?: DeliverableReview | null;
   /**
    * A revision the re-critique never judged because the critic was unavailable: kept for the record, never read as
    * the strategy. The strategy stays the original, rejected on its own first-critique defects.
@@ -1329,12 +1331,19 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   const survivors = judged.filter((j) => j.status === 'SURVIVED');
   const checkable = interp.constraints.filter((c) => ((c.kind === 'BUDGET' || c.kind === 'DEADLINE') && c.value !== null) || (c.kind === 'EXCLUSION' && !!c.excludes)).length;
   const ranked = survivors
-    .map((j) => ({
-      j,
-      majors: j.findings.filter((f) => f.severity === 'MAJOR').length,
-      share: assumptionShare(j.strategy),
-    }))
-    .sort((a, b) => a.majors - b.majors || a.share - b.share || a.j.strategy.costUsd.low - b.j.strategy.costUsd.low || a.j.strategy.key.localeCompare(b.j.strategy.key));
+    .map((j) => {
+      const majors = j.findings.filter((f) => f.severity === 'MAJOR').length;
+      const share = assumptionShare(j.strategy);
+      const unknowns = structuralUnknowns(j.findings);
+      const tests = j.findings.filter((f) => f.test);
+      const unknownPayout = !!interp.target && unknowns.some((f) => f.check === 'ARITHMETIC');
+      // Prefer a usable closed-case alternative to an incomplete one. Keep the existing order among usable plans.
+      const verified = j.deliverableReview?.verdict === 'COMPLETE' && share <= MAX_UNSUPPORTED_SHARE &&
+        !!interp.successMeasure && !unknownPayout && !tests.length;
+      return { j, majors, share, unknowns, tests, unknownPayout, verified };
+    })
+    .sort((a, b) => Number(b.verified) - Number(a.verified) || a.majors - b.majors ||
+      a.share - b.share || a.j.strategy.costUsd.low - b.j.strategy.costUsd.low || a.j.strategy.key.localeCompare(b.j.strategy.key));
   const ranking = ranked.map((r) => ({ key: r.j.strategy.key, name: r.j.strategy.name, majors: r.majors, assumptionShare: Math.round(r.share * 100) / 100, constraintsChecked: checkable }));
   const dedupe = (list: string[]) => [...new Set(list.map((q) => q.trim()).filter(Boolean))].slice(0, 12);
   if (ranked.length === 0) {
@@ -1371,13 +1380,12 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   if (gaps.length) reasons.push(`The leading strategy's commercial chain names no ${gaps.join(', ')}; each is a question before it can be executed.`);
   const chainQuestions = gaps.map((link) => linkQuestion(best.j.strategy, link));
   // What code's structural checks could not compute is a question, never a pass (invariant 39).
-  const unknowns = structuralUnknowns(best.j.findings);
+  const { unknowns, tests } = best;
   if (unknowns.length) {
     reasons.push(`The leading strategy's structural checks leave ${unknowns.length} figure(s) UNKNOWN: ${unknowns.map((f) => f.detail).join('; ')}.`);
     chainQuestions.push(...unknowns.map((f) => `${best.j.strategy.name}: state what decides this — ${f.detail}?`));
   }
   // An unknown its kill test decides is the plan's first step, and still an unknown: never ready on it (invariant 39).
-  const tests = best.j.findings.filter((f) => f.test);
   if (tests.length) {
     reasons.push(`The leading strategy rests on ${tests.length} unknown(s) its own kill test decides before more is spent: ${[...new Set(tests.map((f) => f.test!))].join('; ')}.`);
     chainQuestions.push(...tests.map((f) => `${best.j.strategy.name}: run the kill test "${f.test}" — it decides: ${f.detail}`));
@@ -1404,12 +1412,17 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...interp.questions, ...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   // An objective measured in money is not met by a plan whose payout code could not compute.
-  if (interp.target && unknowns.some((f) => f.check === 'ARITHMETIC')) {
+  if (interp.target && best.unknownPayout) {
     reasons.push(`The objective is measured in money (${dollars(interp.target.amountUsd)}), and the leading strategy's payout is UNKNOWN, so the plan is not ready (invariant 39).`);
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   if (tests.length) {
     reasons.push('The plan starts with that test; it is not ready until the test has been run (invariant 39).');
+    return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
+  }
+  if (best.j.deliverableReview !== undefined && best.j.deliverableReview?.verdict !== 'COMPLETE') {
+    const detail = best.j.deliverableReview?.detail ?? 'The independent critique did not confirm the requested outputs.';
+    reasons.push(detail);
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   return { verdict: 'PLAN_READY', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
@@ -1589,9 +1602,12 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
     .join('\n');
 }
 
-export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[], reviewDeliverables = false): string {
+export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[], reviewDeliverables: boolean | 'per-strategy' = false): string {
   const findingsShape = '{"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}';
   const completeShape = `${findingsShape.slice(0, -1)},"deliverableReview":{"verdict":"COMPLETE|INCOMPLETE","detail":"the requested outputs and brief quotes of their actual candidate fields or figures, or what is missing"}}`;
+  const reviewShape = reviewDeliverables === 'per-strategy'
+    ? `${findingsShape.slice(0, -1)},"deliverableReviews":{"<strategy key>":{"verdict":"COMPLETE|INCOMPLETE","detail":"brief quotes of the actual outputs, or what is missing"}}}`
+    : completeShape;
   return [
     ...briefLines(interp, evidence),
     '',
@@ -1611,7 +1627,8 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
     ...(reviewDeliverables ? [
       'Check that each cited given premise supports the strategy. Verify requested totals against the steps and return INCOMPLETE if a requested output, total or condition check is absent or unsupported. An empty findings array alone does not verify the deliverables.',
     ] : []),
-    `Reply exactly: ${reviewDeliverables ? completeShape : findingsShape}`,
+    ...(reviewDeliverables === 'per-strategy' ? ['Return a separate deliverable review keyed by each strategy id, even when findings is empty.'] : []),
+    `Reply exactly: ${reviewDeliverables ? reviewShape : findingsShape}`,
   ].join('\n');
 }
 
@@ -1943,8 +1960,8 @@ async function critique(
   interp: ObjectiveInterpretation,
   evidence: ObjectiveEvidence[],
   strategies: ObjectiveStrategy[],
-  requireDeliverableReview = false,
-): Promise<{ ok: true; findings: Map<string, CritiqueFinding[]>; refuted: Map<string, RefutedFinding[]>; deliverableReview: DeliverableReview | null } | { ok: false; unavailable: ModelUnavailable }> {
+  requireDeliverableReview: boolean | 'per-strategy' = false,
+): Promise<{ ok: true; findings: Map<string, CritiqueFinding[]>; refuted: Map<string, RefutedFinding[]>; deliverableReviews: Map<string, DeliverableReview> } | { ok: false; unavailable: ModelUnavailable }> {
   const keys = new Set(strategies.map((s) => s.key));
   const ids = new Set(interp.constraints.map((c) => c.id));
   const prompt = critiquePrompt(interp, evidence, strategies, requireDeliverableReview);
@@ -1952,12 +1969,16 @@ async function critique(
     (text, onRefused) => {
       const parsed = parseCritique(text, keys, ids, onRefused);
       if (!parsed) return null;
-      const review = requireDeliverableReview ? jsonBody(text)?.['deliverableReview'] as Partial<DeliverableReview> | undefined : undefined;
-      const verdict = review?.verdict;
-      const detail = str(review?.detail, 600);
-      const deliverableReview: DeliverableReview | null = !!detail && parsed.refused === 0 && (verdict === 'COMPLETE' || verdict === 'INCOMPLETE')
-        ? { verdict, detail } : null;
-      return { ...parsed, deliverableReview };
+      const deliverableReviews = new Map<string, DeliverableReview>();
+      const body = requireDeliverableReview && parsed.refused === 0 ? jsonBody(text) : null;
+      const reviews = body?.['deliverableReviews'] as Record<string, unknown> | undefined;
+      for (const key of keys) {
+        const review = (requireDeliverableReview === 'per-strategy' ? reviews?.[key] : body?.['deliverableReview']) as Partial<DeliverableReview> | undefined;
+        const verdict = review?.verdict;
+        const detail = str(review?.detail, 600);
+        if (detail && (verdict === 'COMPLETE' || verdict === 'INCOMPLETE')) deliverableReviews.set(key, { verdict, detail });
+      }
+      return { ...parsed, deliverableReviews };
     });
   if (!answer.ok) return answer;
   log.refused += answer.value.refused;
@@ -1969,7 +1990,7 @@ async function critique(
     out.set(s.key, [...code, ...checked.kept]);
     refuted.set(s.key, checked.refuted);
   }
-  return { ok: true, findings: out, refuted, deliverableReview: answer.value.deliverableReview };
+  return { ok: true, findings: out, refuted, deliverableReviews: answer.value.deliverableReviews };
 }
 
 const critical = (findings: CritiqueFinding[]) => findings.filter((f) => f.severity === 'CRITICAL');
@@ -2109,6 +2130,7 @@ async function repairLoop(
   rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[],
   previously: ReadonlyMap<string, string[]>,
   initialTiming: Pick<RepairIteration, 'elapsedMs' | 'critiqueMs'>,
+  closedCase: boolean,
 ): Promise<RepairOutcome> {
   const iterations: RepairIteration[] = [{ round: 1, ...initialTiming, revised: [], unparsed: [], found: confirmedDefects(judged), fixed: [], introduced: [] }];
   const lastRound = new Map(judged.map((j) => [j.strategy.key, 1]));
@@ -2200,7 +2222,7 @@ async function repairLoop(
     let critiqueMs: number | undefined;
     if (revised.length) {
       const critiqueStarted = performance.now();
-      const next = await critique(model, log, deadline, interp, evidence, revised);
+      const next = await critique(model, log, deadline, interp, evidence, revised, closedCase && 'per-strategy');
       critiqueMs = Math.round(performance.now() - critiqueStarted);
       if (!next.ok) {
         // The revisions were never judged: each strategy stands as it was last critiqued, rejected on its own defects.
@@ -2220,6 +2242,7 @@ async function repairLoop(
         if (!before.has(j.strategy.key)) continue;
         j.findings = next.findings.get(j.strategy.key) ?? [];
         j.refuted = next.refuted.get(j.strategy.key) ?? [];
+        if (closedCase) j.deliverableReview = next.deliverableReviews.get(j.strategy.key) ?? null;
         lastRound.set(j.strategy.key, round);
       }
     }
@@ -2239,7 +2262,6 @@ async function groundClosedCase(
   log: CallLog,
   deadline: number,
   interp: ObjectiveInterpretation,
-  ownerIntent: string,
   evidence: ObjectiveEvidence[],
   sources: StrategySources,
   judged: JudgedStrategy[],
@@ -2248,18 +2270,21 @@ async function groundClosedCase(
 ) {
   const last = iterations[iterations.length - 1];
   if (last?.stopped !== 'NO_CRITICAL' || last.round >= OBJECTIVE_MAX_REPAIR_ROUNDS ||
-      deadline - Date.now() < 2 * OBJECTIVE_RETRY_MIN_MS || interp.commercial ||
-      !forbidsExternalResearch(ownerIntent) || !evidence.some((item) => item.given)) return null;
+      deadline - Date.now() < 2 * OBJECTIVE_RETRY_MIN_MS) return null;
 
   const decision = decideObjective(interp, judged);
   const leading = judged.find((item) => item.strategy.key === decision.chosen);
-  if (decision.verdict !== 'NEEDS_EVIDENCE' || !leading || assumptionShare(leading.strategy) <= MAX_UNSUPPORTED_SHARE) return null;
+  if (decision.verdict !== 'NEEDS_EVIDENCE' || !leading) return null;
+  const unsupported = assumptionShare(leading.strategy) > MAX_UNSUPPORTED_SHARE;
+  const incomplete = leading.deliverableReview?.verdict === 'INCOMPLETE' ? leading.deliverableReview.detail : null;
+  if (!unsupported && !incomplete) return null;
 
   const original = leading.strategy;
   const round = last.round + 1;
   const started = performance.now();
   const hint = '\nFor this closed case, preserve the independently judged steps, mechanism, resources, and time and cost fields exactly. ' +
-    'Re-ground the strategy using only relevant exact GIVEN premises and their refs. Document requested totals and condition checks in summary or obligations, with supporting steps or figures.';
+    'Re-ground the strategy using only relevant exact GIVEN premises and their refs. Document requested totals and condition checks in summary or obligations, with supporting steps or figures.' +
+    (incomplete ? '\nResolve these missing deliverables from the independent critique: ' + JSON.stringify(incomplete) : '');
   const written = await ask(model, log, deadline, 'REVISER', STRATEGIST,
     revisePrompt(interp, evidence, [{ strategy: original, findings: [] }]) + hint,
     (text) => {
@@ -2270,18 +2295,23 @@ async function groundClosedCase(
   const revisionMs = Math.round(performance.now() - started);
   const record = (outcome: string, critiqueMs?: number, review?: DeliverableReview | null) => ({
     round, strategy: original.key, outcome, elapsedMs: Math.round(performance.now() - started), revisionMs,
-    ...(critiqueMs !== undefined ? { critiqueMs } : {}), ...(review ? { review } : {}),
+    ...(critiqueMs !== undefined ? { critiqueMs } : {}),
+    ...(incomplete ? { missingDeliverables: incomplete } : {}),
+    ...(review ? { review } : {}),
   });
   if (!written.ok) return record('REVISION_UNAVAILABLE');
 
   const draft = written.value;
-  const given = draft.assumptions.filter((item) => item.basis === 'GIVEN');
+  const assumptions = unsupported ? draft.assumptions : original.assumptions;
+  const given = assumptions.filter((item) => item.basis === 'GIVEN');
   const facts = (strategy: ObjectiveStrategy) => JSON.stringify([strategy.steps, strategy.mechanism, strategy.resources, strategy.timeDays, strategy.costUsd]);
+  const originalGivenCount = original.assumptions.filter((item) => item.basis === 'GIVEN').length;
+  const sameDeliverables = draft.summary === original.summary && JSON.stringify(draft.obligations) === JSON.stringify(original.obligations);
   if (facts(draft) !== facts(original) || assumptionShare(draft) > MAX_UNSUPPORTED_SHARE ||
-      given.length <= original.assumptions.filter((item) => item.basis === 'GIVEN').length ||
+      (unsupported && given.length <= originalGivenCount) || (!unsupported && sameDeliverables) ||
       new Set(given.map((item) => item.source)).size !== given.length) return record('REWRITE_NOT_ACCEPTED');
 
-  const revised = { ...original, summary: draft.summary, obligations: draft.obligations, assumptions: draft.assumptions };
+  const revised = { ...original, summary: draft.summary, obligations: draft.obligations, assumptions };
   const critiqueStarted = performance.now();
   const checked = await critique(model, log, deadline, interp, evidence, [revised], true);
   const critiqueMs = Math.round(performance.now() - critiqueStarted);
@@ -2289,12 +2319,13 @@ async function groundClosedCase(
 
   const findings = checked.findings.get(revised.key) ?? [];
   const refuted = checked.refuted.get(revised.key) ?? [];
-  const proposal = { ...leading, strategy: revised, findings, refuted };
+  const review = checked.deliverableReviews.get(revised.key) ?? null;
+  const proposal = { ...leading, strategy: revised, findings, refuted, deliverableReview: review };
   const evaluated = decideObjective(interp, judged.map((item) => item === leading ? proposal : item));
-  if (findings.length || checked.deliverableReview?.verdict !== 'COMPLETE' ||
+  if (findings.length || review?.verdict !== 'COMPLETE' ||
       evaluated.verdict !== 'PLAN_READY' || evaluated.chosen !== revised.key) {
     return {
-      ...record('REVIEW_NOT_ACCEPTED', critiqueMs, checked.deliverableReview),
+      ...record('REVIEW_NOT_ACCEPTED', critiqueMs, review),
       rejectedDraft: { findings: findings.slice(0, 8), refuted: refuted.slice(0, 8), totalFindings: findings.length, totalRefuted: refuted.length },
     };
   }
@@ -2305,7 +2336,7 @@ async function groundClosedCase(
   delete last.stopped;
   iterations.push({ round, elapsedMs: Math.round(performance.now() - started), revisionMs, critiqueMs,
     revised: [revised.key], unparsed: [], found: [], fixed: [], introduced: [], stopped: 'NO_CRITICAL' });
-  return record('ACCEPTED', critiqueMs, checked.deliverableReview);
+  return record('ACCEPTED', critiqueMs, review);
 }
 
 
@@ -2470,15 +2501,20 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   // 3. Independent critique.
   const critiqueStarted = performance.now();
-  const first = await critique(model, log, deadline, interp, evidence, strategies);
+  const closedCase = !interp.commercial && forbidsExternalResearch(goal.intent) && evidence.some((item) => item.given);
+  const first = await critique(model, log, deadline, interp, evidence, strategies, closedCase && 'per-strategy');
   const initialTiming = { elapsedMs: Math.round(performance.now() - readingStarted), critiqueMs: Math.round(performance.now() - critiqueStarted) };
   if (!first.ok)
     return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable, { failedRound: { stage: 'initial-critique', round: 1, ...initialTiming } });
   const rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[] = [{ round: 1, findings: [...first.findings.values()].flat(), refuted: [...first.refuted.values()].flat() }];
 
   // 4. Repair: revise what is critical, critique the revisions, and go on while rounds fix something (`repairLoop`).
-  const judged: JudgedStrategy[] = strategies.map((s) => ({ strategy: s, original: null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [], rejectedBecause: [], refuted: first.refuted.get(s.key) ?? [] }));
-  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously, initialTiming);
+  const judged: JudgedStrategy[] = strategies.map((s) => ({
+    strategy: s, original: null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [],
+    rejectedBecause: [], refuted: first.refuted.get(s.key) ?? [],
+    ...(closedCase ? { deliverableReview: first.deliverableReviews.get(s.key) ?? null } : {}),
+  }));
+  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously, initialTiming, closedCase);
   const iterations = repair.iterations;
   const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
@@ -2486,7 +2522,9 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
   }
 
-  const closedCaseGrounding = await groundClosedCase(model, log, deadline, interp, goal.intent, evidence, sources, judged, rounds, iterations);
+  const closedCaseGrounding = closedCase
+    ? await groundClosedCase(model, log, deadline, interp, evidence, sources, judged, rounds, iterations)
+    : null;
 
   // 4b. Every strategy failed on its own money: ask once for a different money flow before the verdict is final.
   const restructure = await restructureRound(model, log, deadline, interp, evidence, sources, judged, rounds);
