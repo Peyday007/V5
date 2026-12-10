@@ -16,7 +16,9 @@ import { enqueueWork } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
 import { freeLaneTick, meteredIo, resetFreeLaneFitness, resetPurposeCache } from '../server/services/freeLane/worker.ts';
-import { ItemMeters, type ItemUsage } from '../server/services/freeLane/itemMeter.ts';
+import { ItemMeters, itemMeters, type ItemUsage } from '../server/services/freeLane/itemMeter.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
+import { processReadings } from '../server/services/infra/incidents.ts';
 import { stageCapacity, sumUsage, usageOf } from '../server/services/freeLane/stageCapacity.ts';
 import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
@@ -90,9 +92,9 @@ describe('ItemMeters apportions process CPU among the items in flight', () => {
     let cpu = 0;
     let rss = 100;
     const meters = new ItemMeters({ cpu: () => cpu, rss: () => rss });
-    meters.open('a');
+    meters.open('a', play.project.id);
     cpu += 1_000; // a alone
-    meters.open('b');
+    meters.open('b', play.project.id);
     cpu += 2_000; // a and b together
     rss = 500;
     const a = meters.close('a')!;
@@ -108,6 +110,25 @@ describe('ItemMeters apportions process CPU among the items in flight', () => {
     expect(a.rssShareBytes).toBe(250); // 500 bytes, two items in flight
     expect(b.rssShareBytes).toBe(300);
     expect(meters.size).toBe(0);
+  });
+
+  it('reports only fixed project buckets for open handlers in existing liveness readings', () => {
+    itemMeters.open('dedicated attempt A', SYSTEM_COMMERCIAL_PROJECT_ID);
+    itemMeters.open('dedicated attempt B', SYSTEM_COMMERCIAL_PROJECT_ID);
+    itemMeters.open('other attempt', play.project.id);
+    try {
+      const active = () => processReadings()['freeLaneActiveHandlers'];
+      expect(active()).toEqual({ dedicatedGb2Project: 2, other: 1 });
+      expect(itemMeters.close('dedicated attempt A')).not.toHaveProperty('dedicatedGb2Project');
+      expect(active()).toEqual({ dedicatedGb2Project: 1, other: 1 });
+      expect(itemMeters.close('dedicated attempt A')).toBeNull();
+      expect(active()).toEqual({ dedicatedGb2Project: 1, other: 1 });
+    } finally {
+      itemMeters.close('dedicated attempt A');
+      itemMeters.close('dedicated attempt B');
+      itemMeters.close('other attempt');
+    }
+    expect(processReadings()['freeLaneActiveHandlers']).toEqual({ dedicatedGb2Project: 0, other: 0 });
   });
 
   it('meteredIo counts model calls and the bytes each call, page and search moved', async () => {

@@ -3614,7 +3614,7 @@ export function resetFailedBy(): void {
  * Research fragments this process is working now, against `fragmentSearchRoom`:
  * a fragment is admitted only while web search can feed it, and one that cannot
  * stays QUEUED — no lease, no attempt, no model call — while the slot takes
- * other work. Counted synchronously at admission (`FragmentSlot`), so slots
+ * other work. Counted synchronously at admission, so slots
  * claiming in the same tick cannot all pass one reading.
  */
 let fragmentsInFlight = 0;
@@ -3636,22 +3636,26 @@ export function fragmentAdmissible(inFlight: number, room: number): boolean {
 }
 
 /** One claim's reservation of a fragment's place under `fragmentSearchRoom`. */
-interface FragmentSlot {
-  held: boolean;
+interface TakeOneResources {
+  fragmentHeld: boolean;
+  meterKey?: string;
 }
 
-function releaseFragmentSlot(slot: FragmentSlot): void {
-  if (!slot.held) return;
-  slot.held = false;
+function releaseFragmentSlot(resources: TakeOneResources): void {
+  if (!resources.fragmentHeld) return;
+  resources.fragmentHeld = false;
   fragmentsInFlight = Math.max(0, fragmentsInFlight - 1);
 }
 
 export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
-  const slot: FragmentSlot = { held: false };
+  const resources: TakeOneResources = { fragmentHeld: false };
   try {
-    return await takeOneWith(input, slot);
+    return await takeOneWith(input, resources);
   } finally {
-    releaseFragmentSlot(slot);
+    releaseFragmentSlot(resources);
+    // Normal completion closes the meter before emitting its usage. A throw
+    // after claim must also stop contributing to the process's active count.
+    if (resources.meterKey) itemMeters.close(resources.meterKey);
   }
 }
 
@@ -3673,7 +3677,7 @@ async function systemCommercialWorkGrant(orchestrationId: string | null): Promis
 
 const SYSTEM_COMMERCIAL_WORK_STOPPED = 'System commercial discovery authority ended before the next provider action.';
 
-async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
+async function takeOneWith(input: TakeInput, resources: TakeOneResources): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
@@ -3710,9 +3714,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     const defaultRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
     if (!defaultRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
     const eligibleModels = systemCommercial ? freeModels : workerModels;
-    if (item.work_type === 'RESEARCH_FRAGMENT' && !fragmentSlot.held) {
+    if (item.work_type === 'RESEARCH_FRAGMENT' && !resources.fragmentHeld) {
       if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) return { ok: false, reason: SEARCH_CANNOT_FEED };
-      fragmentSlot.held = true;
+      resources.fragmentHeld = true;
       fragmentsInFlight += 1;
     }
     if ((cooldown.get(cooldownKey(defaultRoute, item.id)) ?? 0) > Date.now()) return { ok: false, reason: 'cooling down after a provider failure' };
@@ -3864,10 +3868,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   }
   if (!one) return { claimed: null, ok: false, ms: 0 };
   // The reservation was for a fragment; another kind of item does not hold it while it is worked.
-  if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(fragmentSlot);
+  if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(resources);
   const started = Date.now();
   const meterKey = `${one.workItemId}:${one.leaseId}`;
-  const usage = itemMeters.open(meterKey);
+  const usage = itemMeters.open(meterKey, one.projectId);
+  resources.meterKey = meterKey;
   const route = routes.get(one.workItemId) ?? worker.model;
   const producers = producersOf.get(one.workItemId) ?? null;
   const projectId = one.projectId;
