@@ -4150,32 +4150,40 @@ async function unjudgedSystemCommercialBootstrap(): Promise<string | null> {
 // The existing pass guard serializes these attempts, so this needs no durable queue state.
 let deferReservedBootstrap = false;
 
+async function offerReservedBootstrap(
+  limit: number,
+  judge: (id: string) => Promise<void>,
+  excluded?: ReadonlySet<string>,
+): Promise<{ candidateId: string | null; failure?: { cause: unknown } }> {
+  const ordinaryOnly = deferReservedBootstrap;
+  deferReservedBootstrap = false;
+  if (limit <= 0 || ordinaryOnly) return { candidateId: null };
+
+  let candidateId: string | null = null;
+  try {
+    const id = await unjudgedSystemCommercialBootstrap();
+    if (id !== null && !excluded?.has(id)) {
+      candidateId = id;
+      deferReservedBootstrap = true;
+      await judge(id);
+    }
+    return { candidateId };
+  } catch (cause) {
+    deferReservedBootstrap = true;
+    return { candidateId, failure: { cause } };
+  }
+}
+
 export async function judgeUnjudgedCandidates(limit: number, judge: (id: string) => Promise<void>): Promise<void> {
   const shed = databasePressure().state === 'SHEDDING';
   const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
   const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
   // A full goal ranking can time out (production 48590676980). Offer the bounded
   // bootstrap turn before the ranked reads so a later failure cannot undo its judgment.
-  const ordinaryOnly = deferReservedBootstrap;
-  deferReservedBootstrap = false;
-  let bootstrapId: string | null = null;
-  let bootstrapFailure: { cause: unknown } | null = null;
-  if (limit > 0 && !ordinaryOnly) {
-    try {
-      bootstrapId = await unjudgedSystemCommercialBootstrap();
-      if (bootstrapId !== null) {
-        deferReservedBootstrap = true;
-        await judge(bootstrapId);
-      }
-    } catch (cause) {
-      deferReservedBootstrap = true;
-      bootstrapFailure = { cause };
-    }
-  }
+  const bootstrap = await offerReservedBootstrap(limit, judge);
 
-  const goalIdeas = await unjudgedGoalIdeas(goalMax, bootstrapId);
-  const ordinaryLimit = limit - (bootstrapId === null ? 0 : 1);
-  const judgeOrdinary = await prepareOrdinaryJudgments(ordinaryLimit, goalIdeas, bootstrapId);
+  const goalIdeas = await unjudgedGoalIdeas(goalMax, bootstrap.candidateId);
+  const judgeOrdinary = await prepareOrdinaryJudgments(limit, goalIdeas, bootstrap);
   const started = Date.now();
   let judgedGoal = 0;
   for (const candidate of goalIdeas) {
@@ -4184,23 +4192,28 @@ export async function judgeUnjudgedCandidates(limit: number, judge: (id: string)
     judgedGoal += 1;
   }
   await judgeOrdinary(judge);
-  // Keep a bootstrap failure visible without denying the ordinary fallback.
-  if (bootstrapFailure) throw bootstrapFailure.cause;
 }
 
-/** Snapshot the ordinary queue before the goal pass, then spend its existing budget afterwards. */
+/** Snapshot ordinary candidates before goal judging, allowing for a reserved turn already offered. */
 export async function prepareOrdinaryJudgments(
   limit: number,
   goalIdeas: { id: string }[],
-  alreadyOffered: string | null = null,
+  offered?: Awaited<ReturnType<typeof offerReservedBootstrap>>,
 ): Promise<(judge: (id: string) => Promise<void>) => Promise<void>> {
   const excluded = new Set(goalIdeas.map(({ id }) => id));
-  if (alreadyOffered !== null) excluded.add(alreadyOffered);
-  const ordinary = limit <= 0 ? [] : (await unjudged(limit + excluded.size))
+  if (offered?.candidateId) excluded.add(offered.candidateId);
+  const remaining = limit - (offered?.candidateId ? 1 : 0);
+  const ordinary = remaining <= 0 ? [] : (await unjudged(remaining + excluded.size))
     .filter(({ id }) => !excluded.has(id))
-    .slice(0, limit);
+    .slice(0, remaining);
   return async (judge) => {
-    for (const { id } of ordinary) await judge(id);
+    const bootstrap = offered ?? await offerReservedBootstrap(limit, judge, excluded);
+    const offers = !offered && bootstrap.candidateId !== null
+      ? ordinary.filter(({ id }) => id !== bootstrap.candidateId).slice(0, limit - 1)
+      : ordinary;
+    for (const { id } of offers) await judge(id);
+    // Keep a bootstrap failure visible without denying the ordinary fallback.
+    if (bootstrap.failure) throw bootstrap.failure.cause;
   };
 }
 
