@@ -479,7 +479,7 @@ describe('goals inventory', () => {
     await runIndustryKernel(projectId);
     // And one opening a person entered by hand: X10 counts it.
     const byHand = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'A hand-entered opening in Canada', mechanism: 'OTHER', currency: 'USD' });
-    await recordCashEvent({ projectId, opportunityId: byHand.id, kind: 'CASH_OPPORTUNITY_CREATED', actorRef: `person:${userId}`, summary: 'entered by hand' });
+    await recordCashEvent({ projectId, opportunityId: byHand.id, kind: 'CASH_OPPORTUNITY_CAPTURED', actorRef: `person:${userId}`, summary: 'entered by hand' });
 
     const lines = await inventoryLines({ days: 7 });
     const text = lines.join('\n');

@@ -1217,7 +1217,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const { cardFactsForProject } = await import('../server/repos/cashCardFacts.ts');
   const { contradictionCounts } = await import('../server/repos/commercialKnowledge.ts');
   const { claimsByIds } = await import('../server/repos/research.ts');
-  const { cashEventsOfKindInProject, listCashEventsFor } = await import('../server/repos/cashMode.ts');
+  const { cashEventsOfKindInProject, opportunityFilingActors } = await import('../server/repos/cashMode.ts');
   const { listGoals } = await import('../server/repos/russellAuthority.ts');
   const { missionsForRounds } = await import('../server/services/russell/roundMissions.ts');
   const { ROUND_GAPS_READ_LIMIT, roundGaps } = await import('../server/services/research/goalContinuation.ts');
@@ -1418,12 +1418,12 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     const grant = standingWorldGrant(await listGoals(projectId), readAt);
     if (grant && nodes.length > 0 && !kernelRounds.some((one) => inWindow(one.openedAt))) silent.push(`standing discovery in ${projectId}: grant ${grant.id} live, no round opened`);
 
-    // X10: who created each fresh opening, by its first recorded event.
-    for (const one of fresh.slice(0, 2_000)) {
-      const events = await listCashEventsFor(one.id, 500);
-      const first = events[events.length - 1];
-      if (!first) actors.unrecorded += 1;
-      else if (first.actorRef === 'BRAIN') actors.brain += 1;
+    // X10: attribute every fresh opening to its earliest filing receipt.
+    const filingActors = await opportunityFilingActors(projectId, fresh.map((one) => one.id), now.toISOString());
+    for (const one of fresh) {
+      const actor = filingActors.get(one.id);
+      if (!actor) actors.unrecorded += 1;
+      else if (actor === 'BRAIN') actors.brain += 1;
       else actors.other += 1;
     }
   }
@@ -1475,7 +1475,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     `X7 yield steering: rank correlation between a subject's yield and its next asks ${rho === null ? 'n/a' : rho.toFixed(3)} over ${yieldPairs.length} subject(s)`,
     `X8 unlaunched: ${closed.unlaunched} of ${closed.all} round(s) closed ABANDONED without launching (${pct(closed.unlaunched, closed.all)}); ${closed.reopened} reopened, ${closed.left} left`,
     `X9 clocks: ${passErrors.length} discovery pass error(s) on the last tick${passErrors.length ? ` [${passErrors.map((one) => one.slice(0, 120)).join('; ')}]` : ''}; ${silent.length} silent clock(s)${silent.length ? ` [${silent.join('; ')}]` : ''}`,
-    `X10 actors: ${actors.other} opening(s) created by a non-BRAIN actor, ${actors.brain} by BRAIN, ${actors.unrecorded} with no recorded event`,
+    `X10 actors: ${actors.other} opening(s) created by a non-BRAIN actor, ${actors.brain} by BRAIN, ${actors.unrecorded} with no recorded filing actor`,
   ];
 }
 

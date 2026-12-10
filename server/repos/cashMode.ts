@@ -275,6 +275,41 @@ export async function listCashEventsFor(
   return rows.map(mapEvent);
 }
 
+const OPPORTUNITY_FILING_KINDS = [
+  'CASH_OPPORTUNITY_CAPTURED',
+  'CASH_OPPORTUNITY_HARVESTED',
+  'CASH_ROUTE_PROPOSED',
+  'DEALFLOW_DEAL_PROMOTED',
+  'PUZZLE_PRODUCT_PROMOTED',
+];
+
+/** The first filing receipt for each opening as of the report, independent of later edits. */
+export async function opportunityFilingActors(
+  projectId: string,
+  opportunityIds: readonly string[],
+  asOf: string,
+): Promise<Map<string, string>> {
+  const actors = new Map<string, string>();
+  const unique = [...new Set(opportunityIds)];
+  for (let i = 0; i < unique.length; i += 400) {
+    const ids = unique.slice(i, i + 400);
+    const events = await getDb().all<{ opportunity_id: string; actor_ref: string }>(
+      `SELECT opportunity_id, actor_ref FROM (
+         SELECT opportunity_id, actor_ref,
+                ROW_NUMBER() OVER (PARTITION BY opportunity_id ORDER BY created_at, id) AS filing_order
+           FROM cash_events
+          WHERE opportunity_id IN (${ids.map(() => '?').join(', ')})
+            AND kind IN (${OPPORTUNITY_FILING_KINDS.map(() => '?').join(', ')})
+            AND project_id = ? AND created_at <= ?
+       ) filing_receipts
+       WHERE filing_order = 1`,
+      [...ids, ...OPPORTUNITY_FILING_KINDS, projectId, asOf],
+    );
+    for (const event of events) actors.set(event.opportunity_id, event.actor_ref);
+  }
+  return actors;
+}
+
 /** Every event of one kind in a project, oldest first and unbounded. */
 export async function cashEventsOfKindInProject(projectId: string, kind: string): Promise<CashEvent[]> {
   const rows = await getDb().all<CashEventRow>(
