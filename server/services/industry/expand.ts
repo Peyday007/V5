@@ -203,7 +203,7 @@ export function unrepresentedRoleAsks(input: {
  * (`evidenceFromMap` → `assembleEvidence` → `commercialRoles`), and
  * `unrepresentedRoleAsks` names the roles no record represents. An open role
  * round or a completed answer excludes another ask. Under standing authority,
- * an abandoned probe with no findings can return after the discovery cooldown.
+ * a failed mission with no findings can return after the discovery cooldown.
  * Prefer roles with no attempt so failures cannot crowd out fresh coverage.
  */
 export async function roleAsksFromSnapshot(snapshot: GraphSnapshot, limit: number, standing = false): Promise<Ask[]> {
@@ -222,7 +222,7 @@ export async function roleAsksFromSnapshot(snapshot: GraphSnapshot, limit: numbe
     .filter((one) => one.parentId === null && one.retiredAt === null)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const out: Ask[] = [];
-  const retries: Ask[] = [];
+  const retries: { ask: Ask; candidateId: string }[] = [];
   for (const root of roots) {
     const map = evidenceFromMap(subtreeFor(snapshot.nodes, root.name), snapshot.constraints);
     if (map.flows.length === 0) continue;
@@ -235,16 +235,33 @@ export async function roleAsksFromSnapshot(snapshot: GraphSnapshot, limit: numbe
         if (out.length >= room) return out;
         continue;
       }
-      if (!standing || retries.length >= room) continue;
+      if (!standing) continue;
       if (attempts.some((one) => one.state !== 'ABANDONED' || (one.found ?? 0) > 0)) continue;
       const last = attempts.reduce((latest, one) => one.round > latest.round ? one : latest);
       if (last.cashModeId !== null) continue;
       const elapsed = Date.parse(snapshot.at) - Date.parse(last.harvestedAt ?? last.openedAt);
       if (!Number.isFinite(elapsed) || elapsed < ROUND_COOL_OFF_MS) continue;
-      retries.push({ ...ask, round: last.round + 1, why: `${ask.why} The previous standing probe ended without findings and its retry cooldown has passed.` });
+      retries.push({
+        ask: { ...ask, round: last.round + 1, why: `${ask.why} The previous standing mission failed without findings and its retry cooldown has passed.` },
+        candidateId: last.candidateId,
+      });
     }
   }
-  return [...out, ...retries.slice(0, room - out.length)];
+  if (retries.length === 0) return out;
+  // An ABANDONED round also represents cancellation or a rejected idea with
+  // no mission. Only positive failed-mission lineage justifies another ask.
+  const missions = await missionsForRounds(retries.map((retry) => retry.candidateId)).catch(() => {
+    console.warn('[brain] failed to read mission lineage for standing role retries');
+    return null;
+  });
+  if (!missions) return out;
+  for (const retry of retries) {
+    const latest = missions.get(retry.candidateId)?.latest;
+    if (latest?.state !== 'FAILED' || latest.projectId !== snapshot.projectId) continue;
+    out.push(retry.ask);
+    if (out.length >= room) break;
+  }
+  return out;
 }
 
 function roleTitle(label: string, path: readonly string[]): string {
