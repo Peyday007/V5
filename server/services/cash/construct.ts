@@ -752,7 +752,7 @@ export function addGraphParts(
  * from the properties the goal needs — decompose each, stress it, and rank
  * them. Pure over the rows it reads; writes nothing.
  */
-export async function constructArrangements(input: ConstructionInput): Promise<ConstructedArrangement[]> {
+export async function constructArrangements(input: ConstructionInput, trace?: (label: string) => void): Promise<ConstructedArrangement[]> {
   const now = input.now ?? new Date();
   const exclusions = input.exclusions ?? [];
   const limits: GoalLimits = input.limits ?? {
@@ -770,6 +770,7 @@ export async function constructArrangements(input: ConstructionInput): Promise<C
   const facts = await cardFactsForProject(input.projectId);
   const evidencedPayer = new Set(facts.filter((one) => one.field === 'payer' && one.kind === 'EVIDENCE').map((one) => one.opportunityId));
   const shown = await shownWorkingIn(input.projectId, facts);
+  trace?.('local construction inputs read');
   const allowed = (text: string | null | undefined) => !excludedBy(text, exclusions);
 
   // Parts, grouped by the part of the economy they belong to.
@@ -840,9 +841,11 @@ export async function constructArrangements(input: ConstructionInput): Promise<C
    */
   const precedentByBase = heldPrecedents(opportunities.filter((o) => allowed(o.title)), shown);
 
+  trace?.('construction parts assembled');
   const { priced, tiedUp, facts: factObs, capability, paysFor } = await heldEvidence(input, opportunities, allowed);
   // What each buyer population is shown paying for, wherever it was filed: a design whose own sector names no need takes it (`forEachCandidate`).
   const paidFor = paidForParts(opportunities, paysFor, allowed);
+  trace?.('construction evidence read');
   /*
    * The same inputs construct the same arrangements, so a plan re-read whose map, openings,
    * facts and limits did not move reuses the last construction instead of composing up to
@@ -857,6 +860,7 @@ export async function constructArrangements(input: ConstructionInput): Promise<C
    * rather than recomposed — after a restart, a deploy or by another goal.
    */
   const { known, reusable, held: leaders } = await libraryFor(input.projectId, input.goalId);
+  trace?.('construction library indexed');
   const rotation = rotationWindow(now);
   /*
    * The relational event graph (ALGO-16-1 items 3–4): brought up to date with
@@ -877,19 +881,29 @@ export async function constructArrangements(input: ConstructionInput): Promise<C
    * supplier stay questions for research to answer, never facts.
    */
   addGraphParts(graphReport.result.kept, allowed, sector);
+  trace?.('construction graph read and parts added');
   // What the rows state about each lever's parts, each payer's contract limit, and the real limits leverage is judged against (S-0103).
   const { leverEvidence, contractLimits } = await leverInputs(input, opportunities, facts, allowed);
   const constraints = await leverageConstraints(input, limits);
+  trace?.('construction lever inputs and constraints read');
   const memoKey = createHash('sha256')
     .update(JSON.stringify({ day: now.toISOString().slice(0, 10), input: { ...input, now: undefined, limits: undefined }, limits, targets, exclusions, sectors: [...sectors.values()], precedent: [...precedentByBase.entries()].map(([k, o]) => [k, o.id]), priced, tiedUp, factObs, paidFor, leverEvidence, contractLimits, constraints, openings: opportunities.map((o) => [o.id, o.payer, o.mechanism, o.state, o.updatedAt]), known, leaders, rotation }))
     .digest('hex');
   const held = constructionMemo.get(memoKey);
-  if (held && Date.now() - held.at < CONSTRUCTION_MEMO_MS) return structuredClone(held.result);
+  const freshMemo = held && Date.now() - held.at < CONSTRUCTION_MEMO_MS ? held : undefined;
+  trace?.('construction memo key calculated');
+  if (freshMemo) {
+    const result = structuredClone(freshMemo.result);
+    trace?.('construction memo copied');
+    return result;
+  }
   const job: ConstructionJob = { sectors: [...sectors.values()], opportunities, precedent: [...precedentByBase.entries()], capability, paidFor, priced, tiedUp, facts: factObs, leverEvidence, contractLimits, input, limits, targets, exclusions, now, constraints, known, reuse: [], held: leaders, rotation };
   // How many candidates the parts support, against how many are composed, and why each composed one was: the cut is reported, never silent (K-2).
   const selection = selectCandidates(job);
+  trace?.('construction candidates selected');
   // The stored designs this pass reuses, and only those: never the whole library (`reuseFor`).
   job.reuse = await reuseFor(job, selection, reusable);
+  trace?.('construction reusable designs read');
   const { considered } = selection;
   /*
    * Composing is synchronous quantitative work — several reconstructions per
@@ -904,9 +918,13 @@ export async function constructArrangements(input: ConstructionInput): Promise<C
    */
   let ranked: ConstructedArrangement[];
   const plan = compositionPlan(job, selection);
+  trace?.('construction composition plan prepared');
   if (plan.filter((one) => !one.stored).length + MAX_REVERSE <= INLINE_COMPOSITIONS) {
+    trace?.('construction composing inline');
     ranked = await composeConstruction(job, YIELD_EVERY_MS, plan);
+    trace?.('construction composed inline');
   } else {
+    trace?.('construction evaluator envelope started');
     const { sharedEvaluator } = await import('../goals/reasoning/evaluatorPool.ts');
     const evaluator = sharedEvaluator();
     try {
@@ -914,6 +932,7 @@ export async function constructArrangements(input: ConstructionInput): Promise<C
     } finally {
       await evaluator.close();
     }
+    trace?.('construction evaluator envelope finished (setup, queue, execution or fallback)');
   }
   // The goal's leaders are marked, so the model's few slots hold them as construction did (P4).
   const leading = new Set(leaders);
@@ -936,6 +955,7 @@ export async function constructArrangements(input: ConstructionInput): Promise<C
     reused: ranked.filter((one) => one.composedUnder !== undefined && reusable.has(one.composedUnder)).length,
     at: now.toISOString(),
   });
+  trace?.('construction results retained');
   return ranked;
 }
 

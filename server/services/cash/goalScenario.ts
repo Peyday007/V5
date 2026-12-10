@@ -81,14 +81,14 @@ export function lastPlanTrace(): { scope: string; label: string; at: number } | 
 
 export function planTrace(scope: string, env = process.env): (label: string) => void {
   if (!env['BRAIN_PLAN_TRACE']) return () => {};
-  const start = Date.now();
+  const start = performance.now();
   let last = start;
-  lastTrace = { scope, label: 'start', at: start };
+  lastTrace = { scope, label: 'start', at: Date.now() };
   return (label) => {
-    const now = Date.now();
-    console.error(`  trace ${scope} +${now - last}ms (${now - start}ms) ${label}`);
+    const now = performance.now();
+    console.error(`  trace ${scope} +${Math.round(now - last)}ms (${Math.round(now - start)}ms) ${label}`);
     last = now;
-    lastTrace = { scope, label, at: now };
+    lastTrace = { scope, label, at: Date.now() };
   };
 }
 

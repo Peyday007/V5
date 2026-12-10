@@ -7306,7 +7306,7 @@ async function composedGoalArrangements(goal: Workstream, target: TargetReading,
   const trace = planTrace('construct');
   const constructionInput = await constructionInputFor(goal, target, now, bestReachCents);
   trace('construction input');
-  const constructed = await constructArrangements(constructionInput);
+  const constructed = await constructArrangements(constructionInput, trace);
   trace(`composed ${constructed.length}`);
   const arrangements = constructed.filter((one) => namesABuyerPopulation(one.demand.name));
   trace(`over a population ${arrangements.length}`);
