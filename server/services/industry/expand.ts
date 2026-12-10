@@ -743,6 +743,13 @@ async function file(input: {
   const finding = claim.structuralFinding;
   const subject = claim.structuralSubject;
   if (!finding || !subject) return false;
+  if (claim.contradictionState === 'CONTESTED' || claim.contradictionState === 'REFUTED') {
+    out.refused.push({
+      claimId: claim.id,
+      why: `The source claim is ${claim.contradictionState.toLowerCase()}; the map requires current support for this finding.`,
+    });
+    return false;
+  }
 
   const kind = nodeKindForFinding(finding);
   if (kind === 'BUYER_TYPE' && !(round.purpose === 'BOOTSTRAP' && !round.nodeId) && !namesABuyerPopulation(subject)) {
