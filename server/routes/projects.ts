@@ -6,6 +6,7 @@
  * with `recomputeProject`, so the response already carries the state the UI
  * needs to re-render and nobody has to remember to refresh anything.
  */
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { Router } from 'express';
 import { getDb } from '../db/database.ts';
 import { findCashRoot } from '../services/cash/root.ts';
@@ -304,6 +305,10 @@ projectsRouter.patch(
     const status = optionalEnum<ProjectStatus>(body['status'], PROJECT_STATUSES, 'status');
     const versionPolicy = mergeVersionPolicy(body['versionPolicy'], project.versionPolicy);
     const settings = optionalRecord(body['settings'], 'settings');
+    if (project.id === SYSTEM_COMMERCIAL_PROJECT_ID &&
+      ((status !== undefined && status !== 'ACTIVE') || (northStar !== undefined && northStar !== null))) {
+      throw badRequest('The internal commercial discovery project stays active and goal-free. Its deployment stop controls execution.');
+    }
 
     const updated =
       await updateProject(project.id, {
