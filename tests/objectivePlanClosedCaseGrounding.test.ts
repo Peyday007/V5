@@ -497,6 +497,50 @@ describe('explicit supplied ordinal schedule redo', () => {
     ]);
   });
 
+  it.each([
+    ['missing envelope', 'did not parse as a JSON object with a strategies array'],
+    ['empty array', 'previous strategies array was empty'],
+    ['invalid row', 'failed schedule schema validation'],
+  ])('uses parser feedback in the same bounded second writer turn for %s', async (shape, feedback) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Scoped parser retry', intent: base, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const calls: ObjectiveRole[] = [];
+    const writerPrompts: string[] = [];
+    const unpersisted = 'previous raw model content must not be echoed';
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      calls.push(role);
+      if (role === 'CRITIC') return JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+      writerPrompts.push(prompt);
+      const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+      const strategy = {
+        ...leading, key: 'S1', obligations: [totals],
+        assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+      };
+      if (writerPrompts.length === 1) {
+        if (shape === 'missing envelope') return unpersisted;
+        if (shape === 'empty array') return '{"strategies":[]}';
+        return JSON.stringify({ strategies: [{ ...strategy, name: unpersisted, assumptions: [] }] });
+      }
+      if (!prompt.includes(feedback)) return '{}';
+      return JSON.stringify({ strategies: [strategy] });
+    };
+    const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+    expect(calls).toEqual(['STRATEGIST', 'STRATEGIST', 'CRITIC']);
+    expect(writerPrompts[0]).not.toContain(feedback);
+    expect(writerPrompts[1]).toContain(feedback);
+    expect(writerPrompts[1]).not.toContain(unpersisted);
+    if (shape === 'invalid row') {
+      expect(writerPrompts[1]).toContain('source ref of a relevant GIVEN premise');
+      expect(writerPrompts[1]).toContain('Set timeDays to null');
+      expect(writerPrompts[1]).toContain('names an earlier step id');
+    }
+    expect(reading.verdict).toBe('PLAN_READY');
+    expect(reading.chosenStrategy).toBe('S1');
+    expect(JSON.stringify(reading)).not.toContain(unpersisted);
+  });
+
   it('revalidates the previous independently critiqued components on the same redo', async () => {
     const { project } = await freshProject();
     const goal = await createWorkstream({
@@ -572,6 +616,8 @@ describe('explicit supplied ordinal schedule redo', () => {
     const model: ObjectiveModel = async (role, _system, prompt) => {
       roles.push(role);
       expect(prompt).not.toContain('Reply with one strategy');
+      expect(prompt).not.toContain('previous candidate output');
+      expect(prompt).not.toContain('previous reply did not parse');
       return JSON.stringify({ strategies: [leading] });
     };
     const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
