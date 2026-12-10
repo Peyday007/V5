@@ -2125,24 +2125,12 @@ async function tickOnce(owner: string): Promise<TickReport> {
        * run. Every tick now judges until its time budget, which is what binds;
        * under pressure the budget halves rather than the count.
        */
-      const shed = databasePressure().state === 'SHEDDING';
-      const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
-      const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
-      const goalIdeas = await unjudgedGoalIdeas(goalMax);
-      const judgeOrdinary = await prepareOrdinaryJudgments(cycle.maxLaunchesPerCycle, goalIdeas);
       const judgeOne = async (id: string) => {
         const outcome = await judgeCandidate(id);
         if (outcome.answeredByArchive) report.answeredByArchive.push(id);
         else if (outcome.ok) report.planning.push(id);
       };
-      const started = Date.now();
-      let judgedGoal = 0;
-      for (const candidate of goalIdeas) {
-        if (judgedGoal >= GOAL_JUDGMENTS_PER_TICK && Date.now() - started >= goalBudgetMs) break;
-        await judgeOne(candidate.id);
-        judgedGoal += 1;
-      }
-      await judgeOrdinary(judgeOne);
+      await judgeUnjudgedCandidates(cycle.maxLaunchesPerCycle, judgeOne);
     });
 
     /*
@@ -4121,7 +4109,7 @@ export const GOAL_JUDGING_BUDGET_MS = 45_000;
  * goes before any project's second (ties by age, so the turn rotates), the
  * goal's own tier order inside a project.
  */
-export async function unjudgedGoalIdeas(limit: number): Promise<{ id: string }[]> {
+export async function unjudgedGoalIdeas(limit: number, alreadyOffered: string | null = null): Promise<{ id: string }[]> {
   return getDb().all<{ id: string }>(
     `SELECT w.id FROM (
        SELECT c.id, c.created_at AS k_created, c.rowid AS k_seq,
@@ -4131,10 +4119,11 @@ export async function unjudgedGoalIdeas(limit: number): Promise<{ id: string }[]
               ) AS rn
          FROM russell_candidates c
         WHERE c.priority IS NULL AND c.state <> 'MERGED' AND c.project_id IS NOT NULL AND ${goalIdeaSql('c')}
+          ${alreadyOffered === null ? '' : 'AND c.id <> ?'}
      ) w
      ORDER BY w.rn, w.k_created, w.k_seq
      LIMIT ?`,
-    [Math.max(0, limit)],
+    alreadyOffered === null ? [Math.max(0, limit)] : [alreadyOffered, Math.max(0, limit)],
   );
 }
 
@@ -4161,33 +4150,57 @@ async function unjudgedSystemCommercialBootstrap(): Promise<string | null> {
 // The existing pass guard serializes these attempts, so this needs no durable queue state.
 let deferReservedBootstrap = false;
 
+export async function judgeUnjudgedCandidates(limit: number, judge: (id: string) => Promise<void>): Promise<void> {
+  const shed = databasePressure().state === 'SHEDDING';
+  const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
+  const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
+  // A full goal ranking can time out (production 48590676980). Offer the bounded
+  // bootstrap turn before the ranked reads so a later failure cannot undo its judgment.
+  const ordinaryOnly = deferReservedBootstrap;
+  deferReservedBootstrap = false;
+  let bootstrapId: string | null = null;
+  let bootstrapFailure: { cause: unknown } | null = null;
+  if (limit > 0 && !ordinaryOnly) {
+    try {
+      bootstrapId = await unjudgedSystemCommercialBootstrap();
+      if (bootstrapId !== null) {
+        deferReservedBootstrap = true;
+        await judge(bootstrapId);
+      }
+    } catch (cause) {
+      deferReservedBootstrap = true;
+      bootstrapFailure = { cause };
+    }
+  }
+
+  const goalIdeas = await unjudgedGoalIdeas(goalMax, bootstrapId);
+  const ordinaryLimit = limit - (bootstrapId === null ? 0 : 1);
+  const judgeOrdinary = await prepareOrdinaryJudgments(ordinaryLimit, goalIdeas, bootstrapId);
+  const started = Date.now();
+  let judgedGoal = 0;
+  for (const candidate of goalIdeas) {
+    if (judgedGoal >= GOAL_JUDGMENTS_PER_TICK && Date.now() - started >= goalBudgetMs) break;
+    await judge(candidate.id);
+    judgedGoal += 1;
+  }
+  await judgeOrdinary(judge);
+  // Keep a bootstrap failure visible without denying the ordinary fallback.
+  if (bootstrapFailure) throw bootstrapFailure.cause;
+}
+
 /** Snapshot the ordinary queue before the goal pass, then spend its existing budget afterwards. */
 export async function prepareOrdinaryJudgments(
   limit: number,
   goalIdeas: { id: string }[],
+  alreadyOffered: string | null = null,
 ): Promise<(judge: (id: string) => Promise<void>) => Promise<void>> {
-  const goalIds = new Set(goalIdeas.map(({ id }) => id));
-  const ordinary = (await unjudged(limit + goalIdeas.length))
-    .filter(({ id }) => !goalIds.has(id))
+  const excluded = new Set(goalIdeas.map(({ id }) => id));
+  if (alreadyOffered !== null) excluded.add(alreadyOffered);
+  const ordinary = limit <= 0 ? [] : (await unjudged(limit + excluded.size))
+    .filter(({ id }) => !excluded.has(id))
     .slice(0, limit);
   return async (judge) => {
-    let reserved: string | null = null;
-    let lookupFailure: { cause: unknown } | null = null;
-    if (limit > 0 && !deferReservedBootstrap) {
-      try {
-        reserved = await unjudgedSystemCommercialBootstrap();
-      } catch (cause) {
-        lookupFailure = { cause };
-      }
-    }
-    const bootstrapId = reserved !== null && !goalIds.has(reserved) ? reserved : null;
-    deferReservedBootstrap = bootstrapId !== null || lookupFailure !== null;
-    const offers = bootstrapId === null
-      ? ordinary
-      : [{ id: bootstrapId }, ...ordinary.filter(({ id }) => id !== bootstrapId).slice(0, limit - 1)];
-    for (const { id } of offers) await judge(id);
-    // Keep the optional lookup failure visible to the existing pass reporter.
-    if (lookupFailure) throw lookupFailure.cause;
+    for (const { id } of ordinary) await judge(id);
   };
 }
 
