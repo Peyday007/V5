@@ -2410,6 +2410,18 @@ async function reviewGroundedDraft(
   return { outcome: 'ACCEPTED' as const, proposal, findings, refuted, review };
 }
 
+function pendingGroundingReview(reading: Pick<ObjectiveReadingRecord, 'decision' | 'verdict'>) {
+  const grounding = reading.decision.closedCaseGrounding as {
+    outcome?: string; strategy?: string; round?: number;
+    sourceReadingKey?: string;
+    sourceGoverningSignature?: string;
+    pending?: { revised: unknown; inputSignature: string; originalSignature: string };
+  } | undefined;
+  return reading.verdict === 'NEEDS_EVIDENCE' &&
+    grounding?.outcome === 'CRITIQUE_UNAVAILABLE' && grounding.pending ? grounding : null;
+}
+
+
 interface Seed {
   previous: { id: string; readingKey: string; verdict: ObjectiveVerdict } | null;
   strategies: ObjectiveStrategy[];
@@ -2472,9 +2484,10 @@ function acrossReadingsRecord(seed: Seed, judged: JudgedStrategy[], firstRound: 
 }
 
 /** A held reading that ended with confirmed critical findings is due again once the retry interval has passed. */
-export function repairDue(reading: Pick<ObjectiveReadingRecord, 'verdict' | 'strategies' | 'createdAt'>, now: Date): boolean {
+export function repairDue(reading: Pick<ObjectiveReadingRecord, 'verdict' | 'strategies' | 'createdAt' | 'decision'>, now: Date): boolean {
   if (reading.verdict === 'DEGRADED' || reading.verdict === 'PLAN_READY') return false;
   if (now.getTime() - Date.parse(reading.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS) return false;
+  if (pendingGroundingReview(reading)) return true;
   const rows = (Array.isArray(reading.strategies) ? reading.strategies : []) as Partial<JudgedStrategy>[];
   return rows.some((j) => j?.status === 'REJECTED' && critical(j.findings ?? []).length > 0);
 }
@@ -2538,6 +2551,66 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       log,
       error,
     });
+
+  const predecessor = stored.latest;
+  const grounding = predecessor && pendingGroundingReview(predecessor);
+  if (predecessor && grounding && (!model || !schedulerTurn)) return { reading: predecessor, created: false };
+  const sameGroundingContext = grounding?.pending &&
+    grounding.pending.inputSignature === groundingSignature(interp, evidence) &&
+    grounding.sourceGoverningSignature === groundingSignature(readingContext.provenance.governingIntent);
+  if (stored.count === 1 && predecessor && grounding?.pending && sameGroundingContext) {
+    const started = performance.now();
+    const judged = predecessor.strategies as JudgedStrategy[];
+    const leading = leadingClosedCaseCandidate(interp, judged);
+    const pending = grounding.pending;
+    const exactInput = grounding.sourceReadingKey === predecessor.readingKey && predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest &&
+      !interp.commercial && forbidsExternalResearch(goal.intent) && evidence.some((item) => item.given);
+    const original = leading?.strategy;
+    const exactLead = original && original.key === grounding.strategy && original.key === predecessor.chosenStrategy &&
+      pending.originalSignature === groundingSignature(original);
+    const round = grounding.round;
+    const priorCritique = predecessor.critique[predecessor.critique.length - 1] as { round?: number } | undefined;
+    const priorIterations = (predecessor.decision.iterations ?? []) as RepairIteration[];
+    const lastIteration = priorIterations[priorIterations.length - 1];
+    // Unparseable structural revisions leave an iteration without a critique.
+    const exactRound = round !== undefined && round <= OBJECTIVE_MAX_REPAIR_ROUNDS &&
+      priorCritique?.round !== undefined && priorCritique.round > 0 && priorCritique.round < round && lastIteration !== undefined &&
+      ((lastIteration.stopped === 'NO_CRITICAL' && lastIteration.round === round - 1) ||
+        (lastIteration.stopped === 'MAX_ROUNDS' && lastIteration.round === round && round === OBJECTIVE_MAX_REPAIR_ROUNDS));
+    const parsed = exactInput && exactLead && exactRound ? parseStrategy(pending.revised, sources, original.key, allowOrdinal) : null;
+    const draft = parsed && original ? groundedDraft(original, parsed, assumptionShare(original) > MAX_UNSUPPORTED_SHARE) : null;
+    const exactDraft = draft && groundingSignature(draft) === groundingSignature(pending.revised);
+    log.carriedWriterRoutes = writerRoutesFrom(predecessor.calls.attempts, predecessor.calls.carriedWriterRoutes);
+    const checked = model && leading && exactDraft
+      ? await reviewGroundedDraft(model, log, deadline, interp, evidence, judged, leading, draft)
+      : null;
+    const critiqueRounds = [...predecessor.critique];
+    const elapsedMs = Math.round(performance.now() - started);
+    let iterations = priorIterations;
+    if (leading && checked?.outcome === 'ACCEPTED' && round !== undefined) {
+      Object.assign(leading, checked.proposal);
+      critiqueRounds.push({ round, findings: checked.findings, refuted: checked.refuted });
+      const remaining = confirmedDefects(judged);
+      iterations = priorIterations.filter((item) => item.round < round).map((item) => ({ ...item }));
+      const previousIteration = iterations[iterations.length - 1];
+      if (previousIteration) delete previousIteration.stopped;
+      iterations.push({ round, elapsedMs, critiqueMs: elapsedMs, revised: [leading.strategy.key],
+        unparsed: [], found: remaining, fixed: [], introduced: [],
+        stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
+    }
+    const decision = checked?.outcome === 'ACCEPTED' ? decideObjective(interp, judged, construction.questions) : null;
+    const outcome = checked?.outcome ?? 'INPUT_OR_DRAFT_MISMATCH';
+    return persist(inputs, now, {
+      verdict: decision?.verdict ?? predecessor.verdict,
+      chosen: decision?.chosen ?? predecessor.chosenStrategy,
+      strategies: judged, critique: critiqueRounds,
+      decision: { ...(decision ?? decideObjective(interp, judged, construction.questions)), ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), iterations,
+        closedCaseGroundingRetry: { predecessor: predecessor.id, outcome, round,
+          strategy: grounding.strategy, elapsedMs,
+          ...(checked && 'review' in checked ? { review: checked.review } : {}) } },
+      log, error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
+    });
+  }
 
   if (!model) return degraded('no model lane configured');
 
