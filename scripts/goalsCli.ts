@@ -58,8 +58,8 @@ import { getOrchestration } from '../server/repos/research.ts';
 import { listProjects } from '../server/repos/projects.ts';
 import { WORKSTREAM_PURPOSES, type LinkKind, type WorkstreamPurpose } from '../server/domain/register.ts';
 import { GOAL_COMMITMENTS, type GoalCommitment } from '../server/domain/goals.ts';
-import { epistemicStatusOf } from '../server/domain/researchIntegrity.ts';
-import type { IndustryRound, ResearchClaim } from '../server/domain/types.ts';
+import { currentDirectEvidence } from '../server/domain/researchIntegrity.ts';
+import type { IndustryRound } from '../server/domain/types.ts';
 import { assembleGoals, type GoalView } from '../server/services/goals/model.ts';
 import { briefFrom } from '../server/services/goals/briefing.ts';
 import { unfiledWork } from '../server/services/register/unfiled.ts';
@@ -1181,29 +1181,6 @@ function observedBreadth(counts: Map<string, number>, total: number, label: stri
   return `${counts.size} known ${label}(s) [${top(counts)}], ${total - known} unknown, leading share ${share}`;
 }
 
-/** The card's EVIDENCE label records provenance at filing. X4 reads the source's standing today. */
-function hasCurrentObservedEvidence(claim: ResearchClaim | undefined, now: string): boolean {
-  if (!claim?.accepted || !claim.sourced || claim.validationState !== 'SOURCED' || claim.derived || !claim.sourceUrl?.trim() || !claim.evidenceExcerpt?.trim()) return false;
-  if (claim.contradictionState === 'CONTESTED' || (claim.reconciliation === 'CONTRADICTS' && claim.contradictionKind === 'DIRECT_FACTUAL_CONFLICT')) return false;
-  const status = epistemicStatusOf({
-    id: claim.id,
-    claim_type: claim.claimType,
-    accepted: Number(claim.accepted),
-    contradiction_state: claim.contradictionState,
-    retrieval_state: claim.retrievalState,
-    valid_until: claim.validUntil,
-    invalidation_met_at: claim.invalidationMetAt,
-    derived: Number(claim.derived),
-    source_url: claim.sourceUrl,
-    evidence_excerpt: claim.evidenceExcerpt,
-    source_date: claim.sourceDate,
-    retrieved_at: claim.retrievedAt,
-    primary_source: Number(claim.primarySource),
-    source_group: claim.sourceGroup,
-  }, claim.validUntil?.length === 10 ? now.slice(0, 10) : now);
-  return status === 'OBSERVED' || status === 'VERIFIED';
-}
-
 /**
  * GB2's measures over a window, Brain-wide and goal-independent: every project
  * read through its repositories, nothing filtered on a goal, nothing written.
@@ -1350,7 +1327,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
       openings += 1;
       const card = facts.get(one.id) ?? [];
       const evidenced = VERIFIED_FIELDS.filter((field) => card.some((fact) =>
-        fact.field === field && fact.kind === 'EVIDENCE' && fact.claimId && hasCurrentObservedEvidence(claims.get(fact.claimId), readAt),
+        fact.field === field && fact.kind === 'EVIDENCE' && fact.claimId && currentDirectEvidence(claims.get(fact.claimId), readAt),
       ));
       for (const field of evidenced) bump(verifiedFields, field);
       if (evidenced.length === VERIFIED_FIELDS.length) verified += 1;

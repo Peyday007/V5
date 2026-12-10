@@ -20,6 +20,8 @@
  *   * `conclusionsToReopen` — when material evidence changes, the conclusions that depended on it.
  */
 
+import type { ResearchClaim } from './types.ts';
+
 export const EPISTEMIC_STATUSES = [
   'OBSERVED',
   'VERIFIED',
@@ -93,6 +95,29 @@ export function epistemicStatusOf(c: ClaimEvidence, now: string, corroboration: 
   const contested = c.contradiction_state === 'CONTESTED';
   if (!contested && (corroboration.independentSources >= 2 || (c.primary_source === 1 && c.contradiction_state === 'SUPPORTED'))) return 'VERIFIED';
   return 'OBSERVED';
+}
+
+/** A linked claim that still supports a card fact as direct observed or verified evidence. */
+export function currentDirectEvidence(claim: ResearchClaim | undefined, now: string): boolean {
+  if (!claim?.accepted || !claim.sourced || claim.validationState !== 'SOURCED' || claim.derived || !claim.sourceUrl?.trim() || !claim.evidenceExcerpt?.trim()) return false;
+  if (claim.contradictionState === 'CONTESTED' || (claim.reconciliation === 'CONTRADICTS' && claim.contradictionKind === 'DIRECT_FACTUAL_CONFLICT')) return false;
+  const status = epistemicStatusOf({
+    id: claim.id,
+    claim_type: claim.claimType,
+    accepted: Number(claim.accepted),
+    contradiction_state: claim.contradictionState,
+    retrieval_state: claim.retrievalState,
+    valid_until: claim.validUntil,
+    invalidation_met_at: claim.invalidationMetAt,
+    derived: Number(claim.derived),
+    source_url: claim.sourceUrl,
+    evidence_excerpt: claim.evidenceExcerpt,
+    source_date: claim.sourceDate,
+    retrieved_at: claim.retrievedAt,
+    primary_source: Number(claim.primarySource),
+    source_group: claim.sourceGroup,
+  }, claim.validUntil?.length === 10 ? now.slice(0, 10) : now);
+  return status === 'OBSERVED' || status === 'VERIFIED';
 }
 
 /**
