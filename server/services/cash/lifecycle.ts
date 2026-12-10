@@ -33,6 +33,7 @@
  * wrote.
  */
 import { getProject } from '../../repos/projects.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { createLayer, listLayers } from '../../repos/layers.ts';
 import {
   activateCashMode,
@@ -124,6 +125,9 @@ export async function activate(input: {
   envelopeId?: string;
   currency?: string;
 }): Promise<LifecycleOutcome> {
+  if (input.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    return { ok: false, reason: 'The internal commercial discovery project does not run cash sprints.' };
+  }
   const objective = input.objective.trim();
   if (objective.length < 12) {
     return {
