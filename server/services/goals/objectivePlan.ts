@@ -1626,6 +1626,8 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
     `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
     ...(reviewDeliverables ? [
       'Check that each cited given premise supports the strategy. Verify requested totals against the steps and return INCOMPLETE if a requested output, total or condition check is absent or unsupported. An empty findings array alone does not verify the deliverables.',
+      // Initial and structural re-critique use a receipt per key. Grounding reviews only the revised strategy.
+      // The parser checks that each excerpt appears in that exact candidate, not that its numbers are correct.
       'For COMPLETE, put verbatim excerpts supporting every requested output in outputQuotes, using only this strategy’s summary, mechanism, step actions, resources, obligations or kill criteria. Copy claimed totals with their units. Use at most 12 excerpts, grouping outputs in one excerpt where possible. For INCOMPLETE, give the missing or unsupported output in detail and use an empty outputQuotes array.',
     ] : []),
     ...(reviewDeliverables === 'per-strategy' ? ['Return a separate deliverable review keyed by each strategy id, even when findings is empty.'] : []),

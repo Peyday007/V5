@@ -36,7 +36,7 @@ const leading = {
 
 describe('closed-case grounding follow-up', () => {
   type LeadingCase = 'unattested' | 'wrong-strategy' | 'incomplete' | 'completed-by-repair' | 'replacement-unattested' |
-    'complete-alternative' | 'complete' | 'unsupported-citation' | 'missing-citation' | 'replacement-stale-citation';
+    'complete-alternative' | 'complete' | 'unsupported-citation' | 'missing-citation' | 'replacement-stale-citation' | 'other-strategy-citation';
 
   it.each(['unattested', 'wrong-strategy', 'incomplete', 'completed-by-repair', 'replacement-unattested', 'complete-alternative', 'complete'] as const)(
     'requires a completeness review of the exact leading plan even when its premises are already cited (%s)',
@@ -47,6 +47,10 @@ describe('closed-case grounding follow-up', () => {
     'requires exact output citations on an initial review or a replacement (%s)',
     (outcome) => runLeadingCase(outcome),
   );
+
+  it('does not accept an exact quote from another candidate in the same critic prompt', async () => {
+    await runLeadingCase('other-strategy-citation');
+  });
 
   const runLeadingCase =
     async (outcome: LeadingCase) => {
@@ -60,6 +64,7 @@ describe('closed-case grounding follow-up', () => {
         'A–D are scanned and checked once, with one scanner batch per slot and checks by different operators. Both checks precede sealing all four packets at the end of slot 5, before the end-of-slot-6 cutoff.',
       ];
       const wrongTotals = 'Operators work 12 hours each (24 total); the scanner works three three-hour slots (9 hours).';
+      const unsupportedCitation = outcome === 'unsupported-citation' || outcome === 'other-strategy-citation';
       const replacement = outcome === 'replacement-unattested' || outcome === 'replacement-stale-citation';
       const calls: ObjectiveRole[] = [];
       let grounded: Omit<typeof leading, 'assumptions'> & {
@@ -75,7 +80,7 @@ describe('closed-case grounding follow-up', () => {
           grounded = {
             ...leading, assumptions,
             ...((outcome === 'complete' || outcome === 'missing-citation' || replacement) ? { obligations } : {}),
-            ...(outcome === 'unsupported-citation' ? { obligations: [wrongTotals, obligations[1]!] } : {}),
+            ...(unsupportedCitation ? { obligations: [wrongTotals, obligations[1]!] } : {}),
           };
           const premature = leading.steps.map((step) => step.id === '5' ? { ...step, startSlot: 4, endSlot: 4 } : step);
           return JSON.stringify({ strategies: [
@@ -83,7 +88,7 @@ describe('closed-case grounding follow-up', () => {
             {
               ...leading, name: 'Alternative B', mechanism: 'A distinct fallback preparation method',
               ...(outcome === 'complete-alternative' ? { assumptions, obligations, costUsd: { low: 1, high: 1 } } : {}),
-              ...(outcome === 'wrong-strategy' ? { obligations } : {}),
+              ...((outcome === 'wrong-strategy' || outcome === 'other-strategy-citation') ? { obligations } : {}),
             },
             {
               ...leading, name: 'Alternative C', mechanism: 'A separate batch-confirmation method',
@@ -98,7 +103,7 @@ describe('closed-case grounding follow-up', () => {
             ...(outcome === 'completed-by-repair' ? { obligations } : {}),
             ...(outcome === 'replacement-stale-citation' ? { obligations: [wrongTotals, obligations[1]!] } : {}),
           }] });
-          if (outcome === 'unsupported-citation' || outcome === 'missing-citation' || outcome === 'replacement-stale-citation') {
+          if (unsupportedCitation || outcome === 'missing-citation' || outcome === 'replacement-stale-citation') {
             if (!replacement || calls.filter((call) => call === 'REVISER').length === 2) expect(prompt).toContain('did not quote');
             return revision;
           }
@@ -107,7 +112,13 @@ describe('closed-case grounding follow-up', () => {
         }
         const detail = 'Operators work 9 hours each (18 total); the scanner works two three-hour slots (6 hours).';
         const complete = { verdict: 'COMPLETE', detail, outputQuotes: obligations };
-        if (outcome === 'unsupported-citation' || outcome === 'missing-citation') {
+        if (outcome === 'other-strategy-citation') {
+          expect(prompt).toContain('using only this strategy’s summary');
+          expect(prompt).toContain('"deliverableReviews"');
+          expect(prompt.split('\n').find((line) => line.startsWith('- S1 | '))).not.toContain(obligations[0]);
+          expect(prompt.split('\n').find((line) => line.startsWith('- S2 | '))).toContain(obligations[0]);
+        }
+        if (unsupportedCitation || outcome === 'missing-citation') {
           return JSON.stringify({ findings: [], deliverableReviews: { S1: outcome === 'missing-citation'
             ? { verdict: 'COMPLETE', detail }
             : complete } });
@@ -135,7 +146,7 @@ describe('closed-case grounding follow-up', () => {
       const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
       const expectedCalls = ['STRATEGIST', 'CRITIC'];
       if (outcome === 'incomplete' || outcome === 'completed-by-repair' || replacement ||
-          outcome === 'unsupported-citation' || outcome === 'missing-citation') expectedCalls.push('REVISER');
+          unsupportedCitation || outcome === 'missing-citation') expectedCalls.push('REVISER');
       if (outcome === 'completed-by-repair' || replacement) expectedCalls.push('CRITIC');
       if (outcome === 'replacement-stale-citation') expectedCalls.push('REVISER');
       if (outcome === 'complete-alternative') {
@@ -146,11 +157,17 @@ describe('closed-case grounding follow-up', () => {
       }
       expect(calls).toEqual(expectedCalls);
       expect(reading.verdict).toBe(outcome === 'complete' || outcome === 'completed-by-repair' ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
-      if (outcome === 'unsupported-citation' || outcome === 'missing-citation' || outcome === 'replacement-stale-citation') {
+      if (unsupportedCitation || outcome === 'missing-citation' || outcome === 'replacement-stale-citation') {
         expect(reading.decision.closedCaseGrounding).toMatchObject({
           outcome: 'REWRITE_NOT_ACCEPTED', round: outcome === 'replacement-stale-citation' ? 3 : 2,
         });
       }
+      if (outcome === 'other-strategy-citation') expect(reading.strategies).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          strategy: expect.objectContaining({ key: 'S1' }),
+          deliverableReview: { verdict: 'INCOMPLETE', detail: 'The independent critique did not quote the requested outputs from this exact candidate.' },
+        }),
+      ]));
       if (outcome === 'complete') expect(reading.strategies).toEqual(expect.arrayContaining([
         expect.objectContaining({ deliverableReview: expect.objectContaining({ verdict: 'COMPLETE', outputQuotes: obligations }) }),
       ]));
