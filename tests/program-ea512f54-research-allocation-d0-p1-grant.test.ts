@@ -9,7 +9,7 @@
  * granted units, once per decision, inside the headroom it measured itself and
  * under every cap it already had; the decision row says who applies it.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createBin } from '../server/repos/bins.ts';
@@ -203,6 +203,87 @@ describe('a recorded ADD_CAPACITY reaches the running pool', () => {
     expect(await applied()).toBe(1);
   }, 60_000);
 });
+
+it('joins concurrent controller calls while one grant read is in flight', async () => {
+  await queueFragments(12);
+  await getDb().run('DELETE FROM free_lane_capacity', []);
+  await getDb().run("INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES ('brain-a', 8, 20, '2026-11-14T00:00:00Z', 't'), ('brain-b', 8, 20, '2026-11-14T00:00:00Z', 't')");
+  const grant: CapacityGrant = { model: 'brain-a', units: 3, fingerprint: 'fp-concurrent', reason: 'queued', decidedAt: '' };
+  let enter!: () => void;
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let grantReads = 0;
+  startAdaptivePool({
+    config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => ({ ...calm, dbContended: true }),
+    grants: async () => {
+      grantReads++;
+      enter();
+      await held;
+      return [grant];
+    },
+  }, 60_000);
+  try {
+    await entered;
+    const first = controlStep();
+    const second = controlStep();
+    expect(second).toBe(first);
+    release();
+    expect(await second).toEqual(await first);
+    expect(grantReads).toBe(1);
+    const applied = await getDb().get<{ n: number | string }>(
+      "SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND workload_class = 'brain-a' AND reason LIKE '%(allocation fp-concurrent)%'",
+    );
+    expect(Number(applied?.n)).toBe(1);
+  } finally {
+    release();
+  }
+}, 60_000);
+
+it('persists an entered grant decision before the restarted controller loads its target', async () => {
+  await queueFragments(12);
+  const db = getDb();
+  await db.run('DELETE FROM free_lane_capacity', []);
+  await db.run("INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES ('brain-a', 8, 20, '2026-11-14T00:00:00Z', 't'), ('brain-b', 8, 20, '2026-11-14T00:00:00Z', 't')");
+  const grant: CapacityGrant = { model: 'brain-a', units: 3, fingerprint: 'fp-restart-write', reason: 'queued', decidedAt: '' };
+  let enter!: () => void;
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const run = db.run.bind(db);
+  const record = vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+    const written = await run(sql, params);
+    if (sql.includes('INSERT INTO bin_events') && params?.[1] === 'FREE_LANE_CAPACITY' &&
+        String(params[20]).includes('(allocation fp-restart-write)')) {
+      enter();
+      await held;
+    }
+    return written;
+  });
+  const options = {
+    config: CONFIG, completer, fetchSource, search: async () => [],
+    pressure: () => ({ ...calm, dbContended: true }), poolMax: null,
+  };
+  const target = async () => (await readCapacity()).find((row) => row.model === 'brain-a')?.target;
+  try {
+    startAdaptivePool({ ...options, grants: async () => [grant] }, 60_000);
+    const oldStep = controlStep();
+    await entered;
+    expect(await target()).toBe(8);
+    stopAdaptivePool();
+    const stoppedStep = controlStep();
+    startAdaptivePool({ ...options, grants: async () => [], startedAt: Date.now() }, 60_000);
+    const newStep = controlStep();
+    release();
+    expect(await oldStep).toBeNull();
+    expect(await stoppedStep).toBeNull();
+    expect((await newStep)?.models.find((row) => row.model === 'brain-a')?.target).toBe(3);
+    expect(await target()).toBe(7);
+  } finally {
+    release();
+    record.mockRestore();
+  }
+}, 60_000);
 
 describe('the decision row says the free lane applies it', () => {
   it('marks a free-lane ADD_CAPACITY as applied by its controller, and any other verdict as a recommendation', async () => {
