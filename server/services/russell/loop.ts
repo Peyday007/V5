@@ -4302,7 +4302,14 @@ export function createGoalPlanningPass(
     // lane the first turn in alternation, starting with the objective lane.
     const tryObjective = objectiveTurn;
     objectiveTurn = !objectiveTurn;
+    const turn: NonNullable<typeof pass>['ordinaryTurn'] = {
+      firstLane: tryObjective ? 'OBJECTIVE' : 'TARGETED',
+      maxReads: options.maxReads ?? null,
+      objective: 'PENDING',
+    };
+    if (pass) pass.ordinaryTurn = turn;
     if (tryObjective) {
+      turn.objective = 'ATTEMPTED';
       const result = await goalPlanningLane('OBJECTIVE', readObjective);
       if (options.maxReads !== undefined && result.goalId !== null) return;
     }
@@ -4320,11 +4327,22 @@ export function createGoalPlanningPass(
       () => null,
       (error: unknown) => {
         if (error instanceof GoalReadsFailedError) return error;
+        if (!tryObjective) {
+          turn.objective = 'TARGETED_THROW';
+          turn.targetedFailureIsInfra = Boolean(classifyInfraFailure(error));
+        }
         throw error;
       },
     );
-    if (!tryObjective && options.maxReads === undefined && !pass?.objectiveRelief) {
-      await goalPlanningLane('OBJECTIVE', readObjective);
+    if (!tryObjective) {
+      if (options.maxReads !== undefined) {
+        turn.objective = 'CAPPED_TARGETED';
+      } else if (pass?.objectiveRelief) {
+        turn.objective = 'PRIOR_RELIEF';
+      } else {
+        turn.objective = 'ATTEMPTED';
+        await goalPlanningLane('OBJECTIVE', readObjective);
+      }
     }
     if (failure) throw failure;
   };

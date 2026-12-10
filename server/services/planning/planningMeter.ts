@@ -63,6 +63,13 @@ interface ObjectiveStartupAdmission {
   admittedAt: string;
 }
 
+interface OrdinaryPlanningTurn {
+  firstLane: 'OBJECTIVE' | 'TARGETED';
+  maxReads: number | null;
+  objective: 'PENDING' | 'ATTEMPTED' | 'CAPPED_TARGETED' | 'PRIOR_RELIEF' | 'TARGETED_THROW';
+  targetedFailureIsInfra?: boolean;
+}
+
 /** Latest process-local planner activity, carried by the existing liveness record. */
 export const goalPlanningRuntime: {
   checkpoint: PlanningCheckpoint | null;
@@ -71,6 +78,7 @@ export const goalPlanningRuntime: {
     startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
     guardEndedWithWorkInFlight: boolean | null;
     objectiveRelief?: { startedAt: string; settledAt: string | null };
+    ordinaryTurn?: OrdinaryPlanningTurn;
   } | null;
   lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
   lastObjective: {

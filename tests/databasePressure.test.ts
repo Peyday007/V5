@@ -264,6 +264,53 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     expect(calls).toEqual(['objective', 'targeted', 'targeted', 'objective']);
   });
 
+  it.each(['CAPPED_TARGETED', 'TARGETED_THROW'] as const)('records why a targeted-first turn omits the ordinary reader (%s)', async (outcome) => {
+    let targets = 0;
+    let objectives = 0;
+    const run = createGoalPlanningPass(
+      async () => {
+        targets += 1;
+        if (targets === 2 && outcome === 'TARGETED_THROW') {
+          throw new Error('timeout exceeded when trying to connect');
+        }
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => {
+        objectives += 1;
+        return { read: 1, goalId: 'wst_due', verdict: null, skipped: null };
+      },
+    );
+    const report = { passFailures: [] as { pass: string; error: string }[], deferred: [] as string[] };
+    startGoalPlans(report, run);
+    await settleGoalPlans();
+    expect(goalPlanningRuntime.pass?.ordinaryTurn).toEqual({ firstLane: 'OBJECTIVE', maxReads: null, objective: 'ATTEMPTED' });
+
+    if (outcome === 'CAPPED_TARGETED') {
+      for (let i = 0; i < ENTER_FAILURES; i++) countDatabaseFailure('STATEMENT_TIMEOUT');
+    }
+    startGoalPlans(report, run);
+    await settleGoalPlans();
+    expect([targets, objectives]).toEqual([2, 1]);
+    expect(goalPlanningRuntime.pass?.ordinaryTurn).toEqual(
+      outcome === 'CAPPED_TARGETED'
+        ? { firstLane: 'TARGETED', maxReads: 1, objective: outcome }
+        : { firstLane: 'TARGETED', maxReads: null, objective: outcome, targetedFailureIsInfra: true },
+    );
+    const collected = { passFailures: [] as { pass: string; error: string }[], deferred: [] as string[] };
+    startGoalPlans(collected, run, 'RELIEF_ONLY');
+    expect(collected.passFailures).toEqual([]);
+    // Ordinary admission continues to own the pre-existing pass failure.
+    resetPressure();
+    resetInfraCounters();
+    startGoalPlans(collected, run);
+    await settleGoalPlans();
+    expect(collected.passFailures).toEqual(
+      outcome === 'TARGETED_THROW'
+        ? [{ pass: 'goal-plans', error: 'infra: timeout exceeded when trying to connect' }]
+        : [],
+    );
+  });
+
   it('runs goal-plans unthrottled when the database is answering', async () => {
     const calls: { maxReads?: number }[] = [];
     const report = { passFailures: [] as { pass: string; error: string }[], deferred: [] as string[] };
@@ -422,6 +469,7 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
         await settleGoalPlans();
       }
       expect([targets, objectives]).toEqual([2, reliefFirst ? 3 : 2]);
+      expect(goalPlanningRuntime.pass?.ordinaryTurn).toEqual({ firstLane: 'TARGETED', maxReads: null, objective: 'PRIOR_RELIEF' });
       await vi.advanceTimersByTimeAsync(0); // Let the original timed-out guard observe actual settlement.
       startGoalPlans(report, run);
       await settleGoalPlans();
