@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { getDb } from '../server/db/database.ts';
+import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream } from '../server/repos/register.ts';
-import { planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
+import { advanceObjectivePlans, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
 import { freshProject } from './helpers.ts';
 
 // Exact held-out observatory objective and leading stored candidate from production reading gor_b9e90f555eed43b4a198.
@@ -235,6 +237,108 @@ describe('closed-case grounding follow-up', () => {
       ]));
       if (outcome === 'completed-by-repair') expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: 'ACCEPTED', round: 2 });
     };
+
+  it.each(['complete', 'same-writer', 'wrong-predecessor', 'wrong-round', 'changed-context', 'substantive-rejection'])(
+    'only continues the exact unavailable completion critique (%s)', async (outcome) => {
+      const { project } = await freshProject();
+      const goal = await createWorkstream({
+        projectId: project.id, title: 'Observatory plate packets', intent: objective, purpose: 'CAPABILITY', createdByUserId: null,
+      });
+      const roles: ObjectiveRole[] = [];
+      const reviserRoles: string[] = [];
+      let recovering = false;
+      let priorPrompt: string | undefined;
+      const total = 'Uses 18 operator-hours and six scanner-hours, scans and checks each packet once and seals after both checks.';
+      const model: ObjectiveModel = async (role, _system, prompt, options) => {
+        roles.push(role);
+        if (role === 'STRATEGIST') {
+          options?.onServed?.('writer');
+          return JSON.stringify({ strategies: [
+            leading, { ...leading, name: 'B', mechanism: 'Independent preparation' },
+            { ...leading, name: 'C', mechanism: 'Distinct staged dispatch' },
+            { ...leading, name: 'D', mechanism: 'Separate inventory tracking' },
+          ] });
+        }
+        if (role === 'REVISER') {
+          options?.onServed?.('reviser');
+          options?.onReportedModels?.(['openai/gpt-oss-20b']);
+          const assumptions = [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8).map((match) => ({
+            statement: match[2], source: match[1], basis: 'GIVEN',
+          }));
+          return JSON.stringify({ strategies: [{ ...leading, key: 'S1', assumptions, obligations: [total] }] });
+        }
+        if (roles.lastIndexOf('STRATEGIST') > roles.lastIndexOf('REVISER')) return JSON.stringify({
+          findings: [], deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: 'Totals are missing.' } },
+        });
+        if (!recovering || outcome === 'changed-context') {
+          priorPrompt = prompt;
+          if (outcome === 'substantive-rejection') return JSON.stringify({
+            findings: [], deliverableReview: { verdict: 'INCOMPLETE', detail: 'Still missing a condition check.' },
+          });
+          throw new Error('critic unavailable');
+        }
+        expect(prompt).toBe(priorPrompt);
+        reviserRoles.push(...(options?.writerRoutes?.labels ?? []));
+        expect(options?.writerRoutes?.reportedModels).toContain('openai/gpt-oss-20b');
+        if (outcome === 'same-writer' && options?.writerRoutes?.reportedModels?.includes('openai/gpt-oss-20b')) {
+          throw new Error('independent critique unavailable: a reported critic model matches a reported writer model');
+        }
+        return JSON.stringify({ findings: [], deliverableReview: { verdict: 'COMPLETE', detail: total, outputQuotes: [total] } });
+      };
+      const now = new Date('2026-12-10T12:01:00.000Z');
+      const params = { model, construction: false };
+      const first = (await planObjective(goal.id, { ...params, now }))!.reading;
+      expect(first.verdict).toBe('NEEDS_EVIDENCE');
+      const grounding = first.decision.closedCaseGrounding as Record<string, unknown>;
+      expect(grounding.outcome).toBe(outcome === 'substantive-rejection' ? 'REVIEW_NOT_ACCEPTED' : 'CRITIQUE_UNAVAILABLE');
+      const invalidReceipt = outcome === 'wrong-predecessor' || outcome === 'wrong-round';
+      if (invalidReceipt) await getDb().run(
+        'UPDATE goal_objective_readings SET decision = ? WHERE id = ?',
+        [JSON.stringify({ ...first.decision, closedCaseGrounding: { ...grounding, ...(outcome === 'wrong-round' ? { round: 99 } : { sourceReadingKey: 'wrong' }) } }), first.id],
+      );
+      if (outcome === 'changed-context') await getDb().run(
+        'UPDATE goal_objective_readings SET decision = ? WHERE id = ?',
+        [JSON.stringify({ ...first.decision, closedCaseGrounding: { ...grounding, sourceGoverningSignature: 'old-context' } }), first.id],
+      );
+      const due = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+      const priorCalls = roles.length;
+      expect((await planObjective(goal.id, { ...params, now: new Date(due.getTime() - 1) }))!.created).toBe(false);
+      expect(roles).toHaveLength(priorCalls);
+      recovering = true;
+      expect((await planObjective(goal.id, { ...params, now: due }))!.created).toBe(false);
+      expect(roles).toHaveLength(priorCalls);
+      expect(await advanceObjectivePlans(due, { ...params, model: null })).toMatchObject({ read: 0 });
+      const turn = await advanceObjectivePlans(due, params);
+      if (outcome === 'substantive-rejection') {
+        expect(turn).toMatchObject({ read: 0 });
+        expect(roles).toHaveLength(priorCalls);
+        return;
+      }
+      expect(turn).toMatchObject({ read: 1, goalId: goal.id,
+        verdict: outcome === 'complete' ? 'PLAN_READY' : 'NEEDS_EVIDENCE' });
+      const retried = { reading: (await latestObjectiveReading(goal.id))! };
+      if (outcome === 'changed-context') {
+        expect(retried.reading.decision.closedCaseGroundingRetry).toBeUndefined();
+        expect(roles.slice(priorCalls)).toEqual(expect.arrayContaining(['STRATEGIST', 'REVISER']));
+        return;
+      }
+      expect(retried.reading.decision.closedCaseGroundingRetry).toMatchObject({
+        predecessor: first.id,
+        outcome: outcome === 'complete' ? 'ACCEPTED' : outcome === 'same-writer' ? 'CRITIQUE_UNAVAILABLE' : 'INPUT_OR_DRAFT_MISMATCH',
+      });
+      expect(retried.reading.verdict).toBe(outcome === 'complete' ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+      if (outcome !== 'complete') expect(retried.reading.strategies).toEqual(first.strategies);
+      else expect(retried.reading.decision.iterations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ round: 2, revised: ['S1'], stopped: 'NO_CRITICAL' }),
+      ]));
+      if (invalidReceipt) expect(roles).toHaveLength(priorCalls);
+      else {
+        expect(roles.slice(priorCalls).every((role) => role === 'CRITIC')).toBe(true);
+        expect(reviserRoles).toEqual(expect.arrayContaining(['writer', 'reviser']));
+      }
+      expect(await advanceObjectivePlans(new Date(due.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), params)).toMatchObject({ read: 0 });
+    },
+  );
 
   type GroundingCase = 'complete' | 'missing' | 'unavailable' | 'unverified' | 'bad-citation' | 'changed-schedule' |
     'critical' | 'contradictory-major' | 'stale-citation-after-repair';

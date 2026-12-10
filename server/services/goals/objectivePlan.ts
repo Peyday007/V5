@@ -2346,35 +2346,19 @@ async function groundClosedCase(
   };
   if (!written.ok) return record('REVISION_UNAVAILABLE');
 
-  const draft = written.value;
-  const assumptions = unsupported ? draft.assumptions : original.assumptions;
-  const given = assumptions.filter((item) => item.basis === 'GIVEN');
-  const facts = (strategy: ObjectiveStrategy) => JSON.stringify([strategy.steps, strategy.mechanism, strategy.resources, strategy.timeDays, strategy.costUsd]);
-  const originalGivenCount = original.assumptions.filter((item) => item.basis === 'GIVEN').length;
-  const sameDeliverables = draft.summary === original.summary && JSON.stringify(draft.obligations) === JSON.stringify(original.obligations);
-  if (facts(draft) !== facts(original) || assumptionShare(draft) > MAX_UNSUPPORTED_SHARE ||
-      (unsupported && given.length <= originalGivenCount) || (!unsupported && sameDeliverables) ||
-      new Set(given.map((item) => item.source)).size !== given.length) return record('REWRITE_NOT_ACCEPTED');
-
-  const revised = { ...original, summary: draft.summary, obligations: draft.obligations, assumptions };
+  const revised = groundedDraft(original, written.value, unsupported);
+  if (!revised) return record('REWRITE_NOT_ACCEPTED');
   const critiqueStarted = performance.now();
-  const checked = await critique(model, log, deadline, interp, evidence, [revised], true);
+  const checked = await reviewGroundedDraft(model, log, deadline, interp, evidence, judged, leading, revised);
   const critiqueMs = Math.round(performance.now() - critiqueStarted);
-  if (!checked.ok) return record('CRITIQUE_UNAVAILABLE', critiqueMs);
-
-  const findings = checked.findings.get(revised.key) ?? [];
-  const refuted = checked.refuted.get(revised.key) ?? [];
-  const review = checked.deliverableReviews.get(revised.key) ?? null;
-  const proposal = { ...leading, strategy: revised, findings, refuted, deliverableReview: review };
-  const evaluated = decideObjective(interp, judged.map((item) => item === leading ? proposal : item));
-  if (findings.length || review?.verdict !== 'COMPLETE' ||
-      evaluated.verdict !== 'PLAN_READY' || evaluated.chosen !== revised.key) {
-    return {
-      ...record('REVIEW_NOT_ACCEPTED', critiqueMs, review),
-      rejectedDraft: { findings: findings.slice(0, 8), refuted: refuted.slice(0, 8), totalFindings: findings.length, totalRefuted: refuted.length },
-    };
-  }
-
+  if (checked.outcome === 'CRITIQUE_UNAVAILABLE') return {
+    ...record(checked.outcome, critiqueMs),
+    pending: { revised, inputSignature: groundingSignature(interp, evidence), originalSignature: groundingSignature(original) },
+  };
+  if (checked.outcome === 'REVIEW_NOT_ACCEPTED') return {
+    ...record(checked.outcome, critiqueMs, checked.review), rejectedDraft: checked.rejectedDraft,
+  };
+  const { proposal, findings, refuted, review } = checked;
   proposal.original ??= original;
   Object.assign(leading, proposal);
   rounds.push({ round, findings, refuted });
@@ -2384,6 +2368,57 @@ async function groundClosedCase(
     revised: [revised.key], unparsed: [], found: remaining, fixed: [], introduced: [],
     stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
   return record('ACCEPTED', critiqueMs, review);
+}
+
+
+function groundingSignature(...parts: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function groundedDraft(original: ObjectiveStrategy, draft: ObjectiveStrategy, unsupported: boolean) {
+  const assumptions = unsupported ? draft.assumptions : original.assumptions;
+  const given = assumptions.filter((item) => item.basis === 'GIVEN');
+  const facts = (strategy: ObjectiveStrategy) => JSON.stringify([strategy.steps, strategy.mechanism, strategy.resources, strategy.timeDays, strategy.costUsd]);
+  const originalGivenCount = original.assumptions.filter((item) => item.basis === 'GIVEN').length;
+  const sameDeliverables = draft.summary === original.summary && JSON.stringify(draft.obligations) === JSON.stringify(original.obligations);
+  if (facts(draft) !== facts(original) || assumptionShare(draft) > MAX_UNSUPPORTED_SHARE ||
+      (unsupported && given.length <= originalGivenCount) || (!unsupported && sameDeliverables) ||
+      new Set(given.map((item) => item.source)).size !== given.length) return null;
+
+  return { ...original, summary: draft.summary, obligations: draft.obligations, assumptions };
+}
+
+async function reviewGroundedDraft(
+  model: ObjectiveModel, log: CallLog, deadline: number, interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[], judged: JudgedStrategy[], leading: JudgedStrategy, revised: ObjectiveStrategy,
+) {
+  const checked = await critique(model, log, deadline, interp, evidence, [revised], true);
+  if (!checked.ok) return { outcome: 'CRITIQUE_UNAVAILABLE' as const };
+  const findings = checked.findings.get(revised.key) ?? [];
+  const refuted = checked.refuted.get(revised.key) ?? [];
+  const review = checked.deliverableReviews.get(revised.key) ?? null;
+  const proposal = { ...leading, strategy: revised, findings, refuted, deliverableReview: review };
+  const evaluated = decideObjective(interp, judged.map((item) => item === leading ? proposal : item));
+  if (findings.length || review?.verdict !== 'COMPLETE' ||
+      evaluated.verdict !== 'PLAN_READY' || evaluated.chosen !== revised.key) {
+    return {
+      outcome: 'REVIEW_NOT_ACCEPTED' as const, review,
+      rejectedDraft: { findings: findings.slice(0, 8), refuted: refuted.slice(0, 8), totalFindings: findings.length, totalRefuted: refuted.length },
+    };
+  }
+  proposal.original ??= leading.strategy;
+  return { outcome: 'ACCEPTED' as const, proposal, findings, refuted, review };
+}
+
+function pendingGroundingReview(reading: Pick<ObjectiveReadingRecord, 'decision' | 'verdict'>) {
+  const grounding = reading.decision.closedCaseGrounding as {
+    outcome?: string; strategy?: string; round?: number;
+    sourceReadingKey?: string;
+    sourceGoverningSignature?: string;
+    pending?: { revised: unknown; inputSignature: string; originalSignature: string };
+  } | undefined;
+  return reading.verdict === 'NEEDS_EVIDENCE' &&
+    grounding?.outcome === 'CRITIQUE_UNAVAILABLE' && grounding.pending ? grounding : null;
 }
 
 
@@ -2449,9 +2484,10 @@ function acrossReadingsRecord(seed: Seed, judged: JudgedStrategy[], firstRound: 
 }
 
 /** A held reading that ended with confirmed critical findings is due again once the retry interval has passed. */
-export function repairDue(reading: Pick<ObjectiveReadingRecord, 'verdict' | 'strategies' | 'createdAt'>, now: Date): boolean {
+export function repairDue(reading: Pick<ObjectiveReadingRecord, 'verdict' | 'strategies' | 'createdAt' | 'decision'>, now: Date): boolean {
   if (reading.verdict === 'DEGRADED' || reading.verdict === 'PLAN_READY') return false;
   if (now.getTime() - Date.parse(reading.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS) return false;
+  if (pendingGroundingReview(reading)) return true;
   const rows = (Array.isArray(reading.strategies) ? reading.strategies : []) as Partial<JudgedStrategy>[];
   return rows.some((j) => j?.status === 'REJECTED' && critical(j.findings ?? []).length > 0);
 }
@@ -2516,6 +2552,66 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       error,
     });
 
+  const predecessor = stored.latest;
+  const grounding = predecessor && pendingGroundingReview(predecessor);
+  if (predecessor && grounding && (!model || !schedulerTurn)) return { reading: predecessor, created: false };
+  const sameGroundingContext = grounding?.pending &&
+    grounding.pending.inputSignature === groundingSignature(interp, evidence) &&
+    grounding.sourceGoverningSignature === groundingSignature(readingContext.provenance.governingIntent);
+  if (stored.count === 1 && predecessor && grounding?.pending && sameGroundingContext) {
+    const started = performance.now();
+    const judged = predecessor.strategies as JudgedStrategy[];
+    const leading = leadingClosedCaseCandidate(interp, judged);
+    const pending = grounding.pending;
+    const exactInput = grounding.sourceReadingKey === predecessor.readingKey && predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest &&
+      !interp.commercial && forbidsExternalResearch(goal.intent) && evidence.some((item) => item.given);
+    const original = leading?.strategy;
+    const exactLead = original && original.key === grounding.strategy && original.key === predecessor.chosenStrategy &&
+      pending.originalSignature === groundingSignature(original);
+    const round = grounding.round;
+    const priorCritique = predecessor.critique[predecessor.critique.length - 1] as { round?: number } | undefined;
+    const priorIterations = (predecessor.decision.iterations ?? []) as RepairIteration[];
+    const lastIteration = priorIterations[priorIterations.length - 1];
+    // Unparseable structural revisions leave an iteration without a critique.
+    const exactRound = round !== undefined && round <= OBJECTIVE_MAX_REPAIR_ROUNDS &&
+      priorCritique?.round !== undefined && priorCritique.round > 0 && priorCritique.round < round && lastIteration !== undefined &&
+      ((lastIteration.stopped === 'NO_CRITICAL' && lastIteration.round === round - 1) ||
+        (lastIteration.stopped === 'MAX_ROUNDS' && lastIteration.round === round && round === OBJECTIVE_MAX_REPAIR_ROUNDS));
+    const parsed = exactInput && exactLead && exactRound ? parseStrategy(pending.revised, sources, original.key, allowOrdinal) : null;
+    const draft = parsed && original ? groundedDraft(original, parsed, assumptionShare(original) > MAX_UNSUPPORTED_SHARE) : null;
+    const exactDraft = draft && groundingSignature(draft) === groundingSignature(pending.revised);
+    log.carriedWriterRoutes = writerRoutesFrom(predecessor.calls.attempts, predecessor.calls.carriedWriterRoutes);
+    const checked = model && leading && exactDraft
+      ? await reviewGroundedDraft(model, log, deadline, interp, evidence, judged, leading, draft)
+      : null;
+    const critiqueRounds = [...predecessor.critique];
+    const elapsedMs = Math.round(performance.now() - started);
+    let iterations = priorIterations;
+    if (leading && checked?.outcome === 'ACCEPTED' && round !== undefined) {
+      Object.assign(leading, checked.proposal);
+      critiqueRounds.push({ round, findings: checked.findings, refuted: checked.refuted });
+      const remaining = confirmedDefects(judged);
+      iterations = priorIterations.filter((item) => item.round < round).map((item) => ({ ...item }));
+      const previousIteration = iterations[iterations.length - 1];
+      if (previousIteration) delete previousIteration.stopped;
+      iterations.push({ round, elapsedMs, critiqueMs: elapsedMs, revised: [leading.strategy.key],
+        unparsed: [], found: remaining, fixed: [], introduced: [],
+        stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
+    }
+    const decision = checked?.outcome === 'ACCEPTED' ? decideObjective(interp, judged, construction.questions) : null;
+    const outcome = checked?.outcome ?? 'INPUT_OR_DRAFT_MISMATCH';
+    return persist(inputs, now, {
+      verdict: decision?.verdict ?? predecessor.verdict,
+      chosen: decision?.chosen ?? predecessor.chosenStrategy,
+      strategies: judged, critique: critiqueRounds,
+      decision: { ...(decision ?? decideObjective(interp, judged, construction.questions)), ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), iterations,
+        closedCaseGroundingRetry: { predecessor: predecessor.id, outcome, round,
+          strategy: grounding.strategy, elapsedMs,
+          ...(checked && 'review' in checked ? { review: checked.review } : {}) } },
+      log, error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
+    });
+  }
+
   if (!model) return degraded('no model lane configured');
 
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
@@ -2569,9 +2665,14 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
   }
 
-  const closedCaseGrounding = closedCase
+  const groundingResult = closedCase
     ? await groundClosedCase(model, log, deadline, interp, evidence, sources, judged, rounds, iterations)
     : null;
+  const closedCaseGrounding = groundingResult && {
+    ...groundingResult, pending: stored.count === 0 && 'pending' in groundingResult ? groundingResult.pending : undefined,
+    sourceReadingKey: inputs.readingKey,
+    sourceGoverningSignature: groundingSignature(readingContext.provenance.governingIntent),
+  };
 
   // 4b. Every strategy failed on its own money: ask once for a different money flow before the verdict is final.
   const restructure = await restructureRound(model, log, deadline, interp, evidence, sources, judged, rounds);
