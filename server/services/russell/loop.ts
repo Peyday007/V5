@@ -3232,11 +3232,11 @@ export interface ProjectLaunchSlots {
   free: number;
 }
 
-/** How many ideas in one project could launch now, by `nextLaunchable`'s own predicate. */
-export async function launchableInProject(projectId: string): Promise<number> {
+/** Count this project's ideas (optionally one exact idea) by `nextLaunchable`'s predicate. */
+export async function launchableInProject(projectId: string, candidateId?: string): Promise<number> {
   const row = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?`,
-    [projectId],
+    `SELECT COUNT(*) AS n FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?${candidateId === undefined ? '' : ' AND c.id = ?'}`,
+    candidateId === undefined ? [projectId] : [projectId, candidateId],
   );
   return Number(row?.n ?? 0);
 }
