@@ -2121,13 +2121,19 @@ export interface RepairIteration {
   fixed: DefectRef[];
   introduced: DefectRef[];
   /** Why the loop ended after this round, on the last one. */
-  stopped?: 'NO_CRITICAL' | 'NO_PROGRESS' | 'MAX_ROUNDS' | 'BUDGET';
+  stopped?: 'NO_CRITICAL' | 'NO_PROGRESS' | 'MAX_ROUNDS' | 'BUDGET' | 'GROUNDING_RESERVED';
 }
 
 const defectRef = (f: CritiqueFinding, strategy = f.strategy): DefectRef => ({ strategy, by: f.by, kind: f.kind, check: f.check ?? null, constraint: f.constraint, detail: f.detail });
 /** A defect's identity across rounds: the same kind of defect on the same strategy; code's figures may change with the revision, its wording does not. */
 const defectKey = (d: DefectRef): string => [d.strategy, d.by, d.kind, d.check ?? '', d.constraint ?? '', d.by === 'CODE' ? d.detail.replace(/[-−$\d,.–]+/g, '#').slice(0, 90) : ''].join('|');
 const confirmedDefects = (judged: JudgedStrategy[]): DefectRef[] => judged.flatMap((j) => critical(j.findings).map((f) => defectRef(f, j.strategy.key)));
+
+function leadingClosedCaseCandidate(interp: ObjectiveInterpretation, judged: JudgedStrategy[]): JudgedStrategy | undefined {
+  const clean = judged.filter((item) => critical(item.findings).length === 0);
+  const decision = decideObjective(interp, clean);
+  return decision.verdict === 'NEEDS_EVIDENCE' ? clean.find((item) => item.strategy.key === decision.chosen) : undefined;
+}
 
 /** Pure: what `after` fixed and introduced against `before`. */
 export function defectDiff(before: DefectRef[], after: DefectRef[]): { fixed: DefectRef[]; introduced: DefectRef[] } {
@@ -2181,6 +2187,13 @@ async function repairLoop(
     // The first revision is always asked (an outage there degrades the reading); a later one only with room for it.
     if (round > 1 && deadline - Date.now() < OBJECTIVE_RETRY_MIN_MS) {
       stopped = 'BUDGET';
+      break;
+    }
+    // Preserve the earlier structural repair rounds. Spend only the last round
+    // on the already clean leader when its independent review names a remaining deliverable.
+    if (closedCase && interp.successMeasure && round === OBJECTIVE_MAX_REPAIR_ROUNDS - 1 && deadline - Date.now() >= 2 * OBJECTIVE_RETRY_MIN_MS &&
+        leadingClosedCaseCandidate(interp, judged)?.deliverableReview?.verdict === 'INCOMPLETE') {
+      stopped = 'GROUNDING_RESERVED';
       break;
     }
     round += 1;
@@ -2277,7 +2290,7 @@ async function repairLoop(
   return { ok: true, iterations };
 }
 
-/** One optional completion pass for a closed case whose independent structural review has already converged. */
+/** One optional completion pass for an independently reviewed, structurally clean closed-case candidate. */
 async function groundClosedCase(
   model: ObjectiveModel,
   log: CallLog,
@@ -2290,12 +2303,13 @@ async function groundClosedCase(
   iterations: RepairIteration[],
 ) {
   const last = iterations[iterations.length - 1];
-  if (last?.stopped !== 'NO_CRITICAL' || last.round >= OBJECTIVE_MAX_REPAIR_ROUNDS ||
-      deadline - Date.now() < 2 * OBJECTIVE_RETRY_MIN_MS) return null;
+  if (!last) return null;
+  const reserved = last.stopped === 'GROUNDING_RESERVED';
+  if ((!reserved && last.stopped !== 'NO_CRITICAL') || last.round >= OBJECTIVE_MAX_REPAIR_ROUNDS ||
+      (!reserved && deadline - Date.now() < 2 * OBJECTIVE_RETRY_MIN_MS)) return null;
 
-  const decision = decideObjective(interp, judged);
-  const leading = judged.find((item) => item.strategy.key === decision.chosen);
-  if (decision.verdict !== 'NEEDS_EVIDENCE' || !leading) return null;
+  const leading = leadingClosedCaseCandidate(interp, judged);
+  if (!leading) return null;
   const unsupported = assumptionShare(leading.strategy) > MAX_UNSUPPORTED_SHARE;
   const incomplete = leading.deliverableReview?.verdict === 'INCOMPLETE' ? leading.deliverableReview.detail : null;
   if (!unsupported && !incomplete) return null;
@@ -2314,12 +2328,20 @@ async function groundClosedCase(
       return parseStrategy(row, sources, original.key, ordinalSchedule(interp));
     });
   const revisionMs = Math.round(performance.now() - started);
-  const record = (outcome: string, critiqueMs?: number, review?: DeliverableReview | null) => ({
-    round, strategy: original.key, outcome, elapsedMs: Math.round(performance.now() - started), revisionMs,
-    ...(critiqueMs !== undefined ? { critiqueMs } : {}),
-    ...(incomplete ? { missingDeliverables: incomplete } : {}),
-    ...(review ? { review } : {}),
-  });
+  const record = (outcome: string, critiqueMs?: number, review?: DeliverableReview | null) => {
+    const elapsedMs = Math.round(performance.now() - started);
+    if (reserved && outcome !== 'ACCEPTED') {
+      delete last.stopped;
+      iterations.push({ round, elapsedMs, revisionMs, critiqueMs, revised: [], unparsed: [],
+        found: confirmedDefects(judged), fixed: [], introduced: [], stopped: 'MAX_ROUNDS' });
+    }
+    return {
+      round, strategy: original.key, outcome, elapsedMs, revisionMs,
+      ...(critiqueMs !== undefined ? { critiqueMs } : {}),
+      ...(incomplete ? { missingDeliverables: incomplete } : {}),
+      ...(review ? { review } : {}),
+    };
+  };
   if (!written.ok) return record('REVISION_UNAVAILABLE');
 
   const draft = written.value;
@@ -2355,8 +2377,10 @@ async function groundClosedCase(
   Object.assign(leading, proposal);
   rounds.push({ round, findings, refuted });
   delete last.stopped;
+  const remaining = confirmedDefects(judged);
   iterations.push({ round, elapsedMs: Math.round(performance.now() - started), revisionMs, critiqueMs,
-    revised: [revised.key], unparsed: [], found: [], fixed: [], introduced: [], stopped: 'NO_CRITICAL' });
+    revised: [revised.key], unparsed: [], found: remaining, fixed: [], introduced: [],
+    stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
   return record('ACCEPTED', critiqueMs, review);
 }
 

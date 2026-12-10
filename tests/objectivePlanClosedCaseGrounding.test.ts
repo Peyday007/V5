@@ -35,6 +35,68 @@ const leading = {
 };
 
 describe('closed-case grounding follow-up', () => {
+  it.each(['complete', 'refused', 'unattested'] as const)('uses only the existing last round for a clean incomplete leader (%s)', async (outcome) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({ projectId: project.id, title: 'Observatory plate packets', intent: objective,
+      purpose: 'CAPABILITY', createdByUserId: null });
+    const missing = 'The duplicate or missing packet checks and the requested operator and scanner totals are missing.';
+    const obligations = [
+      'Operators work 9 hours each (18 total); the scanner works two three-hour slots (6 hours).',
+      'At the two batch checks, account for A–D exactly once and withhold sealing if a packet is missing or duplicated.',
+    ];
+    const mechanisms: Record<string, string> = {
+      S2: 'Pair each scanner batch with a parallel handoff',
+      S3: 'Use preassigned check stations and a shared transfer ledger',
+      S4: 'Rotate operator ownership around the final cabinet queue',
+    };
+    const competing = (key: string, turn: number) => ({
+      ...leading, key, name: 'Alternative ' + key, mechanism: mechanisms[key],
+      steps: leading.steps.map((step) => step.id === (turn % 2 ? '3' : '4')
+        ? { ...step, dependsOn: [turn % 2 ? 'missing' : 'unavailable'] } : step),
+    });
+    let revisions = 0;
+    let answeredGrounding = false;
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      if (role === 'STRATEGIST') return JSON.stringify({
+        strategies: [leading, ...['S2', 'S3', 'S4'].map((key) => competing(key, 0))],
+      });
+      if (role === 'REVISER') {
+        revisions += 1;
+        if (prompt.includes('Resolve these missing deliverables')) {
+          expect(prompt).toContain(missing);
+          answeredGrounding = true;
+          const assumptions = [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8)
+            .map((match) => ({ statement: match[2], source: match[1], basis: 'GIVEN' }));
+          return JSON.stringify({ strategies: [{ ...leading, key: 'S1', assumptions, obligations }] });
+        }
+        return JSON.stringify({ strategies: ['S2', 'S3', 'S4'].map((key) => competing(key, revisions)) });
+      }
+      if (answeredGrounding) return JSON.stringify({ findings: [], deliverableReview: outcome === 'complete'
+        ? { verdict: 'COMPLETE', detail: obligations[0], outputQuotes: obligations }
+        : { verdict: 'INCOMPLETE', detail: missing } });
+      return JSON.stringify({ findings: [], deliverableReviews: outcome === 'unattested' ? {} : {
+        S1: { verdict: 'INCOMPLETE', detail: missing },
+      } });
+    };
+    const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+    expect(revisions).toBe(5);
+    expect(reading.decision.iterations).toHaveLength(6);
+    expect(answeredGrounding).toBe(outcome !== 'unattested');
+    expect(reading.verdict).toBe(outcome === 'complete' ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+    expect(reading.chosenStrategy).toBe('S1');
+    expect(reading.strategies).toEqual(expect.arrayContaining(
+      ['S2', 'S3', 'S4'].map((key) => expect.objectContaining({ strategy: expect.objectContaining({ key }), status: 'REJECTED' })),
+    ));
+    if (outcome !== 'unattested') {
+      expect(reading.decision.closedCaseGrounding).toMatchObject({
+        round: 6, strategy: 'S1', outcome: outcome === 'complete' ? 'ACCEPTED' : 'REVIEW_NOT_ACCEPTED',
+      });
+    }
+    expect(reading.strategies[0]).toMatchObject({
+      strategy: { steps: leading.steps, ...(outcome === 'complete' ? { obligations } : { assumptions: leading.assumptions }) },
+    });
+  });
+
   type LeadingCase = 'unattested' | 'wrong-strategy' | 'incomplete' | 'completed-by-repair' | 'replacement-unattested' |
     'complete-alternative' | 'complete' | 'unsupported-citation' | 'missing-citation' | 'replacement-stale-citation';
 
