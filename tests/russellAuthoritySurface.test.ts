@@ -14,6 +14,7 @@
  * one made anywhere else did.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { standingDiscoveryAuthorityLines } from '../scripts/knowledge-census.ts';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { freshProject } from './helpers.ts';
@@ -314,6 +315,12 @@ describe('a person grants it inside Russell', () => {
     const grants = await listGoals(project.id);
     expect(grants).toHaveLength(1);
     expect(grants[0]).toMatchObject({ maxExternalSpend: 0, allowedWork: ['RESEARCH'] });
+    const [census, scopeRows, emptyMap] = await standingDiscoveryAuthorityLines();
+    expect(census).toContain('1 project(s) outside active cash sprints, 0 with live map nodes and no kernel skip; revision');
+    expect(scopeRows).toBe(`CENSUS_STANDING_PROJECTS ${JSON.stringify([{ projectId: project.id, liveNodes: 0, kernelSkip: null }])}`);
+    expect(emptyMap).toBe('CENSUS standing discovery empty-map observation: 1 project(s) with zero live map nodes and no kernel skip');
+    expect(await listIndustryRounds(project.id)).toEqual([]);
+
     const pass = await runIndustryKernel(project.id);
     expect(pass).toMatchObject({ basis: 'STANDING', nodes: 0 });
     expect(pass.opened).toHaveLength(1);
@@ -359,6 +366,9 @@ describe('a person grants it inside Russell', () => {
     await transitionMission({ missionId: openedMission.mission!.id, from: 'RUNNING', to: 'DONE' });
     const next = await runIndustryKernel(project.id);
     expect(next.absorbed.nodes).toEqual([expect.objectContaining({ origin: 'BOOTSTRAP', sourceClaimId: claim!.id })]);
+    const [mappedCensus, , mappedEmpty] = await standingDiscoveryAuthorityLines();
+    expect(mappedCensus).toContain('1 project(s) outside active cash sprints, 1 with live map nodes and no kernel skip; revision');
+    expect(mappedEmpty).toBe('CENSUS standing discovery empty-map observation: 0 project(s) with zero live map nodes and no kernel skip');
     const scan = next.opened.find((round) => round.purpose === 'SCAN');
     expect(scan).toBeDefined();
     expect(await judgeCandidate(scan!.candidateId)).toMatchObject({ ok: true, launchable: true });

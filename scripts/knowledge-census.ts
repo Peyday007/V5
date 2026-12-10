@@ -378,9 +378,11 @@ async function moneyTreeLines(): Promise<string[]> {
 export async function standingDiscoveryAuthorityLines(): Promise<string[]> {
   const projects = await standingDiscoveryAuthority();
   const mapped = projects.filter((project) => project.liveNodes > 0 && project.kernelSkip === null).length;
+  const emptyMap = projects.filter((project) => project.liveNodes === 0 && project.kernelSkip === null).length;
   return [
     `CENSUS standing discovery authority: ${projects.length} project(s) outside active cash sprints, ${mapped} with live map nodes and no kernel skip; revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`,
     `CENSUS_STANDING_PROJECTS ${JSON.stringify(projects)}`,
+    `CENSUS standing discovery empty-map observation: ${emptyMap} project(s) with zero live map nodes and no kernel skip`,
   ];
 }
 
@@ -389,9 +391,10 @@ async function main(): Promise<void> {
   try {
     // Record access before the large money-tree and catalog queries, which can outlast the remote session.
     try {
-      const [summary, projects] = await standingDiscoveryAuthorityLines();
+      const [summary, projects, emptyMap] = await standingDiscoveryAuthorityLines();
       console.log(summary);
       if (process.argv.includes('--json')) console.log(projects);
+      console.log(emptyMap);
     } catch (error) {
       console.log(`CENSUS standing discovery authority UNMEASURED — ${message(error)}`);
     }
