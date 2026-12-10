@@ -40,6 +40,7 @@ import {
 } from '../../repos/russellProbes.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
 import { chargeProbe } from '../../repos/russellAuthority.ts';
+import { isSystemCommercialDiscoveryProject } from '../industry/systemCommercialAuthority.ts';
 import {
   allowlistFor,
   destinationFor,
@@ -75,6 +76,9 @@ export async function openProbe(input: {
 }): Promise<OpenProbeResult> {
   const candidate = await getCandidate(input.candidateId);
   if (!candidate) return { ok: false, reason: 'no such candidate', probe: null };
+  if (candidate.projectId && await isSystemCommercialDiscoveryProject(candidate.projectId)) {
+    return { ok: false, reason: 'Dedicated commercial discovery research runs through its standing industry rounds.', probe: null };
+  }
 
   const envelope = probeEnvelope(input.envelopeId ?? GENERAL_LIGHT_PROBE_V1.id);
   if (!envelope) return { ok: false, reason: 'no such probe envelope', probe: null };
@@ -174,6 +178,9 @@ export async function runProbe(input: {
 }): Promise<RunProbeResult> {
   const probe = await getProbe(input.probeId);
   if (!probe) return { ok: false, reason: 'no such probe', outcome: null, lookups: [] };
+  if (probe.projectId && await isSystemCommercialDiscoveryProject(probe.projectId)) {
+    return { ok: false, reason: 'Dedicated commercial discovery research runs through its standing industry rounds.', outcome: null, lookups: [] };
+  }
 
   const envelope = probeEnvelope(input.envelopeId ?? GENERAL_LIGHT_PROBE_V1.id);
   if (!envelope) return { ok: false, reason: 'no such probe envelope', outcome: null, lookups: [] };
