@@ -37,7 +37,7 @@
  */
 import { concreteReportedModel } from '../cheap/reportedModel.ts';
 import { createHash } from 'node:crypto';
-import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
+import { httpCompleter, laneConfig, servedRoute, type Completer, type CompletionMetadata, type LaneConfig } from '../cheap/lane.ts';
 import { getDb } from '../../db/database.ts';
 import { getWorkstream, listLinks, recordWorkstreamEvent } from '../../repos/register.ts';
 import { recordEvent } from '../../repos/events.ts';
@@ -1446,6 +1446,7 @@ export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: strin
   onRequested?: (model: string) => void;
   onServed?: (model: string) => void;
   onReportedModels?: (models: string[]) => void;
+  onCompletionMetadata?: (metadata: CompletionMetadata) => void;
 }) => Promise<string>;
 
 /** The free lane (`cheap/lane.ts`), never a paid API: the critic is the lane's other model when it has two. */
@@ -1478,6 +1479,7 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
       complete({ ...config, timeoutMs }, model, system, prompt, {
         maxTokens: 4000,
         json: role === 'CRITIC',
+        onCompletionMetadata: options?.onCompletionMetadata,
         onServed: (label) => { served = label; options?.onServed?.(label); },
         onReportedModels: (names) => {
           reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined);
@@ -1831,7 +1833,7 @@ interface CallLog {
   preferAlternateCritic?: boolean;
   carriedWriterRoutes?: WriterRoutes;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
-  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; reportedModels?: string[]; refusalCategory?: AnswerRefusal }[];
+  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; reportedModels?: string[]; refusalCategory?: AnswerRefusal; completion?: CompletionMetadata }[];
 }
 
 /** Whole-reading exclusion, including the writer routes behind carried candidates. */
@@ -1897,10 +1899,12 @@ async function ask<T>(
     let requestedModel: string | undefined;
     let servedModel: string | undefined;
     let reportedModels: string[] = [];
+    let completion: CompletionMetadata | undefined;
     const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED', refusalCategory?: AnswerRefusal) =>
       (log.attempts ??= []).push({
         role, ms: Date.now() - started, outcome, requestedModel, servedModel,
         ...(reportedModels.length ? { reportedModels } : {}), ...(refusalCategory ? { refusalCategory } : {}),
+        ...(completion ? { completion } : {}),
       });
     let answer: string;
     try {
@@ -1908,7 +1912,10 @@ async function ask<T>(
         timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left),
         retry: attempt > 0,
         preferAlternateCritic,
-        ...(role === 'CRITIC' ? { writerRoutes: writerRoutesFrom(log.attempts, log.carriedWriterRoutes) } : {}),
+        ...(role === 'CRITIC' ? {
+          writerRoutes: writerRoutesFrom(log.attempts, log.carriedWriterRoutes),
+          onCompletionMetadata: (metadata: CompletionMetadata) => { completion = metadata; },
+        } : {}),
         onRequested: (name) => { requestedModel = name; },
         onServed: (name) => { servedModel = name; },
         onReportedModels: (names) => { reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined); },
