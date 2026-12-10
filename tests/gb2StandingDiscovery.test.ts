@@ -26,6 +26,7 @@ import { getProject } from '../server/repos/projects.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
+import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
@@ -42,7 +43,7 @@ import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
 import { carriedGaps, carriedGapsSentence, deepens, MAX_GAP_ROUNDS } from '../server/domain/discoveryDeepening.ts';
-import { inventoryLines, spearman } from '../scripts/goalsCli.ts';
+import { inventoryLines, spearman, standingYieldLines } from '../scripts/goalsCli.ts';
 import type { IndustryNode, KnowledgeFactRow } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -203,7 +204,7 @@ describe('standing discovery with no goal and no sprint', () => {
     // Research answers the first scan with two openings; the next standing tick files them with no sprint.
     const scan = scans[0]!;
     const seed = seeds.find((one) => one.node.id === scan.nodeId)!;
-    await answer(scan.candidateId, {
+    const packet = await answer(scan.candidateId, {
       openings: [
         { claim: `Hotels in ${seed.name} pay 1.10 EUR per kg for outsourced linen, re-tendered every year.`, url: `https://buyers.example.test/${seq}/linen`, population: seed.name },
         { claim: `Care homes in ${seed.name} contract weekly laundry at 900 EUR a month.`, url: `https://buyers.example.test/${seq}/care`, population: seed.name },
@@ -219,6 +220,16 @@ describe('standing discovery with no goal and no sprint', () => {
       expect(one.ownerUserId).toBe(userId);
       expect(one.industryNodeId).toBe(seed.node.id);
     }
+    const firstOpening = filed[0]!;
+    for (const field of ['payer', 'price', 'fulfillment']) {
+      await recordCardFact({ projectId, opportunityId: firstOpening.id, field, kind: 'EVIDENCE', value: 'sourced fixture', claimId: firstOpening.sourceClaimId, decidedBy: 'BRAIN' });
+    }
+    await recordCashEvent({ projectId, opportunityId: firstOpening.id, kind: 'CASH_OPPORTUNITY_HARVESTED', actorRef: 'BRAIN', summary: 'Retry event', detail: { orchestrationId: packet } });
+    expect(await standingYieldLines(projectId, 2, new Date(Date.now() + 1000))).toEqual([
+      expect.stringContaining('GB2 standing yield'),
+      'Sourced openings: 2 (1.00/h) from Brain\'s standing scans',
+      'Openings with sourced payer, price and fulfiller: 1 (0.50/h)',
+    ]);
     // The round settled on what it filed.
     expect(await revokeGoal({ goalId: grantId, actorUserId: userId, reason: 'End standing research' })).toBe(true);
     const pending = (await getCandidate(scans[1]!.candidateId))!;

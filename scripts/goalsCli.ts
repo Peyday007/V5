@@ -30,6 +30,7 @@
  *   npm run goals -- check [wst_…]           (release check: each plan's integrity, reads only; GOALS: OK or GOALS: INTEGRITY FAILED)
  *   npm run goals -- industry [wst_…] [--reason "the operator's ambition"]   (§92: reads and prints; writes nothing)
  *   npm run goals -- inventory [days]        (GB2: Brain-wide, goal-independent discovery measures X1–X10; reads only)
+ *   npm run goals -- inventory standing-yield [hours] --project prj_…  (GB2: project-scoped sourced output; reads only)
  *
  * A target spec is METRIC-AMOUNT_CENTS-CURRENCY[-CAPITAL_CENTS[-HOURS]], dashes
  * only, so it passes the workflow's id check: the figure, how much, in which
@@ -55,7 +56,7 @@ import { getCampaign, getChangeRequest } from '../server/repos/factory.ts';
 import { getMission } from '../server/repos/russellMissions.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { getOrchestration } from '../server/repos/research.ts';
-import { listProjects } from '../server/repos/projects.ts';
+import { getProject, listProjects } from '../server/repos/projects.ts';
 import { WORKSTREAM_PURPOSES, type LinkKind, type WorkstreamPurpose } from '../server/domain/register.ts';
 import { GOAL_COMMITMENTS, type GoalCommitment } from '../server/domain/goals.ts';
 import { assembleGoals, type GoalView } from '../server/services/goals/model.ts';
@@ -1415,11 +1416,62 @@ function dollars(text: string): number | null {
   return m ? Number(m[1]!.replace(/,/g, '')) : null;
 }
 
+/** A small, indexed read of X1 for one project and one fixed harvest window. */
+export async function standingYieldLines(projectId: string, hours = 24, now = new Date()): Promise<string[]> {
+  if (!/^prj_[a-zA-Z0-9]+$/.test(projectId) || !await getProject(projectId)) throw new Error('Standing yield requires an existing --project prj_…');
+  if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw new Error('Standing yield requires 1 to 168 whole hours.');
+  const { parseJson } = await import('../server/repos/util.ts');
+  const to = now.toISOString();
+  const from = new Date(now.getTime() - hours * 3_600_000).toISOString();
+  const maxRows = 5_000;
+  // Existing cash_events (project_id, created_at) bounds the harvest cohort.
+  // The remaining joins resolve persisted lineage by key. The count is over
+  // first Brain harvests, so retry events cannot count in a second window.
+  const rows = await getDb().all<{ detail: string; orchestration_id: string; evidence_fields: number | string }>(
+    `SELECT e.detail, c.orchestration_id, (
+       SELECT COUNT(DISTINCT f.field) FROM cash_card_facts f
+       JOIN research_claims evidence ON evidence.id = f.claim_id
+       WHERE f.opportunity_id = p.id AND f.kind = 'EVIDENCE' AND f.field IN ('payer','price','fulfillment')
+         AND evidence.accepted = 1 AND evidence.sourced = 1 AND evidence.source_url <> ''
+     ) AS evidence_fields
+       FROM cash_events e
+       JOIN cash_opportunities p ON p.id = e.opportunity_id AND p.project_id = e.project_id
+       JOIN research_claims c ON c.id = p.source_claim_id
+       JOIN research_orchestrations o ON o.id = c.orchestration_id AND o.project_id = e.project_id AND o.fixture = 0
+      WHERE e.project_id = ? AND e.created_at >= ? AND e.created_at < ?
+        AND e.kind = 'CASH_OPPORTUNITY_HARVESTED' AND e.actor_ref = 'BRAIN'
+        AND p.cash_mode_id IS NULL AND p.duplicate_of_id IS NULL
+        AND c.accepted = 1 AND c.sourced = 1 AND c.source_url <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM cash_events prior
+           WHERE prior.opportunity_id = e.opportunity_id AND prior.kind = e.kind AND prior.actor_ref = 'BRAIN'
+             AND (prior.created_at < e.created_at OR (prior.created_at = e.created_at AND prior.id < e.id))
+        )
+        AND EXISTS (
+          SELECT 1 FROM russell_missions m JOIN industry_rounds r ON r.candidate_id = m.candidate_id
+           WHERE m.orchestration_id = o.id AND r.project_id = e.project_id
+             AND r.cash_mode_id IS NULL AND r.purpose = 'SCAN'
+        )
+      LIMIT ?`,
+    [projectId, from, to, maxRows + 1],
+  );
+  if (rows.length > maxRows) throw new Error('Standing yield exceeded its harvest read limit. Use a shorter window.');
+  const sourced = rows.filter((row) => parseJson<{ orchestrationId?: string } | null>(row.detail, null)?.orchestrationId === row.orchestration_id);
+  const evidenced = sourced.filter((row) => Number(row.evidence_fields) === VERIFIED_FIELDS.length).length;
+  return [
+    `GB2 standing yield ${projectId}: ${from} to ${to} (${hours}h)`,
+    `Sourced openings: ${sourced.length} (${(sourced.length / hours).toFixed(2)}/h) from Brain's standing scans`,
+    `Openings with sourced payer, price and fulfiller: ${evidenced} (${(evidenced / hours).toFixed(2)}/h)`,
+  ];
+}
+
 async function inventory(): Promise<void> {
-  const [, scope] = words();
+  const [, scope, hours] = words();
   if (scope === 'standing') {
     const { standingDiscoveryAuthorityLines } = await import('./knowledge-census.ts');
     for (const line of await standingDiscoveryAuthorityLines()) console.log(line);
+  } else if (scope === 'standing-yield') {
+    for (const line of await standingYieldLines(flag('project') ?? '', Number(hours ?? 24))) console.log(line);
   } else {
     const days = Number(flag('days') ?? scope ?? 7);
     for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);
