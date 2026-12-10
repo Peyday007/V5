@@ -52,6 +52,7 @@ import {
   insertClaims,
   listClaims,
   markContradiction,
+  recordClaimInvalidationMet,
   updateFragment,
 } from '../server/repos/research.ts';
 import {
@@ -114,6 +115,8 @@ interface StructuralClaim {
   amountCents?: number;
   sourceUrl?: string;
   accepted?: boolean;
+  validUntil?: string;
+  invalidatedBy?: string;
 }
 
 /**
@@ -202,6 +205,8 @@ async function finishedRound(input: {
       validationState: 'SOURCED' as const,
       validationDetail: null,
       sourced: true,
+      validUntil: one.validUntil,
+      invalidatedBy: one.invalidatedBy,
       claimType: 'SOURCED_FACT' as const,
       contentHash: `${one.claim}|${one.subject}`,
     })),
@@ -654,6 +659,38 @@ describe('recursive expansion', () => {
     const signals = await subjectSignals(after);
     expect(signals.unpriced.has(firstBuyer.id)).toBe(false);
     expect(signals.unpriced.has(secondBuyer.id)).toBe(true);
+  });
+
+  it('withholds expired or explicitly invalidated map evidence at the UTC date boundary', async () => {
+    await activated();
+    const root = (await seedSubject({ projectId, name: 'Animation and anime production', actorRef: userId })).node;
+    await runIndustryKernel(projectId);
+    const round = (await listIndustryRounds(projectId)).find((one) => one.nodeId === root.id && one.state === 'OPEN')!;
+    await finishedRound({
+      candidateId: round.candidateId,
+      claims: [
+        { claim: 'The register lists seasonal finishing studios.', finding: 'SUB_INDUSTRY', subject: 'Seasonal finishing studios', validUntil: '2035-07-21' },
+        { claim: 'The current register requires a licence.', finding: 'HIDDEN_CONSTRAINT', subject: 'CREDENTIAL_REQUIRED', invalidatedBy: 'The current register is withdrawn.' },
+      ],
+    });
+    const filed = (await runIndustryKernel(projectId)).absorbed;
+    const [subject] = filed.nodes;
+    const [constraint] = filed.constraints;
+    expect(subject?.name).toBe('Seasonal finishing studios');
+    expect(constraint?.kind).toBe('CREDENTIAL_REQUIRED');
+
+    const throughHorizon = await graphSnapshot(projectId, '2035-07-21T18:59:59-05:00');
+    expect(throughHorizon.nodes.some((one) => one.id === subject!.id)).toBe(true);
+    expect(throughHorizon.constraints.some((one) => one.id === constraint!.id)).toBe(true);
+
+    const invalidated = await recordClaimInvalidationMet(constraint!.sourceClaimId, 'The register was withdrawn.', '2035-07-21T23:59:59Z');
+    expect(invalidated?.invalidationMetAt).toBe('2035-07-21T23:59:59Z');
+    const afterHorizon = await graphSnapshot(projectId, '2035-07-21T19:00:00-05:00');
+    expect(afterHorizon.nodes.some((one) => one.id === subject!.id)).toBe(false);
+    expect(afterHorizon.constraints.some((one) => one.id === constraint!.id)).toBe(false);
+    expect(afterHorizon.nodes.some((one) => one.id === root.id)).toBe(true);
+    expect((await listNodes(projectId)).some((one) => one.id === subject!.id)).toBe(true);
+    expect((await listConstraintsForProject(projectId)).some((one) => one.id === constraint!.id)).toBe(true);
   });
 
   /**

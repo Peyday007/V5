@@ -613,7 +613,7 @@ async function unpricedBySubject(snapshot: GraphSnapshot): Promise<Map<string, n
     snapshot.nodes.reduce((newest, one) => (one.updatedAt > newest ? one.updatedAt : newest), ''),
     snapshot.constraints.length,
     snapshot.opportunities.length,
-    snapshot.adverseSourceSignature ?? '',
+    snapshot.unavailableSourceSignature ?? '',
   ].join('|');
   const held = unpricedMemo.get(snapshot.projectId);
   if (held && held.fingerprint === fingerprint) return held.reading;

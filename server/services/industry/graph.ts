@@ -31,7 +31,7 @@ import { createHash } from 'node:crypto';
 import { listNodes, listIndustryRounds } from '../../repos/industry.ts';
 import { listOpportunities } from '../../repos/cashPortfolio.ts';
 import { listConstraintsForProject } from '../../repos/industry.ts';
-import { challengedClaimIds } from '../../repos/research.ts';
+import { unavailableMapSourceClaimIds } from '../../repos/research.ts';
 import { depthOf, kindRecurses, pathOf } from '../../domain/industry.ts';
 import type {
   CashOpportunity,
@@ -88,44 +88,46 @@ export interface GraphSnapshot {
   bootstrap: { asked: boolean; open: boolean; found: number | null };
   opportunities: CashOpportunity[];
   constraints: OpportunityConstraint[];
-  /** Adverse source identities for readers that memoize a map projection. */
-  adverseSourceSignature?: string;
+  /** Unavailable source identities for readers that memoize a map projection. */
+  unavailableSourceSignature?: string;
 }
 
 export async function graphSnapshot(projectId: string, now?: string): Promise<GraphSnapshot> {
+  const at = now ?? new Date().toISOString();
   const [storedNodes, rounds, opportunities, storedConstraints] = await Promise.all([
     listNodes(projectId),
     listIndustryRounds(projectId),
     listOpportunities({ projectId }),
     listConstraintsForProject(projectId),
   ]);
-  const adverse = await challengedClaimIds(
+  const unavailable = await unavailableMapSourceClaimIds(
     [...storedNodes, ...storedConstraints].flatMap((row) => row.sourceClaimId ? [row.sourceClaimId] : []),
+    new Date(at).toISOString().slice(0, 10),
   );
-  const withheld = withheldSubjects(storedNodes, adverse);
+  const withheld = withheldSubjects(storedNodes, unavailable);
   // A retired subject still explains a past decision in the map view.
   const nodes = storedNodes.filter((node) => node.retiredAt !== null || !withheld.has(node.id));
   const constraints = storedConstraints.filter(
-    (one) => !adverse.has(one.sourceClaimId) && (!one.nodeId || !withheld.has(one.nodeId)),
+    (one) => !unavailable.has(one.sourceClaimId) && (!one.nodeId || !withheld.has(one.nodeId)),
   );
   return {
     projectId,
-    at: now ?? new Date().toISOString(),
+    at,
     nodes,
     rounds,
     coverage: coverageOf(nodes, rounds, opportunities, constraints),
     bootstrap: bootstrapState(rounds),
     opportunities,
     constraints,
-    ...(adverse.size > 0
-      ? { adverseSourceSignature: createHash('sha256').update([...adverse].sort().join('\n')).digest('hex') }
+    ...(unavailable.size > 0
+      ? { unavailableSourceSignature: createHash('sha256').update([...unavailable].sort().join('\n')).digest('hex') }
       : {}),
   };
 }
 
 /** A descendant's scope includes its ancestors; a withheld parent cannot be dropped from its path. */
-function withheldSubjects(nodes: readonly IndustryNode[], adverse: ReadonlySet<string>): Set<string> {
-  const pending = nodes.filter((node) => node.sourceClaimId && adverse.has(node.sourceClaimId));
+function withheldSubjects(nodes: readonly IndustryNode[], unavailable: ReadonlySet<string>): Set<string> {
+  const pending = nodes.filter((node) => node.sourceClaimId && unavailable.has(node.sourceClaimId));
   const withheld = new Set(pending.map((node) => node.id));
   if (pending.length === 0) return withheld;
 
