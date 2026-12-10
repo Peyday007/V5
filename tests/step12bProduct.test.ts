@@ -44,6 +44,7 @@ import {
   dismissFrontierItem,
   listFrontier,
   observeFrontierItem,
+  resolveUnseenFrontierItems,
 } from '../server/repos/russellFrontier.ts';
 import { search } from '../server/services/russell/search.ts';
 import { explainSlowness, fleetView, meaningOfGap, usability } from '../server/services/fleet/view.ts';
@@ -776,6 +777,56 @@ describe('the frontier reads a project’s edges from its own rows', () => {
     );
     // "This has been open since March" has to stay answerable.
     expect(after?.firstSeenAt).toBe(before!.firstSeenAt);
+  });
+
+  it('reopens the same frontier item without clearing its dismissal or exposing it', async () => {
+    const input = {
+      projectId: project.id,
+      region: 'OPEN_QUESTION' as const,
+      sourceKind: 'KNOWLEDGE' as const,
+      sourceId: 'k-reobserved',
+      subject: 'Can this question return?',
+    };
+    await Promise.all([
+      observeFrontierItem({ ...input, visibility: 'PRIVATE', lens: 'original lens' }),
+      observeFrontierItem({ ...input, visibility: 'PRIVATE', lens: 'original lens' }),
+    ]);
+    const list = async () => (await listFrontier({
+      projectId: project.id,
+      includeResolved: true,
+      includePrivate: true,
+    })).filter((item) => item.sourceId === input.sourceId);
+    const first = await list();
+    expect(first).toHaveLength(1);
+    const item = first[0]!;
+    await dismissFrontierItem({
+      projectId: project.id,
+      id: item.id,
+      userId,
+      reason: 'Already considered',
+      dismissed: true,
+    });
+    const resolvedAt = new Date(Date.parse(item.lastSeenAt) + 1).toISOString();
+    await resolveUnseenFrontierItems({ projectId: project.id, startedAt: resolvedAt, at: resolvedAt });
+    const resolved = (await list())[0]!;
+    expect(resolved.resolvedAt).toBe(resolvedAt);
+
+    await observeFrontierItem({
+      ...input,
+      subject: input.subject.toUpperCase(),
+      detail: 'New detail',
+      visibility: 'SHARED',
+      lens: 'replacement lens',
+    });
+    expect(await list()).toEqual([
+      {
+        ...resolved,
+        subject: input.subject.toUpperCase(),
+        detail: 'New detail',
+        lastSeenAt: expect.any(String),
+        resolvedAt: null,
+      },
+    ]);
   });
 
   it('lets a person say an area is deliberately not required, with a reason, reversibly', async () => {

@@ -9,8 +9,8 @@
  * area was on the frontier and stopped being, and hold a person's statement
  * that an area is deliberately not required.
  *
- * The write is an insert guarded on the fingerprint followed by a touch, so two
- * passes over one project cannot both insert the same item.
+ * The write is an atomic upsert on the fingerprint, so two passes over one
+ * project cannot both insert the same item.
  */
 import { createHash } from 'node:crypto';
 import { getDb } from '../db/database.ts';
@@ -105,7 +105,11 @@ export async function observeFrontierItem(input: FrontierUpsert): Promise<void> 
        (id, project_id, region, subject, detail, source_kind, source_id, lens,
         fingerprint, visibility, version, first_seen_at, last_seen_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-     ON CONFLICT (project_id, fingerprint) DO NOTHING`,
+     ON CONFLICT (project_id, fingerprint) DO UPDATE
+       SET last_seen_at = excluded.last_seen_at,
+           resolved_at = NULL,
+           detail = excluded.detail,
+           subject = excluded.subject`,
     [
       newId('rfr'),
       input.projectId,
@@ -120,12 +124,6 @@ export async function observeFrontierItem(input: FrontierUpsert): Promise<void> 
       now,
       now,
     ],
-  );
-  await db.run(
-    `UPDATE russell_frontier
-        SET last_seen_at = ?, resolved_at = NULL, detail = ?, subject = ?
-      WHERE project_id = ? AND fingerprint = ?`,
-    [now, input.detail ?? null, input.subject, input.projectId, fingerprint],
   );
 }
 
