@@ -1628,6 +1628,19 @@ function redoPrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence
   ].join('\n');
 }
 
+/** Give the scoped writer feedback from the parser without repeating the previous reply. */
+function redoGenerationFeedback({ proposed, refused }: Pick<ReturnType<typeof parseStrategies>, 'proposed' | 'refused'>): string {
+  if (proposed === 0) {
+    return refused > 0
+      ? 'The previous reply did not parse as a JSON object with a strategies array. Return only that JSON object, with one candidate in the array.'
+      : 'The previous strategies array was empty. Include one candidate for independent critique.';
+  }
+  return 'The previous candidate output failed schedule schema validation. Supply nonempty name and mechanism strings, a nonempty killCriteria list, and finite numeric costUsd.low and costUsd.high with 0 <= low <= high. Invent no prices. ' +
+    'Keep assumptions nonempty even when no unsupported assumptions are needed: use the exact statement and source ref of a relevant GIVEN premise. ' +
+    'Set timeDays to null. Use unique string step ids, nonempty actions and integer startSlot and endSlot (1 or higher, end at or after start). ' +
+    'Omit days or set it to null. Each dependsOn entry names an earlier step id; use an empty array for root steps. The critic will check the schedule and evidence after parsing.';
+}
+
 export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[], reviewDeliverables: boolean | 'per-strategy' = false): string {
   const findingsShape = '{"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}';
   const receiptShape = '{"verdict":"COMPLETE|INCOMPLETE","detail":"what was verified or what is missing","outputQuotes":["verbatim excerpt from this strategy"]}';
@@ -2657,8 +2670,11 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const candidateFloor = redo ? 1 : OBJECTIVE_MIN_STRATEGIES;
   let strategies: ObjectiveStrategy[] = carried?.strategies ?? seed.strategies;
   let generationUnavailable: ModelUnavailable | null = null;
+  let redoFeedback: string | undefined;
   for (let round = 0; round < 2 && strategies.length < candidateFloor; round++) {
-    const prompt = redo ? redoPrompt(interp, evidence) : generatePrompt(interp, evidence, strategies, candidateFloor - strategies.length);
+    const prompt = redo
+      ? [redoPrompt(interp, evidence), redoFeedback].filter(Boolean).join('\n')
+      : generatePrompt(interp, evidence, strategies, candidateFloor - strategies.length);
     const answer = await ask(model, log, deadline, 'STRATEGIST', redo ? REDO_STRATEGIST : STRATEGIST, prompt, (text) => (text.trim() ? text : null));
     if (!answer.ok) {
       generationUnavailable = answer.unavailable;
@@ -2669,6 +2685,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     log.duplicate += parsed.duplicate;
     if (parsed.proposed === 0 && parsed.refused > 0) log.errors.push('STRATEGIST: answer refused (off-shape)');
     strategies = [...strategies, ...parsed.strategies].slice(0, MAX_STRATEGIES);
+    if (redo && !strategies.length) redoFeedback = redoGenerationFeedback(parsed);
   }
   if (strategies.length < candidateFloor)
     return degraded(
