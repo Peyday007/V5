@@ -80,7 +80,7 @@ it('returns an unanswered standing role to exploration after its failure cooldow
   const first = (await roleAsksFromSnapshot(snapshot, 99))[0]!;
   const attempt: IndustryRound = {
     id: 'ir_1', projectId: snapshot.projectId, cashModeId: null, nodeId: first.nodeId, purpose: 'SCAN', bucketId: first.bucketId,
-    opportunityId: null, round: 1, candidateId: 'cand_1', state: 'ABANDONED', openedAt: at, harvestedAt: at,
+    opportunityId: null, round: 1, candidateId: 'cand_1', state: 'ABANDONED', openedAt: '2026-12-07T00:00:00.000Z', harvestedAt: at,
     found: 0, createdAt: at, updatedAt: at,
   };
   const before = new Date(Date.parse(at) + ROUND_COOL_OFF_MS - 1).toISOString();
@@ -94,6 +94,7 @@ it('returns an unanswered standing role to exploration after its failure cooldow
     { ...attempt, state: 'OPEN' as const, found: null, harvestedAt: null },
     { ...attempt, state: 'HARVESTED' as const },
     { ...attempt, found: 1 },
+    { ...attempt, cashModeId: 'sprint_1' },
   ]) {
     expect((await roleAsksFromSnapshot({ ...snapshot, at: due, rounds: [prior] }, 99, true)).some(isPrior)).toBe(false);
   }
