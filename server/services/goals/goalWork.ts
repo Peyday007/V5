@@ -390,8 +390,10 @@ export function planQuestionSql(n: string): string {
  */
 export const GOAL_TIER_NONE = 4;
 
-export function goalFirstSql(c: string): string {
-  return `CASE WHEN ${goalPriceSql(c)} THEN 0 WHEN ${goalRoundSql(c)} THEN 1 WHEN ${goalDiveSql(c)} THEN 2 WHEN ${goalIdeaSql(c)} THEN 3 ELSE ${GOAL_TIER_NONE} END`;
+export function goalFirstSql(c: string, options?: { knownGoalIdea: true }): string {
+  // A selector that requires goalIdeaSql in WHERE already guarantees the fallback tier.
+  const fallback = options?.knownGoalIdea ? 'ELSE 3' : `WHEN ${goalIdeaSql(c)} THEN 3 ELSE ${GOAL_TIER_NONE}`;
+  return `CASE WHEN ${goalPriceSql(c)} THEN 0 WHEN ${goalRoundSql(c)} THEN 1 WHEN ${goalDiveSql(c)} THEN 2 ${fallback} END`;
 }
 
 /**

@@ -211,6 +211,19 @@ describe('a fresh goal beside an older goal’s backlog', () => {
     expect(picked).toContain(dive);
   });
 
+  it('keeps per-project turns and sequence tie breaks at the judgment cutoff', async () => {
+    const older = await goalProject('first project with tied ideas', 3);
+    const newer = await goalProject('second project with tied ideas', 3);
+    const at = hoursAgo(2);
+    const first = await goalIdea(older, 'first project first marked idea', at, null);
+    const second = await goalIdea(older, 'first project second marked idea', at, null);
+    const third = await goalIdea(newer, 'second project first marked idea', at, null);
+    const fourth = await goalIdea(newer, 'second project second marked idea', at, null);
+
+    expect((await unjudgedGoalIdeas(3)).map(({ id }) => id)).toEqual([first, third, second]);
+    expect((await unjudgedGoalIdeas(4)).map(({ id }) => id)).toEqual([first, third, second, fourth]);
+  });
+
   it("holds no cancelled or paused goal's backlog in the goal queue ahead of a live goal (fresh batch, 2026-11-26)", async () => {
     // The production shape: the backlog is the goal's price questions (`sendPortfolioNeeds`), matched as goal work by how they were made.
     const { sendPortfolioNeeds } = await import('../server/services/goals/portfolioNeeds.ts');
