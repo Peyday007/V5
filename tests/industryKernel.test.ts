@@ -583,6 +583,46 @@ describe('recursive expansion', () => {
     expect((await listNodes(projectId)).some((one) => one.sourceClaimId === supplier.id)).toBe(false);
   });
 
+  it('withholds late disputed map evidence without changing the recorded path or constraint', async () => {
+    await activated();
+    const root = (await seedSubject({ projectId, name: 'Animation and anime production', actorRef: userId })).node;
+    await runIndustryKernel(projectId);
+    const round = (await listIndustryRounds(projectId)).find((one) => one.nodeId === root.id && one.state === 'OPEN')!;
+    const orchestrationId = await finishedRound({
+      candidateId: round.candidateId,
+      claims: [
+        { claim: 'The trade register lists finishing studios.', finding: 'SUB_INDUSTRY', subject: 'Finishing studios' },
+        { claim: 'The register lists a licence requirement.', finding: 'HIDDEN_CONSTRAINT', subject: 'CREDENTIAL_REQUIRED' },
+      ],
+    });
+    const filed = (await runIndustryKernel(projectId)).absorbed;
+    const [subject] = filed.nodes;
+    const [constraint] = filed.constraints;
+    expect(subject?.name).toBe('Finishing studios');
+    expect(constraint?.nodeId).toBe(root.id);
+    const child = (await seedSubject({ projectId, parentId: subject!.id, kind: 'SUB_INDUSTRY', name: 'Long-form finishing', actorRef: userId })).node;
+    const claims = await listClaims(orchestrationId);
+    const structural = claims.find((one) => one.id === subject!.sourceClaimId)!;
+    const obstacle = claims.find((one) => one.id === constraint!.sourceClaimId)!;
+    const before = await graphSnapshot(projectId);
+    expect(before.coverage.find((one) => one.node.id === child.id)?.path).toEqual([root.name, subject!.name, child.name]);
+
+    await markContradiction(structural.id, 'CONTESTED', 'The registry classification is disputed.');
+    await markContradiction(obstacle.id, 'REFUTED', 'The later register refuted this licence requirement.');
+    const disputed = await graphSnapshot(projectId);
+    expect(disputed.nodes.some((one) => one.id === root.id)).toBe(true);
+    expect(disputed.nodes.some((one) => one.id === subject!.id || one.id === child.id)).toBe(false);
+    expect(disputed.coverage.some((one) => one.node.id === subject!.id || one.node.id === child.id)).toBe(false);
+    expect(disputed.constraints.some((one) => one.id === constraint!.id)).toBe(false);
+    expect((await listNodes(projectId)).find((one) => one.id === child.id)?.parentId).toBe(subject!.id);
+    expect((await listConstraintsForProject(projectId)).some((one) => one.id === constraint!.id)).toBe(true);
+
+    await markContradiction(structural.id, 'SUPPORTED', 'The registry confirmed this classification.');
+    const restored = await graphSnapshot(projectId);
+    expect(restored.coverage.find((one) => one.node.id === child.id)?.path).toEqual([root.name, subject!.name, child.name]);
+    expect(restored.constraints.some((one) => one.id === constraint!.id)).toBe(false);
+  });
+
   /**
    * Recursion that stops, and stops for a reason in the rows.
    *

@@ -30,6 +30,7 @@
 import { listNodes, listIndustryRounds } from '../../repos/industry.ts';
 import { listOpportunities } from '../../repos/cashPortfolio.ts';
 import { listConstraintsForProject } from '../../repos/industry.ts';
+import { challengedClaimIds } from '../../repos/research.ts';
 import { depthOf, kindRecurses, pathOf } from '../../domain/industry.ts';
 import type {
   CashOpportunity,
@@ -89,12 +90,21 @@ export interface GraphSnapshot {
 }
 
 export async function graphSnapshot(projectId: string, now?: string): Promise<GraphSnapshot> {
-  const [nodes, rounds, opportunities, constraints] = await Promise.all([
+  const [storedNodes, rounds, opportunities, storedConstraints] = await Promise.all([
     listNodes(projectId),
     listIndustryRounds(projectId),
     listOpportunities({ projectId }),
     listConstraintsForProject(projectId),
   ]);
+  const adverse = await challengedClaimIds(
+    [...storedNodes, ...storedConstraints].flatMap((row) => row.sourceClaimId ? [row.sourceClaimId] : []),
+  );
+  const withheld = withheldSubjects(storedNodes, adverse);
+  // A retired subject still explains a past decision in the map view.
+  const nodes = storedNodes.filter((node) => node.retiredAt !== null || !withheld.has(node.id));
+  const constraints = storedConstraints.filter(
+    (one) => !adverse.has(one.sourceClaimId) && (!one.nodeId || !withheld.has(one.nodeId)),
+  );
   return {
     projectId,
     at: now ?? new Date().toISOString(),
@@ -105,6 +115,29 @@ export async function graphSnapshot(projectId: string, now?: string): Promise<Gr
     opportunities,
     constraints,
   };
+}
+
+/** A descendant's scope includes its ancestors; a withheld parent cannot be dropped from its path. */
+function withheldSubjects(nodes: readonly IndustryNode[], adverse: ReadonlySet<string>): Set<string> {
+  const pending = nodes.filter((node) => node.sourceClaimId && adverse.has(node.sourceClaimId));
+  const withheld = new Set(pending.map((node) => node.id));
+  if (pending.length === 0) return withheld;
+
+  const children = new Map<string, IndustryNode[]>();
+  for (const node of nodes) {
+    if (!node.parentId) continue;
+    const siblings = children.get(node.parentId);
+    if (siblings) siblings.push(node);
+    else children.set(node.parentId, [node]);
+  }
+  for (let index = 0; index < pending.length; index += 1) {
+    for (const child of children.get(pending[index]!.id) ?? []) {
+      if (withheld.has(child.id)) continue;
+      withheld.add(child.id);
+      pending.push(child);
+    }
+  }
+  return withheld;
 }
 
 function bootstrapState(rounds: readonly IndustryRound[]): GraphSnapshot['bootstrap'] {

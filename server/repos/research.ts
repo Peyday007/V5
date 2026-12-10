@@ -1197,6 +1197,23 @@ export async function claimsByIds(ids: readonly string[]): Promise<ResearchClaim
   return (await rowsByIds<ResearchClaimRow>('research_claims', ids)).map(mapClaim);
 }
 
+/** Referenced claims with an explicit adverse verdict, without loading their evidence bodies. */
+export async function challengedClaimIds(ids: readonly string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids)];
+  const challenged = new Set<string>();
+  for (let at = 0; at < unique.length; at += 200) {
+    const chunk = unique.slice(at, at + 200);
+    const rows = await getDb().all<{ id: string }>(
+      `SELECT id FROM research_claims
+         WHERE id IN (${chunk.map(() => '?').join(', ')})
+           AND contradiction_state IN ('CONTESTED', 'REFUTED')`,
+      chunk,
+    );
+    for (const row of rows) challenged.add(row.id);
+  }
+  return challenged;
+}
+
 /** The source URL of every claim a project's openings were filed from, in one statement. */
 export async function sourceUrlsForProject(projectId: string): Promise<Map<string, string | null>> {
   const rows = await getDb().all<{ id: string; source_url: string | null }>(
