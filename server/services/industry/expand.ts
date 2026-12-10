@@ -634,13 +634,15 @@ export async function absorb(input: {
    * already there; one that arrives later is counted on the pass that closes
    * the round, because the round stays OPEN until its mission is done.
    */
-  const openingsPerOrchestration = new Map<string, number>();
+  const openingsPerOrchestration = new Map<string, { all: number; distinctStanding: number }>();
   for (const opportunity of await listOpportunities({ projectId: input.projectId })) {
     if (!opportunity.orchestrationId) continue;
-    openingsPerOrchestration.set(
-      opportunity.orchestrationId,
-      (openingsPerOrchestration.get(opportunity.orchestrationId) ?? 0) + 1,
-    );
+    const counts = openingsPerOrchestration.get(opportunity.orchestrationId) ?? { all: 0, distinctStanding: 0 };
+    counts.all += 1;
+    // Linked duplicate rows preserve research evidence. Only a distinct
+    // standing opening signals progress to the standing allocator.
+    if (opportunity.cashModeId === null && !opportunity.duplicateOfId) counts.distinctStanding += 1;
+    openingsPerOrchestration.set(opportunity.orchestrationId, counts);
   }
 
   /*
@@ -688,9 +690,11 @@ export async function absorb(input: {
      */
     let found = 0;
     for (const orchestrationId of entry.orchestrationIds) {
-      found +=
-        (await countFiledFromOrchestration(orchestrationId)) +
-        (round.purpose === 'SCAN' ? (openingsPerOrchestration.get(orchestrationId) ?? 0) : 0);
+      found += await countFiledFromOrchestration(orchestrationId);
+      const openings = openingsPerOrchestration.get(orchestrationId);
+      if (round.purpose === 'SCAN' && openings) {
+        found += round.cashModeId === null ? openings.distinctStanding : openings.all;
+      }
     }
     if (await closeIndustryRound({ id: round.id, to: entry.outcome!, found })) {
       out.settled.push({ roundId: round.id, found });
