@@ -750,14 +750,19 @@ describe('research prioritization', () => {
     const third = { id: 'third' };
     const visited = new Set<string>();
     const calls: string[] = [];
-    const visit = async (project: { id: string }) => { calls.push(project.id); };
+    let time = 0;
+    const visit = async (project: { id: string }) => {
+      calls.push(project.id);
+      time += 250_000;
+    };
+    const now = () => time;
 
-    expect(await runIndustryProjectSlice([first, second, third], visited, () => true, visit)).toBe(2);
-    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(1);
-    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(0);
+    expect(await runIndustryProjectSlice(async () => [first, second, third], visited, 300_000, visit, now)).toBe(2);
+    expect(await runIndustryProjectSlice(async () => [first, third, second], visited, 300_000, visit, now)).toBe(1);
+    expect(await runIndustryProjectSlice(async () => [first, third, second], visited, 300_000, visit, now)).toBe(0);
     expect(calls).toEqual(['first', 'third', 'second']);
     expect(visited.size).toBe(0);
-    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(2);
+    expect(await runIndustryProjectSlice(async () => [first, third, second], visited, 300_000, visit, now)).toBe(2);
     expect(calls).toEqual(['first', 'third', 'second', 'first']);
   });
 
