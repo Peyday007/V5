@@ -347,6 +347,7 @@ export function allocate(input: AllocationInput): Allocation {
     const mineRounds = snapshot.rounds.filter((one) => one.nodeId === nodeId);
     const unasked = SEARCH_BUCKETS.filter((one) => !coverage.bucketsAsked.has(one.id));
     const productiveUnasked = unasked.filter((one) => productive.has(one.id) && productiveOn(snapshot.rounds, one.id, nodeId));
+    const deepen = allowed('SCAN') && !coverage.scanOpen ? signals.deepen?.get(nodeId) : undefined;
     const standing = standingOf(coverage, snapshot.opportunities, {
       now: snapshot.at,
       goalReachedAt: signals.goalReachedAt.get(nodeId) ?? null,
@@ -357,7 +358,10 @@ export function allocate(input: AllocationInput): Allocation {
       declined.push({ subject, why: standing.because });
       continue;
     }
-    if (standing.watch && standing.watch.reopenedBy === null) {
+    // A no-opening watch suppresses fresh scans. A standing packet can still
+    // leave a specific unresolved question worth following up.
+    const hasStandingGap = input.standing && (deepen?.gaps.length ?? 0) > 0;
+    if (standing.watch && standing.watch.reopenedBy === null && !hasStandingGap) {
       declined.push({ subject, why: standing.because });
       continue;
     }
@@ -386,7 +390,6 @@ export function allocate(input: AllocationInput): Allocation {
      * productive subject is asked its next mechanism at once, with no cool-off.
      * The candidate ranks ahead of every subject that does not deepen (`select`).
      */
-    const deepen = allowed('SCAN') && !coverage.scanOpen ? signals.deepen?.get(nodeId) : undefined;
     if (deepen) {
       const carried = deepen.gaps.length > 0;
       const bucket = carried
