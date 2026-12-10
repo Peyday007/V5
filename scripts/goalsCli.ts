@@ -1478,8 +1478,16 @@ export async function standingBootstrapLines(projectId: string): Promise<string[
       } : null,
     } : null,
   } : null;
+  const { researchMissionSlots } = await import('../server/services/russell/launch.ts');
+  const { launchableInProject } = await import('../server/services/russell/loop.ts');
+  const candidateId = bootstrap?.candidate_id ?? null;
+  const slots = await researchMissionSlots(projectId).catch(() => ({ error: 'STANDING_SLOT_READ_FAILED' }));
+  const eligible = candidateId === null ? false : await launchableInProject(projectId, candidateId)
+    .then((count) => count === 1)
+    .catch(() => ({ error: 'LAUNCH_ELIGIBILITY_READ_FAILED' }));
   return [
     `GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`,
+    `GB2_LAUNCH ${JSON.stringify({ projectId, candidateId, slots, eligible })}`,
     `GB2_BOOTSTRAP ${JSON.stringify(lineage)}`,
   ];
 }
