@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deepeningOrder } from '../server/domain/discoveryDeepening.ts';
-import type { IndustryNode, IndustryRound } from '../server/domain/types.ts';
-import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
+import type { CashOpportunity, IndustryNode, IndustryRound } from '../server/domain/types.ts';
+import { BARREN_ROUNDS, SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import { allocate } from '../server/services/industry/allocate.ts';
 import { coverageOf, type GraphSnapshot } from '../server/services/industry/graph.ts';
 
@@ -14,15 +14,15 @@ function round(input: Partial<IndustryRound> & Pick<IndustryRound, 'purpose'>): 
   roundSeq += 1;
   return { id: `irn_${roundSeq}`, projectId: 'prj_t', cashModeId: null, nodeId: null, bucketId: null, opportunityId: null, round: 1, candidateId: `cand_${roundSeq}`, state: 'HARVESTED', openedAt: T0, harvestedAt: T0, found: 0, createdAt: T0, updatedAt: T0, ...input };
 }
-function snapshotOf(nodes: IndustryNode[], rounds: IndustryRound[]): GraphSnapshot {
+function snapshotOf(nodes: IndustryNode[], rounds: IndustryRound[], opportunities: CashOpportunity[] = []): GraphSnapshot {
   return {
     projectId: 'prj_t',
     at: '2026-11-01T06:00:00.000Z',
     nodes,
     rounds,
-    coverage: coverageOf(nodes, rounds, [], []),
+    coverage: coverageOf(nodes, rounds, opportunities, []),
     bootstrap: { asked: true, open: false, found: 3 },
-    opportunities: [],
+    opportunities,
     constraints: [],
   };
 }
@@ -85,4 +85,47 @@ describe('higher-yield subjects are asked first', () => {
     expect(deepeningOrder(a, c)).toBeLessThan(0);
     expect(deepeningOrder(c, { ...c })).toBe(0);
   });
+});
+
+it('uses distinct discoveries for standing relevance and watch reopening', () => {
+  const parent = node('ind_parent', 'Commercial laundry services');
+  const watched = { ...node('ind_watched', 'Industrial textile servicing'), parentId: parent.id };
+  const rounds = [
+    round({ purpose: 'BOOTSTRAP', found: 2 }),
+    round({ purpose: 'MAP', nodeId: watched.id }),
+    ...SEARCH_BUCKETS.slice(0, BARREN_ROUNDS).map((bucket) => round({
+      purpose: 'SCAN', nodeId: watched.id, bucketId: bucket.id,
+    })),
+  ];
+  const old = {
+    id: 'opening_old',
+    cashModeId: null,
+    industryNodeId: parent.id,
+    duplicateOfId: null,
+    createdAt: T0,
+    state: 'DISCOVERED',
+  } as CashOpportunity;
+  const linked = { ...old, id: 'opening_new', duplicateOfId: old.id, createdAt: '2026-11-01T01:00:00.000Z' };
+  const plan = (opportunity: CashOpportunity, standing: boolean) => allocate({
+    snapshot: snapshotOf([parent, watched], rounds, [old, opportunity]),
+    slots: 2,
+    capitalDecomposed: new Set(),
+    purposes: ['SCAN'],
+    standing,
+  });
+
+  const duplicate = plan(linked, true);
+  expect(duplicate.asks.some((ask) => ask.nodeId === watched.id)).toBe(false);
+  expect(duplicate.asks.find((ask) => ask.nodeId === parent.id)).toMatchObject({
+    score: { relevance: 0.25 },
+    why: expect.stringContaining('1 opening already came from it'),
+  });
+
+  const distinct = plan({ ...linked, duplicateOfId: null }, true);
+  expect(distinct.asks.find((ask) => ask.nodeId === watched.id)?.why).toContain('a neighbouring subject produces an opening');
+  expect(distinct.asks.find((ask) => ask.nodeId === parent.id)?.score?.relevance).toBe(0.5);
+
+  const sprint = plan(linked, false);
+  expect(sprint.asks.find((ask) => ask.nodeId === watched.id)?.why).toContain('a neighbouring subject produces an opening');
+  expect(sprint.asks.find((ask) => ask.nodeId === parent.id)?.score?.relevance).toBe(0.5);
 });

@@ -340,6 +340,13 @@ export function allocate(input: AllocationInput): Allocation {
   }
 
   const byId = new Map(snapshot.nodes.map((one) => [one.id, one]));
+  // Duplicate rows can preserve evidence without establishing a new opening.
+  const distinctOpenings = input.standing ? snapshot.opportunities.filter((one) => !one.duplicateOfId) : null;
+  const distinctOpeningsByNode = new Map<string, number>();
+  for (const { industryNodeId } of distinctOpenings ?? []) {
+    if (!industryNodeId) continue;
+    distinctOpeningsByNode.set(industryNodeId, (distinctOpeningsByNode.get(industryNodeId) ?? 0) + 1);
+  }
   const live = snapshot.coverage.filter((one) => one.node.retiredAt === null);
   for (const coverage of live) {
     const nodeId = coverage.node.id;
@@ -351,7 +358,7 @@ export function allocate(input: AllocationInput): Allocation {
     const standing = standingOf(coverage, snapshot.opportunities, {
       now: snapshot.at,
       goalReachedAt: signals.goalReachedAt.get(nodeId) ?? null,
-      adjacentOpeningAt: adjacentOpeningAt(coverage, byId, snapshot.opportunities),
+      adjacentOpeningAt: adjacentOpeningAt(coverage, byId, distinctOpenings ?? snapshot.opportunities),
       productiveUnasked: allowed('SCAN') ? productiveUnasked.map((one) => one.id) : [],
     });
     if (standing.verdict === 'DEAD_END') {
@@ -369,9 +376,10 @@ export function allocate(input: AllocationInput): Allocation {
 
     const goals = signals.goalsReaching.get(nodeId) ?? 0;
     const unpriced = Math.min(1, (signals.unpriced.get(nodeId) ?? 0) / UNPRICED_SATURATION);
+    const openings = distinctOpenings ? (distinctOpeningsByNode.get(nodeId) ?? 0) : coverage.openings;
     const relevance = Math.min(
       1,
-      0.5 * Math.min(goals, 2) + 0.25 * Math.min(coverage.openings, 2) + (coverage.node.origin === 'SEED' ? 0.25 : 0),
+      0.5 * Math.min(goals, 2) + 0.25 * Math.min(openings, 2) + (coverage.node.origin === 'SEED' ? 0.25 : 0),
     );
     const novelty = 1 / (1 + mineRounds.length);
     const transferShare = productive.size === 0 ? 0 : productiveUnasked.length / productive.size;
@@ -379,7 +387,7 @@ export function allocate(input: AllocationInput): Allocation {
     const because = (text: string) => (reopened ? `${text} It was barren and is reopened: ${reopened}.` : text);
     const relevanceWords = [
       goals > 0 ? `${goals} live goal${goals === 1 ? '' : 's'} reach it` : null,
-      coverage.openings > 0 ? `${coverage.openings} opening${coverage.openings === 1 ? '' : 's'} already came from it` : null,
+      openings > 0 ? `${openings} opening${openings === 1 ? '' : 's'} already came from it` : null,
       coverage.node.origin === 'SEED' ? 'a person seeded it' : null,
     ].filter((one): one is string => one !== null);
 
