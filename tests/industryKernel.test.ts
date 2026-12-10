@@ -1,4 +1,4 @@
-import { runIndustryProjectSlice } from '../server/services/russell/loop.ts';
+import { runIndustryProjectSlice as runBoundedIndustryProjectSlice } from '../server/services/russell/loop.ts';
 /**
  * The self-expanding industry kernel: where Brain looks, and how it decides.
  *
@@ -750,19 +750,27 @@ describe('research prioritization', () => {
     const third = { id: 'third' };
     const visited = new Set<string>();
     const calls: string[] = [];
-    let time = 0;
-    const visit = async (project: { id: string }) => {
-      calls.push(project.id);
-      time += 250_000;
-    };
-    const now = () => time;
+    const visit = async (project: { id: string }) => { calls.push(project.id); };
 
-    expect(await runIndustryProjectSlice(async () => [first, second, third], visited, 300_000, visit, now)).toBe(2);
-    expect(await runIndustryProjectSlice(async () => [first, third, second], visited, 300_000, visit, now)).toBe(1);
-    expect(await runIndustryProjectSlice(async () => [first, third, second], visited, 300_000, visit, now)).toBe(0);
+    const runIndustryProjectSlice = (
+      projects: readonly { id: string }[],
+      visitedIds: Set<string>,
+      shouldYield: () => boolean,
+      visitProject: (project: { id: string }) => Promise<void>,
+    ) => {
+      let elapsedMs = 0;
+      return runBoundedIndustryProjectSlice(async () => projects, visitedIds, 300_000, async (project) => {
+        await visitProject(project);
+        if (shouldYield()) elapsedMs = 250_000;
+      }, () => elapsedMs);
+    };
+
+    expect(await runIndustryProjectSlice([first, second, third], visited, () => true, visit)).toBe(2);
+    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(1);
+    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(0);
     expect(calls).toEqual(['first', 'third', 'second']);
     expect(visited.size).toBe(0);
-    expect(await runIndustryProjectSlice(async () => [first, third, second], visited, 300_000, visit, now)).toBe(2);
+    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(2);
     expect(calls).toEqual(['first', 'third', 'second', 'first']);
   });
 
