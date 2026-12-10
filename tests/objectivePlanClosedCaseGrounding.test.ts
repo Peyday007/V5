@@ -314,6 +314,20 @@ describe('closed-case grounding follow-up', () => {
       'stale-citation-after-repair': 'REVIEW_NOT_ACCEPTED',
     };
     expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: disposition[outcome], round: 2, strategy: 'S1' });
+    if (outcome === 'unavailable') {
+      expect(reading.decision.closedCaseGrounding).toMatchObject({
+        sourceReadingKey: reading.readingKey,
+        sourceGoverningSignature: expect.stringMatching(/^[a-f0-9]{64}$/),
+        pending: {
+          inputSignature: expect.stringMatching(/^[a-f0-9]{64}$/),
+          originalSignature: expect.stringMatching(/^[a-f0-9]{64}$/),
+          revised: { key: 'S1', steps: leading.steps, assumptions: Array.from({ length: 6 }, () =>
+            expect.objectContaining({ basis: 'GIVEN', source: expect.stringMatching(/^goal:/) })) },
+        },
+      });
+    } else {
+      expect(reading.decision.closedCaseGrounding).not.toHaveProperty('pending');
+    }
     const selected = reading.strategies.find((one) => (one as { strategy: { key: string } }).strategy.key === 'S1') as { strategy: { steps: unknown[]; assumptions: { basis: string }[] } };
     expect(selected.strategy.steps).toEqual(leading.steps);
     if (outcome === 'complete') {
