@@ -15,6 +15,7 @@ it('attributes an opening to its filing event and leaves undetermined authors un
   });
   const filed = await opening('Manually filed commercial finding');
   const edited = await opening('Finding with no recorded filing actor');
+  const tied = await opening('Finding with receipts in the same millisecond');
   const filing = await recordCashEvent({
     projectId, opportunityId: filed.id, kind: 'CASH_OPPORTUNITY_CAPTURED', actorRef: `person:${owner.id}`, summary: 'Owner filed the finding.',
   });
@@ -34,7 +35,13 @@ it('attributes an opening to its filing event and leaves undetermined authors un
   await recordCashEvent({
     projectId, opportunityId: edited.id, kind: 'CASH_OPPORTUNITY_DECLINED', actorRef: `person:${owner.id}`, summary: 'Later review.',
   });
+  await getDb().run(
+    `INSERT INTO cash_events (id, project_id, opportunity_id, kind, actor_ref, summary, detail, created_at)
+     VALUES ('cse_z_first', ?, ?, 'CASH_OPPORTUNITY_CAPTURED', ?, 'First receipt', '{}', ?),
+            ('cse_a_second', ?, ?, 'CASH_OPPORTUNITY_HARVESTED', 'BRAIN', 'Second receipt', '{}', ?)`,
+    [projectId, tied.id, `person:${owner.id}`, updateTime, projectId, tied.id, updateTime],
+  );
 
   const x10 = (await inventoryLines()).find((line) => line.startsWith('X10 '));
-  expect(x10).toBe('X10 actors: 1 opening(s) created by a non-BRAIN actor, 0 by BRAIN, 1 with no recorded filing actor');
+  expect(x10).toBe('X10 actors: 2 opening(s) created by a non-BRAIN actor, 0 by BRAIN, 1 with no recorded filing actor');
 });

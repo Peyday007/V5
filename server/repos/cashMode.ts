@@ -296,7 +296,7 @@ export async function opportunityFilingActors(
     const events = await getDb().all<{ opportunity_id: string; actor_ref: string }>(
       `SELECT opportunity_id, actor_ref FROM (
          SELECT opportunity_id, actor_ref,
-                ROW_NUMBER() OVER (PARTITION BY opportunity_id ORDER BY created_at, id) AS filing_order
+                ROW_NUMBER() OVER (PARTITION BY opportunity_id ORDER BY created_at, rowid) AS filing_order
            FROM cash_events
           WHERE opportunity_id IN (${ids.map(() => '?').join(', ')})
             AND kind IN (${OPPORTUNITY_FILING_KINDS.map(() => '?').join(', ')})
