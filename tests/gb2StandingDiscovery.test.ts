@@ -26,14 +26,15 @@ import { getProject } from '../server/repos/projects.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
-import { listIndustryRounds } from '../server/repos/industry.ts';
+import { recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { closeIndustryRound, listIndustryRounds, openIndustryRound } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, insertClaims, listClaims } from '../server/repos/research.ts';
 import { createRequirements } from '../server/repos/reconciliation.ts';
 import { listLayers } from '../server/repos/layers.ts';
-import { getCandidate } from '../server/repos/russellCandidates.ts';
+import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
@@ -42,6 +43,7 @@ import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
 import { carriedGaps, carriedGapsSentence, deepens, MAX_GAP_ROUNDS } from '../server/domain/discoveryDeepening.ts';
+import { ROUND_GAPS_READ_LIMIT } from '../server/services/research/goalContinuation.ts';
 import { inventoryLines, spearman } from '../scripts/goalsCli.ts';
 import type { IndustryNode, KnowledgeFactRow } from '../server/domain/types.ts';
 
@@ -476,8 +478,8 @@ describe('goals inventory', () => {
     });
     await runIndustryKernel(projectId);
     // And one opening a person entered by hand: X10 counts it.
-    const byHand = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'A hand-entered opening', mechanism: 'SERVICE' as never, currency: 'USD' });
-    await recordCashEvent({ projectId, opportunityId: byHand.id, kind: 'CASH_OPPORTUNITY_CREATED', actorRef: `person:${userId}`, summary: 'entered by hand' });
+    const byHand = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'A hand-entered opening in Canada', mechanism: 'OTHER', currency: 'USD' });
+    await recordCashEvent({ projectId, opportunityId: byHand.id, kind: 'CASH_OPPORTUNITY_CAPTURED', actorRef: `person:${userId}`, summary: 'entered by hand' });
 
     const lines = await inventoryLines({ days: 7 });
     const text = lines.join('\n');
@@ -486,9 +488,113 @@ describe('goals inventory', () => {
     expect(text).toMatch(new RegExp(`X1 standing discovery: ${standingRounds} round\\(s\\) opened with no sprint .*SCAN`));
     expect(text).toMatch(/X1 .* 2 opening\(s\) filed with no sprint/);
     expect(text).toContain('1 distinct sourced opening(s) from autonomous standing scans, 0 with sourced payer, price and fulfiller');
-    expect(text).toContain(seed.market);
+    const archiveBreadth = lines.find((line) => line.startsWith('X2 breadth:'));
+    expect(archiveBreadth).toContain('CA 1');
+    expect(archiveBreadth).toContain('unplaced 1');
+    const standingBreadth = lines.find((line) => line.startsWith('X2 standing breadth'));
+    expect(standingBreadth).toContain('among 1 distinct scan opening(s) filed in the window with accepted sourced claims');
+    expect(standingBreadth).toContain(`1 known mapped subject root(s) [${seed.name} 1], 0 unknown`);
+    expect(standingBreadth).toContain(`1 known named market(s) [${seed.market} 1], 0 unknown, leading share 1/1 known openings (100.0%)`);
+    expect(standingBreadth).toContain('1 known mechanism type(s) [PRODUCTIZED_SERVICE 1], 0 unknown');
+    expect(standingBreadth).not.toContain('CA 1');
     expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
     expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
+  });
+
+  it('counts only current direct observations behind payer, price and fulfilment evidence labels', async () => {
+    await standingGrant();
+    await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const pass = await runIndustryKernel(projectId);
+    const scan = pass.opened.find((one) => one.purpose === 'SCAN')!;
+    const statements = [
+      'Commercial laundry operators pay for a route scheduling service.',
+      'The service costs $150 per route per month.',
+      'The operator delivers the service with in-house route coordinators.',
+    ];
+    const orchestrationId = await answer(scan.candidateId, {
+      openings: statements.map((claim, index) => ({
+        claim, url: `https://buyers.example.test/evidence/${index}`, population: SUBJECTS[0].name,
+      })),
+    });
+    const claims = await listClaims(orchestrationId);
+    const cardClaims = statements.map((statement) => claims.find((item) => item.claim === statement)!);
+    const [payer, price, fulfillment] = cardClaims;
+    const opening = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'Test opening', mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD' });
+    for (const [index, field] of ['payer', 'price', 'fulfillment'].entries()) {
+      const claim = cardClaims[index]!;
+      await recordCardFact({ projectId, opportunityId: opening.id, field, kind: 'EVIDENCE', value: claim.claim, claimId: claim.id, decidedBy: 'BRAIN' });
+    }
+    const x4 = async () => (await inventoryLines()).find((line) => line.startsWith('X4 '));
+    expect(await x4()).toContain('X4 verification: 1 of 1 opening(s)');
+    await getDb().run("UPDATE research_claims SET contradiction_state = 'CONTESTED' WHERE id = ?", [payer!.id]);
+    const contested = await x4();
+    expect(contested).toContain('X4 verification: 0 of 1 opening(s)');
+    expect(contested).toContain('payer 0/1, price 1/1, fulfillment 1/1');
+    await getDb().run("UPDATE research_claims SET valid_until = '2020-01-01' WHERE id = ?", [price!.id]);
+    await getDb().run("UPDATE research_claims SET claim_type = 'INFERENCE' WHERE id = ?", [fulfillment!.id]);
+    expect(await x4()).toContain('payer 0/1, price 0/1, fulfillment 0/1');
+  });
+
+  it('reports X3 using in-window research and successors available as of the report', async () => {
+    const gap = 'What is the verified contract price?';
+    const beforeWindow = '2026-11-01T00:00:00.000Z';
+    const duringWindow = '2026-11-10T00:00:00.000Z';
+    const settled = '2026-11-10T01:00:00.000Z';
+    const afterSettlement = '2026-11-10T02:00:00.000Z';
+    const reportAt = '2026-11-10T03:00:00.000Z';
+    const future = '2026-11-10T04:00:00.000Z';
+    const makeRound = async (nodeId: string, round: number, openedAt: string, harvestedAt: string | null = null) => {
+      const candidate = await createCandidate({
+        projectId,
+        title: `Research round ${round}`,
+        statement: round === 1 ? 'Establish how payment works.' : carriedGapsSentence([gap]),
+      });
+      const opened = await openIndustryRound({
+        projectId,
+        cashModeId: null,
+        nodeId,
+        purpose: 'SCAN',
+        bucketId: SEARCH_BUCKETS[0]!.id,
+        round,
+        candidateId: candidate.id,
+      });
+      if (harvestedAt) await closeIndustryRound({ id: opened.round.id, to: 'HARVESTED', found: 0 });
+      await getDb().run('UPDATE industry_rounds SET opened_at = ?, harvested_at = ? WHERE id = ?', [
+        openedAt, harvestedAt, opened.round.id,
+      ]);
+      return candidate.id;
+    };
+    for (const [index, nextAt] of [future, duringWindow, afterSettlement].entries()) {
+      const seed = await seedSubject({ projectId, name: SUBJECTS[index]!.name, actorRef: userId });
+      const first = await makeRound(seed.node.id, 1, beforeWindow, settled);
+      await answer(first, { unresolved: [gap] });
+      await makeRound(seed.node.id, 2, nextAt);
+    }
+    // A historical round 2 can exist alongside an in-window round 1 whose stored timestamp is later.
+    const imported = await seedSubject({ projectId, name: 'Imported scan history', actorRef: userId });
+    await makeRound(imported.node.id, 2, beforeWindow, beforeWindow);
+    await makeRound(imported.node.id, 1, duringWindow);
+
+    const line = (await inventoryLines({ days: 1, now: new Date(reportAt) })).find((item) => item.startsWith('X3 '));
+    expect(line).toContain('2 of 3 subject(s) asked had a round 2 or later opened');
+    expect(line).toContain('1 of 3 gap round(s) had their gaps carried');
+  });
+
+  it('reports when X3 gap evidence is sampled', async () => {
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const at = '2026-11-10T01:00:00.000Z';
+    const eligible = ROUND_GAPS_READ_LIMIT + 1;
+    await getDb().run(
+      `WITH RECURSIVE rounds(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM rounds WHERE n < ?)
+       INSERT INTO industry_rounds
+         (id, project_id, node_id, purpose, bucket_id, round, candidate_id, state, opened_at, harvested_at, found, created_at, updated_at)
+       SELECT 'irn_sample_' || n, ?, ?, 'SCAN', ?, n, 'candidate_sample_' || n, 'HARVESTED', ?, ?, 0, ?, ?
+         FROM rounds`,
+      [eligible, projectId, seed.node.id, SEARCH_BUCKETS[0]!.id, at, at, at, at],
+    );
+
+    const line = (await inventoryLines({ days: 1, now: new Date(at) })).find((item) => item.startsWith('X3 '));
+    expect(line).toContain(`gap evidence checked for ${ROUND_GAPS_READ_LIMIT} of ${eligible} candidates, newest settlements first`);
   });
 
   it('measures rank correlation exactly', () => {
