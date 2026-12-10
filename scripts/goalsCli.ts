@@ -30,6 +30,7 @@
  *   npm run goals -- check [wst_…]           (release check: each plan's integrity, reads only; GOALS: OK or GOALS: INTEGRITY FAILED)
  *   npm run goals -- industry [wst_…] [--reason "the operator's ambition"]   (§92: reads and prints; writes nothing)
  *   npm run goals -- inventory [days]        (GB2: Brain-wide, goal-independent discovery measures X1–X10; reads only)
+ *   npm run goals -- inventory standing-yield [hours] --project prj_…  (GB2: project-scoped sourced output; reads only)
  *
  * A target spec is METRIC-AMOUNT_CENTS-CURRENCY[-CAPITAL_CENTS[-HOURS]], dashes
  * only, so it passes the workflow's id check: the figure, how much, in which
@@ -55,7 +56,8 @@ import { getCampaign, getChangeRequest } from '../server/repos/factory.ts';
 import { getMission } from '../server/repos/russellMissions.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { getOrchestration } from '../server/repos/research.ts';
-import { listProjects } from '../server/repos/projects.ts';
+import { getProject, listProjects } from '../server/repos/projects.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { WORKSTREAM_PURPOSES, type LinkKind, type WorkstreamPurpose } from '../server/domain/register.ts';
 import { GOAL_COMMITMENTS, type GoalCommitment } from '../server/domain/goals.ts';
 import { assembleGoals, type GoalView } from '../server/services/goals/model.ts';
@@ -1415,11 +1417,128 @@ function dollars(text: string): number | null {
   return m ? Number(m[1]!.replace(/,/g, '')) : null;
 }
 
+/** A small, indexed read of X1 for one project and one fixed harvest window. */
+export async function standingYieldLines(projectId: string, hours = 24, now = new Date()): Promise<string[]> {
+  if (!/^prj_[a-zA-Z0-9]+$/.test(projectId) || !await getProject(projectId)) throw new Error('Standing yield requires an existing --project prj_…');
+  if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw new Error('Standing yield requires 1 to 168 whole hours.');
+  const { parseJson } = await import('../server/repos/util.ts');
+  const to = now.toISOString();
+  const from = new Date(now.getTime() - hours * 3_600_000).toISOString();
+  const maxRows = 5_000;
+  // Existing cash_events (project_id, created_at) bounds the harvest cohort.
+  // The remaining joins resolve persisted lineage by key. The count is over
+  // first Brain harvests, so retry events cannot count in a second window.
+  const rows = await getDb().all<{ detail: string; orchestration_id: string; evidence_fields: number | string }>(
+    `SELECT e.detail, c.orchestration_id, (
+       SELECT COUNT(DISTINCT f.field) FROM cash_card_facts f
+       JOIN research_claims evidence ON evidence.id = f.claim_id
+       WHERE f.opportunity_id = p.id AND f.kind = 'EVIDENCE' AND f.field IN ('payer','price','fulfillment')
+         AND evidence.accepted = 1 AND evidence.sourced = 1 AND evidence.source_url <> ''
+     ) AS evidence_fields
+       FROM cash_events e
+       JOIN cash_opportunities p ON p.id = e.opportunity_id AND p.project_id = e.project_id
+       JOIN research_claims c ON c.id = p.source_claim_id
+       JOIN research_orchestrations o ON o.id = c.orchestration_id AND o.project_id = e.project_id AND o.fixture = 0
+      WHERE e.project_id = ? AND e.created_at >= ? AND e.created_at < ?
+        AND e.kind = 'CASH_OPPORTUNITY_HARVESTED' AND e.actor_ref = 'BRAIN'
+        AND p.cash_mode_id IS NULL AND p.duplicate_of_id IS NULL
+        AND c.accepted = 1 AND c.sourced = 1 AND c.source_url <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM cash_events prior
+           WHERE prior.opportunity_id = e.opportunity_id AND prior.kind = e.kind AND prior.actor_ref = 'BRAIN'
+             AND (prior.created_at < e.created_at OR (prior.created_at = e.created_at AND prior.id < e.id))
+        )
+        AND EXISTS (
+          SELECT 1 FROM russell_missions m JOIN industry_rounds r ON r.candidate_id = m.candidate_id
+           WHERE m.orchestration_id = o.id AND r.project_id = e.project_id
+             AND r.cash_mode_id IS NULL AND r.purpose = 'SCAN'
+        )
+      LIMIT ?`,
+    [projectId, from, to, maxRows + 1],
+  );
+  if (rows.length > maxRows) throw new Error('Standing yield exceeded its harvest read limit. Use a shorter window.');
+  const sourced = rows.filter((row) => parseJson<{ orchestrationId?: string } | null>(row.detail, null)?.orchestrationId === row.orchestration_id);
+  const evidenced = sourced.filter((row) => Number(row.evidence_fields) === VERIFIED_FIELDS.length).length;
+  const lines = [
+    `GB2 standing yield ${projectId}: ${from} to ${to} (${hours}h)`,
+    `Sourced openings: ${sourced.length} (${(sourced.length / hours).toFixed(2)}/h) from Brain's standing scans`,
+    `Openings with sourced payer, price and fulfiller: ${evidenced} (${(evidenced / hours).toFixed(2)}/h)`,
+  ];
+
+  // A zero harvest does not identify where the reserved bootstrap is waiting.
+  // Read exact same-project links and selected decision fields. Never print
+  // a candidate's question, the compiled specification or the packet content.
+  if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    const bootstrap = await getDb().get<{
+      id: string; purpose: string; state: string; opened_at: string;
+      candidate_id: string | null; candidate_state: string | null; judgment: string | null;
+      priority: string | null; ordinal: number | null; reason: string | null;
+      candidate_created_at: string | null; candidate_updated_at: string | null;
+      mission_id: string | null; mission_state: string | null; mission_created_at: string | null;
+      mission_updated_at: string | null; mission_completed_at: string | null;
+      orchestration_id: string | null; packet_state: string | null;
+      packet_created_at: string | null; packet_updated_at: string | null; packet_completed_at: string | null;
+    }>(
+      `SELECT r.id, r.purpose, r.state, r.opened_at, c.id AS candidate_id, c.state AS candidate_state, c.judgment,
+              c.priority, c.ordinal, c.reason, c.created_at AS candidate_created_at, c.updated_at AS candidate_updated_at,
+              m.id AS mission_id, m.state AS mission_state, m.created_at AS mission_created_at,
+              m.updated_at AS mission_updated_at, m.completed_at AS mission_completed_at,
+              o.id AS orchestration_id, o.status AS packet_state, o.created_at AS packet_created_at,
+              o.updated_at AS packet_updated_at, o.completed_at AS packet_completed_at
+         FROM (
+           SELECT id, project_id, purpose, state, opened_at, candidate_id
+             FROM industry_rounds
+            WHERE project_id = ? AND COALESCE(node_id, '-') = '-' AND purpose = 'BOOTSTRAP' AND cash_mode_id IS NULL
+              AND COALESCE(bucket_id, '-') = '-' AND COALESCE(opportunity_id, '-') = '-'
+            ORDER BY opened_at DESC, round DESC, id DESC LIMIT 1
+         ) r
+         LEFT JOIN russell_candidates c ON c.id = r.candidate_id AND c.project_id = r.project_id
+         LEFT JOIN russell_missions m ON m.id = (
+           SELECT id FROM russell_missions
+            WHERE candidate_id = c.id AND project_id = r.project_id
+            ORDER BY attempt DESC, created_at DESC, id DESC LIMIT 1
+         )
+         LEFT JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = r.project_id AND o.fixture = 0`,
+      [projectId],
+    );
+    const decision = parseJson<Record<string, unknown> | null>(bootstrap?.judgment, null);
+    const spec = decision?.['missionSpec'];
+    const bounded = (value: unknown): string | null => typeof value === 'string' ? value.slice(0, 300) : null;
+    lines.push(`GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`);
+    lines.push(`GB2_BOOTSTRAP ${JSON.stringify(bootstrap ? {
+      round: { id: bootstrap.id, purpose: bootstrap.purpose, state: bootstrap.state, openedAt: bootstrap.opened_at },
+      candidate: bootstrap.candidate_id ? {
+        id: bootstrap.candidate_id, state: bootstrap.candidate_state,
+        priority: bootstrap.priority, ordinal: bootstrap.ordinal, reason: bounded(bootstrap.reason),
+        judgment: {
+          decidedBy: bounded(decision?.['decidedBy']),
+          refusal: bounded(decision?.['refusal']),
+          blockedBy: bounded(decision?.['blockedBy']),
+        },
+        missionSpecPresent: !!spec && typeof spec === 'object' && !Array.isArray(spec),
+        createdAt: bootstrap.candidate_created_at, updatedAt: bootstrap.candidate_updated_at,
+      } : null,
+      mission: bootstrap.mission_id ? {
+        id: bootstrap.mission_id, state: bootstrap.mission_state,
+        createdAt: bootstrap.mission_created_at, updatedAt: bootstrap.mission_updated_at, completedAt: bootstrap.mission_completed_at,
+        orchestrationId: bootstrap.orchestration_id,
+        packet: bootstrap.orchestration_id ? {
+          state: bootstrap.packet_state,
+          createdAt: bootstrap.packet_created_at, updatedAt: bootstrap.packet_updated_at, completedAt: bootstrap.packet_completed_at,
+        } : null,
+      } : null,
+    } : null)}`);
+  }
+  return lines;
+}
+
 async function inventory(): Promise<void> {
-  const [, scope] = words();
+  const [, scope, hours] = words();
   if (scope === 'standing') {
     const { standingDiscoveryAuthorityLines } = await import('./knowledge-census.ts');
     for (const line of await standingDiscoveryAuthorityLines()) console.log(line);
+  } else if (scope === 'standing-yield') {
+    for (const line of await standingYieldLines(flag('project') ?? '', Number(hours ?? 24))) console.log(line);
   } else {
     const days = Number(flag('days') ?? scope ?? 7);
     for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);

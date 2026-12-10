@@ -86,6 +86,8 @@ goal-independent measures, read through the repositories), `brain_operator_knowl
 `brain_operator_capacity`. Plan adoption, cash-goal acceptance and any GB1 verdict are **not** inputs; a plan may be
 cited only to show an opening reached a consumer.
 
+For one project's hourly sourced output, run `gh workflow run goals.yml --ref production -f command=inventory -f goal=standing-yield -f project=prj_… -f other=24`. The read reports first Brain harvests from standing scans and separately counts openings whose payer, price and fulfiller have sourced evidence at the time of reading.
+
 | code | defect | how it is read |
 |---|---|---|
 | X1 | not autonomous | no round or opening created in the window without a goal or sprint behind it |
