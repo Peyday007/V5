@@ -81,17 +81,24 @@ export async function laneCoverage(
     "SELECT MAX(at) AS last FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND outcome = 'SUBMITTED'",
     [],
   );
-  // Consumption: research items the runner queued for a packet after the free lane submitted in it.
+  // Find the first submission once per packet that has a recent submission.
+  // Its first submission may predate the reporting window.
   const consumed = !options.consumption ? null : await db.get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM work_items w
-      WHERE w.created_at >= ? AND w.orchestration_id IN (
-        SELECT DISTINCT wi.orchestration_id FROM work_items wi
-          JOIN bin_events e ON e.work_item_id = wi.id
-         WHERE e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' AND e.at >= ?)
-        AND w.created_at > (SELECT MIN(e2.at) FROM bin_events e2
-                             JOIN work_items w2 ON w2.id = e2.work_item_id
-                            WHERE e2.event_type = 'FREE_LANE_ITEM' AND e2.outcome = 'SUBMITTED'
-                              AND w2.orchestration_id = w.orchestration_id)`,
+    `WITH recently_submitted AS (
+        SELECT DISTINCT wi.orchestration_id FROM bin_events e
+          JOIN work_items wi ON wi.id = e.work_item_id
+         WHERE e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' AND e.at >= ?
+           AND wi.orchestration_id IS NOT NULL
+      ), first_submissions AS (
+        SELECT wi.orchestration_id, MIN(e.at) AS first_at
+          FROM bin_events e JOIN work_items wi ON wi.id = e.work_item_id
+          JOIN recently_submitted recent ON recent.orchestration_id = wi.orchestration_id
+         WHERE e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED'
+         GROUP BY wi.orchestration_id
+      )
+      SELECT COUNT(*) AS n FROM work_items w
+        JOIN first_submissions first ON first.orchestration_id = w.orchestration_id
+       WHERE w.created_at >= ? AND w.created_at > first.first_at`,
     [dayAgo, dayAgo],
   );
   const coverage: LaneCoverage = {
