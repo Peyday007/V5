@@ -161,7 +161,11 @@ import { cashNow, getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { launchableUnderCashMode } from '../cash/lifecycle.ts';
 import { runDiscovery } from '../cash/discovery.ts';
 import { runIndustryKernel as runProjectIndustryKernel } from '../industry/kernel.ts';
-import { provisionSystemCommercialDiscoveryAuthority } from '../industry/systemCommercialAuthority.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { industryRoundForCandidate } from '../../repos/industry.ts';
+import { systemCommercialRoundEnvelope } from '../industry/standingDispatch.ts';
+import { getActiveSystemCommercialDiscoveryGrant, provisionSystemCommercialDiscoveryAuthority } from '../industry/systemCommercialAuthority.ts';
+import { systemCommercialDiscoveryEnabled } from '../industry/systemCommercialControl.ts';
 import { runLaborKernel } from '../labor/kernel.ts';
 import { runManufacturingKernel } from '../manufacturing/kernel.ts';
 import { runDealflowKernel } from '../dealflow/kernel.ts';
@@ -2125,11 +2129,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
       const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
       const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
       const goalIdeas = await unjudgedGoalIdeas(goalMax);
-      // The cycle's own count still goes to whatever is next, so other work is not starved behind the goal's.
-      const goalIds = new Set(goalIdeas.map((one) => one.id));
-      const ordinary = (await unjudged(cycle.maxLaunchesPerCycle + goalIdeas.length))
-        .filter((one) => !goalIds.has(one.id))
-        .slice(0, cycle.maxLaunchesPerCycle);
+      const judgeOrdinary = await prepareOrdinaryJudgments(cycle.maxLaunchesPerCycle, goalIdeas);
       const judgeOne = async (id: string) => {
         const outcome = await judgeCandidate(id);
         if (outcome.answeredByArchive) report.answeredByArchive.push(id);
@@ -2142,7 +2142,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
         await judgeOne(candidate.id);
         judgedGoal += 1;
       }
-      for (const candidate of ordinary) await judgeOne(candidate.id);
+      await judgeOrdinary(judgeOne);
     });
 
     /*
@@ -4136,6 +4136,59 @@ export async function unjudgedGoalIdeas(limit: number): Promise<{ id: string }[]
      LIMIT ?`,
     [Math.max(0, limit)],
   );
+}
+
+async function unjudgedSystemCommercialBootstrap(): Promise<string | null> {
+  if (!systemCommercialDiscoveryEnabled()) return null;
+  const row = await getDb().get<{ id: string }>(
+    `SELECT c.id FROM industry_rounds r JOIN russell_candidates c
+       ON c.id = r.candidate_id AND c.project_id = r.project_id
+      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP'
+        AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-'
+        AND COALESCE(r.opportunity_id, '-') = '-' AND r.cash_mode_id IS NULL
+        AND c.state = 'CAPTURED' AND c.priority IS NULL
+      ORDER BY r.opened_at, r.id LIMIT 1`,
+    [SYSTEM_COMMERCIAL_PROJECT_ID],
+  );
+  if (!row || !(await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID))) return null;
+  const candidate = await getCandidate(row.id);
+  if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'CAPTURED' || candidate.priority !== null) return null;
+  const round = await industryRoundForCandidate(candidate.id);
+  return round?.purpose === 'BOOTSTRAP' && systemCommercialRoundEnvelope(candidate, round) ? candidate.id : null;
+}
+
+// Give the ordinary queue the next turn after a bootstrap offer or failed lookup.
+// The existing pass guard serializes these attempts, so this needs no durable queue state.
+let deferReservedBootstrap = false;
+
+/** Snapshot the ordinary queue before the goal pass, then spend its existing budget afterwards. */
+export async function prepareOrdinaryJudgments(
+  limit: number,
+  goalIdeas: { id: string }[],
+): Promise<(judge: (id: string) => Promise<void>) => Promise<void>> {
+  const goalIds = new Set(goalIdeas.map(({ id }) => id));
+  const ordinary = (await unjudged(limit + goalIdeas.length))
+    .filter(({ id }) => !goalIds.has(id))
+    .slice(0, limit);
+  return async (judge) => {
+    let reserved: string | null = null;
+    let lookupFailure: { cause: unknown } | null = null;
+    if (limit > 0 && !deferReservedBootstrap) {
+      try {
+        reserved = await unjudgedSystemCommercialBootstrap();
+      } catch (cause) {
+        lookupFailure = { cause };
+      }
+    }
+    const bootstrapId = reserved !== null && !goalIds.has(reserved) ? reserved : null;
+    deferReservedBootstrap = bootstrapId !== null || lookupFailure !== null;
+    const offers = bootstrapId === null
+      ? ordinary
+      : [{ id: bootstrapId }, ...ordinary.filter(({ id }) => id !== bootstrapId).slice(0, limit - 1)];
+    for (const { id } of offers) await judge(id);
+    // Keep the optional lookup failure visible to the existing pass reporter.
+    if (lookupFailure) throw lookupFailure.cause;
+  };
 }
 
 async function unjudged(limit: number): Promise<{ id: string }[]> {
