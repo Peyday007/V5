@@ -1466,19 +1466,30 @@ export async function standingYieldLines(projectId: string, hours = 24, now = ne
   ];
 
   // A zero harvest does not identify where the reserved bootstrap is waiting.
-  // Expose only state and exact same-project links, without inspecting any prose.
+  // Read exact same-project links and selected decision fields. Never print
+  // a candidate's question, the compiled specification or the packet content.
   if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
     const bootstrap = await getDb().get<{
       id: string; purpose: string; state: string; opened_at: string;
       candidate_id: string | null; candidate_state: string | null; judgment: string | null;
-      mission_id: string | null; mission_state: string | null; orchestration_id: string | null;
+      priority: string | null; ordinal: number | null; reason: string | null;
+      candidate_created_at: string | null; candidate_updated_at: string | null;
+      mission_id: string | null; mission_state: string | null; mission_created_at: string | null;
+      mission_updated_at: string | null; mission_completed_at: string | null;
+      orchestration_id: string | null; packet_state: string | null;
+      packet_created_at: string | null; packet_updated_at: string | null; packet_completed_at: string | null;
     }>(
       `SELECT r.id, r.purpose, r.state, r.opened_at, c.id AS candidate_id, c.state AS candidate_state, c.judgment,
-              m.id AS mission_id, m.state AS mission_state, o.id AS orchestration_id
+              c.priority, c.ordinal, c.reason, c.created_at AS candidate_created_at, c.updated_at AS candidate_updated_at,
+              m.id AS mission_id, m.state AS mission_state, m.created_at AS mission_created_at,
+              m.updated_at AS mission_updated_at, m.completed_at AS mission_completed_at,
+              o.id AS orchestration_id, o.status AS packet_state, o.created_at AS packet_created_at,
+              o.updated_at AS packet_updated_at, o.completed_at AS packet_completed_at
          FROM (
            SELECT id, project_id, purpose, state, opened_at, candidate_id
              FROM industry_rounds
-            WHERE project_id = ? AND purpose = 'BOOTSTRAP' AND cash_mode_id IS NULL
+            WHERE project_id = ? AND COALESCE(node_id, '-') = '-' AND purpose = 'BOOTSTRAP' AND cash_mode_id IS NULL
+              AND COALESCE(bucket_id, '-') = '-' AND COALESCE(opportunity_id, '-') = '-'
             ORDER BY opened_at DESC, round DESC, id DESC LIMIT 1
          ) r
          LEFT JOIN russell_candidates c ON c.id = r.candidate_id AND c.project_id = r.project_id
@@ -1490,15 +1501,31 @@ export async function standingYieldLines(projectId: string, hours = 24, now = ne
          LEFT JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = r.project_id AND o.fixture = 0`,
       [projectId],
     );
-    const spec = parseJson<Record<string, unknown> | null>(bootstrap?.judgment, null)?.['missionSpec'];
+    const decision = parseJson<Record<string, unknown> | null>(bootstrap?.judgment, null);
+    const spec = decision?.['missionSpec'];
+    const bounded = (value: unknown): string | null => typeof value === 'string' ? value.slice(0, 300) : null;
+    lines.push(`GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`);
     lines.push(`GB2_BOOTSTRAP ${JSON.stringify(bootstrap ? {
       round: { id: bootstrap.id, purpose: bootstrap.purpose, state: bootstrap.state, openedAt: bootstrap.opened_at },
       candidate: bootstrap.candidate_id ? {
         id: bootstrap.candidate_id, state: bootstrap.candidate_state,
+        priority: bootstrap.priority, ordinal: bootstrap.ordinal, reason: bounded(bootstrap.reason),
+        judgment: {
+          decidedBy: bounded(decision?.['decidedBy']),
+          refusal: bounded(decision?.['refusal']),
+          blockedBy: bounded(decision?.['blockedBy']),
+        },
         missionSpecPresent: !!spec && typeof spec === 'object' && !Array.isArray(spec),
+        createdAt: bootstrap.candidate_created_at, updatedAt: bootstrap.candidate_updated_at,
       } : null,
       mission: bootstrap.mission_id ? {
-        id: bootstrap.mission_id, state: bootstrap.mission_state, orchestrationId: bootstrap.orchestration_id,
+        id: bootstrap.mission_id, state: bootstrap.mission_state,
+        createdAt: bootstrap.mission_created_at, updatedAt: bootstrap.mission_updated_at, completedAt: bootstrap.mission_completed_at,
+        orchestrationId: bootstrap.orchestration_id,
+        packet: bootstrap.orchestration_id ? {
+          state: bootstrap.packet_state,
+          createdAt: bootstrap.packet_created_at, updatedAt: bootstrap.packet_updated_at, completedAt: bootstrap.packet_completed_at,
+        } : null,
       } : null,
     } : null)}`);
   }
