@@ -1502,6 +1502,11 @@ const STRATEGIST =
   'never the same plan with different numbers. Be concrete and honest: label each assumption EVIDENCE only when it rests on an evidence ref. ' +
   'Label an exact quotation of a listed case premise GIVEN, using its own ref. Label anything else ASSUMPTION. Answer ONLY with a JSON object.';
 
+const REDO_STRATEGIST =
+  'Repair the supplied candidate schedule inside the prescribed procedure. Keep the objective, resources, constraints and authoritative premises. ' +
+  'The candidate is a draft to correct, not a source of facts. Propose one revised schedule with all requested checks. ' +
+  'Label an exact quotation of a given premise GIVEN with its own ref and mark any unsupported assumption ASSUMPTION. Answer ONLY with a JSON object.';
+
 /*
  * The critic checks the owner's own list of critical structural defects (INT-PLANNER-READINESS), named one by one:
  * the independent evaluation of 2026-12-05 found strategies passed with no step that buys the goods they resell
@@ -1600,6 +1605,27 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** Explicit single-schedule redo of an operator-supplied draft, with no request for alternatives. */
+function suppliedOrdinalRedo(intent: string, researchForbidden: boolean): boolean {
+  const text = intent.replace(/\s+/g, ' ').trim();
+  const explicitlySelfContained = /[.!?] no outside research, contacts, purchases, or additional data are needed[.!?]/i.test(text);
+  const request = /[.!?] (?:give|return|provide) a dependency[- ]ordered (?:revised )?schedule\b([^.!?]*)[.!?]?$/i.exec(text);
+  return (researchForbidden || explicitlySelfContained) && !!request &&
+    /[.!?] the candidate to critique and repair (?:says|proposes|is deliberately defective and proposes) [^.!?]+[.!?]/i.test(text) &&
+    !/\b(?:alternatives?|variants?|options?|compar(?:e|ed|ing|ison|isons)|weigh (?:both|different)|or other solutions?|different (?:plans?|schedules?|strategies|mechanisms)|(?:two|three|four|multiple|several) (?:plans?|schedules?|strategies|mechanisms))\b/i.test(text) &&
+    !/\b(?:research|external|outside|online|contacts?|purchases?|seek evidence|gather data)\b/i.test(request[1] ?? '') &&
+    !/(?:^|[.!?] )(?:(?:first|then|also) )?(?:research|look up|search|contact|purchase|consult external|gather additional data)\b/i.test(text);
+}
+
+function redoPrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[]): string {
+  return [
+    ...briefLines(interp, evidence, true),
+    'Repair only the explicit candidate in the objective, using the prescribed tasks and facts. Do not add alternative mechanisms.',
+    "Each step's dependsOn names only earlier step ids of the same strategy.",
+    'Reply with one strategy in this shape: {"strategies":[' + strategyShape(interp) + ']}',
+  ].join('\n');
 }
 
 export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[], reviewDeliverables: boolean | 'per-strategy' = false): string {
@@ -2534,8 +2560,16 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   const previous = model ? await latestObjectiveReading(goal.id) : null;
   const allowOrdinal = ordinalSchedule(interp);
-  const carried = generationCarryFromPrevious(previous, inputs, sources, allowOrdinal);
+  const researchForbidden = forbidsExternalResearch(goal.intent);
+  const hasClosedPremises = !interp.commercial && evidence.some((item) => item.given);
+  const inclusiveSlotCutoff = /\bby (?:the )?end of slot [1-9]\d*$/i.test(interp.successMeasure?.statement ?? '');
+  const redo = hasClosedPremises && allowOrdinal && inclusiveSlotCutoff && suppliedOrdinalRedo(goal.intent, researchForbidden);
+  const closedCase = hasClosedPremises && (researchForbidden || redo);
+  // Unjudged drafts made by the open search were not generated as repairs of the supplied draft.
+  const priorGeneration = redo && previous?.decision.suppliedOrdinalRedo !== true ? null : previous;
+  const carried = generationCarryFromPrevious(priorGeneration, inputs, sources, allowOrdinal);
   const readingContext = {
+    ...(redo ? { suppliedOrdinalRedo: true } : {}),
     provenance: { governingIntent: governing ? headerOf(governing) : null, codeRevision: revision && /^[0-9a-f]{40}$/i.test(revision) ? revision : null },
     ...(schedulerTurn ? { schedulerTurn } : {}),
     ...(carried ? { generationCarry: { readingId: carried.readingId, candidates: carried.strategies.length } } : {}),
@@ -2564,7 +2598,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     const leading = leadingClosedCaseCandidate(interp, judged);
     const pending = grounding.pending;
     const exactInput = grounding.sourceReadingKey === predecessor.readingKey && predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest &&
-      !interp.commercial && forbidsExternalResearch(goal.intent) && evidence.some((item) => item.given);
+      closedCase;
     const original = leading?.strategy;
     const exactLead = original && original.key === grounding.strategy && original.key === predecessor.chosenStrategy &&
       pending.originalSignature === groundingSignature(original);
@@ -2619,11 +2653,13 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const carriedWriterRoutes = carried?.writerRoutes ?? seed.writerRoutes;
   if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
 
-  // 2. Generate: up to two calls, the second asked for mechanisms the first did not give.
+  // 2. Generate at most twice. A supplied single-schedule redo needs one candidate for independent critique.
+  const candidateFloor = redo ? 1 : OBJECTIVE_MIN_STRATEGIES;
   let strategies: ObjectiveStrategy[] = carried?.strategies ?? seed.strategies;
   let generationUnavailable: ModelUnavailable | null = null;
-  for (let round = 0; round < 2 && strategies.length < OBJECTIVE_MIN_STRATEGIES; round++) {
-    const answer = await ask(model, log, deadline, 'STRATEGIST', STRATEGIST, generatePrompt(interp, evidence, strategies, OBJECTIVE_MIN_STRATEGIES - strategies.length), (text) => (text.trim() ? text : null));
+  for (let round = 0; round < 2 && strategies.length < candidateFloor; round++) {
+    const prompt = redo ? redoPrompt(interp, evidence) : generatePrompt(interp, evidence, strategies, candidateFloor - strategies.length);
+    const answer = await ask(model, log, deadline, 'STRATEGIST', redo ? REDO_STRATEGIST : STRATEGIST, prompt, (text) => (text.trim() ? text : null));
     if (!answer.ok) {
       generationUnavailable = answer.unavailable;
       continue;
@@ -2634,9 +2670,9 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     if (parsed.proposed === 0 && parsed.refused > 0) log.errors.push('STRATEGIST: answer refused (off-shape)');
     strategies = [...strategies, ...parsed.strategies].slice(0, MAX_STRATEGIES);
   }
-  if (strategies.length < OBJECTIVE_MIN_STRATEGIES)
+  if (strategies.length < candidateFloor)
     return degraded(
-      `${strategies.length} valid, distinct strateg${strategies.length === 1 ? 'y' : 'ies'} from the model; ${OBJECTIVE_MIN_STRATEGIES} are required before anything is judged${generationUnavailable ? `; ${unavailableText(generationUnavailable, 'generation')}` : ''}`,
+      `${strategies.length} valid, distinct strateg${strategies.length === 1 ? 'y' : 'ies'} from the model; ${redo ? 'one supplied-schedule repair is' : candidateFloor + ' are'} required before anything is judged${generationUnavailable ? `; ${unavailableText(generationUnavailable, 'generation')}` : ''}`,
       strategies,
       [],
       generationUnavailable,
@@ -2644,7 +2680,6 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   // 3. Independent critique.
   const critiqueStarted = performance.now();
-  const closedCase = !interp.commercial && forbidsExternalResearch(goal.intent) && evidence.some((item) => item.given);
   const first = await critique(model, log, deadline, interp, evidence, strategies, closedCase && 'per-strategy');
   const initialTiming = { elapsedMs: Math.round(performance.now() - readingStarted), critiqueMs: Math.round(performance.now() - critiqueStarted) };
   if (!first.ok)
@@ -2683,7 +2718,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   // 6. Send what the decision does not know to research; its answers are the next reading's evidence.
   const research = { asked: 0, opened: 0, answers: evidence.filter((e) => e.ref.startsWith('claim:')).length, refused: [] as string[] };
-  const needs = objectiveNeeds(interp, judged, decision, goal.intent);
+  const needs = redo ? [] : objectiveNeeds(interp, judged, decision, goal.intent);
   if (needs.length && goal.projectId) {
     try {
       const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id), needs });

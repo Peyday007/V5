@@ -454,3 +454,130 @@ describe('closed-case grounding follow-up', () => {
     });
   }
 });
+
+describe('explicit supplied ordinal schedule redo', () => {
+  const base = objective;
+  const strictDecoder = "Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6. The supplied facts are the complete authoritative operating record. No outside research, contacts, purchases, or additional data are needed. At the start of slot 1 the museum has six modules M1 through M6, one technician, and one calibration bench. Each slot is one hour and neither resource can perform two simultaneous jobs. Calibration uses both resources for a full slot and handles up to three modules in the same slot. Each module must be calibrated exactly once. For each batch, export uses the technician and no bench for one full slot after that batch is calibrated. A final validation uses both resources for one full slot after both exports and covers all six modules. Packaging uses the technician for one full slot after validation. No tasks other than these are required. The candidate to critique and repair says calibrate M1 to M3 and M4 to M6 simultaneously in slot 1, export the first and second batch together in slot 2, package in slot 3, and validate in slot 4. Regard that as the initial candidate, not as factual evidence. Give a dependency-ordered revised schedule with timing and resource totals and check all required conditions.";
+  const totals = 'Both operators use 18 operator-hours in total, and the scanner uses six hours.';
+  const complete = { verdict: 'COMPLETE', detail: 'The revised schedule states the resource totals.', outputQuotes: [totals] };
+
+  it('independently critiques and repairs one supplied-procedure candidate without inventing alternatives', async () => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Supplied schedule redo', intent: base, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const roles: ObjectiveRole[] = [];
+    const model: ObjectiveModel = async (role, system, prompt) => {
+      roles.push(role);
+      if (role === 'CRITIC') {
+        expect(prompt).toContain('S1');
+        return JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+      }
+      const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+      const strategy = {
+        ...leading, key: 'S1', obligations: [totals],
+        assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+      };
+      if (role === 'STRATEGIST') {
+        expect(system).toContain('Propose one revised schedule');
+        expect(prompt).toContain('The candidate to critique and repair is deliberately defective');
+        expect(prompt).toContain('Reply with one strategy');
+        strategy.steps = strategy.steps.map((step) => step.id === '3' ? { ...step, dependsOn: ['missing'] } : step);
+      }
+      return JSON.stringify({ strategies: [strategy] });
+    };
+    const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+    expect(roles).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
+    expect(reading.decision.suppliedOrdinalRedo).toBe(true);
+    expect(reading.verdict).toBe('PLAN_READY');
+    expect(reading.chosenStrategy).toBe('S1');
+    expect(reading.decision.iterations).toEqual([
+      expect.objectContaining({ round: 1, found: [expect.objectContaining({ strategy: 'S1' })] }),
+      expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ strategy: 'S1' })], introduced: [] }),
+    ]);
+  });
+
+  it('revalidates the previous independently critiqued components on the same redo', async () => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Repeat supplied schedule redo', intent: base, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const now = new Date();
+    const roles: ObjectiveRole[] = [];
+    let repair = false;
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      roles.push(role);
+      if (role === 'CRITIC') return JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+      const premise = /^- (goal:[^ ]+:premise:\\d+) \\| (.+)$/m.exec(prompt)!;
+      const strategy = {
+        ...leading, key: 'S1', obligations: [totals],
+        assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+        steps: leading.steps.map((step) => !repair && step.id === '3' ? { ...step, dependsOn: ['missing'] } : step),
+      };
+      return JSON.stringify({ strategies: [strategy] });
+    };
+    const first = (await planObjective(goal.id, { model, now, construction: false }))!.reading;
+    expect(first.verdict).toBe('NEEDS_EVIDENCE');
+    expect(first.strategies[0]).toMatchObject({ status: 'REJECTED', strategy: { key: 'S1' } });
+    repair = true;
+    roles.length = 0;
+    const later = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS + 1);
+    const next = (await planObjective(goal.id, { model, now: later, construction: false }))!.reading;
+    expect(roles.slice(0, 3)).toEqual(['CRITIC', 'REVISER', 'CRITIC']);
+    expect(roles).not.toContain('STRATEGIST');
+    expect(next.decision.acrossReadings).toMatchObject({ previousReadingId: first.id });
+    expect(next.strategies[0]).toMatchObject({ status: 'SURVIVED', strategy: { key: 'S1' } });
+  });
+
+  it('treats the complete-record no-research wording as closed only for this redo', async () => {
+    const { project } = await freshProject();
+    const intent = base.replace('No outside research is permitted. No outside contacts or purchases are permitted.',
+      'No outside research, contacts, purchases, or additional data are needed.');
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Self-contained supplied schedule', intent, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const roles: ObjectiveRole[] = [];
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      roles.push(role);
+      if (role === 'STRATEGIST') {
+        expect(prompt).toContain('Reply with one strategy');
+        return JSON.stringify({ strategies: [leading] });
+      }
+      return role === 'CRITIC' ? '{"findings":[]}' : '{}';
+    };
+    const reading = (await planObjective(goal.id, {
+      model, construction: false, sendNeeds: async () => { throw new Error('unexpected research'); },
+    }))!.reading;
+    expect(roles.slice(0, 2)).toEqual(['STRATEGIST', 'CRITIC']);
+    expect(reading.decision.suppliedOrdinalRedo).toBe(true);
+    expect(reading.verdict).toBe('NEEDS_EVIDENCE');
+    expect(reading.decision.research).toMatchObject({ asked: 0, opened: 0, refused: [] });
+  });
+
+  it.each([
+    ['unrequested redo', base.replace('Return a dependency ordered schedule', 'Describe the problem')],
+    ['candidate not supplied', base.replace(/The candidate to critique and repair is deliberately defective[^.]+\./, '')],
+    ['comparison requested', base.replace('Return a dependency ordered', 'Compare the approaches. Return a dependency ordered')],
+    ['optional external research', base.replace('No outside research is permitted.', 'No outside research is needed.')],
+    ['external research explicitly requested', base.replace('Return a dependency ordered', 'Research each capacity. Return a dependency ordered')],
+    ['ambiguous revised request', base.replace('ordered schedule', 'ordered schedule or other solutions')],
+    ['strict original decoder cutoff', strictDecoder],
+    ['no ordinal deadline', base.replace('by the end of slot 6', 'within 18 hours').replace('The deadline includes the instant at which slot 6 ends.', '')],
+  ])('retains four distinct candidates for the near neighbor %s', async (_label, intent) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Ordinary objective', intent, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const roles: ObjectiveRole[] = [];
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      roles.push(role);
+      expect(prompt).not.toContain('Reply with one strategy');
+      return JSON.stringify({ strategies: [leading] });
+    };
+    const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+    expect(roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+    expect(reading.decision.suppliedOrdinalRedo).toBeUndefined();
+    expect(reading.verdict).toBe('DEGRADED');
+    expect(reading.error).toContain('4 are required');
+  });
+});
