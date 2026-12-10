@@ -27,6 +27,7 @@
  * to be answerable from a recorded input rather than from a re-run against a
  * database that has moved on.
  */
+import { createHash } from 'node:crypto';
 import { listNodes, listIndustryRounds } from '../../repos/industry.ts';
 import { listOpportunities } from '../../repos/cashPortfolio.ts';
 import { listConstraintsForProject } from '../../repos/industry.ts';
@@ -87,6 +88,8 @@ export interface GraphSnapshot {
   bootstrap: { asked: boolean; open: boolean; found: number | null };
   opportunities: CashOpportunity[];
   constraints: OpportunityConstraint[];
+  /** Adverse source identities for readers that memoize a map projection. */
+  adverseSourceSignature?: string;
 }
 
 export async function graphSnapshot(projectId: string, now?: string): Promise<GraphSnapshot> {
@@ -114,6 +117,9 @@ export async function graphSnapshot(projectId: string, now?: string): Promise<Gr
     bootstrap: bootstrapState(rounds),
     opportunities,
     constraints,
+    ...(adverse.size > 0
+      ? { adverseSourceSignature: createHash('sha256').update([...adverse].sort().join('\n')).digest('hex') }
+      : {}),
   };
 }
 

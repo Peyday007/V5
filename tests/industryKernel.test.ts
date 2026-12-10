@@ -71,7 +71,7 @@ import {
 import { validateStructural } from '../server/domain/industry.ts';
 import { graphSnapshot } from '../server/services/industry/graph.ts';
 import { allocate, MAX_OPEN_KERNEL_ROUNDS } from '../server/services/industry/allocate.ts';
-import { runIndustryKernel, planFrom } from '../server/services/industry/kernel.ts';
+import { runIndustryKernel, planFrom, subjectSignals } from '../server/services/industry/kernel.ts';
 import { seedSubject, retireSubject } from '../server/services/industry/seed.ts';
 import { readCapital, executableNow, reactivated, tierFor } from '../server/services/industry/capital.ts';
 import { standingOf } from '../server/services/industry/verdict.ts';
@@ -621,6 +621,39 @@ describe('recursive expansion', () => {
     const restored = await graphSnapshot(projectId);
     expect(restored.coverage.find((one) => one.node.id === child.id)?.path).toEqual([root.name, subject!.name, child.name]);
     expect(restored.constraints.some((one) => one.id === constraint!.id)).toBe(false);
+  });
+
+  it('refreshes pricing signals when source verdicts swap two equally sized map projections', async () => {
+    await activated();
+    const root = (await seedSubject({ projectId, name: 'Animation and anime production', actorRef: userId })).node;
+    await runIndustryKernel(projectId);
+    const round = (await listIndustryRounds(projectId)).find((one) => one.nodeId === root.id && one.state === 'OPEN')!;
+    await finishedRound({
+      candidateId: round.candidateId,
+      claims: [
+        { claim: 'Production studios commission the work.', finding: 'BUYER_TYPE', subject: 'Production studios' },
+        { claim: 'Distribution studios also commission the work.', finding: 'BUYER_TYPE', subject: 'Distribution studios' },
+        { claim: 'Studios commission a finishing contract.', finding: 'TRANSACTION_TYPE', subject: 'Finishing contract', qualifier: 'Studios -> Finishing contractors' },
+      ],
+    });
+    const filed = (await runIndustryKernel(projectId)).absorbed.nodes;
+    const firstBuyer = filed.find((one) => one.name === 'Production studios')!;
+    const secondBuyer = filed.find((one) => one.name === 'Distribution studios')!;
+    await seedSubject({ projectId, parentId: root.id, kind: 'SUB_INDUSTRY', name: 'Post-production', actorRef: userId });
+    await markContradiction(secondBuyer.sourceClaimId!, 'CONTESTED', 'Buyer identity is disputed.');
+    const before = await graphSnapshot(projectId);
+    expect((await subjectSignals(before)).unpriced.has(firstBuyer.id)).toBe(true);
+
+    await markContradiction(firstBuyer.sourceClaimId!, 'CONTESTED', 'Buyer identity is disputed.');
+    await markContradiction(secondBuyer.sourceClaimId!, 'SUPPORTED', 'The trade register confirms this buyer.');
+    const after = await graphSnapshot(projectId);
+    expect(after.nodes.length).toBe(before.nodes.length);
+    expect(after.nodes.map((one) => one.updatedAt).sort().at(-1)).toBe(before.nodes.map((one) => one.updatedAt).sort().at(-1));
+    expect(after.constraints.length).toBe(before.constraints.length);
+    expect(after.opportunities.length).toBe(before.opportunities.length);
+    const signals = await subjectSignals(after);
+    expect(signals.unpriced.has(firstBuyer.id)).toBe(false);
+    expect(signals.unpriced.has(secondBuyer.id)).toBe(true);
   });
 
   /**
