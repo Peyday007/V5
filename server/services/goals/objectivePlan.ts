@@ -2462,7 +2462,7 @@ async function groundClosedCase(
     ...briefLines(interp, evidence),
     'Complete the documentation for this independently judged closed-case candidate. The code preserves its steps, mechanism, resources, and time and cost fields.',
     'Give a non-empty summary and an obligations array. Document the requested totals and condition checks in those fields, citing the supporting steps or figures. Do not claim a check passed without support.',
-    ...(unsupported ? ['Re-ground the strategy using only relevant exact GIVEN premises and their refs. Do not repeat an unsupported claim or hide a condition the steps actually rely on. The independent reviewer will check the unchanged steps against the supplied facts.'] : []),
+    ...(unsupported ? ['Re-ground the strategy using only relevant exact GIVEN premises and their refs. Show any derived checks in the requested outputs and explain their premises. Do not hide an unsupported condition the steps rely on. The independent reviewer will check the unchanged steps against the supplied facts.'] : []),
     ...(incomplete ? ['Resolve these missing deliverables from the independent critique: ' + JSON.stringify(incomplete)] : []),
     `- ${original.key} | ${JSON.stringify(original)}`,
     `Reply exactly: {"completion":{"key":"${original.key}","summary":"<summary>","obligations":["<condition or total>"]${unsupported ? ',"assumptions":[{"statement":"<exact premise>","basis":"GIVEN","source":"<premise ref>"}]' : ''}}}`,
@@ -2533,10 +2533,16 @@ function parseGroundingReply(
       patch['key'] !== original.key || !str(patch['summary'], 600) ||
       !Array.isArray(patch['obligations']) || patch['obligations'].some((entry) => !str(entry, 300)) ||
       (unsupported && !Array.isArray(patch['assumptions']))) return null;
-  return parseStrategy({
+  const candidate = {
     ...original, summary: patch['summary'], obligations: patch['obligations'],
-    assumptions: unsupported ? groundExactPremiseQuotes(patch['assumptions'] as unknown[], sources) : original.assumptions,
-  }, sources, original.key, allowOrdinal);
+    assumptions: unsupported ? patch['assumptions'] as unknown[] : original.assumptions,
+  };
+  const authored = parseStrategy(candidate, sources, original.key, allowOrdinal);
+  if (!authored || !unsupported || !assumptionShare(authored)) return authored;
+  const assumptions = groundExactPremiseQuotes(candidate.assumptions, sources);
+  const recovered = parseStrategy({ ...candidate, assumptions }, sources, original.key, allowOrdinal);
+  // Restoring a citation cannot make an additional unsupported claim pass by lowering its share.
+  return recovered && assumptionShare(recovered) === 0 ? recovered : authored;
 }
 
 /** Restore omitted citations only in the bounded completion reply, which still needs fresh independent review. */
@@ -2564,7 +2570,7 @@ function groundedDraft(original: ObjectiveStrategy, draft: ObjectiveStrategy, un
   const originalGivenCount = original.assumptions.filter((item) => item.basis === 'GIVEN').length;
   const sameDeliverables = draft.summary === original.summary && JSON.stringify(draft.obligations) === JSON.stringify(original.obligations);
   if (facts(draft) !== facts(original) || assumptionShare(draft) > MAX_UNSUPPORTED_SHARE ||
-      (unsupported && (given.length <= originalGivenCount || assumptionShare(draft) > 0)) || (!unsupported && sameDeliverables) ||
+      (unsupported && given.length <= originalGivenCount) || (!unsupported && sameDeliverables) ||
       new Set(given.map((item) => item.source)).size !== given.length) return null;
 
   return { ...original, summary: draft.summary, obligations: draft.obligations, assumptions };
