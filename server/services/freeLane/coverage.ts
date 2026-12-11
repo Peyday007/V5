@@ -36,7 +36,7 @@ export interface LaneCoverage {
   lastSubmittedAt: string | null;
   /**
    * Items the packet runner queued after a free-lane submission, in the last
-   * day. Null unless the caller asked for it (`{ consumption: true }`): only
+   * day. Null unless measured (`{ consumption: true }` and the statement completes): only
    * `admin free-lane show` prints it, and on production the count took 48-82 s
    * a read (2026-11-15) while the dispatch tick's per-minute coverage watch
    * awaited it, so every tick that minute was skipped.
@@ -83,7 +83,7 @@ export async function laneCoverage(
   );
   // Find the first submission once per packet that has a recent submission.
   // Its first submission may predate the reporting window.
-  const consumed = !options.consumption ? null : await db.get<{ n: number | string }>(
+  const readConsumption = () => db.get<{ n: number | string }>(
     `WITH recently_submitted AS (
         SELECT DISTINCT wi.orchestration_id FROM bin_events e
           JOIN work_items wi ON wi.id = e.work_item_id
@@ -101,6 +101,28 @@ export async function laneCoverage(
        WHERE w.created_at >= ? AND w.created_at > first.first_at`,
     [dayAgo, dayAgo],
   );
+  let consumedLastDay: number | null = null;
+  if (options.consumption) {
+    try {
+      const consumed = db.dialect === 'postgres'
+        ? await db.transaction(async () => {
+          // This optional history count cannot hold the current report to the workload deadline.
+          const prior = await db.get<{ setting: string }>("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'");
+          if (!prior) throw new Error('Could not read the current PostgreSQL statement deadline.');
+          const deadlineMs = Math.min(Number(prior.setting) || 5_000, 5_000);
+          await db.get("SELECT set_config('statement_timeout', ?, true)", [String(deadlineMs)]);
+          const result = await readConsumption();
+          // A successful nested savepoint does not roll the setting back on its own.
+          await db.get("SELECT set_config('statement_timeout', ?, true)", [prior.setting]);
+          return result;
+        })
+        : await readConsumption();
+      consumedLastDay = Number(consumed?.n ?? 0);
+    } catch (error) {
+      // PostgreSQL also uses 57014 for operator cancellation. Preserve that and real failures.
+      if (!(error instanceof Error) || !/^canceling statement due to statement timeout(?:\s|$)/.test(error.message)) throw error;
+    }
+  }
   const coverage: LaneCoverage = {
     configured: config !== null,
     models: config?.models.length ?? 0,
@@ -109,7 +131,7 @@ export async function laneCoverage(
     submittedLastHour: Number(submitted?.n ?? 0),
     failedLastHour: Number(failed?.n ?? 0),
     lastSubmittedAt: last?.last ?? null,
-    consumedLastDay: options.consumption ? Number(consumed?.n ?? 0) : null,
+    consumedLastDay,
     ready: false,
     reason: '',
   };
