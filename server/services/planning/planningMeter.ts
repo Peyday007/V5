@@ -404,6 +404,11 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
     iterations: reading.decision.iterations ?? null,
     failedRound: reading.decision.failedRound ?? null,
     acrossReadings: reading.decision.acrossReadings ?? null,
+    defectDeltaBasis: {
+      fixed: 'Previously critical finding keys absent from the new observations.',
+      introduced: 'New critical finding keys, including newly reported, escalated or reclassified findings.',
+      attribution: 'Causation by a revision is unknown.',
+    },
     research: reading.decision.research ?? null,
     error: reading.error,
   } : null).catch((error: unknown) => ({ error: `objective reading unavailable: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
