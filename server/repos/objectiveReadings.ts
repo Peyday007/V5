@@ -106,3 +106,24 @@ export async function latestObjectiveReading(goalId: string): Promise<ObjectiveR
   );
   return row ? mapReading(row) : null;
 }
+
+export type ObjectiveTurnReading = Pick<ObjectiveReadingRecord, 'inputsDigest' | 'verdict' | 'strategies' | 'decision' | 'createdAt'>;
+
+/** At most one latest reading per already bounded list of workstreams. */
+export async function latestObjectiveTurnReadings(goalIds: readonly string[]): Promise<Map<string, ObjectiveTurnReading>> {
+  if (goalIds.length === 0) return new Map();
+  const rows = await getDb().all<Pick<GoalObjectiveReadingRow, 'workstream_id' | 'inputs_digest' | 'verdict' | 'strategies' | 'decision' | 'created_at'>>(
+    `SELECT r.workstream_id, r.inputs_digest, r.verdict, r.strategies, r.decision, r.created_at
+       FROM workstreams w JOIN goal_objective_readings r ON r.id = (
+         SELECT previous.id FROM goal_objective_readings previous WHERE previous.workstream_id = w.id
+          ORDER BY previous.created_at DESC, previous.id DESC LIMIT 1
+       )
+      WHERE w.id IN (${goalIds.map(() => '?').join(',')})`,
+    [...goalIds],
+  );
+  return new Map(rows.map((row) => [row.workstream_id, {
+    inputsDigest: row.inputs_digest, verdict: row.verdict as ObjectiveVerdict,
+    strategies: parseJson<unknown[]>(row.strategies, []), decision: parseJson<Record<string, unknown>>(row.decision, {}),
+    createdAt: row.created_at,
+  }]));
+}

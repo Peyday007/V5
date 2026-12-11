@@ -8,12 +8,14 @@
  * is DEGRADED with the failure named, the strategies the first critique found critical stay rejected on those defects,
  * nothing is sent to research, and the next pass reads the goal again instead of holding the failure for six hours.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
+import type { Completer } from '../server/services/cheap/lane.ts';
 import {
   advanceObjectivePlans,
+  laneObjectiveModel,
   OBJECTIVE_DEGRADED_RETRY_MS,
   planObjective,
   type ObjectiveModel,
@@ -66,14 +68,19 @@ type Critic = (keys: string[], call: number) => string | Promise<string>;
 
 /** A scripted lane. `critic` is called with the strategy keys and the critic call's ordinal (retries count). */
 function lane(specs: Spec[], critic: Critic, options: { reviser?: (keys: string[], ref: string) => string | Promise<string> } = {}) {
-  const calls: { role: ObjectiveRole; timeoutMs: number | undefined }[] = [];
+  const calls: { role: ObjectiveRole; timeoutMs: number | undefined; retry: boolean | undefined }[] = [];
   let critiques = 0;
   const model: ObjectiveModel = async (role, _system, prompt, opts) => {
-    calls.push({ role, timeoutMs: opts?.timeoutMs });
+    calls.push({ role, timeoutMs: opts?.timeoutMs, retry: opts?.retry });
+    opts?.onRequested?.(role);
     const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
     const keys = [...prompt.matchAll(/^- (S\d+) \|/gm)].map((m) => m[1]!);
     if (role === 'STRATEGIST') return JSON.stringify({ strategies: specs.map((s) => strategy(s, ref)) });
-    if (role === 'CRITIC') return critic(keys, ++critiques);
+    if (role === 'CRITIC') {
+      const answer = await critic(keys, ++critiques);
+      opts?.onServed?.(role);
+      return answer;
+    }
     if (options.reviser) return options.reviser(keys, ref);
     return JSON.stringify({ strategies: keys.map((k) => strategy({ ...specs[Number(k.slice(1)) - 1]!, brokenDependency: false }, ref, k)) });
   };
@@ -219,10 +226,15 @@ const LICENSING: Spec[] = [
 describe('a novel objective (translation-memory licensing to German engineering firms)', () => {
   it('a re-critique that times out once and answers on the retry is a real plan, not a degraded one', async () => {
     const id = await goal('License our translation memory to two German engineering firms within 60 days', 'Two signed annual licences');
-    const { model } = lane(LICENSING, (_keys, n) => (n === 2 ? timesOut() : '{"findings":[]}'));
+    const { model, calls } = lane(LICENSING, (_keys, n) => (n === 2 ? timesOut() : '{"findings":[]}'));
     const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
     expect(reading.verdict).not.toBe('DEGRADED');
     expect((reading.calls as { retries: number }).retries).toBe(1);
+    expect(calls.filter((call) => call.role === 'CRITIC').map((call) => call.retry)).toEqual([false, false, true]);
+    expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: 'CRITIC', outcome: 'FAILED', requestedModel: 'CRITIC' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED', requestedModel: 'CRITIC', servedModel: 'CRITIC' }),
+    ]));
     noAvailabilityRejections(reading.strategies);
     // S1's broken dependency was revised and the revision critiqued on the retry: it survives.
     expect((reading.strategies as Judged[]).find((j) => j.strategy.key === 'S1')!.status).toBe('SURVIVED');
@@ -243,4 +255,294 @@ describe('a novel objective (translation-memory licensing to German engineering 
     expect(s1.rejectedBecause.join(' ')).toMatch(/MISSING_DEPENDENCY.*\(code, first critique\)/);
     expect(judged.filter((j) => j.status === 'REJECTED')).toHaveLength(1);
   });
+});
+
+it('retries a critic on the configured independent model while keeping the writer on its route', async () => {
+  const models: string[] = [];
+  const config = {
+    url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+    timeoutMs: 100, fallbackModel: 'writer-fallback', alternateModel: 'alternate-critic',
+  };
+  const completer = async (_config: unknown, model: string) => {
+    models.push(model);
+    return '{}';
+  };
+  const model = laneObjectiveModel({ config, completer })!;
+  await model('CRITIC', '', '');
+  await model('CRITIC', '', '', { retry: true });
+  await model('REVISER', '', '', { retry: true });
+  const sameAsWriterFallback = laneObjectiveModel({ config: { ...config, alternateModel: 'writer-fallback' }, completer })!;
+  await sameAsWriterFallback('CRITIC', '', '', { retry: true });
+  expect(models).toEqual(['critic', 'alternate-critic', 'writer', 'critic']);
+});
+
+it('asks both critic routes for JSON through the existing HTTP adapter', async () => {
+  const calls: { model: string; json: string | null }[] = [];
+  const complete = async (_url: string, request: RequestInit) => {
+    const body = JSON.parse(String(request.body));
+    const json = body.response_format?.type ?? null;
+    calls.push({ model: body.model, json });
+    if (body.model === 'critic' && json) return new Response(null, { status: 422 });
+    return Response.json({ choices: [{ message: { content: '{"findings":[]}' } }] });
+  };
+  const model = laneObjectiveModel({ config: {
+    url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+    timeoutMs: 100, alternateModel: 'alternate-critic',
+  } })!;
+  vi.stubGlobal('fetch', complete);
+  try {
+    await expect(model('CRITIC', '', '', { timeoutMs: 800 })).resolves.toBe('{"findings":[]}');
+    await model('CRITIC', '', '', { retry: true, timeoutMs: 400 });
+    await model('STRATEGIST', '', '', { timeoutMs: 300 });
+    await model('REVISER', '', '', { timeoutMs: 300 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(calls).toEqual([
+    { model: 'critic', json: 'json_object' },
+    { model: 'critic', json: null },
+    { model: 'alternate-critic', json: 'json_object' },
+    { model: 'writer', json: null },
+    { model: 'writer', json: null },
+  ]);
+});
+
+it.each([null, 'alternate-coding'])(
+  'never accepts a critique from the same route that actually wrote a plan (alternate=%s)',
+  async (alternateModel) => {
+    const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+    const writer = 'runpod/openai/gpt-oss-20b';
+    const fallback = 'auto/best-coding';
+    const calls: { model: string; critic: boolean }[] = [];
+    const { resetRunpod, setRunpodPaused } = await import('../server/services/cheap/runpod.ts');
+    resetRunpod();
+    setRunpodPaused('the pod is intentionally paused');
+    vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => {
+      const body = JSON.parse(String(request.body));
+      const critic = Boolean(body.response_format);
+      calls.push({ model: body.model, critic });
+      const prompt = String(body.messages[1].content);
+      const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+      const content = critic ? '{"findings":[]}' : JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) });
+      return Response.json({ choices: [{ message: { content } }] });
+    });
+    try {
+      const model = laneObjectiveModel({ config: {
+        url: 'http://router.test/v1', key: null, models: [writer, fallback],
+        dailyBudget: 10, timeoutMs: 1000, fallbackModel: fallback, alternateModel,
+        runpod: { url: 'https://pod.test/v1', key: null, model: 'openai/gpt-oss-20b', label: writer },
+      } })!;
+      const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+      expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: 'STRATEGIST', requestedModel: writer, servedModel: fallback, outcome: 'ANSWERED' }),
+      ]));
+      expect(calls).not.toContainEqual({ model: fallback, critic: true });
+      if (!alternateModel) {
+        expect(reading.verdict).toBe('DEGRADED');
+        expect(reading.chosenStrategy).toBeNull();
+        expect(reading.critique).toHaveLength(0);
+        expect(reading.error).toContain('independent');
+      } else {
+        expect(calls).toContainEqual({ model: alternateModel, critic: true });
+        expect(reading.verdict).not.toBe('DEGRADED');
+        expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: 'CRITIC', requestedModel: alternateModel, servedModel: alternateModel, outcome: 'ANSWERED' }),
+        ]));
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      resetRunpod();
+    }
+  },
+);
+
+it.each([
+  {
+    title: 'same model in both fields',
+    bodyModel: 'openai/gpt-oss-20b',
+    headerModel: 'openai/gpt-oss-20b',
+    reported: ['openai/gpt-oss-20b'],
+    retry: true,
+  },
+  {
+    title: 'same model with a route echo',
+    bodyModel: 'auto/best-coding',
+    headerModel: 'openai/gpt-oss-20b',
+    reported: ['openai/gpt-oss-20b'],
+    retry: false,
+  },
+  {
+    title: 'distinct model',
+    bodyModel: 'google/gemini-3.1-flash-lite',
+    headerModel: null,
+    reported: ['google/gemini-3.1-flash-lite'],
+    retry: true,
+  },
+  {
+    title: 'writer model appears in conflicting metadata',
+    bodyModel: 'google/gemini-3.1-flash-lite',
+    headerModel: 'openai/gpt-oss-20b',
+    reported: ['openai/gpt-oss-20b', 'google/gemini-3.1-flash-lite'],
+    retry: true,
+  },
+  {
+    title: 'neither conflicting report names the writer',
+    bodyModel: 'google/gemini-3.1-flash-lite',
+    headerModel: 'openai/gpt-oss-120b',
+    reported: ['openai/gpt-oss-120b', 'google/gemini-3.1-flash-lite'],
+    retry: true,
+  },
+  {
+    title: 'unknown model',
+    bodyModel: 'auto/best-coding',
+    headerModel: null,
+    reported: [],
+    retry: true,
+  },
+])(
+  'distinguishes reported model overlap from the critic route ($title)',
+  async ({ bodyModel, headerModel, reported, retry }) => {
+    const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+    const writer = 'runpod/openai/gpt-oss-20b';
+    const primary = 'auto/best-coding';
+    const alternate = 'alternate-coding';
+    const writerModel = 'openai/gpt-oss-20b';
+    const alternateModel = 'openai/gpt-oss-120b';
+    const { resetRunpod } = await import('../server/services/cheap/runpod.ts');
+    resetRunpod();
+    vi.stubGlobal('fetch', async (url: string, request: RequestInit) => {
+      const body = JSON.parse(String(request.body));
+      const gpu = url.startsWith('https://pod.test/');
+      const reported = gpu ? writerModel : body.model === primary ? bodyModel : alternateModel;
+      const header = body.model === primary ? headerModel : reported;
+      const prompt = String(body.messages[1].content);
+      const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+      const content = gpu
+        ? JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) })
+        : '{"findings":[]}';
+      return Response.json({ model: reported, choices: [{ message: { content } }] }, {
+        headers: gpu || !header ? {} : { 'x-omniroute-model': header, 'x-omniroute-provider': 'groq' },
+      });
+    });
+    try {
+      const model = laneObjectiveModel({ config: {
+        url: 'http://router.test/v1', key: null, models: [writer, primary],
+        dailyBudget: 10, timeoutMs: 1000, fallbackModel: primary, alternateModel: retry ? alternate : null,
+        runpod: { url: 'https://pod.test/v1', key: null, model: writerModel, label: writer },
+      } })!;
+      const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+      const attempts = Array.isArray(reading.calls.attempts) ? reading.calls.attempts : [];
+      const critic = attempts.find((attempt) => attempt.role === 'CRITIC');
+      const overlap = reported.includes(writerModel);
+      expect(critic).toMatchObject({
+        requestedModel: primary, servedModel: primary, outcome: overlap ? 'FAILED' : 'ANSWERED',
+      });
+      expect(critic?.reportedModels).toEqual(reported.length ? reported : undefined);
+      expect(attempts.find((attempt) => attempt.role === 'STRATEGIST')).toMatchObject({
+        requestedModel: writer, servedModel: writer, reportedModels: [writerModel], outcome: 'ANSWERED',
+      });
+      if (overlap && retry) {
+        expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            role: 'CRITIC', requestedModel: alternate, servedModel: alternate, reportedModels: [alternateModel], outcome: 'ANSWERED',
+          }),
+        ]));
+      }
+      if (overlap && !retry) {
+        expect(reading.verdict).toBe('DEGRADED');
+        expect(reading.chosenStrategy).toBeNull();
+        expect(reading.critique).toHaveLength(0);
+      } else {
+        expect(reading.verdict).not.toBe('DEGRADED');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      resetRunpod();
+    }
+  },
+);
+
+it.each(['writer', undefined])(
+  'refuses an adapter answer whose served route changed to the writer or was absent (%s)',
+  async (firstServed) => {
+    const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+    const config = {
+      url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+      timeoutMs: 100, alternateModel: 'alternate-critic',
+    };
+    const completer: Completer = async (_config, route, _system, prompt, options) => {
+      if (route === 'critic') {
+        if (firstServed) options?.onServed?.(firstServed);
+        return '{"findings":[]}';
+      }
+      options?.onServed?.(route);
+      if (route === 'alternate-critic') return '{"findings":[]}';
+      const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+      return JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) });
+    };
+    const model = laneObjectiveModel({ config, completer })!;
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    expect(reading.verdict).not.toBe('DEGRADED');
+    const attempts = (reading.calls.attempts as { role: string; servedModel?: string }[]).filter(({ role }) => role === 'CRITIC');
+    expect(attempts).toEqual([
+      expect.objectContaining({ requestedModel: 'critic', outcome: 'FAILED' }),
+      expect.objectContaining({ requestedModel: 'alternate-critic', servedModel: 'alternate-critic', outcome: 'ANSWERED' }),
+    ]);
+    expect(attempts[0]?.servedModel).toBe(firstServed);
+  },
+);
+
+it('records why a critique was refused without storing the reply or approving unjudged strategies', async () => {
+  const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+  const marker = 'unpersisted critic content';
+  const { model } = lane(LICENSING, (_keys, call) => (call === 1 ? `{"findings":[${marker}` : JSON.stringify({ result: marker })));
+  const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+
+  expect(reading.verdict).toBe('DEGRADED');
+  expect(reading.chosenStrategy).toBeNull();
+  expect(reading.error).toMatch(/answer refused \(off-shape\)/);
+  expect(reading.calls.attempts).toEqual([
+    expect.objectContaining({ role: 'STRATEGIST', outcome: 'ANSWERED' }),
+    expect.objectContaining({ role: 'CRITIC', outcome: 'REFUSED', refusalCategory: 'INVALID_JSON_OBJECT' }),
+    expect.objectContaining({ role: 'CRITIC', outcome: 'REFUSED', refusalCategory: 'NO_FINDINGS_ARRAY' }),
+  ]);
+  expect(JSON.stringify(reading)).not.toContain(marker);
+});
+
+it('uses the successful timeout retry for later re-critiques without carrying it into the next reading', async () => {
+  const id = await goal('License our translation memory to German engineering firms within 60 days', 'Two signed annual licences');
+  const nextId = await goal('License our translation memory to Swiss engineering firms within 60 days', 'Four signed annual licences');
+  const config = {
+    url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+    timeoutMs: 100, fallbackModel: 'writer-fallback', alternateModel: 'alternate-critic',
+  };
+  let primaryCritiques = 0;
+  let revisions = 0;
+  const complete: Completer = async (_config, route, _system, prompt, options) => {
+    if (route === 'critic' && ++primaryCritiques === 2) timesOut();
+    options?.onServed?.(route);
+    if (route !== 'writer') return '{"findings":[]}';
+    const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+    const keys = [...prompt.matchAll(/^- (S\d+) \|/gm)].map((match) => match[1]!);
+    if (!keys.length) return JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) });
+    revisions += 1;
+    return JSON.stringify({ strategies: keys.map((key) => strategy({
+      ...LICENSING[Number(key.slice(1)) - 1]!,
+      brokenDependency: revisions === 1,
+    }, ref, key)) });
+  };
+  const model = laneObjectiveModel({ config, completer: complete })!;
+  const read = (goalId: string) => planObjective(goalId, { now, model, construction: false, sendNeeds: (async () => []) as never });
+  const reading = (await read(id))!.reading;
+  type Attempt = { role: ObjectiveRole; requestedModel?: string; outcome: string };
+  const attempts = reading.calls.attempts as Attempt[];
+  expect(reading.decision.iterations).toHaveLength(3);
+  expect((reading.strategies as Judged[]).find(({ strategy }) => strategy.key === 'S1')?.status).toBe('SURVIVED');
+  expect(attempts.filter(({ role }) => role === 'CRITIC').map(({ requestedModel, outcome }) => [requestedModel, outcome])).toEqual([
+    ['critic', 'ANSWERED'], ['critic', 'FAILED'], ['alternate-critic', 'ANSWERED'], ['alternate-critic', 'ANSWERED'],
+  ]);
+  expect(attempts.filter(({ role }) => role !== 'CRITIC').every(({ requestedModel }) => requestedModel === 'writer')).toBe(true);
+
+  const next = (await read(nextId))!.reading;
+  expect((next.calls.attempts as Attempt[]).find(({ role }) => role === 'CRITIC')?.requestedModel).toBe('critic');
 });

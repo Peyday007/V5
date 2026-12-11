@@ -4,6 +4,7 @@
  * by the pure `domain/planningCycle.ts`. Reads only, except `recordPlanningForecast`, which appends one
  * PLANNING_FORECAST event when the forecast changed, so later finishes can measure the estimate's bias.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { getDb } from '../../db/database.ts';
 import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
@@ -30,6 +31,127 @@ const KIND_TYPES: Record<string, string[]> = {
   RESEARCH: ['RESEARCH_FRAGMENT'],
 };
 export const PLANNING_FORECAST_EVENT = 'PLANNING_FORECAST';
+
+export type TargetedPlanningPhase =
+  | 'LOAD_TARGETS' | 'SWEEP_JUDGES' | 'LOAD_STARTERS' | 'CONTINUE_STARTER'
+  | 'CONTINUE_TARGET' | 'CHECK_OUTCOME' | 'CHECK_READ_DUE' | 'READ_PLAN'
+  | 'PUBLISH_PLAN' | 'WIDEN_SEARCH' | 'REFRESH_INPUTS';
+
+interface TargetedPlanningProgress {
+  phase: TargetedPlanningPhase;
+  startedAt: string;
+  goalId: string | null;
+}
+
+interface PlanningCheckpoint {
+  at: string;
+  decision: 'BOOT_GRACE' | 'THROTTLED' | 'BUSY' | 'BLOCKED' | 'STARTED';
+}
+
+/** The first ordinary planning admission in this process, measured at its scheduler boundaries. */
+interface ObjectiveStartupAdmission {
+  timerStartedAt: string | null;
+  bootGraceEndsAt: string;
+  firstTickEnteredAt: string;
+  tickEnteredAt: string;
+  generation: number;
+  claimRecordedAt: string | null;
+  claimReturnedAt: string;
+  previousCompletedTickAt: string | null;
+  previousPlannerCheck: PlanningCheckpoint | null;
+  goals: { checkedAt: string; guardReturnedAt: string; completedWithinGuard: boolean } | null;
+  gateCheckedAt: string;
+  admittedAt: string;
+}
+
+interface OrdinaryPlanningTurn {
+  firstLane: 'OBJECTIVE' | 'TARGETED';
+  maxReads: number | null;
+  objective: 'PENDING' | 'ATTEMPTED' | 'CAPPED_TARGETED' | 'PRIOR_RELIEF' | 'TARGETED_THROW';
+  targetedFailureIsInfra?: boolean;
+}
+
+/** Latest process-local planner activity, carried by the existing liveness record. */
+export const goalPlanningRuntime: {
+  readonly russell: ReturnType<typeof russellTickReading>;
+  checkpoint: PlanningCheckpoint | null;
+  startupAdmission?: ObjectiveStartupAdmission;
+  pass: {
+    startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
+    guardEndedWithWorkInFlight: boolean | null;
+    objectiveRelief?: { startedAt: string; settledAt: string | null };
+    ordinaryTurn?: OrdinaryPlanningTurn;
+  } | null;
+  lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
+  lastObjective: {
+    at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;
+    verdict: string | null; skipped: string | null;
+  } | null;
+} = {
+  get russell() { return russellTickReading(); },
+  checkpoint: null, pass: null, lane: null, lastObjective: null,
+};
+
+interface AwaitedRussellPass {
+  name: string;
+  startedAt: string;
+  startedMs: number;
+  phase?: string;
+  parent: AwaitedRussellPass | undefined;
+}
+
+let russellTick: { report: object; generation: number; current?: AwaitedRussellPass } | undefined;
+const awaitedRussellPass = new AsyncLocalStorage<AwaitedRussellPass>();
+
+/** Only the current claimed tick owns the process liveness label. */
+export function observeRussellTick(report: object, generation: number): () => void {
+  const tick = { report, generation };
+  russellTick = tick;
+  return () => {
+    if (russellTick === tick) russellTick = undefined;
+  };
+}
+
+/** Follow the caller's awaited guard, not any work it leaves behind after a timeout. */
+export async function observeRussellPass<T>(report: object, name: string, run: () => Promise<T>): Promise<T> {
+  const tick = russellTick;
+  const parent = awaitedRussellPass.getStore();
+  if (!tick || tick.report !== report || parent !== tick.current) return run();
+
+  const pass = { name, startedAt: new Date().toISOString(), startedMs: performance.now(), parent };
+  tick.current = pass;
+  try {
+    return await awaitedRussellPass.run(pass, run);
+  } finally {
+    // An outer guard can time out while it still awaits a nested pass.
+    // Remove that whole branch without touching a newer top-level guard.
+    for (let current: AwaitedRussellPass | undefined = tick.current; current; current = current.parent) {
+      if (current === pass) {
+        tick.current = parent;
+        break;
+      }
+    }
+  }
+}
+
+/** Late work from a settled guard cannot relabel a different active pass. */
+export function observeRussellPhase(phase: string): void {
+  const pass = awaitedRussellPass.getStore();
+  if (pass && russellTick?.current === pass) pass.phase = phase;
+}
+
+export function russellTickReading() {
+  if (!russellTick) return null;
+  const { generation, current } = russellTick;
+  return {
+    generation,
+    awaiting: current ? {
+      pass: current.name, startedAt: current.startedAt,
+      ...(current.phase === undefined ? {} : { phase: current.phase }),
+      elapsedMs: Math.round(performance.now() - current.startedMs),
+    } : null,
+  };
+}
 
 const n = (x: unknown) => Number(x ?? 0) || 0;
 const parse = (p: unknown): Record<string, unknown> => (typeof p === 'string' ? (JSON.parse(p || '{}') as Record<string, unknown>) : ((p ?? {}) as Record<string, unknown>));

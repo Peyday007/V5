@@ -40,6 +40,7 @@ import type { AIProvider } from '../../providers/types.ts';
 import { getProvider } from '../../providers/index.ts';
 import { getLayer } from '../../repos/layers.ts';
 import { getProject } from '../../repos/projects.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { getRun, createRun, updateRun } from '../../repos/runs.ts';
 import { recordEvent } from '../../repos/events.ts';
 import { listDocuments } from '../../repos/documents.ts';
@@ -352,6 +353,7 @@ export async function startResearch(input: StartResearchInput): Promise<Research
   if (!layer) throw new Error(`Unknown layer ${input.layerId}`);
   const project = await getProject(layer.projectId);
   if (!project) throw new Error(`Unknown project ${layer.projectId}`);
+  if (project.id === SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error(`Unknown layer ${input.layerId}`);
 
   const assignment = input.assignment.trim();
   if (assignment.length === 0) throw new Error('An assignment needs a research question.');
@@ -1139,7 +1141,7 @@ export async function runOrchestration(
   options: RunOrchestrationOptions = {},
 ): Promise<OrchestrationOutcome> {
   const loaded = await getOrchestration(orchestrationId);
-  if (!loaded) throw new Error(`Unknown research run ${orchestrationId}`);
+  if (!loaded || loaded.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error(`Unknown research run ${orchestrationId}`);
   const { project, layer } = await requireContext(loaded);
   const provider = options.provider ?? getProvider(loaded.provider);
 
@@ -1519,7 +1521,7 @@ export async function resumeAfterQuota(
   options: RunOrchestrationOptions = {},
 ): Promise<OrchestrationOutcome> {
   const orchestration = await getOrchestration(orchestrationId);
-  if (!orchestration) throw new Error(`Unknown research run ${orchestrationId}`);
+  if (!orchestration || orchestration.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error(`Unknown research run ${orchestrationId}`);
   if (orchestration.status !== 'PAUSED_QUOTA') {
     throw new Error(
       `This run is ${orchestration.status.toLowerCase().replace(/_/g, ' ')}, not paused for quota.`,

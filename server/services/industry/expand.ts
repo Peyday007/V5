@@ -444,7 +444,7 @@ async function compose(input: {
 }): Promise<{ title: string; question: string } | null> {
   const { ask, mode } = input;
   if (ask.purpose === 'BOOTSTRAP') {
-    return { title: BOOTSTRAP_TITLE, question: bootstrapQuestion(mode.objective, ask.round) };
+    return { title: BOOTSTRAP_TITLE, question: bootstrapQuestion(mode.objective, ask.round, ask.retriesBootstrap) };
   }
 
   if (ask.purpose === 'CAPITAL') {
@@ -547,6 +547,8 @@ export interface Absorbed {
 export async function absorb(input: {
   projectId: string;
   limit?: number;
+  /** The standing opening harvest filled its batch or failed before it could drain. */
+  deferScanSettlement?: boolean;
 }): Promise<Absorbed> {
   const out: Absorbed & { origins: NonNullable<Absorbed['origins']> } = { nodes: [], constraints: [], capital: [], settled: [], refused: [], origins: [] };
   // No sprint row is needed: a round the standing research grant asked is
@@ -655,6 +657,8 @@ export async function absorb(input: {
   }
   await fileAll(byClaimTime([...workingClaims, ...endingClaims]));
   for (const [candidateId, round] of ending) {
+    // The next standing harvest still needs open scan rows to attribute its openings.
+    if (input.deferScanSettlement && round.purpose === 'SCAN') continue;
     const entry = rounds.get(candidateId)!;
     /*
      * Derived from the rows this round's findings filed, rather than tallied

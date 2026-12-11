@@ -10,10 +10,15 @@ import { createWorkstream, linkWorkstream, listWorkstreamEvents } from '../serve
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import {
   advanceObjectivePlans,
+  codeFindings,
+  critiquePrompt,
   decideObjective,
+  generatePrompt,
   interpretObjective,
   OBJECTIVE_REFRESH_MS,
+  parseStrategy,
   planObjective,
+  revisePrompt,
   type ObjectiveModel,
   type ObjectiveRole,
 } from '../server/services/goals/objectivePlan.ts';
@@ -120,9 +125,199 @@ describe('interpretation', () => {
     expect(cleaning.successMeasure).toBeNull();
     expect(cleaning.questions[0]).toMatch(/success measure|observable result/i);
   });
+
+  it.each([
+    ['Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6.', 'a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6'],
+    ['Produce an executable plan for relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5.', 'relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5'],
+    ['Prepare a plan to copy the archive into the sealed repository by the end of shift 2.', 'copy the archive into the sealed repository by the end of shift 2'],
+  ])('keeps the stated operational result in %s', (intent, statement) => {
+    const interpretation = interpretObjective({ title: intent.slice(0, 60), intent, outcome: null, dueAt: null }, now);
+    expect(interpretation.successMeasure).toEqual({ statement, from: 'STATED' });
+    expect(interpretation.questions).toEqual([]);
+  });
+
+  it('does not treat a deadline for writing a plan as a stated operating result', () => {
+    const intent = 'Produce an executable plan before the end of slot 6. There is one technician available.';
+    const interpretation = interpretObjective({ title: intent.slice(0, 60), intent, outcome: null, dueAt: null }, now);
+    expect(interpretation.successMeasure).toBeNull();
+    expect(interpretation.questions).toHaveLength(1);
+  });
+
+  it('gives the independent critic the summary that conflicts with the repaired steps', () => {
+    const intent = 'Move and reconcile the collection within five slots. Both staff are needed for each transfer.';
+    const reading = interpretObjective({ title: 'Move the collection', intent, outcome: null, dueAt: null }, now);
+    const summary = 'The surface checks and transfers run simultaneously.';
+    const candidate = parseStrategy({
+      ...strategy({ name: 'Parallel check and transfer', mechanism: 'Check and transfer all canisters' }, ''),
+      summary,
+      steps: [
+        { id: '1', action: 'Both staff check the canisters', dependsOn: [], days: 1 },
+        { id: '2', action: 'Both staff transfer the canisters', dependsOn: ['1'], days: 1 },
+      ],
+    }, new Set(), 'S1')!;
+    expect(critiquePrompt(reading, [], [candidate])).toContain(`"summary":${JSON.stringify(summary)}`);
+    expect(revisePrompt(reading, [], [{ strategy: candidate, findings: [] }])).toContain('Update any mechanism, summary, resources or assumptions affected by the revised steps.');
+  });
+
+  it('shows the independent critic enough to check the film plan’s requested inventory safeguard', () => {
+    const objective = interpretObjective({
+      title: 'Relocate film canisters',
+      intent:
+      "Produce an executable plan for relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5. " +
+      "All case facts follow and are authoritative. " +
+      "No outside research or actions are permitted. " +
+      "Two staff members are available for each of the five slots. " +
+      "Four canisters require a one-slot surface check by one person in the staging area, and one person can check two at a time. " +
+      "The other four already passed and need no further surface check. " +
+      "Each transfer batch handles at most four canisters in one slot and requires both staff at once. " +
+      "Transfer can occur only after all canisters in that batch have passed a surface check. " +
+      "A single inventory reconciliation takes one staff member one slot after both transfers. " +
+      "A single cabinet seal takes both staff one slot after reconciliation. " +
+      "Each staff member can do only one task per slot. " +
+      "All equipment is pre-approved and on site. " +
+      "No waiting or other task is required. " +
+      "Work out dependency order, staff use per slot, how to avoid missing or duplicating canisters, and the final completion time from these facts.",
+      outcome: null,
+      dueAt: null,
+    }, now);
+    const candidate = parseStrategy({
+      ...strategy({ name: 'Film production candidate', mechanism: 'Film production candidate' }, ''),
+      name: "Sequential Check‑Transfer‑Reconcile‑Seal",
+      mechanism: "All surface checks are completed in slot 1, then two transfer batches occupy slots 2 and 3, followed by reconciliation in slot 4 and cabinet sealing in slot 5, meeting the deadline and all constraints.",
+      summary: "The plan uses both staff to perform the four required surface checks in the first slot, then transfers the first four canisters in slot 2 and the remaining four in slot 3. Reconciliation is done by one staff member in slot 4, and both staff seal the cabinet in slot 5. This schedule satisfies the one‑slot surface check, four‑canister transfer limit, requirement that transfers follow checks, one‑slot reconciliation after both transfers, and two‑staff sealing after reconciliation, all within the five‑slot deadline.",
+      timeDays: null,
+      obligations: ["Each staff member performs only one task per slot as per rule_owner_4; no waiting or other task is required per rule_owner_5"],
+      killCriteria: ["Any failed surface check before slot 2"],
+      steps: [
+        { id: "1", action: "Both staff check canisters 1‑4 in the staging area", dependsOn: [], days: null, startSlot: 1, endSlot: 1 },
+        { id: "2", action: "Both staff transfer canisters 1‑4 to the cabinet", dependsOn: ["1"], days: null, startSlot: 2, endSlot: 2 },
+        { id: "3", action: "Both staff transfer canisters 5‑8 to the cabinet", dependsOn: ["2"], days: null, startSlot: 3, endSlot: 3 },
+        { id: "4", action: "Staff A reconciles inventory", dependsOn: ["3"], days: null, startSlot: 4, endSlot: 4 },
+        { id: "5", action: "Both staff seal the cabinet", dependsOn: ["4"], days: null, startSlot: 5, endSlot: 5 },
+      ],
+    }, new Set(), 'S1', true)!;
+    const prompt = critiquePrompt(objective, [], [candidate]);
+    expect(prompt).toContain('how to avoid missing or duplicating canisters');
+    expect(prompt).toContain('Staff A reconciles inventory');
+    expect(prompt).toContain(`"obligations":${JSON.stringify(candidate.obligations)}`);
+    expect(prompt).toContain(`"killCriteria":${JSON.stringify(candidate.killCriteria)}`);
+    expect(prompt).toContain('Identify the concrete safeguard and what would show that it worked');
+    expect(prompt).toContain('A step that only names a check does not explain how it works');
+  });
+
+  it('checks the decoder reading’s actual day fields against its stated one-hour slots', () => {
+    const title = 'Move the museum decoder exhibition';
+    const request = 'Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6.';
+    const intent = `${request} Each slot is one hour and neither resource can perform two simultaneous jobs.`;
+    const reading = interpretObjective({ title, intent, outcome: null, dueAt: null }, now);
+    expect(reading.constraints).toContainEqual(expect.objectContaining({ kind: 'DEADLINE', value: 6 / 24, unit: 'days' }));
+
+    // The chosen S2's step order and numeric fields from production evaluation 47969165289.
+    const raw = {
+      ...strategy({ name: 'Batch-First Calibration', mechanism: 'Calibrate and export each batch separately, then validate and package' }, ''),
+      steps: [
+        { id: '1', action: 'Calibrate M1–M3 using bench and technician', dependsOn: [], days: 1 },
+        { id: '2', action: 'Export batch 1 (M1–M3) using technician only', dependsOn: ['1'], days: 1 },
+        { id: '3', action: 'Calibrate M4–M6 using bench and technician', dependsOn: ['2'], days: 1 },
+        { id: '4', action: 'Export batch 2 (M4–M6) using technician only', dependsOn: ['3'], days: 1 },
+        { id: '5', action: 'Validate all modules using bench and technician', dependsOn: ['4'], days: 1 },
+        { id: '6', action: 'Package all modules using technician only', dependsOn: ['5'], days: 1 },
+      ],
+      timeDays: { low: 6, high: 6 },
+    };
+    const original = parseStrategy(raw, new Set(), 'S2')!;
+    expect(codeFindings(original, reading)).toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', by: 'CODE' }));
+    const fractionalDays = parseStrategy({
+      ...raw,
+      steps: raw.steps.map((step) => ({ ...step, days: 1 / 24 })),
+      timeDays: { low: 6 / 24, high: 6 / 24 },
+    }, new Set(), 'S2')!;
+    expect(codeFindings(fractionalDays, reading)).not.toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING' }));
+    expect(generatePrompt(reading, [], [], 4)).toContain('1 hour is 1/24 day');
+    expect(revisePrompt(reading, [], [{ strategy: original, findings: [] }])).toContain('1 hour is 1/24 day');
+
+    for (const extra of [
+      '',
+      ' Each slot is at least one hour.',
+      ' Each slot is one hour. Each slot is 30 minutes.',
+      ' Each slot is one hour and the final slot is 30 minutes.',
+    ]) {
+      const reading = interpretObjective({ title, intent: request + extra, outcome: null, dueAt: null }, now);
+      // Only the explicitly tested ordinal constraint is new. Keep checking that no other deadline was inferred.
+      const unknown = { constraints: reading.constraints.filter((constraint) => constraint.id !== 'deadline_ordinal_slots') };
+      expect(unknown.constraints).not.toContainEqual(expect.objectContaining({ kind: 'DEADLINE' }));
+      expect(reading.constraints.filter((constraint) => constraint.id === 'deadline_ordinal_slots')).toEqual([
+        expect.objectContaining({ kind: 'DEADLINE', unit: 'slots', value: 6 }),
+      ]);
+    }
+  });
 });
 
 describe('planObjective', () => {
+  it('asks the independent critic and reviser to account for the decoder objective’s explicitly requested deliverables', async () => {
+    const request = 'Give a dependency-ordered revised schedule with timing and resource totals and check all required conditions.';
+    const intent =
+      "Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6. " +
+      "The supplied facts are the complete authoritative operating record. " +
+      "No outside research, contacts, purchases, or additional data are needed. " +
+      "At the start of slot 1 the museum has six modules M1 through M6, one technician, and one calibration bench. " +
+      "Each slot is one hour and neither resource can perform two simultaneous jobs. " +
+      "Calibration uses both resources for a full slot and handles up to three modules in the same slot. " +
+      "Each module must be calibrated exactly once. " +
+      "For each batch, export uses the technician and no bench for one full slot after that batch is calibrated. " +
+      "A final validation uses both resources for one full slot after both exports and covers all six modules. " +
+      "Packaging uses the technician for one full slot after validation. " +
+      "No tasks other than these are required. " +
+      "The candidate to critique and repair says calibrate M1 to M3 and M4 to M6 simultaneously in slot 1, export the first and second batch together in slot 2, package in slot 3, and validate in slot 4. " +
+      "Regard that as the initial candidate, not as factual evidence. " +
+      request;
+    const id = await goal(intent);
+    const found = `The owner asked to "${request}", but resources list names only and no condition check is reported.`;
+    // Structural fields carried by the actual selected S4 in reading gor_5f02c49961e34c0b8207.
+    const storedCandidate = {
+      name: "Parallel Calibration, Staggered Export",
+      mechanism: "Calibrate all modules in two slots, then export each batch in separate slots while the other batch is still pending, followed by validation and packaging.",
+      summary: "By calibrating all modules first, we free the technician for export tasks in subsequent slots. This approach keeps the schedule tight and respects the one‑hour per task rule.",
+      steps: [
+        { id: "1", action: "Calibrate M1–M3 using technician and bench", dependsOn: [], days: 0.0416666667 },
+        { id: "2", action: "Calibrate M4–M6 using technician and bench", dependsOn: ["1"], days: 0.0416666667 },
+        { id: "3", action: "Export batch 1 (M1–M3) using technician only", dependsOn: ["2"], days: 0.0416666667 },
+        { id: "4", action: "Export batch 2 (M4–M6) using technician only", dependsOn: ["3"], days: 0.0416666667 },
+        { id: "5", action: "Validate all six modules using technician and bench", dependsOn: ["4"], days: 0.0416666667 },
+        { id: "6", action: "Package all modules using technician only", dependsOn: ["5"], days: 0.0416666667 },
+      ],
+      resources: ["technician", "bench"],
+      timeDays: { low: 0.25, high: 0.25 },
+      assumptions: [
+        { statement: "Calibration of each batch takes exactly one hour", basis: "ASSUMPTION", source: null },
+        { statement: "Export of each batch takes exactly one hour", basis: "ASSUMPTION", source: null },
+      ],
+    };
+    const { model, calls } = fakeModel({
+      generate: (ref) => JSON.stringify({ strategies: [
+        { ...strategy({ name: 'Decoder fixture', mechanism: 'Decoder fixture' }, ref), ...storedCandidate },
+        ...FIVE.slice(0, 3).map((s) => strategy(s, ref)),
+      ] }),
+      critique: (_keys, round) => JSON.stringify({ findings: round === 1
+        ? [{ strategy: 'S1', kind: 'OTHER', severity: 'CRITICAL', detail: found, constraint: '' }]
+        : [] }),
+      // Exercise prompt delivery only, without inventing the repair.
+      revise: () => '{"strategies":[]}',
+    });
+
+    const result = await planObjective(id, { now, model, construction: false });
+    expect(result?.created).toBe(true);
+    const critique = calls.find((call) => call.role === 'CRITIC')?.prompt;
+    expect(critique).toContain(request);
+    expect(critique).toContain('"resources":["technician","bench"]');
+    expect(critique).toContain('Check that the returned strategy contains each deliverable the owner explicitly requested');
+    expect(critique).toContain('Quote the request and identify the missing output or unverified condition');
+    const revision = calls.find((call) => call.role === 'REVISER')?.prompt;
+    expect(revision).toContain(found);
+    expect(revision).toContain('Put the missing deliverable in the returned strategy');
+    expect(revision).toContain('Do not infer a different deadline or claim a check passed without support');
+  });
+
   it('plans a business objective: four distinct strategies, critique, one revision, a code verdict', async () => {
     const id = await goal('Build or expand a cleaning business in Harrisburg');
     const { model, calls } = fakeModel({

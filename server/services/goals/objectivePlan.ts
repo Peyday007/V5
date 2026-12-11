@@ -35,12 +35,13 @@
  * assumption that cites a source Brain did not give it is relabelled an
  * assumption.
  */
+import { concreteReportedModel } from '../cheap/reportedModel.ts';
 import { createHash } from 'node:crypto';
-import { httpCompleter, laneConfig, type Completer, type LaneConfig } from '../cheap/lane.ts';
+import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
 import { getDb } from '../../db/database.ts';
 import { getWorkstream, listLinks, recordWorkstreamEvent } from '../../repos/register.ts';
 import { recordEvent } from '../../repos/events.ts';
-import { insertObjectiveReading, latestObjectiveReading, objectiveReadingsForKey, type ObjectiveReadingRecord, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
+import { insertObjectiveReading, latestObjectiveReading, latestObjectiveTurnReadings, objectiveReadingsForKey, type ObjectiveReadingRecord, type ObjectiveTurnReading, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
 import { interpretIntent, readGeography, readObjective } from '../industry/construction/intent.ts';
 import { EXCLUSION_CLASSES, exclusionsIn, type ExclusionClass } from '../cash/exclusions.ts';
 import { clauseBefore, NEGATORS } from '../russell/negation.ts';
@@ -50,6 +51,7 @@ import { daysLeftOf } from '../../domain/executionWindow.ts';
 import { sendNeeds, type Need } from '../quant/needs.ts';
 import { claimsAnsweringScope } from '../../repos/research.ts';
 import { BRAIN_REVISION } from '../../env.ts';
+import { currentVersion, headerOf } from '../../domain/instructionFidelity.ts';
 
 /** §91 in the critic's terms: what the rule forbids, and the selling, brokering and coordination it leaves the owner. */
 export const NO_PHYSICAL_WORK =
@@ -103,9 +105,11 @@ export interface ObjectiveConstraint {
   id: string;
   kind: ConstraintKind;
   statement: string;
-  /** BUDGET and SPEND_BEFORE_PAYMENT in dollars, DEADLINE in days, QUANTITY a count, RATE a percentage. */
+  /** BUDGET and SPEND_BEFORE_PAYMENT in dollars, DEADLINE in days or slots, QUANTITY a count, RATE a percentage. */
   value: number | null;
   unit: string | null;
+  /** Inclusive numbered slot bound when a fixed slot length also gives this deadline in days. */
+  slotCount?: number;
   /** EXCLUSION only: the class excluded, whose `matches` code checks a strategy against. */
   excludes?: ExclusionClass;
 }
@@ -183,6 +187,42 @@ const RESTRICTS = /(?:^|[\s(])(?:no(?![-\w'])|not|never|without|avoid\w*|exclud\
 const ABSENT_MEASURE = /^\s*(?:there\s+is\s+)?no\s+(?:[a-z-]+\s+){0,2}(?:target|quota|goal|deadline|time\s+limit|minimum)s?[\s.;,!?]*$/i;
 /** "win the first paying customer", "get a first paying client": the first sale is the stated result. */
 const FIRST_SALE = /\b(?:win|get|land|sign|close|find|secure|acquire)\s+(?:the|a|our|my|its)\s+first\s+(?:paying\s+)?(customer|client|buyer|sale|order|contract|subscriber)s?\b/i;
+/** Read the owner's explicit job and numbered cutoff from a bounded operational plan request. */
+function statedOperationalResult(clauses: string[]): string | null {
+  const request = /^(?:produce|prepare|create|design|develop|draft|write|make|build|provide)\s+(?:a|an|the)\s+(?:[a-z-]+\s+){0,2}plan\s+(?:for|to)\s+(.+?\s+(?:by|before)\s+(?:the\s+)?end\s+of\s+(?:slot|shift|stage|round|day|week|hour|minute)\s+[1-9]\d*)$/i;
+  const operation = /^(?:.+?\s+to\s+)?(?:mov(?:e|ing)|relocat(?:e|ing)|transfer(?:ring)?|cop(?:y|ying)|migrat(?:e|ing)|install(?:ing)?|assembl(?:e|ing)|deliver(?:ing)?|packag(?:e|ing)|seal(?:ing)?|restor(?:e|ing)|reconcil(?:e|ing)|validat(?:e|ing)|calibrat(?:e|ing))\s+/i;
+  for (const clause of clauses) {
+    const result = request.exec(clause)?.[1];
+    if (result && operation.test(result)) return result;
+  }
+  return null;
+}
+
+/** Convert a numbered operating cutoff only when the owner states an unambiguous fixed slot length. */
+function statedSlotDeadline(result: string | null, clauses: string[]): ObjectiveConstraint | null {
+  const end = /\b(by|before)\s+(?:the\s+)?end\s+of\s+slot\s+([1-9]\d*)$/i.exec(result ?? '');
+  const slots = Number(end?.[2]);
+  if (!Number.isSafeInteger(slots)) return null;
+  const ordinal: ObjectiveConstraint = {
+    id: 'deadline_ordinal_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots}`, value: slots, unit: 'slots',
+  };
+  const lengths = new Set<number>();
+  for (const clause of clauses) {
+    const length = /^each slot (?:is|lasts) (\d+(?:\.\d+)?|[a-z]+) (hour|minute)s?(?:\s+and\s+((?:neither|either|both|each|the|no|all)\b.+))?$/i.exec(clause);
+    if (!length) continue;
+    if (/\b(?:slots?|hours?|minutes?)\b/i.test(length[3] ?? '')) return ordinal;
+    const amount = count(length[1]!);
+    if (amount === null || amount <= 0) return ordinal;
+    lengths.add(amount / (length[2]!.toLowerCase() === 'hour' ? 24 : 1440));
+  }
+  if (lengths.size !== 1) return ordinal;
+  const value = slots * [...lengths][0]!;
+  return Number.isFinite(value) && value > 0
+    ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots} (${value} days of stated slots)`, value, unit: 'days',
+        ...(end?.[1]?.toLowerCase() === 'by' ? { slotCount: slots } : {}) }
+    : ordinal;
+}
+
 const negated = (text: string, index: number): boolean => {
   const clause = clauseBefore(text, index);
   return NEGATORS.test(clause) || /\b(?:no|not|exclud\w*|leave out|leaving out|skip|other than)\b/i.test(clause);
@@ -197,12 +237,15 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   const capital = intent.capital;
   const reading = readObjective(text, now);
   const clauses = clausesOf(text);
+  const operationalResult = statedOperationalResult(clauses);
   /** Clauses a constraint below already states, so the verbatim pass does not repeat them. */
   const covered = new Set<string>();
   const clauseWith = (re: RegExp): string | null => clauses.find((c) => re.test(c)) ?? null;
   const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
   // "≤$200 before the first customer pays" is a limit until the first payment, not on the whole plan.
   const beforePayment = reading.beforeProof;
+  const industry = objectiveIndustry(text);
+  const commercial = reading.kind === 'CASH' || beforePayment !== null || industry !== null || SELLS.test(text) || GRANT_FUNDING.test(text);
   const conditionalOnly = capital !== null && beforePayment !== null && reading.capitalCeiling === null && capital.high === beforePayment;
   if (capital && !conditionalOnly) constraints.push({ id: 'budget', kind: 'BUDGET', statement: `spend at most ${usd(capital.high)}`, value: capital.high, unit: 'USD' });
   if (beforePayment !== null) {
@@ -223,6 +266,9 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   } else if (goal.dueAt) {
     const days = Math.max(0, daysLeftOf({ dueAt: goal.dueAt, executionWindowDays: goal.executionWindowDays ?? null, executionStartedAt: goal.executionStartedAt ?? null }, now) ?? 0);
     if (Number.isFinite(days)) constraints.push({ id: 'deadline', kind: 'DEADLINE', statement: goal.executionWindowDays && !goal.executionStartedAt ? `done within ${days} days of the start of commercial execution` : `done by ${goal.dueAt.slice(0, 10)} (${days} days)`, value: days, unit: 'days' });
+  } else if (!commercial) {
+    const slotDeadline = statedSlotDeadline(operationalResult, clauses);
+    if (slotDeadline) constraints.push(slotDeadline);
   }
   const quantity = /\b(?:open|opening|launch|build|hire|sign|win|reach|ship|close|serve|add|recruit|onboard)\s+(\d[\d,]*|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty)\s+(?:new\s+)?([a-z][a-z-]+)/i.exec(text);
   if (quantity) {
@@ -274,7 +320,9 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
           ? { statement: amountMeasure(reading, constraints.find((c) => c.kind === 'DEADLINE') ?? null), from: 'STATED' as const }
           : firstSale
             ? { statement: `the first paying ${firstSale[1]!.toLowerCase()} has paid (the owner's words: "${firstSale[0]}")`, from: 'STATED' as const }
-            : null;
+            : operationalResult
+              ? { statement: operationalResult, from: 'STATED' as const }
+              : null;
   const questions = successMeasure ? [] : ['What observable result would show this objective is achieved, and by when? (No success measure is stated; an unknown never makes a plan ready.)'];
   const resources = [...intent.assets, ...(capital && !conditionalOnly ? [`capital ${usd(capital.high)}`] : [])];
   return {
@@ -282,14 +330,14 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     constraints,
     successMeasure,
     resources,
-    industry: objectiveIndustry(text),
+    industry,
     geography: intent.geography ?? readGeography(text),
     questions,
     target:
       reading.kind === 'CASH' && reading.amount !== null && reading.amount > 0 && (reading.currency === null || reading.currency === 'USD')
         ? { amountUsd: reading.amount, metric: reading.metric ?? 'SETTLED_CASH', net: reading.metric !== 'COLLECTED_CASH' }
         : null,
-    commercial: reading.kind === 'CASH' || beforePayment !== null || objectiveIndustry(text) !== null || SELLS.test(text) || GRANT_FUNDING.test(text),
+    commercial,
   };
 }
 
@@ -314,12 +362,14 @@ export interface StrategyStep {
   action: string;
   dependsOn: string[];
   days: number | null;
+  startSlot?: number;
+  endSlot?: number;
 }
 
 export interface StrategyAssumption {
   statement: string;
-  basis: 'EVIDENCE' | 'ASSUMPTION';
-  /** A ref Brain gave the model; an EVIDENCE claim without one is relabelled ASSUMPTION. */
+  basis: 'EVIDENCE' | 'GIVEN' | 'ASSUMPTION';
+  /** A ref Brain supplied for evidence or an exact premise of a closed case. */
   source: string | null;
 }
 
@@ -361,7 +411,7 @@ export interface ObjectiveStrategy {
   summary: string;
   steps: StrategyStep[];
   resources: string[];
-  timeDays: { low: number; high: number };
+  timeDays: { low: number; high: number } | null;
   costUsd: { low: number; high: number };
   risks: string[];
   assumptions: StrategyAssumption[];
@@ -439,34 +489,51 @@ function range(v: unknown): { low: number; high: number } | null {
   return { low, high };
 }
 
-/** One strategy, or null when it is off-shape. `sources` are the refs an EVIDENCE label may cite. */
-export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: string): ObjectiveStrategy | null {
+type StrategySources = ReadonlySet<string> | ReadonlyMap<string, ObjectiveEvidence>;
+
+/** One strategy, or null when it is off-shape. `sources` are the refs a grounding label may cite. */
+export function parseStrategy(raw: unknown, sources: StrategySources, key: string, allowOrdinal = false): ObjectiveStrategy | null {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== 'object') return null;
   const name = str(r['name'], 120);
   const mechanism = str(r['mechanism'], 300);
   const timeDays = range(r['timeDays']);
+  const ordinal = allowOrdinal && r['timeDays'] === null;
   const costUsd = range(r['costUsd']);
   const killCriteria = strList(r['killCriteria']);
-  if (!name || !mechanism || !timeDays || !costUsd || killCriteria.length === 0 || !Array.isArray(r['steps']) || !Array.isArray(r['assumptions'])) return null;
+  if (!name || !mechanism || (!timeDays && !ordinal) || !costUsd || killCriteria.length === 0 || !Array.isArray(r['steps']) || !Array.isArray(r['assumptions'])) return null;
   const steps: StrategyStep[] = [];
   for (const s of (r['steps'] as unknown[]).slice(0, MAX_STEPS)) {
     const x = s as Record<string, unknown> | null;
     const id = str(x?.['id'], 20);
     const action = str(x?.['action'], 300);
     if (!id || !action || steps.some((one) => one.id === id)) return null;
-    const days = Number(x?.['days']);
-    steps.push({ id, action, dependsOn: strList(x?.['dependsOn'], 12), days: Number.isFinite(days) && days >= 0 ? days : null });
+    const dependsOn = strList(x?.['dependsOn'], 12);
+    const startSlot = x?.['startSlot'];
+    const endSlot = x?.['endSlot'];
+    const days = x?.['days'];
+    if (ordinal) {
+      if (days != null || typeof startSlot !== 'number' || typeof endSlot !== 'number' ||
+          !Number.isSafeInteger(startSlot) || !Number.isSafeInteger(endSlot) || startSlot < 1 || endSlot < startSlot) return null;
+      steps.push({ id, action, dependsOn, days: null, startSlot, endSlot });
+    } else {
+      if (allowOrdinal && (startSlot !== undefined || endSlot !== undefined)) return null;
+      const calendarDays = days == null ? NaN : Number(days);
+      steps.push({ id, action, dependsOn, days: Number.isFinite(calendarDays) && calendarDays >= 0 ? calendarDays : null });
+    }
   }
   const assumptions: StrategyAssumption[] = [];
   for (const a of (r['assumptions'] as unknown[]).slice(0, 12)) {
     const x = a as Record<string, unknown> | null;
-    const statement = str(x?.['statement'], 300);
+    const claimedStatement = x?.['statement'];
+    const statement = str(claimedStatement, 300);
     if (!statement) continue;
     const source = str(x?.['source'], 200);
     // The owner's own words state what is wanted, not that a strategy works: citing them is not evidence (review F8).
-    const cited = x?.['basis'] === 'EVIDENCE' && sources.has(source) && !/^goal:[^:]+:(?:intent|outcome)$/.test(source);
-    assumptions.push({ statement, basis: cited ? 'EVIDENCE' : 'ASSUMPTION', source: cited ? source : null });
+    const record = 'get' in sources ? sources.get(source) : undefined;
+    const given = x?.['basis'] === 'GIVEN' && record?.given === true && typeof claimedStatement === 'string' && claimedStatement.trim() === record.text;
+    const cited = x?.['basis'] === 'EVIDENCE' && sources.has(source) && !/^goal:[^:]+:(?:intent|outcome|premise:\d+)$/.test(source);
+    assumptions.push({ statement, basis: given ? 'GIVEN' : cited ? 'EVIDENCE' : 'ASSUMPTION', source: given || cited ? source : null });
   }
   if (steps.length === 0 || assumptions.length === 0) return null;
   // The chain is optional in shape: a missing link is a finding (`codeFindings`), never a refused answer.
@@ -549,15 +616,19 @@ export function sameMechanism(a: string, b: string): boolean {
 }
 
 /** The strategies in an answer, numbered after `held`, distinct in mechanism from them and each other. */
-export function parseStrategies(text: string, sources: ReadonlySet<string>, held: ObjectiveStrategy[]): { strategies: ObjectiveStrategy[]; proposed: number; refused: number; duplicate: number } {
+export function parseStrategies(text: string, sources: StrategySources, held: ObjectiveStrategy[], allowOrdinal = false): { strategies: ObjectiveStrategy[]; proposed: number; refused: number; duplicate: number } {
   const body = jsonBody(text);
   const list = body?.['strategies'];
   if (!Array.isArray(list)) return { strategies: [], proposed: 0, refused: 1, duplicate: 0 };
+  return parseStrategyList(list, sources, held, allowOrdinal);
+}
+
+function parseStrategyList(list: unknown[], sources: StrategySources, held: ObjectiveStrategy[], allowOrdinal: boolean) {
   const out: ObjectiveStrategy[] = [];
   let refused = 0;
   let duplicate = 0;
   for (const raw of list.slice(0, MAX_STRATEGIES * 2)) {
-    const parsed = parseStrategy(raw, sources, `S${held.length + out.length + 1}`);
+    const parsed = parseStrategy(raw, sources, `S${held.length + out.length + 1}`, allowOrdinal);
     if (!parsed) {
       refused += 1;
       continue;
@@ -571,11 +642,23 @@ export function parseStrategies(text: string, sources: ReadonlySet<string>, held
   return { strategies: out, proposed: list.length, refused, duplicate };
 }
 
+type CritiqueRefusal = 'EMPTY_ANSWER' | 'INVALID_JSON_OBJECT' | 'NO_FINDINGS_ARRAY';
+type AnswerRefusal = CritiqueRefusal | 'NO_ACTIONABLE_REVISIONS';
+
 /** The critic's findings, or null when the answer is off-shape. A finding about an unknown strategy is refused. */
-export function parseCritique(text: string, keys: ReadonlySet<string>, constraints: ReadonlySet<string>): { findings: CritiqueFinding[]; refused: number } | null {
+export function parseCritique(
+  text: string,
+  keys: ReadonlySet<string>,
+  constraints: ReadonlySet<string>,
+  onRefused?: (category: CritiqueRefusal) => void,
+): { findings: CritiqueFinding[]; refused: number } | null {
   const body = jsonBody(text);
   const list = body?.['findings'];
-  if (!Array.isArray(list)) return null;
+  if (!Array.isArray(list)) {
+    const empty = typeof text === 'string' && !text.trim();
+    onRefused?.(body ? 'NO_FINDINGS_ARRAY' : empty ? 'EMPTY_ANSWER' : 'INVALID_JSON_OBJECT');
+    return null;
+  }
   const findings: CritiqueFinding[] = [];
   let refused = 0;
   for (const raw of list.slice(0, 80)) {
@@ -645,13 +728,37 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
           by: 'CODE',
         });
     }
-    if (c.kind === 'DEADLINE' && c.value !== null && s.timeDays.low > c.value)
-      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+    if (c.kind === 'DEADLINE' && c.value !== null) {
+      const slotCount = deadlineSlotCount(c);
+      if (s.timeDays === null && slotCount !== null) {
+        const finish = Math.max(...s.steps.map((step) => step.endSlot!));
+        if (finish > slotCount)
+          out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `it finishes in slot ${finish}, after the stated cutoff (${c.statement})`, constraint: c.id, by: 'CODE' });
+      } else if (c.unit === 'slots') {
+        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'it does not provide a schedule in the stated ordinal slots', constraint: null, unknown: true, by: 'CODE' });
+      } else if (s.timeDays && s.timeDays.low > c.value) {
+        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+      }
+    }
     if (c.kind === 'EXCLUSION' && c.excludes) {
       // A mention the strategy itself negates ("never bid on Upwork") is honouring the exclusion, not breaking it.
       const text = [s.name, s.mechanism, s.summary, ...s.steps.map((one) => one.action), ...s.resources].join('. ');
       const hit = [...text.matchAll(new RegExp(EXCLUSION_CLASSES[c.excludes].matches.source, 'gi'))].find((m) => !negated(text, m.index ?? 0) && !outsideExclusion(c.excludes!, sentenceAt(text, m.index ?? 0)));
       if (hit) out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'CRITICAL', detail: `it relies on "${hit[0]}", which the owner excluded (${c.statement})`, constraint: c.id, by: 'CODE' });
+    }
+  }
+  if (s.timeDays === null) {
+    if (!ordinalSchedule(interp)) {
+      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'ordinal placement does not establish a calendar schedule', constraint: null, unknown: true, by: 'CODE' });
+    } else {
+      const placements = new Map(s.steps.map((step) => [step.id, step]));
+      for (const step of s.steps) {
+        for (const dep of step.dependsOn) {
+          const prior = placements.get(dep);
+          if (prior && prior.endSlot! >= step.startSlot!)
+            out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: `step ${step.id} starts in slot ${step.startSlot} before dependency ${dep} has finished its slot ${prior.endSlot}`, constraint: null, by: 'CODE' });
+        }
+      }
     }
   }
   const ids = new Set(s.steps.map((one) => one.id));
@@ -666,21 +773,21 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
     for (const step of s.steps)
       if (!finishDays.has(step.id) && step.dependsOn.every((d) => finishDays.has(d) || !ids.has(d))) {
         const earliestStart = Math.max(0, ...step.dependsOn.map((d) => finishDays.get(d) ?? 0));
+        // Only declared dependencies require serial time. Unknown durations
+        // contribute no known time to this lower bound.
         finishDays.set(step.id, earliestStart + (step.days ?? 0));
         moved = true;
       }
   }
-  if (finishDays.size < s.steps.length) out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: 'its steps depend on each other in a cycle, so no order can do them', constraint: null, by: 'CODE' });
-  else if (!interp.commercial) {
-    // A noncommercial objective's completion includes its required steps. Unknown
-    // durations contribute zero to the lower bound. Parallel branches can overlap.
-    // Commercial success may be payment before later fulfilment, so that timing
-    // cannot use the finish of every step as a lower bound.
+  if (finishDays.size < s.steps.length) {
+    out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: 'its steps depend on each other in a cycle, so no order can do them', constraint: null, by: 'CODE' });
+  } else if (!interp.commercial && s.timeDays) {
+    const reported = s.timeDays.low;
     const duration = Math.max(0, ...finishDays.values());
-    const deadline = interp.constraints.find((c) => c.kind === 'DEADLINE' && c.value !== null && duration > c.value && s.timeDays.low <= c.value);
-    if (deadline || duration > s.timeDays.high) {
-      const limit = deadline ? `the stated deadline (${deadline.statement})` : `its own upper estimate of ${s.timeDays.high} days`;
-      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its required dependency chain takes at least ${duration} days, beyond ${limit}`, constraint: deadline?.id ?? null, by: 'CODE' });
+    const deadline = interp.constraints.find((c) => c.kind === 'DEADLINE' && c.unit === 'days' && c.value !== null &&
+      reported <= c.value && duration - c.value > 1 / 86_400_000);
+    if (deadline) {
+      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its required dependency chain takes at least ${duration} days, beyond the stated deadline (${deadline.statement})`, constraint: deadline.id, by: 'CODE' });
     }
   }
   // A commercial strategy with no buyer, price, volume, settlement or performer is model text, not a plan: one MAJOR finding per missing link.
@@ -1060,6 +1167,8 @@ function stepAnswering(s: ObjectiveStrategy, detail: string): { step: StrategySt
 
 /** Whether a finding's content breaches the constraint it was tagged with, and why not when it does not. */
 function breaches(c: ObjectiveConstraint, f: CritiqueFinding, code: CritiqueFinding[]): string | null {
+  if (c.unit === 'slots' && code.some((one) => one.kind === 'INFEASIBLE_TIMING' && one.unknown))
+    return 'the strategy supplies no comparable ordinal schedule for code to verify';
   if (c.kind === 'BUDGET' || c.kind === 'SPEND_BEFORE_PAYMENT' || c.kind === 'DEADLINE' || c.kind === 'EXCLUSION')
     return code.some((one) => one.constraint === c.id) ? null : `code's own check of "${c.statement}" finds this strategy within it`;
   if (c.id === 'rule_no_physical_work')
@@ -1078,6 +1187,48 @@ function cheapTest(s: ObjectiveStrategy, interp: ObjectiveInterpretation): boole
   const price = s.economics?.priceUsd && s.economics.priceUsd.low > 0 ? s.economics.priceUsd.low : null;
   if (limit === null && price === null) return false;
   return (limit === null || spend.high <= limit) && (price === null || spend.high <= price);
+}
+
+// Do not refute a mixed finding: every word outside the quantities must belong to the unit-conversion claim.
+const SLOT_ARITHMETIC_WORDS = new Set('a account accounting accounts adds alleged amount and are as assumes but calculation calls claimed claims compute computed conversion converts correctly defines duration durations each equal equals equivalent error exactly fails failing figure for gives has in inaccurate inconsistent is it lists makes mathematically miscalculated number of only or per reported reports required requirement says short should states step steps strategy sum takes than that the therefore time to too total totals uses when which with wrong yet'.split(' '));
+
+/** Recompute a pure slot conversion claim. Claims about sequencing or resources need their own evidence. */
+function slotArithmeticAnswer(s: ObjectiveStrategy, interp: ObjectiveInterpretation, finding: CritiqueFinding, code: readonly CritiqueFinding[]): string | null {
+  if (interp.commercial || finding.kind !== 'INCONSISTENT_CALCULATION') return null;
+  if (code.some((f) => f.severity === 'CRITICAL' && (f.kind === 'INFEASIBLE_TIMING' || f.kind === 'MISSING_DEPENDENCY'))) return null;
+  const cutoff = interp.constraints.find((c) => c.id === 'deadline_slots' && c.kind === 'DEADLINE');
+  const days = cutoff?.value;
+  const slots = Number(/^done by the end of slot (\d+) \(/.exec(cutoff?.statement ?? '')?.[1]);
+  if (!s.timeDays || !days || slots !== s.steps.length || slots === 0) return null;
+  // Allow decimal representations of a fraction of a day, to within one millisecond.
+  const equal = (a: number, b: number) => Math.abs(a - b) <= 1 / 86_400_000;
+  const slotDays = days / slots;
+  if (!equal(s.timeDays.low, days) || !equal(s.timeDays.high, days) ||
+      !s.steps.every((step) => step.days !== null && equal(step.days, slotDays))) return null;
+
+  const text = finding.detail.toLowerCase();
+  const pair = /\b(\d+(?:\.\d+)?)\s+(day|hour|minute)s?\b(?:\s*\(\s*|\s*,\s*(?:which is (?:only )?|or )|\s+(?:or|equals?|is equivalent to)\s+)(\d+(?:\.\d+)?)\s+(day|hour|minute)s?\b/g;
+  const durations = new Set<string>();
+  const toDays = (value: string, unit: string) => Number(value) / (unit === 'day' ? 1 : unit === 'hour' ? 24 : 1440);
+  let after = 0;
+  for (const match of text.matchAll(pair)) {
+    // A pair has a role in the clause that introduces it. Its amounts cannot be swapped with another pair.
+    const clause = text.slice(after, match.index);
+    const each = /\b(?:each step|per[- ]step|steps? (?:as|is|are|takes?|lasts?))\b/.test(clause);
+    const total = /\b(?:total|overall (?:time|duration))\b/.test(clause);
+    if (each === total || (match[2] === 'day') === (match[4] === 'day')) return null;
+    const role = each ? 'step' : 'total';
+    const expected = each ? slotDays : days;
+    if (durations.has(role) || !equal(toDays(match[1]!, match[2]!), expected) || !equal(toDays(match[3]!, match[4]!), expected)) return null;
+    durations.add(role);
+    after = match.index + match[0].length;
+  }
+  const slotCount = /\b(\d+)\s*[- ]?\s*slots?\b/g;
+  const reportedSlots = [...text.matchAll(slotCount)];
+  const remaining = text.replace(pair, ' ').replace(slotCount, ' ');
+  if (durations.size !== 2 || reportedSlots.length !== 1 || Number(reportedSlots[0]![1]) !== slots ||
+      remaining.match(/[\p{L}\p{N}]+/gu)?.some((word) => !SLOT_ARITHMETIC_WORDS.has(word))) return null;
+  return `on the owner's fixed slot length, ${slots} slots of ${slotDays * 24} hour(s) total ${days} days, exactly the reported duration and stated cutoff`;
 }
 
 /**
@@ -1114,6 +1265,11 @@ export function verifyModelFindings(
     }
     if (f.severity === 'CRITICAL') {
       // Arithmetic: code recomputes the same figures.
+      const slots = slotArithmeticAnswer(s, interp, f, code);
+      if (slots) {
+        refuted.push({ finding: raw, reason: slots });
+        continue;
+      }
       const arithmetic = f.kind === 'LOSS_MAKING' || f.kind === 'INCONSISTENT_CALCULATION' || (f.kind === 'INCOMPLETE_ECONOMICS' && ARITHMETIC_CLAIM.test(f.detail));
       if (arithmetic && computable && !codeFailsArithmetic) {
         const margin = { low: price!.low - unit!.high, high: price!.high - unit!.low };
@@ -1155,6 +1311,8 @@ export interface JudgedStrategy {
   /** The findings of the last critique this strategy received. */
   findings: CritiqueFinding[];
   rejectedBecause: string[];
+  /** From the independent critique of this exact closed-case strategy version. */
+  deliverableReview?: DeliverableReview | null;
   /**
    * A revision the re-critique never judged because the critic was unavailable: kept for the record, never read as
    * the strategy. The strategy stays the original, rejected on its own first-critique defects.
@@ -1173,6 +1331,8 @@ export interface ObjectiveDecision {
   failedConstraint: { id: string; statement: string; strategiesFailing: number } | null;
 }
 
+const MAX_UNSUPPORTED_SHARE = 0.5;
+
 export function assumptionShare(s: ObjectiveStrategy): number {
   return s.assumptions.length ? s.assumptions.filter((a) => a.basis === 'ASSUMPTION').length / s.assumptions.length : 1;
 }
@@ -1184,12 +1344,19 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   const survivors = judged.filter((j) => j.status === 'SURVIVED');
   const checkable = interp.constraints.filter((c) => ((c.kind === 'BUDGET' || c.kind === 'DEADLINE') && c.value !== null) || (c.kind === 'EXCLUSION' && !!c.excludes)).length;
   const ranked = survivors
-    .map((j) => ({
-      j,
-      majors: j.findings.filter((f) => f.severity === 'MAJOR').length,
-      share: assumptionShare(j.strategy),
-    }))
-    .sort((a, b) => a.majors - b.majors || a.share - b.share || a.j.strategy.costUsd.low - b.j.strategy.costUsd.low || a.j.strategy.key.localeCompare(b.j.strategy.key));
+    .map((j) => {
+      const majors = j.findings.filter((f) => f.severity === 'MAJOR').length;
+      const share = assumptionShare(j.strategy);
+      const unknowns = structuralUnknowns(j.findings);
+      const tests = j.findings.filter((f) => f.test);
+      const unknownPayout = !!interp.target && unknowns.some((f) => f.check === 'ARITHMETIC');
+      // Prefer a usable closed-case alternative to an incomplete one. Keep the existing order among usable plans.
+      const verified = j.deliverableReview?.verdict === 'COMPLETE' && share <= MAX_UNSUPPORTED_SHARE &&
+        !!interp.successMeasure && !unknownPayout && !tests.length;
+      return { j, majors, share, unknowns, tests, unknownPayout, verified };
+    })
+    .sort((a, b) => Number(b.verified) - Number(a.verified) || a.majors - b.majors ||
+      a.share - b.share || a.j.strategy.costUsd.low - b.j.strategy.costUsd.low || a.j.strategy.key.localeCompare(b.j.strategy.key));
   const ranking = ranked.map((r) => ({ key: r.j.strategy.key, name: r.j.strategy.name, majors: r.majors, assumptionShare: Math.round(r.share * 100) / 100, constraintsChecked: checkable }));
   const dedupe = (list: string[]) => [...new Set(list.map((q) => q.trim()).filter(Boolean))].slice(0, 12);
   if (ranked.length === 0) {
@@ -1226,18 +1393,17 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   if (gaps.length) reasons.push(`The leading strategy's commercial chain names no ${gaps.join(', ')}; each is a question before it can be executed.`);
   const chainQuestions = gaps.map((link) => linkQuestion(best.j.strategy, link));
   // What code's structural checks could not compute is a question, never a pass (invariant 39).
-  const unknowns = structuralUnknowns(best.j.findings);
+  const { unknowns, tests } = best;
   if (unknowns.length) {
     reasons.push(`The leading strategy's structural checks leave ${unknowns.length} figure(s) UNKNOWN: ${unknowns.map((f) => f.detail).join('; ')}.`);
     chainQuestions.push(...unknowns.map((f) => `${best.j.strategy.name}: state what decides this — ${f.detail}?`));
   }
   // An unknown its kill test decides is the plan's first step, and still an unknown: never ready on it (invariant 39).
-  const tests = best.j.findings.filter((f) => f.test);
   if (tests.length) {
     reasons.push(`The leading strategy rests on ${tests.length} unknown(s) its own kill test decides before more is spent: ${[...new Set(tests.map((f) => f.test!))].join('; ')}.`);
     chainQuestions.push(...tests.map((f) => `${best.j.strategy.name}: run the kill test "${f.test}" — it decides: ${f.detail}`));
   }
-  if (best.share > 0.5) {
+  if (best.share > MAX_UNSUPPORTED_SHARE) {
     reasons.push('The leading strategy rests mainly on assumptions, so the plan is not ready until they are decided.');
     return {
       verdict: 'NEEDS_EVIDENCE',
@@ -1259,12 +1425,17 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...interp.questions, ...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   // An objective measured in money is not met by a plan whose payout code could not compute.
-  if (interp.target && unknowns.some((f) => f.check === 'ARITHMETIC')) {
+  if (interp.target && best.unknownPayout) {
     reasons.push(`The objective is measured in money (${dollars(interp.target.amountUsd)}), and the leading strategy's payout is UNKNOWN, so the plan is not ready (invariant 39).`);
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   if (tests.length) {
     reasons.push('The plan starts with that test; it is not ready until the test has been run (invariant 39).');
+    return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
+  }
+  if (best.j.deliverableReview !== undefined && best.j.deliverableReview?.verdict !== 'COMPLETE') {
+    const detail = best.j.deliverableReview?.detail ?? 'The independent critique did not confirm the requested outputs.';
+    reasons.push(detail);
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   return { verdict: 'PLAN_READY', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
@@ -1275,8 +1446,20 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
 // ---------------------------------------------------------------------------
 
 export type ObjectiveRole = 'STRATEGIST' | 'CRITIC' | 'REVISER';
+
+/** Served route labels and concrete model IDs are separate evidence for excluding overlap. */
+type WriterRoutes = { labels: string[]; incomplete: boolean; reportedModels?: string[] };
+
 /** One call to Brain's free-lane models, within `timeoutMs` when given (a retry gets what is left). Injected in tests. */
-export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: { timeoutMs?: number }) => Promise<string>;
+export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: {
+  timeoutMs?: number;
+  retry?: boolean;
+  preferAlternateCritic?: boolean;
+  writerRoutes?: WriterRoutes;
+  onRequested?: (model: string) => void;
+  onServed?: (model: string) => void;
+  onReportedModels?: (models: string[]) => void;
+}) => Promise<string>;
 
 /** The free lane (`cheap/lane.ts`), never a paid API: the critic is the lane's other model when it has two. */
 export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: LaneConfig | null; completer?: Completer } = {}): ObjectiveModel | null {
@@ -1285,21 +1468,57 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
   const config = options.config === undefined ? laneConfig(env) : options.config;
   if (!config || config.models.length === 0) return null;
   const complete = options.completer ?? httpCompleter;
-  return (role, system, prompt, options) => {
-    const model = role === 'CRITIC' ? config.models[1 % config.models.length]! : config.models[0]!;
+  return async (role, system, prompt, options) => {
+    const writer = config.models[0]!;
+    const critic = config.models[1 % config.models.length]!;
+    const alternate = config.alternateModel;
+    // Only the existing configured critic routes can be selected.
+    const alternateCritic = alternate && alternate !== writer && alternate !== config.fallbackModel ? alternate : critic;
+    const useAlternate = Boolean(options?.retry) !== Boolean(options?.preferAlternateCritic);
+    const model = role === 'CRITIC' ? (useAlternate ? alternateCritic : critic) : writer;
     const timeoutMs = Math.max(1, Math.min(OBJECTIVE_CALL_TIMEOUT_MS, options?.timeoutMs ?? OBJECTIVE_CALL_TIMEOUT_MS));
-    return Promise.race([
-      complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000 }),
+    options?.onRequested?.(model);
+    const writers = role === 'CRITIC' ? options?.writerRoutes : undefined;
+    if (writers && (writers.incomplete || writers.labels.length === 0)) {
+      throw new Error('independent critique unavailable: the writer route was not fully reported');
+    }
+    if (writers?.labels.includes(servedRoute(config, model).model)) {
+      throw new Error('independent critique unavailable: the current critic route served the writer');
+    }
+    let served: string | undefined;
+    let reportedModels: string[] = [];
+    const reply = await Promise.race([
+      complete({ ...config, timeoutMs }, model, system, prompt, {
+        maxTokens: 4000,
+        json: role === 'CRITIC',
+        onServed: (label) => { served = label; options?.onServed?.(label); },
+        onReportedModels: (names) => {
+          reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined);
+          if (reportedModels.length) options?.onReportedModels?.(reportedModels);
+        },
+      }),
       new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timed out')), timeoutMs + 2_000).unref()),
     ]);
+    if (writers && (!served || writers.labels.includes(served))) {
+      throw new Error('independent critique unavailable: the served critic route overlaps the writer or was not reported');
+    }
+    if (reportedModels.some((name) => writers?.reportedModels?.includes(name))) {
+      throw new Error('independent critique unavailable: a reported critic model matches a reported writer model');
+    }
+    return reply;
   };
 }
 
 const STRATEGIST =
   'You are a strategist inside a planning engine. Given an objective, its stated constraints and the evidence Brain holds, ' +
   'you propose SUBSTANTIALLY DIFFERENT strategies — different mechanisms (who does the work, how it is acquired, what is bought or built, what order), ' +
-  'never the same plan with different numbers. Be concrete and honest: label each assumption EVIDENCE only when it rests on one of the given source refs, ' +
-  'otherwise ASSUMPTION. Answer ONLY with a JSON object.';
+  'never the same plan with different numbers. Be concrete and honest: label each assumption EVIDENCE only when it rests on an evidence ref. ' +
+  'Label an exact quotation of a listed case premise GIVEN, using its own ref. Label anything else ASSUMPTION. Answer ONLY with a JSON object.';
+
+const REDO_STRATEGIST =
+  'Repair the supplied candidate schedule inside the prescribed procedure. Keep the objective, resources, constraints and authoritative premises. ' +
+  'The candidate is a draft to correct, not a source of facts. Propose one revised schedule with all requested checks. ' +
+  'Label an exact quotation of a given premise GIVEN with its own ref and mark any unsupported assumption ASSUMPTION. Answer ONLY with a JSON object.';
 
 /*
  * The critic checks the owner's own list of critical structural defects (INT-PLANNER-READINESS), named one by one:
@@ -1318,6 +1537,7 @@ const CRITIC =
   '(6) broken handoffs — a step that needs an output no earlier step produces; ' +
   '(7) inconsistent calculations; ' +
   '(8) unhandled obligations — licences, disclosures, safety, refunds, warranties or regulations the offer creates; ' +
+  '(9) whole-plan consistency — compare what the mechanism and summary promise with what the ordered steps actually do, including concurrent work and the resources available at each step. ' +
   'code separately recomputes each strategy\'s payout from its own figures, checks its chain for a buyer, a producer, an acquisition step and a collection step, ' +
   'and checks its regulated duties; your findings never cancel one of those; ' +
   'code also re-checks each of your findings against the strategy\'s own figures and steps, and drops one they refute; ' +
@@ -1329,67 +1549,169 @@ const STRATEGY_SHAPE =
   '{"name":"short name","mechanism":"one sentence: HOW this achieves the objective","summary":"two sentences",' +
   '"steps":[{"id":"1","action":"...","dependsOn":["<earlier step id>"],"days":<number>}],"resources":["..."],' +
   '"timeDays":{"low":<n>,"high":<n>},"costUsd":{"low":<n>,"high":<n>},"risks":["..."],' +
-  '"assumptions":[{"statement":"...","basis":"EVIDENCE|ASSUMPTION","source":"<one of the source refs, only for EVIDENCE>"}],' +
+  '"assumptions":[{"statement":"...","basis":"EVIDENCE|GIVEN|ASSUMPTION","source":"<the EVIDENCE or GIVEN ref>"}],' +
   '"wouldChange":["the evidence that would change this strategy"],"killCriteria":["the observation on which to stop it"],' +
   '"economics":{"buyer":"who pays (a named kind of buyer)","priceUsd":{"low":<n>,"high":<n>},"volume":{"low":<n>,"high":<n>,"unit":"sales within the deadline"},' +
   '"settlement":"how and when the payment reaches the owner","performer":"who does the work","spendBeforePaymentUsd":{"low":<n>,"high":<n>},' +
   '"directCostUsd":{"low":<n>,"high":<n>},"costLines":[{"item":"what is paid for (goods, ads, platform fees, shipping, labour, tools)","usd":{"low":<n>,"high":<n>},"perSale":<true when paid on every sale>}],' +
   '"payoutUsd":{"low":<n>,"high":<n>}},"obligations":["each legal, licensing, refund, privacy or employment duty the offer creates: how a step handles it"]}';
 
+const ORDINAL_STRATEGY_SHAPE = STRATEGY_SHAPE.replace('"days":<number>', '"startSlot":<integer>,"endSlot":<integer>')
+  .replace('"timeDays":{"low":<n>,"high":<n>}', '"timeDays":null');
+
 export interface ObjectiveEvidence {
   ref: string;
   text: string;
+  /** A premise is authoritative only within its explicitly self-contained objective. */
+  given?: true;
 }
 
-function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[]): string[] {
+function casePremises(goalId: string, intent: string): ObjectiveEvidence[] {
+  const facts = /(?:^|[.!?]\s+)(?:all case facts follow and are authoritative|the supplied facts are the complete authoritative operating record)\.\s+(.+)/i.exec(intent)?.[1];
+  if (!facts) return [];
+  const block = facts.split(/(?<=[.!?])\s+(?:the candidate\b|initial candidate\b|work out\b|give a\b)/i, 1)[0] ?? '';
+  return block.split(/(?<=[.!?])\s+/).filter((line) => line.length <= 300).slice(0, 16)
+    .map((line, i) => ({ ref: `goal:${goalId}:premise:${i + 1}`, text: line, given: true }));
+}
+
+function deadlineSlotCount(c: ObjectiveConstraint): number | null {
+  return c.unit === 'slots' ? c.value : c.slotCount ?? null;
+}
+
+function ordinalSchedule(interp: ObjectiveInterpretation): boolean {
+  return !interp.commercial && interp.constraints.some((c) => c.kind === 'DEADLINE' && deadlineSlotCount(c) !== null);
+}
+
+function strategyShape(interp: ObjectiveInterpretation): string {
+  return ordinalSchedule(interp) ? ORDINAL_STRATEGY_SHAPE : STRATEGY_SHAPE;
+}
+
+function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], forWriter = false): string[] {
+  const sourced = evidence.filter((one) => !one.given);
+  const premises = evidence.filter((one) => one.given);
   return [
     `Objective: ${interp.objective}`,
     `Stated constraints: ${interp.constraints.length ? interp.constraints.map((c) => `[${c.id}] ${c.statement}`).join('; ') : 'none stated'}.`,
+    interp.constraints.some((c) => c.id === 'deadline_slots' && c.slotCount === undefined) ? 'Use fractional days for each step’s days and for timeDays. For example, 1 hour is 1/24 day and 1 minute is 1/1440 day. Write numeric values in the JSON.' : '',
+    ordinalSchedule(interp) ? 'Schedule each step at numbered startSlot and endSlot, both inclusive. A one-slot step has equal startSlot and endSlot. Its successors start in later slots. Keep timeDays null. Use slot numbers in the schedule, and use a stated slot length only to explain time totals.' : '',
     `Success measure: ${interp.successMeasure ? interp.successMeasure.statement : 'NOT STATED (treat as an open question, never assume one)'}.`,
     `Resources stated: ${interp.resources.length ? interp.resources.join(', ') : 'none stated'}.`,
     interp.industry ? `Industry: ${interp.industry}${interp.geography ? `, in ${interp.geography}` : ''}.` : '',
     'Evidence Brain holds (source ref | what it says):',
-    ...(evidence.length ? evidence.map((e) => `- ${e.ref} | ${e.text.slice(0, 400)}`) : ['- none']),
+    ...(sourced.length ? sourced.map((e) => `- ${e.ref} | ${e.text.slice(0, 400)}`) : ['- none']),
+    ...(forWriter && premises.length ? [
+      'In each returned strategy, review its assumptions against the listed case premises. Replace restatements of a given premise with its exact quote and ref.',
+      'When several premises support a step, cite each exact premise as GIVEN. Show combinations or calculations separately, and keep any extra condition as an ASSUMPTION.',
+    ] : []),
+    ...(premises.length ? ['Given premises for this case only (quote exactly with the GIVEN basis):', ...premises.map((e) => `- ${e.ref} | ${e.text}`)] : []),
   ].filter(Boolean);
 }
 
 export function generatePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], held: ObjectiveStrategy[], want: number): string {
   return [
-    ...briefLines(interp, evidence),
+    ...briefLines(interp, evidence, true),
     '',
     held.length ? `Mechanisms already held — propose OTHER ones: ${held.map((s) => s.mechanism).join(' | ')}` : '',
     `Give ${want} to ${want + 2} strategies, each a different mechanism. Each step's dependsOn names only earlier step ids of the same strategy.`,
     interp.commercial ? 'Give each strategy its economics: the buyer who pays, the price, the volume within the deadline, how payment settles, who does the work, what one sale costs to deliver (goods, supplier or subcontractor, fees), what is spent before the first customer pays, every cost line its steps incur, and the payout — price × volume less direct cost × volume less every cost line. Give the steps that reach the buyer and that collect the payment, and the obligations the offer creates with how each is handled. Leave a link null when you do not know it — never invent one; a missing link is reviewed as a finding.' : '',
-    `Reply exactly: {"strategies":[${STRATEGY_SHAPE}]}`,
+    `Reply exactly: {"strategies":[${strategyShape(interp)}]}`,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[]): string {
+/** Explicit single-schedule redo of an operator-supplied draft, with no request for alternatives. */
+function suppliedOrdinalRedo(intent: string, researchForbidden: boolean): boolean {
+  const text = intent.replace(/\s+/g, ' ').trim();
+  const explicitlySelfContained = /[.!?] no outside research, contacts, purchases, or additional data are needed[.!?]/i.test(text);
+  const request = /[.!?] (?:give|return|provide) a dependency[- ]ordered (?:revised )?schedule\b([^.!?]*)[.!?]?$/i.exec(text);
+  return (researchForbidden || explicitlySelfContained) && !!request &&
+    /[.!?] the candidate to critique and repair (?:says|proposes|is deliberately defective and proposes) [^.!?]+[.!?]/i.test(text) &&
+    !/\b(?:alternatives?|variants?|options?|compar(?:e|ed|ing|ison|isons)|weigh (?:both|different)|or other solutions?|different (?:plans?|schedules?|strategies|mechanisms)|(?:two|three|four|multiple|several) (?:plans?|schedules?|strategies|mechanisms))\b/i.test(text) &&
+    !/\b(?:research|external|outside|online|contacts?|purchases?|seek evidence|gather data)\b/i.test(request[1] ?? '') &&
+    !/(?:^|[.!?] )(?:(?:first|then|also) )?(?:research|look up|search|contact|purchase|consult external|gather additional data)\b/i.test(text);
+}
+
+function redoPrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[]): string {
   return [
-    ...briefLines(interp, evidence),
-    '',
-    'Strategies to attack (key | JSON):',
-    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null })}`),
-    '',
-    `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
-    'Reply exactly: {"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}',
+    ...briefLines(interp, evidence, true),
+    'Repair only the explicit candidate in the objective, using the prescribed tasks and facts. Do not add alternative mechanisms.',
+    "Each step's dependsOn names only earlier step ids of the same strategy.",
+    'Reply with one strategy in this shape: {"strategies":[' + strategyShape(interp) + ']}',
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[]): string {
+/** Give the scoped writer feedback from the parser without repeating the previous reply. */
+function redoGenerationFeedback({ proposed, refused }: Pick<ReturnType<typeof parseStrategies>, 'proposed' | 'refused'>): string {
+  if (proposed === 0) {
+    return refused > 0
+      ? 'The previous reply did not parse as a JSON object with a strategies array. Return only that JSON object, with one candidate in the array.'
+      : 'The previous strategies array was empty. Include one candidate for independent critique.';
+  }
+  return 'The previous candidate output failed schedule schema validation. Supply nonempty name and mechanism strings, a nonempty killCriteria list, and finite numeric costUsd.low and costUsd.high with 0 <= low <= high. Invent no prices. ' +
+    'Keep assumptions nonempty even when no unsupported assumptions are needed: use the exact statement and source ref of a relevant GIVEN premise. ' +
+    'Set timeDays to null. Use unique string step ids, nonempty actions and integer startSlot and endSlot (1 or higher, end at or after start). ' +
+    'Omit days or set it to null. Each dependsOn entry names an earlier step id; use an empty array for root steps. The critic will check the schedule and evidence after parsing.';
+}
+
+export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[], reviewDeliverables: boolean | 'per-strategy' = false): string {
+  const findingsShape = '{"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}';
+  const receiptShape = '{"verdict":"COMPLETE|INCOMPLETE","detail":"what was verified or what is missing","outputQuotes":["verbatim excerpt from this strategy"]}';
+  const reviewShape = reviewDeliverables === 'per-strategy'
+    ? `${findingsShape.slice(0, -1)},"deliverableReviews":{"<strategy key>":${receiptShape}}}`
+    : `${findingsShape.slice(0, -1)},"deliverableReview":${receiptShape}}`;
   return [
     ...briefLines(interp, evidence),
     '',
-    'Each strategy below has critical findings, each confirmed by code against its own figures and steps. Revise each so it answers them, keeping its mechanism: ' +
-      'change the figures, steps, cost lines or obligations the findings name. If a finding cannot be answered, keep it visible in risks.',
-    ...items.map(
-      (i) =>
-        `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
-        (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : ''),
-    ),
-    `Reply exactly: {"strategies":[{"key":"<the same key>", ...${STRATEGY_SHAPE.slice(1)}]}`,
+    'Check that the returned strategy contains each deliverable the owner explicitly requested, even if the steps are otherwise consistent. ' +
+      'Quote the request and identify the missing output or unverified condition in the strategy. ' +
+      'When totals or condition checks are requested, look for the stated totals and the supporting steps or figures. Do not add requirements or change the severity rule.',
+    ...(!interp.commercial ? [
+      'When the owner asks how to avoid or detect a failure: Identify the concrete safeguard and what would show that it worked. ' +
+        'A step that only names a check does not explain how it works. Check the stated steps, obligations and stop criteria before reporting an omission.',
+    ] : []),
+    'Strategies to attack (key | JSON):',
+    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, summary: s.summary, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null,
+      ...(!interp.commercial ? { obligations: s.obligations ?? [], killCriteria: s.killCriteria } : {}),
+    })}`),
+    '',
+    `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
+    ...(reviewDeliverables ? [
+      'Check that each cited given premise supports the strategy. Verify requested totals against the steps and return INCOMPLETE if a requested output, total or condition check is absent or unsupported. An empty findings array alone does not verify the deliverables.',
+      // Initial and structural re-critique use a receipt per key. Grounding reviews only the revised strategy.
+      // The parser checks that each excerpt appears in that exact candidate, not that its numbers are correct.
+      'For COMPLETE, put verbatim excerpts supporting every requested output in outputQuotes, using only this strategy’s summary, mechanism, step actions, resources, obligations or kill criteria. Copy claimed totals with their units. Use at most 12 excerpts, grouping outputs in one excerpt where possible. For INCOMPLETE, give the missing or unsupported output in detail and use an empty outputQuotes array.',
+    ] : []),
+    ...(reviewDeliverables === 'per-strategy' ? ['Return a separate deliverable review keyed by each strategy id, even when findings is empty.'] : []),
+    `Reply exactly: ${reviewDeliverables ? reviewShape : findingsShape}`,
+  ].join('\n');
+}
+
+export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
+  const codeChanges = (key: string, defects: readonly DefectRef[] = []) => defects
+    .filter((defect) => defect.strategy === key && defect.by === 'CODE')
+    .map(({ kind, detail }) => `[${kind}] ${detail}`)
+    .join(' / ');
+  return [
+    ...briefLines(interp, evidence, true),
+    '',
+    'Revise each strategy below to address its critical findings while preserving its workable approach. ' +
+      'CODE marks a defect found by a deterministic check. MODEL marks a finding raised by the critic. ' +
+      'For a MODEL finding, check its claim against the exact stated premise and the affected step or figure before changing the plan. ' +
+      'Repair actual breaches and preserve work that already complies. Update any mechanism, summary, resources or assumptions affected by the revised steps. ' +
+      'Put the missing deliverable in the returned strategy when the owner explicitly requested it. Show the steps or figures that support any requested totals or condition checks. ' +
+      'Do not infer a different deadline or claim a check passed without support. ' +
+      'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
+      'Return one complete strategy object per requested key. Keep the strategy fields alongside the key, and retain the original key exactly. Each revision will be checked and critiqued again.',
+    ...items.map((i) => {
+      const fixed = codeChanges(i.strategy.key, priorRepair?.fixed);
+      const introduced = codeChanges(i.strategy.key, priorRepair?.introduced);
+      return `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
+        (fixed && introduced ? `\n  Prior repair changed deterministic checks: no longer failed ${fixed}; newly failed ${introduced}. Preserve the correction while resolving the new failure.` : '') +
+        (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : '') +
+        (previouslyUnparsed.includes(i.strategy.key) ? `\n  No parseable revision for key ${i.strategy.key} in the preceding round. Keep its key and include every required field at the top level of the strategy.` : '');
+    }),
+    `Reply exactly: {"strategies":[{"key":"<the same key>",${strategyShape(interp).slice(1)}]}`,
   ].join('\n');
 }
 
@@ -1438,9 +1760,16 @@ export const OBJECTIVE_ASKS_PER_READ = 3;
 /** At most this many answers are given to a reading as evidence. */
 const OBJECTIVE_ANSWERS_MAX = 20;
 
+const NO_EXTERNAL_RESEARCH = /^(?:no (?:outside|external) research(?: or actions)?(?: (?:is|are) permitted)?|(?:do not|must not|never) (?:conduct|use) (?:outside|external) research)$/i;
+
+// A conditional clause or a limit on the initial draft is no blanket prohibition.
+const forbidsExternalResearch = (intent: string): boolean =>
+  intent.replace(/\s+/g, ' ').split(/[.!?]+(?=\s|$)/).some((sentence) => NO_EXTERNAL_RESEARCH.test(sentence.trim()));
+
 /** The research needs a reading's decision leaves: the leading strategy's unsupported assumptions, or — with none leading — the critical unsupported findings. Pure. */
-export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedStrategy[], decision: Pick<ObjectiveDecision, 'verdict' | 'chosen'>): Need[] {
+export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedStrategy[], decision: Pick<ObjectiveDecision, 'verdict' | 'chosen'>, ownerIntent = interp.objective): Need[] {
   if (decision.verdict !== 'NEEDS_EVIDENCE') return [];
+  if (forbidsExternalResearch(ownerIntent)) return [];
   const lead = judged.find((j) => j.strategy.key === decision.chosen);
   const unknowns = lead
     ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement)
@@ -1498,6 +1827,7 @@ async function readInputs(
   const links = await listLinks(goal.id);
   const evidence: ObjectiveEvidence[] = [{ ref: `goal:${goal.id}:intent`, text: `the owner's stated intent: ${goal.intent}` }];
   if (goal.outcome) evidence.push({ ref: `goal:${goal.id}:outcome`, text: `the owner's stated outcome: ${goal.outcome}` });
+  if (!interp.commercial) evidence.push(...casePremises(goal.id, goal.intent));
   for (const l of links.slice(0, 20)) evidence.push({ ref: `link:${l.kind}:${l.ref}`, text: `${l.relation.toLowerCase()} ${l.kind.toLowerCase()}: ${l.label}` });
   const answers = await objectiveAnswers(goal, read);
   evidence.push(...answers);
@@ -1549,8 +1879,33 @@ interface CallLog {
   errors: string[];
   /** Calls asked again after an availability failure. */
   retries?: number;
+  /** Within this reading, which critic route last recovered a timeout. */
+  preferAlternateCritic?: boolean;
+  carriedWriterRoutes?: WriterRoutes;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
-  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED' }[];
+  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; reportedModels?: string[]; refusalCategory?: AnswerRefusal }[];
+}
+
+/** Whole-reading exclusion, including the writer routes behind carried candidates. */
+function writerRoutesFrom(attempts: unknown, carried: unknown): WriterRoutes {
+  const inherited = (carried ?? {}) as Partial<WriterRoutes>;
+  const labels = new Set(Array.isArray(inherited.labels) ? inherited.labels.filter((label) => typeof label === 'string' && !!label.trim()) : []);
+  const reportedModels = new Set(Array.isArray(inherited.reportedModels)
+    ? inherited.reportedModels.map(concreteReportedModel).filter((name) => name !== undefined) : []);
+  let incomplete = inherited.incomplete === true;
+  for (const attempt of Array.isArray(attempts) ? attempts : []) {
+    if ((attempt?.role !== 'STRATEGIST' && attempt?.role !== 'REVISER') || attempt?.outcome !== 'ANSWERED') continue;
+    if (typeof attempt.servedModel === 'string' && attempt.servedModel.trim()) labels.add(attempt.servedModel);
+    else incomplete = true;
+    for (const name of Array.isArray(attempt.reportedModels) ? attempt.reportedModels : []) {
+      const model = concreteReportedModel(name);
+      if (model) reportedModels.add(model);
+    }
+  }
+  return {
+    labels: [...labels], incomplete: incomplete || labels.size === 0,
+    ...(reportedModels.size ? { reportedModels: [...reportedModels] } : {}),
+  };
 }
 
 /** A model call that could not be had: who failed, how many times it was asked, and the last reason. */
@@ -1574,10 +1929,14 @@ async function ask<T>(
   role: ObjectiveRole,
   system: string,
   prompt: string,
-  accept: (answer: string) => T | null,
+  accept: (answer: string, onRefused: (category: CritiqueRefusal) => void) => T | null,
+  retryNoProgress?: (value: T) => string | null,
 ): Promise<{ ok: true; value: T } | { ok: false; unavailable: ModelUnavailable }> {
   let reason = 'the reading spent its budget before the call';
   let attempts = 0;
+  let noProgress: { value: T; retryHint: string } | null = null;
+  let timedOutCritic: string | undefined;
+  const preferAlternateCritic = log.preferAlternateCritic ?? false;
   for (let attempt = 0; attempt < OBJECTIVE_CALL_ATTEMPTS; attempt++) {
     const left = deadline - Date.now();
     if (left < (attempt === 0 ? 1 : OBJECTIVE_RETRY_MIN_MS)) break;
@@ -1587,30 +1946,78 @@ async function ask<T>(
     else if (role === 'CRITIC') log.critic += 1;
     else log.reviser += 1;
     const started = Date.now();
-    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED') => (log.attempts ??= []).push({ role, ms: Date.now() - started, outcome });
+    let requestedModel: string | undefined;
+    let servedModel: string | undefined;
+    let reportedModels: string[] = [];
+    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED', refusalCategory?: AnswerRefusal) =>
+      (log.attempts ??= []).push({
+        role, ms: Date.now() - started, outcome, requestedModel, servedModel,
+        ...(reportedModels.length ? { reportedModels } : {}), ...(refusalCategory ? { refusalCategory } : {}),
+      });
     let answer: string;
     try {
-      answer = await model(role, system, prompt, { timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left) });
+      answer = await model(role, system, noProgress ? `${prompt}\n${noProgress.retryHint}` : prompt, {
+        timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left),
+        retry: attempt > 0,
+        preferAlternateCritic,
+        ...(role === 'CRITIC' ? { writerRoutes: writerRoutesFrom(log.attempts, log.carriedWriterRoutes) } : {}),
+        onRequested: (name) => { requestedModel = name; },
+        onServed: (name) => { servedModel = name; },
+        onReportedModels: (names) => { reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined); },
+      });
     } catch (error) {
       record('FAILED');
       reason = String((error as Error)?.message ?? error).slice(0, 160);
+      if (role === 'CRITIC' && attempt === 0 && ((error as Error)?.name === 'TimeoutError' || /\b(timed out|timeout)\b/i.test(reason))) {
+        timedOutCritic = requestedModel;
+      }
       log.errors.push(`${role}: ${reason}`);
       continue;
     }
-    const value = accept(answer);
+    let refusalCategory: CritiqueRefusal | undefined;
+    const value = accept(answer, (category) => { refusalCategory = category; });
     if (value !== null) {
+      const retryHint = retryNoProgress?.(value);
+      if (retryHint) {
+        noProgress = { value, retryHint };
+        record('REFUSED', 'NO_ACTIONABLE_REVISIONS');
+        continue;
+      }
       record('ANSWERED');
+      if (timedOutCritic && requestedModel && requestedModel !== timedOutCritic && servedModel === requestedModel) {
+        log.preferAlternateCritic = !preferAlternateCritic;
+      }
       return { ok: true, value };
     }
-    record('REFUSED');
+    record('REFUSED', refusalCategory);
     reason = 'answer refused (off-shape)';
     log.errors.push(`${role}: ${reason}`);
   }
+  // A shaped revision reply with no applicable changes is still a no-progress
+  // round if the bounded retry cannot improve it. Keep the last judged plans.
+  if (noProgress) return { ok: true, value: noProgress.value };
   return { ok: false, unavailable: { role, attempts, reason } };
 }
 
 const unavailableText = (u: ModelUnavailable, stage: string): string =>
   `${u.role} unavailable on ${stage} after ${u.attempts} attempt${u.attempts === 1 ? '' : 's'} (${u.reason})`;
+
+interface DeliverableReview {
+  verdict: 'COMPLETE' | 'INCOMPLETE';
+  detail: string;
+  outputQuotes?: string[];
+}
+
+/** Match the words in this candidate. Their correctness still belongs to the independent review and structural checks. */
+function candidateOutputQuotes(strategy: ObjectiveStrategy, raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 12) return null;
+  const fields = [
+    strategy.summary, strategy.mechanism, ...strategy.steps.map((step) => step.action),
+    ...strategy.resources, ...(strategy.obligations ?? []), ...strategy.killCriteria,
+  ];
+  return raw.every((quote): quote is string => typeof quote === 'string' && quote.length <= 600 &&
+    /[\p{L}\p{N}]/u.test(quote) && fields.some((field) => field.includes(quote))) ? raw : null;
+}
 
 /** Critique strategies: the model's findings plus code's, or why the critic could not be had. */
 async function critique(
@@ -1620,10 +2027,34 @@ async function critique(
   interp: ObjectiveInterpretation,
   evidence: ObjectiveEvidence[],
   strategies: ObjectiveStrategy[],
-): Promise<{ ok: true; findings: Map<string, CritiqueFinding[]>; refuted: Map<string, RefutedFinding[]> } | { ok: false; unavailable: ModelUnavailable }> {
+  requireDeliverableReview: boolean | 'per-strategy' = false,
+): Promise<{ ok: true; findings: Map<string, CritiqueFinding[]>; refuted: Map<string, RefutedFinding[]>; deliverableReviews: Map<string, DeliverableReview> } | { ok: false; unavailable: ModelUnavailable }> {
   const keys = new Set(strategies.map((s) => s.key));
   const ids = new Set(interp.constraints.map((c) => c.id));
-  const answer = await ask(model, log, deadline, 'CRITIC', CRITIC, critiquePrompt(interp, evidence, strategies), (text) => parseCritique(text, keys, ids));
+  const prompt = critiquePrompt(interp, evidence, strategies, requireDeliverableReview);
+  const answer = await ask(model, log, deadline, 'CRITIC', CRITIC, prompt,
+    (text, onRefused) => {
+      const parsed = parseCritique(text, keys, ids, onRefused);
+      if (!parsed) return null;
+      const deliverableReviews = new Map<string, DeliverableReview>();
+      const body = requireDeliverableReview && parsed.refused === 0 ? jsonBody(text) : null;
+      const reviews = body?.['deliverableReviews'] as Record<string, unknown> | undefined;
+      for (const strategy of strategies) {
+        const key = strategy.key;
+        const review = (requireDeliverableReview === 'per-strategy' ? reviews?.[key] : body?.['deliverableReview']) as Partial<DeliverableReview> | undefined;
+        const verdict = review?.verdict;
+        const detail = str(review?.detail, 600);
+        if (verdict === 'COMPLETE') {
+          const outputQuotes = candidateOutputQuotes(strategy, review?.outputQuotes);
+          deliverableReviews.set(key, detail && outputQuotes
+            ? { verdict, detail, outputQuotes }
+            : { verdict: 'INCOMPLETE', detail: 'The independent critique did not quote the requested outputs from this exact candidate.' });
+        } else if (verdict === 'INCOMPLETE' && detail) {
+          deliverableReviews.set(key, { verdict, detail });
+        }
+      }
+      return { ...parsed, deliverableReviews };
+    });
   if (!answer.ok) return answer;
   log.refused += answer.value.refused;
   const out = new Map<string, CritiqueFinding[]>();
@@ -1634,7 +2065,7 @@ async function critique(
     out.set(s.key, [...code, ...checked.kept]);
     refuted.set(s.key, checked.refuted);
   }
-  return { ok: true, findings: out, refuted };
+  return { ok: true, findings: out, refuted, deliverableReviews: answer.value.deliverableReviews };
 }
 
 const critical = (findings: CritiqueFinding[]) => findings.filter((f) => f.severity === 'CRITICAL');
@@ -1671,7 +2102,7 @@ async function restructureRound(
   deadline: number,
   interp: ObjectiveInterpretation,
   evidence: ObjectiveEvidence[],
-  sources: ReadonlySet<string>,
+  sources: StrategySources,
   judged: JudgedStrategy[],
   rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[],
 ): Promise<{ asked: true; proposed: number; judged: string[]; survived: string[]; unavailable: string | null } | null> {
@@ -1744,13 +2175,19 @@ export interface RepairIteration {
   fixed: DefectRef[];
   introduced: DefectRef[];
   /** Why the loop ended after this round, on the last one. */
-  stopped?: 'NO_CRITICAL' | 'NO_PROGRESS' | 'MAX_ROUNDS' | 'BUDGET';
+  stopped?: 'NO_CRITICAL' | 'NO_PROGRESS' | 'MAX_ROUNDS' | 'BUDGET' | 'GROUNDING_RESERVED';
 }
 
 const defectRef = (f: CritiqueFinding, strategy = f.strategy): DefectRef => ({ strategy, by: f.by, kind: f.kind, check: f.check ?? null, constraint: f.constraint, detail: f.detail });
 /** A defect's identity across rounds: the same kind of defect on the same strategy; code's figures may change with the revision, its wording does not. */
 const defectKey = (d: DefectRef): string => [d.strategy, d.by, d.kind, d.check ?? '', d.constraint ?? '', d.by === 'CODE' ? d.detail.replace(/[-−$\d,.–]+/g, '#').slice(0, 90) : ''].join('|');
 const confirmedDefects = (judged: JudgedStrategy[]): DefectRef[] => judged.flatMap((j) => critical(j.findings).map((f) => defectRef(f, j.strategy.key)));
+
+function leadingClosedCaseCandidate(interp: ObjectiveInterpretation, judged: JudgedStrategy[]): JudgedStrategy | undefined {
+  const clean = judged.filter((item) => critical(item.findings).length === 0);
+  const decision = decideObjective(interp, clean);
+  return decision.verdict === 'NEEDS_EVIDENCE' ? clean.find((item) => item.strategy.key === decision.chosen) : undefined;
+}
 
 /** Pure: what `after` fixed and introduced against `before`. */
 export function defectDiff(before: DefectRef[], after: DefectRef[]): { fixed: DefectRef[]; introduced: DefectRef[] } {
@@ -1769,11 +2206,12 @@ async function repairLoop(
   deadline: number,
   interp: ObjectiveInterpretation,
   evidence: ObjectiveEvidence[],
-  sources: ReadonlySet<string>,
+  sources: StrategySources,
   judged: JudgedStrategy[],
   rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[],
   previously: ReadonlyMap<string, string[]>,
   initialTiming: Pick<RepairIteration, 'elapsedMs' | 'critiqueMs'>,
+  closedCase: boolean,
 ): Promise<RepairOutcome> {
   const iterations: RepairIteration[] = [{ round: 1, ...initialTiming, revised: [], unparsed: [], found: confirmedDefects(judged), fixed: [], introduced: [] }];
   const lastRound = new Map(judged.map((j) => [j.strategy.key, 1]));
@@ -1805,19 +2243,48 @@ async function repairLoop(
       stopped = 'BUDGET';
       break;
     }
+    // Preserve the earlier structural repair rounds. Spend only the last round
+    // on the already clean leader when its independent review names a remaining deliverable.
+    if (closedCase && interp.successMeasure && round === OBJECTIVE_MAX_REPAIR_ROUNDS - 1 && deadline - Date.now() >= 2 * OBJECTIVE_RETRY_MIN_MS &&
+        leadingClosedCaseCandidate(interp, judged)?.deliverableReview?.verdict === 'INCOMPLETE') {
+      stopped = 'GROUNDING_RESERVED';
+      break;
+    }
     round += 1;
     const started = performance.now();
+    // Earlier replies can still be repaired in another round. Reserve the
+    // remaining attempt for a reply that would otherwise end this reading.
+    const lastRepairChance = round === OBJECTIVE_MAX_REPAIR_ROUNDS || stalled + 1 >= OBJECTIVE_REPAIR_STALL_ROUNDS;
+    const priorRepair = iterations[iterations.length - 1]!;
     const answer = await ask(
       model,
       log,
       deadline,
       'REVISER',
       STRATEGIST,
-      revisePrompt(interp, evidence, toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) }))),
+      revisePrompt(
+        interp,
+        evidence,
+        toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) })),
+        priorRepair.unparsed,
+        priorRepair,
+      ),
       (text) => {
         const body = jsonBody(text);
-        return Array.isArray(body?.['strategies']) ? (body!['strategies'] as unknown[]) : null;
+        const strategies = body?.['strategies'];
+        if (!Array.isArray(strategies)) return null;
+        const parsed = new Map<string, ObjectiveStrategy>();
+        let refused = 0;
+        for (const { strategy } of toRevise) {
+          const raw = strategies.find((one) => str((one as Record<string, unknown> | null)?.['key'], 20) === strategy.key);
+          const revision = raw ? parseStrategy(raw, sources, strategy.key, ordinalSchedule(interp)) : null;
+          if (revision) parsed.set(strategy.key, revision);
+          else if (raw) refused += 1;
+        }
+        return { parsed, refused };
       },
+      ({ parsed }) => !lastRepairChance || parsed.size ? null :
+        `No parseable revision in the preceding attempt. Return a complete top-level strategy object for each original key: ${toRevise.map(({ strategy }) => strategy.key).join(', ')}.`,
     );
     if (!answer.ok) {
       for (const j of toRevise) rejectOnLast(j);
@@ -1827,11 +2294,10 @@ async function repairLoop(
     const revised: ObjectiveStrategy[] = [];
     const unparsed: string[] = [];
     const before = new Map<string, ObjectiveStrategy>();
+    log.refused += answer.value.refused;
     for (const j of toRevise) {
-      const raw = answer.value.find((one) => str((one as Record<string, unknown> | null)?.['key'], 20) === j.strategy.key);
-      const parsed = raw ? parseStrategy(raw, sources, j.strategy.key) : null;
+      const parsed = answer.value.parsed.get(j.strategy.key);
       if (!parsed) {
-        if (raw) log.refused += 1;
         unparsed.push(j.strategy.key);
         continue;
       }
@@ -1844,7 +2310,7 @@ async function repairLoop(
     let critiqueMs: number | undefined;
     if (revised.length) {
       const critiqueStarted = performance.now();
-      const next = await critique(model, log, deadline, interp, evidence, revised);
+      const next = await critique(model, log, deadline, interp, evidence, revised, closedCase && 'per-strategy');
       critiqueMs = Math.round(performance.now() - critiqueStarted);
       if (!next.ok) {
         // The revisions were never judged: each strategy stands as it was last critiqued, rejected on its own defects.
@@ -1864,6 +2330,7 @@ async function repairLoop(
         if (!before.has(j.strategy.key)) continue;
         j.findings = next.findings.get(j.strategy.key) ?? [];
         j.refuted = next.refuted.get(j.strategy.key) ?? [];
+        if (closedCase) j.deliverableReview = next.deliverableReviews.get(j.strategy.key) ?? null;
         lastRound.set(j.strategy.key, round);
       }
     }
@@ -1877,9 +2344,140 @@ async function repairLoop(
   return { ok: true, iterations };
 }
 
+/** One optional completion pass for an independently reviewed, structurally clean closed-case candidate. */
+async function groundClosedCase(
+  model: ObjectiveModel,
+  log: CallLog,
+  deadline: number,
+  interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[],
+  sources: StrategySources,
+  judged: JudgedStrategy[],
+  rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[],
+  iterations: RepairIteration[],
+) {
+  const last = iterations[iterations.length - 1];
+  if (!last) return null;
+  const reserved = last.stopped === 'GROUNDING_RESERVED';
+  if ((!reserved && last.stopped !== 'NO_CRITICAL') || last.round >= OBJECTIVE_MAX_REPAIR_ROUNDS ||
+      (!reserved && deadline - Date.now() < 2 * OBJECTIVE_RETRY_MIN_MS)) return null;
+
+  const leading = leadingClosedCaseCandidate(interp, judged);
+  if (!leading) return null;
+  const unsupported = assumptionShare(leading.strategy) > MAX_UNSUPPORTED_SHARE;
+  const incomplete = leading.deliverableReview?.verdict === 'INCOMPLETE' ? leading.deliverableReview.detail : null;
+  if (!unsupported && !incomplete) return null;
+
+  const original = leading.strategy;
+  const round = last.round + 1;
+  const started = performance.now();
+  const hint = '\nFor this closed case, preserve the independently judged steps, mechanism, resources, and time and cost fields exactly. ' +
+    'Re-ground the strategy using only relevant exact GIVEN premises and their refs. Document requested totals and condition checks in summary or obligations, with supporting steps or figures.' +
+    (incomplete ? '\nResolve these missing deliverables from the independent critique: ' + JSON.stringify(incomplete) : '');
+  const written = await ask(model, log, deadline, 'REVISER', STRATEGIST,
+    revisePrompt(interp, evidence, [{ strategy: original, findings: [] }]) + hint,
+    (text) => {
+      const strategies = jsonBody(text)?.['strategies'];
+      const row = Array.isArray(strategies) ? strategies.find((item) => item?.key === original.key) : null;
+      return parseStrategy(row, sources, original.key, ordinalSchedule(interp));
+    });
+  const revisionMs = Math.round(performance.now() - started);
+  const record = (outcome: string, critiqueMs?: number, review?: DeliverableReview | null) => {
+    const elapsedMs = Math.round(performance.now() - started);
+    if (reserved && outcome !== 'ACCEPTED') {
+      delete last.stopped;
+      iterations.push({ round, elapsedMs, revisionMs, critiqueMs, revised: [], unparsed: [],
+        found: confirmedDefects(judged), fixed: [], introduced: [], stopped: 'MAX_ROUNDS' });
+    }
+    return {
+      round, strategy: original.key, outcome, elapsedMs, revisionMs,
+      ...(critiqueMs !== undefined ? { critiqueMs } : {}),
+      ...(incomplete ? { missingDeliverables: incomplete } : {}),
+      ...(review ? { review } : {}),
+    };
+  };
+  if (!written.ok) return record('REVISION_UNAVAILABLE');
+
+  const revised = groundedDraft(original, written.value, unsupported);
+  if (!revised) return record('REWRITE_NOT_ACCEPTED');
+  const critiqueStarted = performance.now();
+  const checked = await reviewGroundedDraft(model, log, deadline, interp, evidence, judged, leading, revised);
+  const critiqueMs = Math.round(performance.now() - critiqueStarted);
+  if (checked.outcome === 'CRITIQUE_UNAVAILABLE') return {
+    ...record(checked.outcome, critiqueMs),
+    pending: { revised, inputSignature: groundingSignature(interp, evidence), originalSignature: groundingSignature(original) },
+  };
+  if (checked.outcome === 'REVIEW_NOT_ACCEPTED') return {
+    ...record(checked.outcome, critiqueMs, checked.review), rejectedDraft: checked.rejectedDraft,
+  };
+  const { proposal, findings, refuted, review } = checked;
+  proposal.original ??= original;
+  Object.assign(leading, proposal);
+  rounds.push({ round, findings, refuted });
+  delete last.stopped;
+  const remaining = confirmedDefects(judged);
+  iterations.push({ round, elapsedMs: Math.round(performance.now() - started), revisionMs, critiqueMs,
+    revised: [revised.key], unparsed: [], found: remaining, fixed: [], introduced: [],
+    stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
+  return record('ACCEPTED', critiqueMs, review);
+}
+
+
+function groundingSignature(...parts: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function groundedDraft(original: ObjectiveStrategy, draft: ObjectiveStrategy, unsupported: boolean) {
+  const assumptions = unsupported ? draft.assumptions : original.assumptions;
+  const given = assumptions.filter((item) => item.basis === 'GIVEN');
+  const facts = (strategy: ObjectiveStrategy) => JSON.stringify([strategy.steps, strategy.mechanism, strategy.resources, strategy.timeDays, strategy.costUsd]);
+  const originalGivenCount = original.assumptions.filter((item) => item.basis === 'GIVEN').length;
+  const sameDeliverables = draft.summary === original.summary && JSON.stringify(draft.obligations) === JSON.stringify(original.obligations);
+  if (facts(draft) !== facts(original) || assumptionShare(draft) > MAX_UNSUPPORTED_SHARE ||
+      (unsupported && given.length <= originalGivenCount) || (!unsupported && sameDeliverables) ||
+      new Set(given.map((item) => item.source)).size !== given.length) return null;
+
+  return { ...original, summary: draft.summary, obligations: draft.obligations, assumptions };
+}
+
+async function reviewGroundedDraft(
+  model: ObjectiveModel, log: CallLog, deadline: number, interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[], judged: JudgedStrategy[], leading: JudgedStrategy, revised: ObjectiveStrategy,
+) {
+  const checked = await critique(model, log, deadline, interp, evidence, [revised], true);
+  if (!checked.ok) return { outcome: 'CRITIQUE_UNAVAILABLE' as const };
+  const findings = checked.findings.get(revised.key) ?? [];
+  const refuted = checked.refuted.get(revised.key) ?? [];
+  const review = checked.deliverableReviews.get(revised.key) ?? null;
+  const proposal = { ...leading, strategy: revised, findings, refuted, deliverableReview: review };
+  const evaluated = decideObjective(interp, judged.map((item) => item === leading ? proposal : item));
+  if (findings.length || review?.verdict !== 'COMPLETE' ||
+      evaluated.verdict !== 'PLAN_READY' || evaluated.chosen !== revised.key) {
+    return {
+      outcome: 'REVIEW_NOT_ACCEPTED' as const, review,
+      rejectedDraft: { findings: findings.slice(0, 8), refuted: refuted.slice(0, 8), totalFindings: findings.length, totalRefuted: refuted.length },
+    };
+  }
+  proposal.original ??= leading.strategy;
+  return { outcome: 'ACCEPTED' as const, proposal, findings, refuted, review };
+}
+
+function pendingGroundingReview(reading: Pick<ObjectiveReadingRecord, 'decision' | 'verdict'>) {
+  const grounding = reading.decision.closedCaseGrounding as {
+    outcome?: string; strategy?: string; round?: number;
+    sourceReadingKey?: string;
+    sourceGoverningSignature?: string;
+    pending?: { revised: unknown; inputSignature: string; originalSignature: string };
+  } | undefined;
+  return reading.verdict === 'NEEDS_EVIDENCE' &&
+    grounding?.outcome === 'CRITIQUE_UNAVAILABLE' && grounding.pending ? grounding : null;
+}
+
+
 interface Seed {
   previous: { id: string; readingKey: string; verdict: ObjectiveVerdict } | null;
   strategies: ObjectiveStrategy[];
+  writerRoutes?: WriterRoutes;
   /** By the new key: why the previous reading rejected it. */
   previously: Map<string, string[]>;
   /** By the new key: its key and confirmed defects in the previous reading. */
@@ -1887,22 +2485,41 @@ interface Seed {
 }
 
 /** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. A DEGRADED reading seeds nothing. */
-async function seedFromPrevious(goalId: string, sources: ReadonlySet<string>): Promise<Seed> {
+function seedFromPrevious(prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean): Seed {
   const seed: Seed = { previous: null, strategies: [], previously: new Map(), from: new Map() };
-  const prev = await latestObjectiveReading(goalId);
   if (!prev || prev.verdict === 'DEGRADED') return seed;
   const rows = (Array.isArray(prev.strategies) ? prev.strategies : []) as Partial<JudgedStrategy>[];
   for (const row of rows) {
     if (row?.status !== 'REJECTED' || !row.strategy || seed.strategies.length >= MAX_STRATEGIES) continue;
     const key = `S${seed.strategies.length + 1}`;
-    const parsed = parseStrategy(row.strategy, sources, key);
+    const parsed = parseStrategy(row.strategy, sources, key, allowOrdinal);
     if (!parsed) continue;
     seed.strategies.push(parsed);
     seed.previously.set(key, (row.rejectedBecause ?? []).slice(0, 8));
     seed.from.set(key, { key: row.strategy.key, defects: critical(row.findings ?? []).map((f) => defectRef(f, key)) });
   }
-  if (seed.strategies.length) seed.previous = { id: prev.id, readingKey: prev.readingKey, verdict: prev.verdict };
+  if (seed.strategies.length) {
+    seed.previous = { id: prev.id, readingKey: prev.readingKey, verdict: prev.verdict };
+    seed.writerRoutes = writerRoutesFrom(prev.calls['attempts'], prev.calls['carriedWriterRoutes']);
+  }
   return seed;
+}
+
+/** Recover revalidated drafts from a generation shortfall on the owner's same supplied facts. */
+function generationCarryFromPrevious(prev: ObjectiveReadingRecord | null, inputs: Inputs, sources: StrategySources, allowOrdinal: boolean) {
+  if (!prev || inputs.interp.commercial || inputs.interp.industry || prev.inputsDigest !== inputs.digest ||
+      prev.verdict !== 'DEGRADED' || prev.chosenStrategy !== null || prev.decision.failedRound || prev.critique.length ||
+      typeof prev.calls.strategist !== 'number' || prev.calls.strategist < 1 || prev.calls.critic !== 0 || prev.calls.reviser !== 0 ||
+      !prev.strategies.length || prev.strategies.length >= OBJECTIVE_MIN_STRATEGIES) return null;
+  // Owner wording and premises are covered by inputs.digest. A linked source can change text under the same ref.
+  const ownerRef = `goal:${inputs.goal.id}`;
+  if (!inputs.evidence.some((entry) => entry.given) ||
+      inputs.evidence.some((entry) => !entry.given && entry.ref !== `${ownerRef}:intent` && entry.ref !== `${ownerRef}:outcome`)) return null;
+
+  const { strategies } = parseStrategyList(prev.strategies, sources, [], allowOrdinal);
+  if (!strategies.length) return null;
+  const writerRoutes = writerRoutesFrom(prev.calls.attempts, prev.calls.carriedWriterRoutes);
+  return { readingId: prev.id, strategies, writerRoutes };
 }
 
 /** What the first critique of this reading found on the seeded strategies against what the previous reading left on them. */
@@ -1919,9 +2536,10 @@ function acrossReadingsRecord(seed: Seed, judged: JudgedStrategy[], firstRound: 
 }
 
 /** A held reading that ended with confirmed critical findings is due again once the retry interval has passed. */
-export function repairDue(reading: Pick<ObjectiveReadingRecord, 'verdict' | 'strategies' | 'createdAt'>, now: Date): boolean {
+export function repairDue(reading: Pick<ObjectiveReadingRecord, 'verdict' | 'strategies' | 'createdAt' | 'decision'>, now: Date): boolean {
   if (reading.verdict === 'DEGRADED' || reading.verdict === 'PLAN_READY') return false;
   if (now.getTime() - Date.parse(reading.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS) return false;
+  if (pendingGroundingReview(reading)) return true;
   const rows = (Array.isArray(reading.strategies) ? reading.strategies : []) as Partial<JudgedStrategy>[];
   return rows.some((j) => j?.status === 'REJECTED' && critical(j.findings ?? []).length > 0);
 }
@@ -1938,22 +2556,50 @@ export interface ObjectivePlanResult {
  * makes no model call.
  */
 export async function planObjective(goalId: string, options: ObjectivePlanOptions = {}): Promise<ObjectivePlanResult | null> {
+  return readObjectivePlan(goalId, options);
+}
+
+async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, schedulerTurn?: 'REGULAR' | 'PREFERRED_REPAIR'): Promise<ObjectivePlanResult | null> {
   const readingStarted = performance.now();
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
   if (!goal || goal.target || !goal.intent.trim()) return null;
-  const base = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
+  const revision = options.revision === undefined ? BRAIN_REVISION : options.revision;
+  const base = await readInputs(goal, now, options.claimsAnsweringScope, revision);
   // A DEGRADED reading is a failure to read, not a plan: it is never held, and the key is read again as `<key>~<n>`.
   const stored = await objectiveReadingsForKey(goal.id, base.readingKey);
   if (stored.latest && stored.latest.verdict !== 'DEGRADED' && !repairDue(stored.latest, now)) return { reading: stored.latest, created: false };
   const inputs: Inputs = stored.count ? { ...base, readingKey: `${base.readingKey}~${stored.count}` } : base;
+  // Anchor new work before construction and model calls. Returning a held key above keeps its original provenance,
+  // including older readings with no stamp. The exact reading row's id is the evidence reference for this header.
+  const governing = await import('../intent/gate.ts')
+    .then((gate) => gate.storedIntents(gate.PLANNING_SYSTEM_INTENT))
+    .then(({ intents }) => currentVersion(intents))
+    .catch(() => null);
   const { interp, evidence: given } = inputs;
   const construction = options.construction === false ? { evidence: [], questions: [], note: null } : await constructionFor(goal.id, interp, now);
   const evidence = [...given, ...construction.evidence];
-  const sources = new Set(evidence.map((e) => e.ref));
+  const sources = new Map(evidence.map((e) => [e.ref, e]));
   const log: CallLog = { strategist: 0, critic: 0, reviser: 0, refused: 0, duplicate: 0, errors: [], retries: 0, attempts: [] };
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
   const deadline = Date.now() + (options.budgetMs ?? OBJECTIVE_READING_BUDGET_MS);
+
+  const previous = model ? await latestObjectiveReading(goal.id) : null;
+  const allowOrdinal = ordinalSchedule(interp);
+  const researchForbidden = forbidsExternalResearch(goal.intent);
+  const hasClosedPremises = !interp.commercial && evidence.some((item) => item.given);
+  const inclusiveSlotCutoff = /\bby (?:the )?end of slot [1-9]\d*$/i.test(interp.successMeasure?.statement ?? '');
+  const redo = hasClosedPremises && allowOrdinal && inclusiveSlotCutoff && suppliedOrdinalRedo(goal.intent, researchForbidden);
+  const closedCase = hasClosedPremises && (researchForbidden || redo);
+  // Unjudged drafts made by the open search were not generated as repairs of the supplied draft.
+  const priorGeneration = redo && previous?.decision.suppliedOrdinalRedo !== true ? null : previous;
+  const carried = generationCarryFromPrevious(priorGeneration, inputs, sources, allowOrdinal);
+  const readingContext = {
+    ...(redo ? { suppliedOrdinalRedo: true } : {}),
+    provenance: { governingIntent: governing ? headerOf(governing) : null, codeRevision: revision && /^[0-9a-f]{40}$/i.test(revision) ? revision : null },
+    ...(schedulerTurn ? { schedulerTurn } : {}),
+    ...(carried ? { generationCarry: { readingId: carried.readingId, candidates: carried.strategies.length } } : {}),
+  };
 
   const degraded = (error: string, strategies: unknown[] = [], critiqueRounds: unknown[] = [], unavailable: ModelUnavailable | null = null, extra: Record<string, unknown> = {}) =>
     persist(inputs, now, {
@@ -1961,34 +2607,102 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
       chosen: null,
       strategies,
       critique: critiqueRounds,
-      decision: { constructionNote: construction.note, elapsedMs: Math.round(performance.now() - readingStarted), ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
+      decision: { ...readingContext, constructionNote: construction.note, elapsedMs: Math.round(performance.now() - readingStarted), ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
       log,
       error,
     });
 
+  const predecessor = stored.latest;
+  const grounding = predecessor && pendingGroundingReview(predecessor);
+  if (predecessor && grounding && (!model || !schedulerTurn)) return { reading: predecessor, created: false };
+  const sameGroundingContext = grounding?.pending &&
+    grounding.pending.inputSignature === groundingSignature(interp, evidence) &&
+    grounding.sourceGoverningSignature === groundingSignature(readingContext.provenance.governingIntent);
+  if (stored.count === 1 && predecessor && grounding?.pending && sameGroundingContext) {
+    const started = performance.now();
+    const judged = predecessor.strategies as JudgedStrategy[];
+    const leading = leadingClosedCaseCandidate(interp, judged);
+    const pending = grounding.pending;
+    const exactInput = grounding.sourceReadingKey === predecessor.readingKey && predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest &&
+      closedCase;
+    const original = leading?.strategy;
+    const exactLead = original && original.key === grounding.strategy && original.key === predecessor.chosenStrategy &&
+      pending.originalSignature === groundingSignature(original);
+    const round = grounding.round;
+    const priorCritique = predecessor.critique[predecessor.critique.length - 1] as { round?: number } | undefined;
+    const priorIterations = (predecessor.decision.iterations ?? []) as RepairIteration[];
+    const lastIteration = priorIterations[priorIterations.length - 1];
+    // Unparseable structural revisions leave an iteration without a critique.
+    const exactRound = round !== undefined && round <= OBJECTIVE_MAX_REPAIR_ROUNDS &&
+      priorCritique?.round !== undefined && priorCritique.round > 0 && priorCritique.round < round && lastIteration !== undefined &&
+      ((lastIteration.stopped === 'NO_CRITICAL' && lastIteration.round === round - 1) ||
+        (lastIteration.stopped === 'MAX_ROUNDS' && lastIteration.round === round && round === OBJECTIVE_MAX_REPAIR_ROUNDS));
+    const parsed = exactInput && exactLead && exactRound ? parseStrategy(pending.revised, sources, original.key, allowOrdinal) : null;
+    const draft = parsed && original ? groundedDraft(original, parsed, assumptionShare(original) > MAX_UNSUPPORTED_SHARE) : null;
+    const exactDraft = draft && groundingSignature(draft) === groundingSignature(pending.revised);
+    log.carriedWriterRoutes = writerRoutesFrom(predecessor.calls.attempts, predecessor.calls.carriedWriterRoutes);
+    const checked = model && leading && exactDraft
+      ? await reviewGroundedDraft(model, log, deadline, interp, evidence, judged, leading, draft)
+      : null;
+    const critiqueRounds = [...predecessor.critique];
+    const elapsedMs = Math.round(performance.now() - started);
+    let iterations = priorIterations;
+    if (leading && checked?.outcome === 'ACCEPTED' && round !== undefined) {
+      Object.assign(leading, checked.proposal);
+      critiqueRounds.push({ round, findings: checked.findings, refuted: checked.refuted });
+      const remaining = confirmedDefects(judged);
+      iterations = priorIterations.filter((item) => item.round < round).map((item) => ({ ...item }));
+      const previousIteration = iterations[iterations.length - 1];
+      if (previousIteration) delete previousIteration.stopped;
+      iterations.push({ round, elapsedMs, critiqueMs: elapsedMs, revised: [leading.strategy.key],
+        unparsed: [], found: remaining, fixed: [], introduced: [],
+        stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
+    }
+    const decision = checked?.outcome === 'ACCEPTED' ? decideObjective(interp, judged, construction.questions) : null;
+    const outcome = checked?.outcome ?? 'INPUT_OR_DRAFT_MISMATCH';
+    return persist(inputs, now, {
+      verdict: decision?.verdict ?? predecessor.verdict,
+      chosen: decision?.chosen ?? predecessor.chosenStrategy,
+      strategies: judged, critique: critiqueRounds,
+      decision: { ...(decision ?? decideObjective(interp, judged, construction.questions)), ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), iterations,
+        closedCaseGroundingRetry: { predecessor: predecessor.id, outcome, round,
+          strategy: grounding.strategy, elapsedMs,
+          ...(checked && 'review' in checked ? { review: checked.review } : {}) } },
+      log, error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
+    });
+  }
+
   if (!model) return degraded('no model lane configured');
 
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
-  const seed = await seedFromPrevious(goal.id, sources);
+  const seed = seedFromPrevious(previous, sources, allowOrdinal);
+  const carriedWriterRoutes = carried?.writerRoutes ?? seed.writerRoutes;
+  if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
 
-  // 2. Generate: up to two calls, the second asked for mechanisms the first did not give.
-  let strategies: ObjectiveStrategy[] = seed.strategies;
+  // 2. Generate at most twice. A supplied single-schedule redo needs one candidate for independent critique.
+  const candidateFloor = redo ? 1 : OBJECTIVE_MIN_STRATEGIES;
+  let strategies: ObjectiveStrategy[] = carried?.strategies ?? seed.strategies;
   let generationUnavailable: ModelUnavailable | null = null;
-  for (let round = 0; round < 2 && strategies.length < OBJECTIVE_MIN_STRATEGIES; round++) {
-    const answer = await ask(model, log, deadline, 'STRATEGIST', STRATEGIST, generatePrompt(interp, evidence, strategies, OBJECTIVE_MIN_STRATEGIES - strategies.length), (text) => (text.trim() ? text : null));
+  let redoFeedback: string | undefined;
+  for (let round = 0; round < 2 && strategies.length < candidateFloor; round++) {
+    const prompt = redo
+      ? [redoPrompt(interp, evidence), redoFeedback].filter(Boolean).join('\n')
+      : generatePrompt(interp, evidence, strategies, candidateFloor - strategies.length);
+    const answer = await ask(model, log, deadline, 'STRATEGIST', redo ? REDO_STRATEGIST : STRATEGIST, prompt, (text) => (text.trim() ? text : null));
     if (!answer.ok) {
       generationUnavailable = answer.unavailable;
       continue;
     }
-    const parsed = parseStrategies(answer.value, sources, strategies);
+    const parsed = parseStrategies(answer.value, sources, strategies, allowOrdinal);
     log.refused += parsed.refused;
     log.duplicate += parsed.duplicate;
     if (parsed.proposed === 0 && parsed.refused > 0) log.errors.push('STRATEGIST: answer refused (off-shape)');
     strategies = [...strategies, ...parsed.strategies].slice(0, MAX_STRATEGIES);
+    if (redo && !strategies.length) redoFeedback = redoGenerationFeedback(parsed);
   }
-  if (strategies.length < OBJECTIVE_MIN_STRATEGIES)
+  if (strategies.length < candidateFloor)
     return degraded(
-      `${strategies.length} valid, distinct strateg${strategies.length === 1 ? 'y' : 'ies'} from the model; ${OBJECTIVE_MIN_STRATEGIES} are required before anything is judged${generationUnavailable ? `; ${unavailableText(generationUnavailable, 'generation')}` : ''}`,
+      `${strategies.length} valid, distinct strateg${strategies.length === 1 ? 'y' : 'ies'} from the model; ${redo ? 'one supplied-schedule repair is' : candidateFloor + ' are'} required before anything is judged${generationUnavailable ? `; ${unavailableText(generationUnavailable, 'generation')}` : ''}`,
       strategies,
       [],
       generationUnavailable,
@@ -1996,21 +2710,34 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
 
   // 3. Independent critique.
   const critiqueStarted = performance.now();
-  const first = await critique(model, log, deadline, interp, evidence, strategies);
+  const first = await critique(model, log, deadline, interp, evidence, strategies, closedCase && 'per-strategy');
   const initialTiming = { elapsedMs: Math.round(performance.now() - readingStarted), critiqueMs: Math.round(performance.now() - critiqueStarted) };
   if (!first.ok)
     return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable, { failedRound: { stage: 'initial-critique', round: 1, ...initialTiming } });
   const rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[] = [{ round: 1, findings: [...first.findings.values()].flat(), refuted: [...first.refuted.values()].flat() }];
 
   // 4. Repair: revise what is critical, critique the revisions, and go on while rounds fix something (`repairLoop`).
-  const judged: JudgedStrategy[] = strategies.map((s) => ({ strategy: s, original: null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [], rejectedBecause: [], refuted: first.refuted.get(s.key) ?? [] }));
-  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously, initialTiming);
+  const judged: JudgedStrategy[] = strategies.map((s) => ({
+    strategy: s, original: null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [],
+    rejectedBecause: [], refuted: first.refuted.get(s.key) ?? [],
+    ...(closedCase ? { deliverableReview: first.deliverableReviews.get(s.key) ?? null } : {}),
+  }));
+  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously, initialTiming, closedCase);
   const iterations = repair.iterations;
   const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
     const what = repair.stage === 'revision' ? 'no revision was made' : `the revisions of ${repair.pending.join(', ')} were not critiqued`;
     return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
   }
+
+  const groundingResult = closedCase
+    ? await groundClosedCase(model, log, deadline, interp, evidence, sources, judged, rounds, iterations)
+    : null;
+  const closedCaseGrounding = groundingResult && {
+    ...groundingResult, pending: stored.count === 0 && 'pending' in groundingResult ? groundingResult.pending : undefined,
+    sourceReadingKey: inputs.readingKey,
+    sourceGoverningSignature: groundingSignature(readingContext.provenance.governingIntent),
+  };
 
   // 4b. Every strategy failed on its own money: ask once for a different money flow before the verdict is final.
   const restructure = await restructureRound(model, log, deadline, interp, evidence, sources, judged, rounds);
@@ -2021,7 +2748,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
 
   // 6. Send what the decision does not know to research; its answers are the next reading's evidence.
   const research = { asked: 0, opened: 0, answers: evidence.filter((e) => e.ref.startsWith('claim:')).length, refused: [] as string[] };
-  const needs = objectiveNeeds(interp, judged, decision);
+  const needs = redo ? [] : objectiveNeeds(interp, judged, decision, goal.intent);
   if (needs.length && goal.projectId) {
     try {
       const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id), needs });
@@ -2040,7 +2767,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
     chosen: decision.chosen,
     strategies: judged,
     critique: rounds,
-    decision: { ...decision, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
+    decision: { ...decision, ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(closedCaseGrounding ? { closedCaseGrounding } : {}), ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
     log,
     error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
   });
@@ -2087,11 +2814,22 @@ async function persist(
 
 let inFlight = false;
 
+// Live delayed repair ranks were 5–7 rows deep. Stay near the head of the
+// existing queue and fall back to its normal scan at once if nothing qualifies.
+const REPAIR_LOOKAHEAD = 8;
+
+function overdueRepair(reading: ObjectiveTurnReading, now: Date): boolean {
+  if (repairDue(reading, now)) return true;
+  if (reading.verdict !== 'DEGRADED' || now.getTime() - Date.parse(reading.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS) return false;
+  const phase = (reading.decision.failedRound as { stage?: unknown } | undefined)?.stage;
+  return phase === 'initial-critique' || phase === 're-critique' || phase === 'revision';
+}
+
 /**
  * Plan at most one live, unpaused, untargeted goal per call: the one whose
- * last reading is oldest (never read first) and whose inputs or refresh window
- * have moved since. Safe on restart: the reading is keyed, and a goal whose
- * key is already stored is skipped without a model call.
+ * key is due. Preserve never-read order. Between normal oldest-first turns,
+ * prefer a bounded overdue repair on unchanged inputs. The scheduler receipt
+ * lives on the reading, so a restart does not erase the previous preferred turn.
  */
 export async function advanceObjectivePlans(now: Date = new Date(), options: Omit<ObjectivePlanOptions, 'now'> = {}): Promise<{ read: number; goalId: string | null; verdict: ObjectiveVerdict | null; skipped: string | null }> {
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
@@ -2106,15 +2844,29 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
           AND TRIM(w.intent) <> ''`,
     );
     rows.sort((a, b) => (a.last ?? '').localeCompare(b.last ?? '') || a.id.localeCompare(b.id));
-    for (const row of rows) {
+    const newest = rows.at(-1);
+    const nearHead = rows[0]?.last ? rows.slice(0, REPAIR_LOOKAHEAD).filter((row) => row.last && now.getTime() - Date.parse(row.last) >= OBJECTIVE_DEGRADED_RETRY_MS) : [];
+    const turnIds = nearHead.length && newest ? [...new Set([...nearHead.map((row) => row.id), newest.id])] : [];
+    const turns = await latestObjectiveTurnReadings(turnIds).catch(() => new Map<string, ObjectiveTurnReading>());
+    const preferred = newest && turns.get(newest.id)?.decision.schedulerTurn !== 'PREFERRED_REPAIR'
+      ? nearHead.flatMap((row) => {
+        const previous = turns.get(row.id);
+        return previous && overdueRepair(previous, now) ? [{ id: row.id, digest: previous.inputsDigest }] : [];
+      }) : [];
+    const checked = new Set<string>();
+    for (const row of [...preferred, ...rows]) {
+      if (checked.has(row.id)) continue;
       const goal = await getWorkstream(row.id);
-      if (!goal || goal.target) continue;
+      if (!goal || goal.target || goal.archivedAt || goal.cancelledAt || goal.pausedAt) continue;
       const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
+      const repair = 'digest' in row;
+      if (repair && row.digest !== inputs.digest) continue;
+      checked.add(row.id);
       // A plan on these inputs is held; a DEGRADED reading is due again on the next pass once its retry interval passed.
       const stored = await objectiveReadingsForKey(goal.id, inputs.readingKey);
       // So is a reading that ended with confirmed critical findings: Brain re-enters the repair loop itself (`repairDue`).
       if (stored.latest && ((stored.latest.verdict !== 'DEGRADED' && !repairDue(stored.latest, now)) || now.getTime() - Date.parse(stored.latest.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS)) continue;
-      const planned = await planObjective(goal.id, { ...options, model, now });
+      const planned = await readObjectivePlan(goal.id, { ...options, model, now }, repair ? 'PREFERRED_REPAIR' : 'REGULAR');
       if (!planned) continue;
       return { read: planned.created ? 1 : 0, goalId: goal.id, verdict: planned.reading.verdict, skipped: null };
     }

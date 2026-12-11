@@ -386,3 +386,73 @@ describe('which goal a pass that is cut short reaches', () => {
     expect(await readings(older)).toBe(1);
   });
 });
+
+it('finishes an admitted plan without widening or starting another goal after the owning guard expires', async () => {
+  const first = await goal(100_000);
+  const other = await createProject({ name: 'Second guarded goal', slug: 'second-guarded-goal' });
+  const next = await createWorkstream({
+    projectId: other.id, title: 'Second cash goal', intent: 'Collect settled cash within the window.', purpose: 'REVENUE_DIRECT', createdByUserId: userId,
+  });
+  await setTerms(next.id, { dueAt: inDays(30), ownerUserId: userId }, `person:${userId}`);
+  expect((await setTarget({
+    goal: (await getWorkstream(next.id))!, metric: 'SETTLED_CASH', amountCents: 200_000, currency: 'USD',
+    projectId: other.id, capitalCeilingCents: null, hoursCeiling: 200, now: new Date(now.getTime() - 60_000),
+  })).ok).toBe(true);
+  const { floorResearchRequested, requestFloorResearch } = await import('../server/services/goals/plan.ts');
+  requestFloorResearch(first, 'waiting protected research floor');
+  requestFloorResearch(next.id, 'waiting protected research floor');
+  const { createGoalPlanningPass, runPass, GOAL_PLANS_PASS_LIMIT_MS } = await import('../server/services/russell/loop.ts');
+  const phases: { phase: string; goalId?: string }[] = [];
+  let entered!: () => void;
+  const inRead = new Promise<void>((resolve) => { entered = resolve; });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let readId: string | null = null;
+  const runPlan = createGoalPlanningPass(
+    (at, options) => advanceGoalPlans(at, {
+      ...options,
+      onPhase: (phase, goalId) => {
+        phases.push({ phase, goalId });
+        options?.onPhase?.(phase, goalId);
+      },
+      readPlan: async ({ goalId }) => {
+        readId = goalId;
+        entered();
+        await held;
+        return {
+          target: { projectId, achieved: true, daysLeft: 0, remainingCents: 0 },
+          acceptance: { status: 'NOT_ACCEPTED' },
+          considered: [],
+          needsMoreOpenings: true,
+          researchPriority: [],
+          researchDiagnosis: [],
+        } as never;
+      },
+    }),
+    async () => ({ read: 0, goalId: null, verdict: null, skipped: 'no objective due' }),
+  );
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let draining = Promise.resolve();
+  const report = { passFailures: [] };
+  try {
+    const guarded = runPass(report, 'test-targeted-read', (mayBegin) => {
+      draining = runPlan({}, mayBegin);
+      return draining;
+    }, GOAL_PLANS_PASS_LIMIT_MS);
+    await inRead;
+    await vi.advanceTimersByTimeAsync(GOAL_PLANS_PASS_LIMIT_MS);
+    expect(await guarded).toBe(false);
+    release();
+    await draining;
+    expect(report.passFailures).toEqual([{ pass: 'test-targeted-read', error: expect.stringContaining('did not settle') }]);
+    expect(phases.filter(({ phase }) => phase === 'CHECK_OUTCOME')).toEqual([{ phase: 'CHECK_OUTCOME', goalId: readId }]);
+    expect(phases).toContainEqual({ phase: 'PUBLISH_PLAN', goalId: readId });
+    expect(phases.some(({ phase }) => phase === 'WIDEN_SEARCH')).toBe(false);
+    expect(floorResearchRequested(readId!)).toBe('waiting protected research floor');
+  } finally {
+    release();
+    await draining;
+    vi.useRealTimers();
+  }
+}, 60_000);

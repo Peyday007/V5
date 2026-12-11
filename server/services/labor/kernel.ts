@@ -42,6 +42,7 @@
  */
 import { checkAuthority } from '../../repos/russellAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../russell/launch.ts';
+import { isSystemCommercialDiscoveryProject } from '../industry/systemCommercialAuthority.ts';
 import { deriveFromPortfolio, type Derived } from './derive.ts';
 import { absorb, openAsks, type Absorbed, type OpenedRound } from './expand.ts';
 import { assignByBrain } from './assign.ts';
@@ -120,7 +121,9 @@ export async function runLaborKernel(projectId: string): Promise<KernelPass> {
    * they read rows Brain already holds, and refusing them because nothing is
    * authorized to be *spent* would leave a project unable to read its own map.
    */
-  const grant = await checkAuthority({ projectId, workClass: RESEARCH_WORK_CLASS });
+  const grant = await isSystemCommercialDiscoveryProject(projectId)
+    ? { ok: false, reason: 'The dedicated commercial discovery authority covers industry rounds.' }
+    : await checkAuthority({ projectId, workClass: RESEARCH_WORK_CLASS });
   if (!grant.ok) {
     /*
      * Asked here rather than left to `launch`, and that is the difference

@@ -342,13 +342,16 @@ export async function resumeMachinePausedTargetedGoals(now: string): Promise<str
   return resumed;
 }
 
-export async function advanceGoals(options?: { now?: string; memory?: Partial<MemoryPasses>; floorOpeners?: FloorOpeners }): Promise<GoalTickReport> {
+export async function advanceGoals(options?: { now?: string; memory?: Partial<MemoryPasses>; floorOpeners?: FloorOpeners; onPhase?: (phase: string) => void }): Promise<GoalTickReport> {
+  options?.onPhase?.('resume-paused');
   await resumeMachinePausedTargetedGoals(options?.now ?? new Date().toISOString());
   // A grant written by any path starts the execution window it authorizes (§119).
+  options?.onPhase?.('start-execution-windows');
   await startExecutionWindows({ actorRef: 'goal-tick', at: options?.now });
   // Archived goals are not derived here: they hold nothing and rank nowhere,
   // and there are more of them after every deploy. A hold one left behind is
   // released below, and its owner read directly (tests/goalTickCost.test.ts).
+  options?.onPhase?.('assemble-goals');
   const snapshot = await assembleGoals({ projectIds: null, includeArchived: false, now: options?.now });
   const report: GoalTickReport = {
     goals: snapshot.goals.length,
@@ -387,6 +390,7 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
     }
   }
 
+  options?.onPhase?.('reconcile-holds');
   // Release every hold whose reason no longer holds. Read from the bins rather
   // than from the goals, so a hold whose goal was archived, reinstated or
   // deleted is still found and released.
@@ -439,7 +443,9 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
 
   // The research allocation is decided (at most hourly) before capacity is
   // handed out, and the newest recorded decision is applied on every pass.
+  options?.onPhase?.('decide-research-allocation');
   report.research = await reallocateResearchIfDue({ goals: snapshot.goals, now: options?.now });
+  options?.onPhase?.('read-research-allocation');
   const inForce = await researchInForce();
   const application: ResearchApplication | null = inForce
     ? { fingerprint: inForce.fingerprint, shifts: purposePriorityShifts(inForce.shares), belowFloor: purposesBelowFloor(inForce.shares), goalBins: [], floorRaised: [] }
@@ -470,6 +476,7 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
     entry.priority = Math.min(8, Math.max(0, entry.priority + shift));
     application!.goalBins.push({ binId, purposes: binPurposes.get(binId) ?? [], shift });
   }
+  options?.onPhase?.('apply-research-floors');
   // A bin no goal pursues has no rank to return to, so a floor raise records the
   // priority it had, is bounded by the floor's shortfall, and is put back once
   // the purpose recovers — never a ratchet (the treatment queued items get).
@@ -501,6 +508,7 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
     application.floorRaisedRestored = binsRestored;
   }
   report.researchApplied = application;
+  options?.onPhase?.('update-bin-priorities');
   const changedPerGoal = new Map<string, string[]>();
   for (const [binId, { priority, goalId }] of target) {
     if (await setLiveBinPriority(binId, priority)) {
@@ -522,6 +530,7 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
   }
 
   // History: one snapshot per goal whose position actually moved.
+  options?.onPhase?.('record-rank-history');
   const previous = await latestSnapshots([...ranked.keys()]);
   for (const rank of ranked.values()) {
     const last = previous.get(rank.id);
@@ -543,10 +552,13 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
   }
 
   // Readiness from measured blockers: the capability pass applies `priority.ts`'s decisions.
+  options?.onPhase?.('reconcile-capabilities');
   report.capabilities = await reconcilePreparedCapabilitiesIfDue();
   // The open-questions register kept current with the program's releases (GOV-11).
+  options?.onPhase?.('reconcile-register');
   report.register = await reconcileRegisterIfDue();
   const now = options?.now ? Date.parse(options.now) : Date.now();
+  options?.onPhase?.('reconcile-memory');
   report.memory = await runMemoryPasses({ ...PRODUCTION_MEMORY, ...(options?.memory ?? {}) }, Number.isFinite(now) ? now : Date.now());
 
   return report;
@@ -698,13 +710,20 @@ async function recordFloorEvent(kind: string, detail: Record<string, unknown>): 
   await recordImprovementEvent({ candidateId: null, kind, detail });
 }
 
+interface FloorReservation {
+  from: number;
+  to: number;
+  purposes: string[];
+  reservationEventId: string;
+}
+
 /** Raises not yet undone, by item: the priority it had before and the one it was raised to, and the purposes it served. */
-async function outstandingFloorReservations(): Promise<Map<string, { from: number; to: number; purposes: string[] }>> {
+async function outstandingFloorReservations(): Promise<Map<string, FloorReservation>> {
   return outstandingRaises('items', 'workItemId');
 }
 
 /** Floor raises of bins no goal pursues not yet undone, by bin, read from the same event rows. */
-async function outstandingBinRaises(): Promise<Map<string, { from: number; to: number; purposes: string[] }>> {
+async function outstandingBinRaises(): Promise<Map<string, FloorReservation>> {
   return outstandingRaises('bins', 'binId');
 }
 
@@ -713,21 +732,41 @@ async function outstandingBinRaises(): Promise<Map<string, { from: number; to: n
  * `bins` (bins no goal pursues) lists. Oldest first, so a raise, its undoing
  * and a later raise of the same row read in the order they happened.
  */
-async function outstandingRaises(field: 'items' | 'bins', idKey: 'workItemId' | 'binId'): Promise<Map<string, { from: number; to: number; purposes: string[] }>> {
+async function outstandingRaises(field: 'items' | 'bins', idKey: 'workItemId' | 'binId'): Promise<Map<string, FloorReservation>> {
   const { listImprovementEvents } = await import('../../repos/improvement.ts');
   const since = new Date(Date.now() - FLOOR_RESERVATION_LOOKBACK_MS).toISOString();
   const events = await listImprovementEvents({ kinds: [FLOOR_RESERVED_EVENT, FLOOR_RESTORED_EVENT], since, limit: 5000 });
-  const out = new Map<string, { from: number; to: number; purposes: string[] }>();
-  for (const e of [...events].reverse()) {
-    const list = (e.detail as Record<string, unknown>)[field];
-    const rows = Array.isArray(list) ? (list as unknown[]) : [];
-    for (const raw of rows) {
-      const one = raw as Record<string, unknown>;
-      const id = one[idKey];
+  const rowsOf = (detail: Record<string, unknown>): Record<string, unknown>[] =>
+    Array.isArray(detail[field]) ? detail[field] as Record<string, unknown>[] : [];
+  // A linked restore closes exactly one entity in one reservation, regardless
+  // of how equal wall timestamps and random IDs sort. Legacy restores still
+  // replay in their original order.
+  const closed = new Map<string, Set<string>>();
+  for (const event of events) {
+    if (event.kind !== FLOOR_RESTORED_EVENT) continue;
+    for (const row of rowsOf(event.detail)) {
+      const id = row[idKey];
+      const reservation = row.reservationEventId;
+      if (typeof reservation !== 'string' || typeof id !== 'string') continue;
+      const ids = closed.get(reservation) ?? new Set<string>();
+      ids.add(id);
+      closed.set(reservation, ids);
+    }
+  }
+
+  const out = new Map<string, FloorReservation>();
+  for (const event of [...events].reverse()) {
+    for (const row of rowsOf(event.detail)) {
+      const id = row[idKey];
       if (typeof id !== 'string') continue;
-      if (e.kind === FLOOR_RESTORED_EVENT) out.delete(id);
-      else if (Number.isFinite(Number(one.from)) && Number.isFinite(Number(one.to)))
-        out.set(id, { from: Number(one.from), to: Number(one.to), purposes: Array.isArray(one.purposes) ? one.purposes.map(String) : [] });
+      if (event.kind === FLOOR_RESTORED_EVENT) {
+        if (typeof row.reservationEventId !== 'string') out.delete(id);
+      } else if (!closed.get(event.id)?.has(id) && Number.isFinite(Number(row.from)) && Number.isFinite(Number(row.to))) {
+        out.set(id, {
+          from: Number(row.from), to: Number(row.to), purposes: Array.isArray(row.purposes) ? row.purposes.map(String) : [],
+          reservationEventId: event.id,
+        });
+      }
     }
   }
   return out;
@@ -810,7 +849,9 @@ async function restoreOrphanBinRaises(belowFloor: readonly string[], owned: Read
     );
     out.push({ binId: id, from: r.to, to: r.from, restored: Number(changed.changes) > 0 });
   }
-  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, { bins: out });
+  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, {
+    bins: out.map((entry) => ({ ...entry, reservationEventId: outstanding.get(entry.binId)!.reservationEventId })),
+  });
   return out;
 }
 
@@ -830,7 +871,9 @@ async function restoreFloorReservations(belowFloor: readonly string[]): Promise<
     const changed = await getDb().run(`UPDATE work_items SET priority = ? WHERE id = ? AND state = 'QUEUED' AND priority = ?`, [r.from, id, r.to]);
     out.push({ workItemId: id, from: r.to, to: r.from, restored: Number(changed.changes) > 0 });
   }
-  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, { items: out });
+  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, {
+    items: out.map((entry) => ({ ...entry, reservationEventId: outstanding.get(entry.workItemId)!.reservationEventId })),
+  });
   return out;
 }
 

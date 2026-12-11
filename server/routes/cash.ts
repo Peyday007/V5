@@ -25,6 +25,7 @@
  */
 import { pipelineReading } from '../services/cash/jobPipeline.ts';
 import { Router } from 'express';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import {
   badRequest,
   bodyOf,
@@ -1642,6 +1643,9 @@ cashRouter.post(
   handler(async (req) => {
     const principal = requirePerson();
     const project = await requireProject(pathId(req, 'projectId'));
+    if (project.id === SYSTEM_COMMERCIAL_PROJECT_ID) {
+      throw badRequest('Brain discovers the subjects in this project from published research.');
+    }
     const body = bodyOf(req);
 
     const name = requiredString(body['name'], 'name');

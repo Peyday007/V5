@@ -288,6 +288,8 @@ export interface JudgmentInputs {
   alreadyAnswered?: boolean;
   /** True when a cheap probe could settle the uncertainty. */
   cheapToReduce?: boolean;
+  /** Whether the standing scope permits a separate cheap probe. Defaults to true. */
+  probeAllowed?: boolean;
   /** How much this would move the project's actual goal, 0..100. */
   expectedValue?: number;
 }
@@ -328,7 +330,7 @@ export function judge(inputs: JudgmentInputs): Judgment {
       inputs,
     };
   }
-  if ((inputs.contradicting?.length ?? 0) > 0) {
+  if (inputs.probeAllowed !== false && (inputs.contradicting?.length ?? 0) > 0) {
     return {
       priority: 'EXPLORE',
       state: 'CAPTURED',
@@ -336,7 +338,7 @@ export function judge(inputs: JudgmentInputs): Judgment {
       inputs,
     };
   }
-  if (inputs.cheapToReduce) {
+  if (inputs.probeAllowed !== false && inputs.cheapToReduce) {
     return {
       priority: 'EXPLORE',
       state: 'CAPTURED',

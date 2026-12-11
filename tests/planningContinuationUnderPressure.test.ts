@@ -54,6 +54,25 @@ async function contractedGoal(title: string): Promise<string> {
 }
 
 describe('planning continuation under database pressure', () => {
+  it('attributes a targeted hold to the real read and its goal', async () => {
+    const id = await contractedGoal('new target');
+    const phases: Array<[string, string | undefined]> = [];
+    const readPlan = vi.fn(async () => {
+      expect(phases.at(-1)).toEqual(['READ_PLAN', id]);
+      return null;
+    });
+    await advanceGoalPlans(now, {
+      readPlan,
+      onPhase: (phase, goalId) => phases.push([phase, goalId]),
+    });
+    expect(readPlan).toHaveBeenCalledOnce();
+    expect(phases).toEqual([
+      ['LOAD_TARGETS', undefined], ['SWEEP_JUDGES', undefined], ['LOAD_STARTERS', undefined],
+      ['CONTINUE_TARGET', id], ['CHECK_OUTCOME', id], ['CHECK_READ_DUE', id],
+      ['READ_PLAN', id], ['PUBLISH_PLAN', id], ['REFRESH_INPUTS', id],
+    ]);
+  });
+
   it('continues contracted goals on a throttled pass, bounded, and reaches every goal in turn', async () => {
     const goals: string[] = [];
     for (let i = 0; i < THROTTLED_CONTINUATIONS + 1; i += 1) goals.push(await contractedGoal(`goal ${i}`));

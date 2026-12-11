@@ -16,6 +16,11 @@
  *       Prints, per goal, a bounded JSON of what the owner would be handed: the
  *       plan reading (verdict, chosen strategy, steps, acceptance), the goal's
  *       openings with their card facts, and its research so far. Read-only.
+ *   read --run R [--case C] --objective-only
+ *   read --run R [--case C] --goal objective-only  (existing workflow input)
+ *       Reads stored objective plans and same-input retry status for the named
+ *       evaluation only, with a capped sample of raw scheduler order. Does not
+ *       recompute current input keys or research queues.
  *   stall --run R
  *       Where each goal's research stops between a launched mission and an
  *       EVIDENCE fact: missions, packets, fragments, work items, claims, and the
@@ -160,9 +165,99 @@ async function retire(): Promise<void> {
   console.log(`EVAL retire ${run}: ${done} goal(s) cancelled across ${projects.size} project(s)`);
 }
 
+/** A bounded view for exact structural evaluations with no research dependency. */
+async function readObjectives(run: string, only: string | undefined): Promise<void> {
+  const prefix = `Planning evaluation ${run} `;
+  const projects = await getDb().all<{ id: string; name: string }>(
+    only ? 'SELECT id, name FROM projects WHERE name = ?' :
+      "SELECT id, name FROM projects WHERE name LIKE ? ESCAPE '!' ORDER BY name",
+    [only ? projectName(run, only) : `${prefix.replaceAll('_', '!_')}%`],
+  );
+  const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+  const { OBJECTIVE_DEGRADED_RETRY_MS, repairDue } = await import('../server/services/goals/objectivePlan.ts');
+  const { readObjectiveQueueOrder } = await import('../server/services/goals/objectiveQueueOrder.ts');
+  const now = new Date();
+  const orderFor = await readObjectiveQueueOrder(now);
+  const counts = { noReading: 0, retryDue: 0, retryWaiting: 0, held: 0, inactive: 0, noObjective: 0 };
+  for (const project of projects) {
+    const kase = project.name.slice(prefix.length);
+    const goal = await getDb().get<{
+      id: string; intent: string; target_metric: string | null; created_at: string;
+      archived_at: string | null; cancelled_at: string | null; paused_at: string | null;
+    }>(
+      `SELECT id, intent, target_metric, created_at, archived_at, cancelled_at, paused_at
+         FROM workstreams WHERE project_id = ?
+        ORDER BY CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT 1`,
+      [project.id],
+    );
+    if (!goal || goal.target_metric !== null || !goal.intent.trim()) {
+      counts.noObjective += 1;
+      console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ project: project.id, goal: goal?.id ?? null, status: 'NO_OBJECTIVE' })}`);
+      continue;
+    }
+    const reading = await latestObjectiveReading(goal.id);
+    const retryAt = reading ? Date.parse(reading.createdAt) + OBJECTIVE_DEGRADED_RETRY_MS : null;
+    const retries = reading && retryAt !== null &&
+      (reading.verdict === 'DEGRADED' || repairDue(reading, new Date(retryAt)));
+    let status;
+    if (goal.archived_at || goal.cancelled_at || goal.paused_at) {
+      counts.inactive += 1;
+      status = 'INACTIVE';
+    } else if (!reading) {
+      counts.noReading += 1;
+      status = 'NO_READING';
+    } else if (retries && retryAt !== null) {
+      if (retryAt <= now.getTime()) {
+        counts.retryDue += 1;
+        status = 'SAME_INPUT_RETRY_DUE';
+      } else {
+        counts.retryWaiting += 1;
+        status = 'SAME_INPUT_RETRY_WAITING';
+      }
+    } else {
+      counts.held += 1;
+      status = 'SAME_INPUT_HELD';
+    }
+    const chosen = reading?.strategies.find((row) =>
+      (row as { strategy?: { key?: string } } | null)?.strategy?.key === reading.chosenStrategy);
+    console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({
+      project: project.id, goal: goal.id, goalCreatedAt: goal.created_at, status,
+      retryAt: status === 'SAME_INPUT_RETRY_WAITING' && retryAt !== null ? new Date(retryAt).toISOString() : null,
+      id: reading?.id ?? null, verdict: reading?.verdict, chosenStrategy: reading?.chosenStrategy,
+      createdAt: reading?.createdAt, elapsedMs: reading?.decision.elapsedMs, failedRound: reading?.decision.failedRound,
+      schedulerTurn: reading?.decision.schedulerTurn,
+      modelAttempts: reading?.calls.attempts, error: reading?.error, chosen,
+    })}`);
+    if (status !== 'INACTIVE') {
+      console.log(`EVAL_OBJECTIVE_ORDER ${kase} ${JSON.stringify(orderFor(goal.id, reading?.createdAt))}`);
+    }
+    if (reading) {
+      console.log(`EVAL_OBJECTIVE_DETAIL ${kase} ${JSON.stringify({
+        objective: goal.intent, interpretation: reading.interpretation, critique: reading.critique,
+      })}`);
+    }
+    if (Array.isArray(reading?.decision.iterations)) {
+      for (const iteration of reading.decision.iterations) {
+        const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped, revised, unparsed } = iteration;
+        console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
+        console.log(`EVAL_ITERATION_DETAIL ${kase} ${JSON.stringify({ round, found, fixed, introduced, revised, unparsed })}`);
+      }
+    }
+  }
+  const cycle = await getDb().get<Record<string, unknown>>('SELECT * FROM russell_cycle LIMIT 1');
+  console.log(`EVAL_CYCLE ${JSON.stringify(cycle ?? null)}`);
+  const { readGoalPlanningRuntime } = await import('../server/services/infra/incidents.ts');
+  console.log(`EVAL_OBJECTIVE_RUNTIME ${JSON.stringify(await readGoalPlanningRuntime(process.env['BRAIN_REVISION']))}`);
+  console.log(`EVAL_OBJECTIVE_STATUS ${JSON.stringify({ run, case: only ?? null, sampledAt: now.toISOString(), ...counts })}`);
+  console.log(`EVAL_READ ${run} ${projects.length} case(s)`);
+}
+
 async function read(): Promise<void> {
   const run = safeId(flag('run'), '--run');
   const only = flag('case');
+  if (argv.includes('--objective-only') || flag('goal') === 'objective-only') {
+    return readObjectives(run, only === undefined ? undefined : safeId(only, '--case'));
+  }
   const prefix = `Planning evaluation ${run} `;
   const projects = (await listProjects()).filter((one) => one.name.startsWith(prefix) && (!only || one.name === projectName(run, only)));
   const { readGoalPlan } = await import('../server/services/goals/plan.ts');
@@ -273,7 +368,7 @@ async function read(): Promise<void> {
         console.log(`EVAL_OBJECTIVE ${kase} ${objectiveReading?.error ?? 'no stored reading'}`);
       } else {
         const { id, verdict, chosenStrategy, decision, createdAt } = objectiveReading;
-        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound, error: objectiveReading.error })}`);
+        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound, modelAttempts: objectiveReading.calls.attempts, error: objectiveReading.error })}`);
         const iterations = Array.isArray(decision.iterations) ? decision.iterations : [];
         for (const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped } of iterations) {
           console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);

@@ -26,6 +26,7 @@
  */
 import { createHash } from 'node:crypto';
 import { getDb } from '../db/database.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso, parseJson, retryAtWithin, toJson } from './util.ts';
 import { bindRoutineWorker, getRoutine, recordRoutineCheckIn, recordWorkerSession } from './fleet.ts';
@@ -1632,7 +1633,8 @@ export function claimableStateSql(prefix: string): string {
  */
 export function purposeAdmitsSql(prefix: string): string {
   return (
-    `(COALESCE(${prefix}purpose, '') <> 'BLOCKED_LEGAL' AND (${prefix}purpose = 'BRAIN_IMPROVEMENT'` +
+    // System GB2 uses the in-process free lane, whose workers claim items rather than bins.
+    `(${prefix}project_id <> '${SYSTEM_COMMERCIAL_PROJECT_ID}' AND COALESCE(${prefix}purpose, '') <> 'BLOCKED_LEGAL' AND (${prefix}purpose = 'BRAIN_IMPROVEMENT'` +
     ` OR NOT EXISTS (SELECT 1 FROM brain_switches bs WHERE bs.name = 'brain_only_mode' AND bs.enabled = 1)` +
     ` OR ${ownerDirectedGoalBinSql(prefix)}))`
   );

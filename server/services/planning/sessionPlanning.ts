@@ -161,6 +161,11 @@ async function events(goalId: string, kind: string) {
   return (await workstreamEventsOfKind(goalId, kind, SINCE_EVER, 500)).reverse();
 }
 
+async function latestBrainSummary(goalId: string): Promise<BrainRunSummary | undefined> {
+  const [latest] = await workstreamEventsOfKind(goalId, PLANNING_EVENTS.brain, SINCE_EVER, 1);
+  return latest?.detail['summary'] as BrainRunSummary | undefined;
+}
+
 /**
  * The owner's words for a goal's contract numbers (§128): the quoted words when they are the owner's message verbatim
  * (a "condensed" or "summarised" restatement is not), and the goal record's objective as created from the owner's words.
@@ -515,7 +520,7 @@ async function planningContextFull(goalId: string) {
     });
   }
   const state = await planningState(goalId);
-  const lastRun = ((await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined) ?? null;
+  const lastRun = (await latestBrainSummary(goalId)) ?? null;
   return {
     goal: { id: goal.id, title: goal.title, intent: goal.intent },
     contract,
@@ -941,7 +946,7 @@ export async function runBrain(input: { goalId: string; actor: PlanExecutor; eva
 /** Openings the session may plan on: those linked to the goal, and those Brain's own planner weighed for it. */
 export async function admittedIds(goalId: string): Promise<string[]> {
   const linked = (await listLinks(goalId)).filter((l) => l.kind === 'OPPORTUNITY').map((l) => l.ref);
-  const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const run = await latestBrainSummary(goalId);
   // An opening Brain's planner excluded is still this goal's opening: a session may build on it once it states why the
   // exclusion is wrong (EXCLUSION_DISPUTE_UNSTATED), so it is admitted (run 8, ah-06: all three openings excluded).
   return [...new Set([...linked, ...(run?.openings ?? []).map((o) => o.opportunityId), ...(run?.excluded ?? []).map((x) => x.opportunityId)])];
@@ -954,7 +959,7 @@ export async function admittedIds(goalId: string): Promise<string[]> {
  */
 export async function accountForIds(goalId: string): Promise<string[]> {
   const linked = (await listLinks(goalId)).filter((l) => l.kind === 'OPPORTUNITY').map((l) => l.ref);
-  const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const run = await latestBrainSummary(goalId);
   return [...new Set([...linked, ...(run?.openings ?? []).map((o) => o.opportunityId)])];
 }
 
@@ -1399,7 +1404,7 @@ export async function verifyResearch(input: {
 }
 
 async function brainOpening(goalId: string, opportunityId: string) {
-  const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const run = await latestBrainSummary(goalId);
   return run?.openings?.find((o) => o.opportunityId === opportunityId) ?? null;
 }
 
@@ -1556,7 +1561,7 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
     ...(missing.length || input.revision.truncated ? { truncated: true } : {}),
   };
   const lastContribution = (await events(goalId, PLANNING_EVENTS.contribution)).pop();
-  let brainRun = ((await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined) ?? null;
+  let brainRun = (await latestBrainSummary(goalId)) ?? null;
   if (!brainRun || (lastContribution && brainRun.at < lastContribution.createdAt)) {
     const fresh = await runBrain({ goalId, actor: input.actor });
     if (fresh.running) throw new PlanningRefusal(`${fresh.error}; then submit this revision again (nothing was recorded)`, 'planning:revision');
@@ -1916,7 +1921,7 @@ export async function recordReview(input: { goalId: string; revisionId: string; 
   const conditions = input.conditions ?? [];
   if (conditions.length && input.verdict !== 'REVISE') throw new PlanningRefusal('only a REVISE review proposes conditions', 'planning:review');
   // A proposed condition names its supporting record or a genuinely absent prerequisite, or it is not recorded.
-  const lastRun = (await events(input.goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const lastRun = await latestBrainSummary(input.goalId);
   const established = Object.fromEntries((lastRun?.openings ?? []).map((o) => [o.opportunityId, (o.links ?? []).filter((l) => l.ok).map((l) => l.link)]));
   const wrong = conditionProblems(conditions, rev, await cardFactsOf([...new Set([...rev.strategy.opportunityIds, ...(rev.chain ?? []).map((c) => c.opportunityId)])]), established);
   if (wrong.length) throw new PlanningRefusal(`each proposed condition must identify its evidence or a missing prerequisite: ${wrong.join('; ')}`, 'planning:review');
@@ -2438,7 +2443,7 @@ export async function recordHandoffDecisions(goalId: string): Promise<HandoffDec
   const handed = await handedOpenings(goalId);
   if (!handed.length) return [];
   const current = (await revisions(goalId)).at(-1) ?? null;
-  const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const run = await latestBrainSummary(goalId);
   const ruledOut = new Map((run?.excluded ?? []).map((x) => [x.opportunityId, x.reason]));
   const recorded = (await events(goalId, PLANNING_EVENTS.handoff)).map((e) => e.detail as unknown as HandoffDecision);
   /*
@@ -2566,7 +2571,7 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
             // point the continuation must act on — never one where planning silently stops (independent audit, 1 and 4).
             : refusedOnCurrent || (reviewHold && !reviewHold.outage) ? 'a revision with a known structural defect'
               : null;
-  const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const run = await latestBrainSummary(goalId);
   const ruledOut = new Map((run?.excluded ?? []).map((x) => [x.opportunityId, x.reason]));
   const weighed = new Set(current ? [...current.strategy.opportunityIds, ...(current.chain ?? []).map((c) => c.opportunityId)] : []);
   const setAside = new Map((current?.excluded ?? []).map((x) => [x.opportunityId, x.why]));

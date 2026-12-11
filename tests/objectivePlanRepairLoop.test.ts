@@ -4,14 +4,19 @@
  * nothing. Now revise → re-critique repeats while rounds fix something, a bad revision is asked for again, each round
  * records what it found, fixed and introduced, and a later reading starts from what the last one rejected.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { freshProject } from './helpers.ts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { freshProject, restartDatabase } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
+import { getObjectiveReadingByKey, latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
+import { insertIntent, listIntents } from '../server/repos/intents.ts';
+import { headerOf, nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import {
   advanceObjectivePlans,
+  laneObjectiveModel,
   OBJECTIVE_DEGRADED_RETRY_MS,
   OBJECTIVE_REPAIR_STALL_ROUNDS,
+  parseStrategy,
   planObjective,
   type ObjectiveModel,
   type ObjectiveRole,
@@ -60,8 +65,8 @@ function strategy(i: number, broken: boolean, key?: string): Record<string, unkn
 }
 
 interface Script {
-  /** The revision of S1 the reviser gives in each revise round (2, 3, …): broken, fixed, or not a strategy at all. */
-  revise: (round: number) => 'broken' | 'fixed' | 'garbage';
+  /** The revision of S1 the reviser gives in each revise round (2, 3, …): broken, fixed, late, or not a strategy at all. */
+  revise: (round: number) => 'broken' | 'fixed' | 'late' | 'garbage';
   /** The critic's findings in each critique round, by strategy key. */
   critic?: (round: number, keys: string[]) => Record<string, unknown>[];
 }
@@ -76,7 +81,12 @@ function lane(script: Script) {
     if (role === 'STRATEGIST') return JSON.stringify({ strategies: MECHANISMS.map((_, i) => strategy(i, i === 0)) });
     if (role === 'CRITIC') return JSON.stringify({ findings: script.critic?.(++critiques, keys) ?? [] });
     const what = script.revise(++revisions);
-    return JSON.stringify({ strategies: keys.map((k) => (what === 'garbage' ? { key: k, name: 'no steps' } : strategy(Number(k.slice(1)) - 1, what === 'broken', k))) });
+    return JSON.stringify({ strategies: keys.map((key) => {
+      if (what === 'garbage') return { key, name: 'no steps' };
+      const candidate = strategy(Number(key.slice(1)) - 1, what === 'broken', key);
+      if (what === 'late') candidate.timeDays = { low: 61, high: 70 };
+      return candidate;
+    }) });
   };
   return { model, calls };
 }
@@ -85,6 +95,192 @@ const iterationsOf = (reading: { decision: unknown }) => (reading.decision as { 
 const s1 = (reading: { strategies: unknown[] }) => (reading.strategies as { strategy: { key: string }; status: string; rejectedBecause: string[] }[]).find((j) => j.strategy.key === 'S1')!;
 
 describe('the repair loop', () => {
+  it('keeps explicitly supplied operating premises distinct from proof of a strategy', async () => {
+    const capacity = 'The team has two staff members available.';
+    const falseCapacity = 'The team has three staff members available.';
+    const candidate = 'The candidate uses a third staff member.';
+    const id = await goal(
+      `Write the offline handbook. All case facts follow and are authoritative. ${capacity} ${candidate}`,
+      'The handbook is written and approved.',
+    );
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      if (role === 'CRITIC') return '{"findings":[]}';
+      const cards = [...prompt.matchAll(/^- (goal:[^:]+:premise:\d+) \| (.*)$/gm)];
+      expect(cards.map((card) => card[2])).toEqual([capacity]);
+      const source = cards[0]?.[1] ?? `goal:${id}:premise:1`;
+      return JSON.stringify({
+        strategies: [
+          { ...strategy(0, false), assumptions: [{ statement: capacity, basis: 'GIVEN', source }] },
+          { ...strategy(1, false), assumptions: [{ statement: falseCapacity, basis: 'GIVEN', source }] },
+          { ...strategy(2, false), assumptions: [{ statement: capacity, basis: 'EVIDENCE', source }] },
+          { ...strategy(3, false), assumptions: [{ statement: candidate, basis: 'GIVEN', source: `goal:${id}:premise:2` }] },
+        ],
+      });
+    };
+    const sendNeeds = vi.fn(async () => []);
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds }))!.reading;
+    expect(reading.verdict).toBe('PLAN_READY');
+    expect(reading.chosenStrategy).toBe('S1');
+    expect(sendNeeds).not.toHaveBeenCalled();
+    const grounded = reading.strategies as { strategy: { key: string; assumptions: { basis: string; source: string | null }[] } }[];
+    expect(grounded.map(({ strategy: one }) => one.assumptions[0]?.basis)).toEqual(['GIVEN', 'ASSUMPTION', 'ASSUMPTION', 'ASSUMPTION']);
+  });
+
+  it('asks writers to re-ground case assumptions while retaining unsupported schedule claims', async () => {
+    const staff = 'Two staff members are available for each of the five slots.';
+    const checks = 'Four canisters require a one-slot surface check by one person in the staging area, and one person can check two at a time.';
+    const transfer = 'Transfer can occur only after all canisters in that batch have passed a surface check.';
+    const id = await goal(`Move the collection. All case facts follow and are authoritative. ${staff} ${checks} ${transfer}`, 'The collection is sealed.');
+    const prompts: string[] = [];
+    const criticPrompts: string[] = [];
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      if (role === 'CRITIC') {
+        criticPrompts.push(prompt);
+        return '{"findings":[]}';
+      }
+      prompts.push(prompt);
+      const assumptions = [
+        { statement: 'All four canisters requiring checks can be handled by two staff in one slot', basis: 'ASSUMPTION' },
+        { statement: 'Transfer can occur immediately after checks', basis: 'GIVEN', source: `goal:${id}:premise:3` },
+      ];
+      if (role === 'STRATEGIST') return JSON.stringify({ strategies: [0, 1, 2, 3].map((n) => ({ ...strategy(n, true), assumptions })) });
+      return '{"strategies":[]}';
+    };
+    const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+    expect(prompts.length).toBeGreaterThan(1);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('Replace restatements of a given premise with its exact quote and ref.');
+      expect(prompt).toContain('Show combinations or calculations separately, and keep any extra condition as an ASSUMPTION.');
+    }
+    expect(criticPrompts).not.toHaveLength(0);
+    for (const prompt of criticPrompts) {
+      expect(prompt).toContain('Given premises for this case only');
+      expect(prompt).not.toContain('In each returned strategy');
+      expect(prompt).not.toContain('Show combinations or calculations separately');
+    }
+    expect(s1(reading).strategy).toMatchObject({ assumptions: [
+      { basis: 'ASSUMPTION', source: null },
+      { basis: 'ASSUMPTION', source: null },
+    ] });
+  });
+
+  it('checks a premise against the full submitted statement before clipping its display text', () => {
+    const premise = `${'Existing procedure identifier '.padEnd(299, 'x')}.`;
+    const source = 'goal:fixture:premise:1';
+    const sources = new Map([[source, { ref: source, text: premise, given: true as const }]]);
+    const assumption = { statement: `${premise} This authorizes additional work.`, basis: 'GIVEN', source };
+    const parsed = parseStrategy({ ...strategy(0, false), assumptions: [assumption] }, sources, 'S1');
+    expect(parsed?.assumptions).toEqual([{ statement: premise, basis: 'ASSUMPTION', source: null }]);
+  });
+
+  it.each([
+    ['No outside research or actions are permitted.', false],
+    ['No external research is permitted.', false],
+    ['No outside research is required.', true],
+    ['If the handbook is complete, no outside research is permitted.', true],
+  ])('preserves an unresolved assumption and respects the literal source rule %s', async (rule, maySend) => {
+    const id = await goal(`Write an offline operations handbook within 60 days. ${rule}`, 'An approved handbook used by the team');
+    const sendNeeds = vi.fn(async () => []);
+    const available = lane({ revise: () => 'fixed' });
+    const reading = (await planObjective(id, { now, model: available.model, construction: false, sendNeeds }))!.reading;
+    expect(reading.verdict).toBe('NEEDS_EVIDENCE');
+    expect(reading.decision.questions).toContain('Is it true that team leads give an hour each?');
+    expect(sendNeeds).toHaveBeenCalledTimes(maySend ? 1 : 0);
+  });
+
+  it('does not treat an asserted commercial premise as evidence of customer payment', async () => {
+    const payment = 'Local retailers will pay $500 for this service.';
+    const id = await goal(`Earn $10,000 in revenue by selling bookkeeping services within 90 days. All case facts follow and are authoritative. ${payment}`, 'Customers pay $10,000');
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      if (role === 'CRITIC') return '{"findings":[]}';
+      expect(prompt).not.toContain('Given premises for this case only');
+      const assumption = { statement: payment, basis: 'GIVEN', source: `goal:${id}:premise:1` };
+      return JSON.stringify({ strategies: MECHANISMS.map((_, i) => ({ ...strategy(i, false, `S${i + 1}`), assumptions: [assumption] })) });
+    };
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: async () => [] }))!.reading;
+    expect(reading.interpretation.commercial).toBe(true);
+    expect(reading.verdict).not.toBe('PLAN_READY');
+    expect(reading.strategies).toContainEqual(expect.objectContaining({ strategy: expect.objectContaining({ assumptions: [{ statement: payment, basis: 'ASSUMPTION', source: null }] }) }));
+  });
+
+  it('stores the governing snapshot with the new reading when the header changes during model work', async ({ onTestFinished }) => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const gate = await import('../server/services/intent/gate.ts');
+    gate.forgetIntentCache();
+    onTestFinished(gate.forgetIntentCache);
+    const governing = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
+    const revision = '1234567890abcdef1234567890abcdef12345678';
+    const correction = nextIntentVersion({
+      ...governing, verbatim: `${governing.verbatim}\nTest-fixture correction while the reading is underway.`, sourceLocator: 'local test fixture', createdAt: new Date().toISOString(),
+    }, governing);
+    const healthy = lane({ revise: () => 'fixed' });
+    let changed = false;
+    const model: ObjectiveModel = async (...args) => {
+      if (!changed) {
+        changed = true;
+        await insertIntent(correction);
+        expect((await listIntents(gate.PLANNING_SYSTEM_INTENT)).at(-1)).toEqual(correction);
+      }
+      return healthy.model(...args);
+    };
+    const options = { now, revision, model, construction: false, sendNeeds: async () => [] };
+    expect(await advanceObjectivePlans(now, options)).toMatchObject({ read: 1, goalId: id });
+    const first = (await latestObjectiveReading(id))!;
+    expect(changed).toBe(true);
+    const exact = await getObjectiveReadingByKey(id, first.readingKey);
+    expect(exact).toMatchObject({ id: first.id, decision: { schedulerTurn: 'REGULAR', provenance: { governingIntent: headerOf(governing), codeRevision: revision } } });
+
+    const firstModelCalls = healthy.calls.length;
+    const capture = vi.spyOn(gate, 'storedIntents');
+    try {
+      expect(await planObjective(id, options)).toEqual({ reading: exact, created: false });
+      expect(await advanceObjectivePlans(now, options)).toMatchObject({ read: 0, skipped: 'no goal due' });
+      // Reproduce the row shape of a held reading written before this field existed.
+      const legacyDecision = { ...exact!.decision };
+      delete legacyDecision.provenance;
+      await getDb().run('UPDATE goal_objective_readings SET decision = ? WHERE id = ?', [JSON.stringify(legacyDecision), exact!.id]);
+      const legacy = await planObjective(id, options);
+      expect(legacy).toMatchObject({ reading: { id: exact!.id, decision: legacyDecision }, created: false });
+      expect(legacy?.reading.decision).not.toHaveProperty('provenance');
+      expect(capture).not.toHaveBeenCalled();
+      expect(healthy.calls).toHaveLength(firstModelCalls);
+    } finally {
+      capture.mockRestore();
+    }
+    const nextRevision = '9'.repeat(40);
+    const second = (await planObjective(id, { ...options, revision: nextRevision }))!;
+    expect(second.created).toBe(true);
+    expect(second.reading.id).not.toBe(first.id);
+    expect(second.reading.decision).toMatchObject({ provenance: { governingIntent: headerOf(correction), codeRevision: nextRevision } });
+    expect(second.reading.decision).not.toHaveProperty('schedulerTurn');
+  });
+
+  it.each(['missing', 'broken', 'unavailable'])('leaves a %s stored governing header and a partial revision visibly unknown without seeding', async (origin) => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const gate = await import('../server/services/intent/gate.ts');
+    gate.forgetIntentCache();
+    if (origin === 'broken') {
+      await gate.seedOwnerIntents();
+      await getDb().run('UPDATE owner_intents SET digest = ? WHERE intent_id = ? AND version = 1', ['invalid digest', gate.PLANNING_SYSTEM_INTENT]);
+    }
+    const before = await listIntents(gate.PLANNING_SYSTEM_INTENT);
+    expect(before.some((intent) => intent.digest === 'invalid digest')).toBe(origin === 'broken');
+    if (origin === 'missing') expect(before).toEqual([]);
+    const capture = vi.spyOn(gate, 'storedIntents');
+    if (origin === 'unavailable') capture.mockRejectedValueOnce(new Error('governing header store unavailable'));
+    try {
+      const result = await planObjective(id, { now, revision: '1234567890ab', model: null, construction: false });
+      expect(result).toMatchObject({ created: true, reading: { verdict: 'DEGRADED' } });
+      const exact = await getObjectiveReadingByKey(id, result!.reading.readingKey);
+      expect(exact).toMatchObject({ id: result!.reading.id, decision: { provenance: { governingIntent: null, codeRevision: null } } });
+      expect(capture.mock.calls).toEqual([[gate.PLANNING_SYSTEM_INTENT]]);
+      expect(await listIntents(gate.PLANNING_SYSTEM_INTENT)).toEqual(before);
+    } finally {
+      capture.mockRestore();
+      gate.forgetIntentCache();
+    }
+  });
+
   it('repairs a strategy in round 3 and accepts it, recording found, fixed and introduced for each round', async () => {
     const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
     // Round 2: the dependency is fixed, but the critic finds a new defect; round 3: that one is fixed too.
@@ -105,6 +301,17 @@ describe('the repair loop', () => {
     expect(it[2]!.introduced).toEqual([]);
     expect(it[2]!.found).toEqual([]);
     expect(it[2]!.stopped).toBe('NO_CRITICAL');
+  });
+
+  it('shows the next writer which deterministic checks changed in its own repair', async () => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const { model, calls } = lane({ revise: (round) => round === 2 ? 'late' : 'fixed' });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const revisions = calls.filter((call) => call.role === 'REVISER');
+    expect(revisions[0]!.prompt).not.toContain('Prior repair changed deterministic checks');
+    expect(revisions[1]!.prompt).toMatch(/Prior repair changed deterministic checks: no longer failed \[MISSING_DEPENDENCY\].*newly failed \[INFEASIBLE_TIMING\]/);
+    expect(calls.filter((call) => call.role === 'CRITIC').every((call) => !call.prompt.includes('Prior repair changed deterministic checks'))).toBe(true);
+    expect(s1(reading).status).toBe('SURVIVED');
   });
 
   it('revises an impossible dependency schedule even if the critic reports no findings', async () => {
@@ -155,6 +362,24 @@ describe('the repair loop', () => {
     expect(s1(reading).rejectedBecause.join(' ')).toMatch(/MISSING_DEPENDENCY.*\(code, critique round 3\)/);
   });
 
+  it('distinguishes code checks from critic findings in revision without clearing unresolved criticals', async () => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const { model, calls } = lane({
+      revise: () => 'fixed',
+      critic: (_round, keys) => keys.includes('S1')
+        ? [{ strategy: 'S1', kind: 'OTHER', severity: 'CRITICAL', detail: 'no reviewer signs off the chapters', constraint: '' }]
+        : [],
+    });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const prompt = calls.find((c) => c.role === 'REVISER')!.prompt;
+    expect(prompt).toContain('[CODE CRITICAL MISSING_DEPENDENCY]');
+    expect(prompt).toContain('[MODEL CRITICAL OTHER] no reviewer signs off the chapters');
+    expect(prompt).toContain('check its claim against the exact stated premise and the affected step');
+    expect(prompt).not.toContain('each confirmed by code');
+    expect(s1(reading).status).toBe('REJECTED');
+    expect(s1(reading).rejectedBecause.join(' ')).toMatch(/no reviewer signs off the chapters \(critic, critique round \d+\)/);
+  });
+
   it('a revision that does not parse is asked for again, never a rejection', async () => {
     const id = await goal('Write the operations handbook for our team within 120 days', 'A handbook the team uses');
     const { model } = lane({ revise: (round) => (round === 2 ? 'garbage' : 'fixed') });
@@ -165,6 +390,45 @@ describe('the repair loop', () => {
     expect(it[2]).toMatchObject({ round: 3, revised: ['S1'] });
     expect(s1(reading).status).toBe('SURVIVED');
     expect(JSON.stringify(reading.strategies)).not.toMatch(/no valid revision/);
+  });
+
+  it('uses the complete keyed revision shape and identifies the unusable prior reply on retry', async () => {
+    const id = await goal('Write the operations handbook for our team within 120 days', 'A handbook the team uses');
+    const { model, calls } = lane({ revise: (round) => (round === 2 ? 'garbage' : 'fixed') });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const revisions = calls.filter((call) => call.role === 'REVISER');
+    expect(revisions).toHaveLength(2);
+    expect(revisions[0]!.prompt).toContain('{"strategies":[{"key":"<the same key>","name":');
+    expect(revisions[0]!.prompt).not.toContain('No parseable revision for key');
+    expect(revisions[1]!.prompt).toContain('No parseable revision for key S1 in the preceding round');
+    expect(revisions[1]!.prompt).toContain('Keep its key and include every required field at the top level of the strategy.');
+    expect(iterationsOf(reading)[1]).toMatchObject({ revised: [], unparsed: ['S1'] });
+    expect(iterationsOf(reading)[2]).toMatchObject({ revised: ['S1'], unparsed: [] });
+    expect(reading.critique).toHaveLength(2);
+    expect(s1(reading).status).toBe('SURVIVED');
+  });
+
+  it.each([true, false])('retries an unusable reply on the last repair round (retry usable: %s)', async (usable) => {
+    const id = await goal('Write the operations handbook for our team within 120 days', 'A handbook the team uses');
+    const { model, calls } = lane({
+      revise: (attempt) => attempt === 6 || (attempt === 7 && !usable) ? 'garbage' : 'fixed',
+      critic: (round) => round < 6 ? [{
+        strategy: 'S1',
+        kind: round % 2 ? 'OTHER' : 'UNHANDLED_OBLIGATION',
+        severity: 'CRITICAL',
+        detail: round % 2 ? 'no reviewer signs off the chapters' : 'no owner is assigned to publish the handbook',
+      }] : [],
+    });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const revisions = calls.filter((call) => call.role === 'REVISER');
+    expect(revisions).toHaveLength(6);
+    expect(revisions[5]!.prompt).toContain('No parseable revision in the preceding attempt');
+    expect(iterationsOf(reading)).toHaveLength(6);
+    expect(iterationsOf(reading)[5]).toMatchObject(usable
+      ? { round: 6, revised: ['S1'], unparsed: [], stopped: 'NO_CRITICAL' }
+      : { round: 6, revised: [], unparsed: ['S1'], stopped: 'MAX_ROUNDS' });
+    expect(s1(reading).status).toBe(usable ? 'SURVIVED' : 'REJECTED');
+    expect(reading.verdict).not.toBe('DEGRADED');
   });
 
   it('a reading left with confirmed critical findings is due again after the retry interval, and the next one repairs what it rejected', async () => {
@@ -198,5 +462,259 @@ describe('the repair loop', () => {
     expect(iterationsOf(reading)[1]!.fixed.map((d) => d.kind)).toEqual(['MISSING_DEPENDENCY']);
     // A reading with nothing left critical is held.
     expect(await advanceObjectivePlans(new Date(later.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), { model: healthy.model, construction: false })).toMatchObject({ read: 0, skipped: 'no goal due' });
+  });
+
+  it.each(['confirmed critical', 'failed re-critique'])('gives %s a bounded turn before ordinary refresh and resumes regular order after restart', async (unfinished) => {
+    const older = lane({ revise: () => 'fixed' });
+    const olderRevision = 'aaaaaaaaaaaa';
+    const currentRevision = 'bbbbbbbbbbbb';
+    const modelOptions = { construction: false, sendNeeds: (async () => []) as never };
+    const ordinary = [];
+    const broken = lane({ revise: () => 'broken' });
+    for (let index = 0; index < 5; index++) {
+      const id = await goal(`Write handbook volume ${index + 1} within 60 days`, 'A handbook the team uses');
+      ordinary.push(id);
+      await planObjective(id, { ...modelOptions, model: index === 1 ? broken.model : older.model, revision: olderRevision, now: new Date(now.getTime() + index) });
+    }
+    const changed = (await latestObjectiveReading(ordinary[1]!))!;
+    expect(s1(changed).status).toBe('REJECTED');
+    await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', ['A handbook with current operating procedures', ordinary[1]!]);
+    const repair = await goal('Write the shift handoff handbook within 60 days', 'A handbook the team uses');
+    const repairAt = new Date(now.getTime() + 5 * 60_000);
+    let critiques = 0;
+    const failedCritic: ObjectiveModel = async (...args) => {
+      if (args[0] === 'CRITIC' && ++critiques > 1) return 'Reply without the required findings';
+      return broken.model(...args);
+    };
+    const model = unfinished === 'failed re-critique' ? failedCritic : broken.model;
+    const first = (await planObjective(repair, { ...modelOptions, model, now: repairAt, revision: currentRevision }))!.reading;
+    if (unfinished === 'failed re-critique') expect(first).toMatchObject({ verdict: 'DEGRADED', decision: { failedRound: { stage: 're-critique' } } });
+    else expect(s1(first).status).toBe('REJECTED');
+    const nextRepair = await goal('Write the quality control handbook within 60 days', 'A handbook used for batch audits');
+    const nextRepairFirst = (await planObjective(nextRepair, { ...modelOptions, model: lane({ revise: () => 'broken' }).model, now: new Date(repairAt.getTime() + 1), revision: currentRevision }))!.reading;
+
+    const fresh = await goal('Write a first checklist within 60 days', 'A checklist used during shift changes');
+    const dueAt = new Date(repairAt.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+    const options = { ...modelOptions, model: older.model, revision: currentRevision };
+    expect(await advanceObjectivePlans(new Date(dueAt.getTime() - 1), options)).toMatchObject({ read: 1, goalId: fresh });
+    expect((await latestObjectiveReading(repair))?.id).toBe(first.id);
+
+    const query = vi.spyOn(getDb(), 'all');
+    let startModel!: () => void;
+    let releaseModel!: () => void;
+    const started = new Promise<void>((resolve) => { startModel = resolve; });
+    const released = new Promise<void>((resolve) => { releaseModel = resolve; });
+    const preference = advanceObjectivePlans(dueAt, { ...options, model: async (...args) => {
+      startModel();
+      await released;
+      return older.model(...args);
+    } });
+    try {
+      await started;
+      expect(await advanceObjectivePlans(dueAt, options)).toMatchObject({ read: 0, skipped: 'a reading is in flight' });
+      releaseModel();
+      expect(await preference).toMatchObject({ read: 1, goalId: repair });
+      const batch = query.mock.calls.filter(([sql]) => sql.includes('JOIN goal_objective_readings r ON r.id'));
+      expect(batch).toHaveLength(1);
+      expect(batch[0]?.[1]?.length).toBeLessThanOrEqual(9);
+    } finally {
+      releaseModel();
+      query.mockRestore();
+      await preference;
+    }
+    expect(await latestObjectiveReading(repair)).toMatchObject({
+      readingKey: `${first.readingKey}~1`, decision: { schedulerTurn: 'PREFERRED_REPAIR' },
+    });
+    await restartDatabase();
+    expect(await advanceObjectivePlans(new Date(dueAt.getTime() + 1), options)).toMatchObject({ read: 1, goalId: ordinary[0] });
+    expect(await latestObjectiveReading(ordinary[0]!)).toMatchObject({ decision: { schedulerTurn: 'REGULAR' } });
+    expect((await latestObjectiveReading(nextRepair))?.id).toBe(nextRepairFirst.id);
+    const database = getDb();
+    const originalAll = database.all.bind(database);
+    const failMetadata = vi.spyOn(database, 'all').mockImplementationOnce(originalAll).mockRejectedValueOnce(new Error('optional metadata unavailable'));
+    try {
+      expect(await advanceObjectivePlans(new Date(dueAt.getTime() + 2), options)).toMatchObject({ read: 1, goalId: ordinary[1] });
+      expect((await latestObjectiveReading(ordinary[1]!))?.inputsDigest).not.toBe(changed.inputsDigest);
+    } finally {
+      failMetadata.mockRestore();
+    }
+    expect(await advanceObjectivePlans(new Date(dueAt.getTime() + 3), options)).toMatchObject({ read: 1, goalId: nextRepair });
+  }, 45_000);
+
+});
+
+describe('objective generation breadth across readings', () => {
+  const opts = { construction: false, sendNeeds: (async () => []) as never };
+  const next = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+  const closedIntent = 'Produce a complete internal handbook within 120 days. All case facts follow and are authoritative. The team has two staff members available. The internal notes are already available.';
+
+  function generate(indices: number[], critiqueReply = '{"findings":[]}') {
+    const roles: ObjectiveRole[] = [];
+    const model: ObjectiveModel = async (role) => {
+      roles.push(role);
+      return role === 'STRATEGIST'
+        ? JSON.stringify({ strategies: indices.map((i) => {
+            const proposal = strategy(i, false);
+            if (i === 0) (proposal.steps as { days?: number }[])[0]!.days = undefined;
+            return proposal;
+          }) })
+        : critiqueReply;
+    };
+    return { model, roles };
+  }
+
+  it.each([true, false])('only carries unjudged generation candidates on the same inputs (%s)', async (sameInputs) => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const first = generate([0, 1]);
+    const short = (await planObjective(id, { ...opts, now, model: first.model }))!.reading;
+    expect(short.verdict).toBe('DEGRADED');
+    expect(short.strategies).toHaveLength(2);
+    expect(short.critique).toEqual([]);
+    expect(first.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+    if (!sameInputs) await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', ['A handbook with a coverage appendix', id]);
+
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    if (sameInputs) {
+      expect(second.roles).toEqual(['STRATEGIST', 'CRITIC']);
+      expect(retry.decision.generationCarry).toEqual({ readingId: short.id, candidates: 2 });
+      expect(retry.decision.acrossReadings).toBeUndefined();
+      expect(retry.critique).toHaveLength(1);
+      expect(retry.strategies.map((j) => (j as { strategy: { mechanism: string } }).strategy.mechanism)).toEqual(MECHANISMS);
+      expect(retry.strategies[0]).toMatchObject({ strategy: { steps: [expect.objectContaining({ days: null }), expect.anything()] } });
+    } else {
+      expect(retry.verdict).toBe('DEGRADED');
+      expect(retry.decision.generationCarry).toBeUndefined();
+      expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+      expect(retry.critique).toEqual([]);
+    }
+  });
+
+  it('does not carry candidates when a linked source changes under the same ref', async () => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const { linkWorkstream, supersedeLink } = await import('../server/repos/register.ts');
+    const source = { workstreamId: id, kind: 'PASSAGE', ref: 'psg_handbook_notes', relation: 'EVIDENCE', recordedBy: 'BRAIN' } as const;
+    const link = await linkWorkstream({ ...source, label: 'The operations notes contain an inventory' });
+    const short = (await planObjective(id, { ...opts, now, model: generate([0, 1]).model }))!.reading;
+    expect(short.verdict).toBe('DEGRADED');
+    expect(await supersedeLink(link.id, 'Corrected source label')).toBe(true);
+    await linkWorkstream({ ...source, label: 'The operations notes omit the inventory' });
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    expect(retry.verdict).toBe('DEGRADED');
+    expect(retry.decision.generationCarry).toBeUndefined();
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+  });
+
+  it('does not carry candidates when the owner supplied no authoritative premise block', async () => {
+    const id = await goal('Produce a complete internal handbook within 120 days', 'An independently checked handbook');
+    await planObjective(id, { ...opts, now, model: generate([0, 1]).model });
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    expect(retry.verdict).toBe('DEGRADED');
+    expect(retry.decision.generationCarry).toBeUndefined();
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+  });
+
+  it.each([true, false])('passes carried writer identities to the critic (source route reported: %s)', async (reported) => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const first = generate([0, 1]);
+    const short = (await planObjective(id, { ...opts, now, model: (role, system, prompt, options) => {
+      options?.onRequested?.('configured-alias');
+      if (reported) options?.onServed?.('prior-writer');
+      return first.model(role, system, prompt, options);
+    } }))!.reading;
+    const second = generate([2, 3]);
+    const suppliedRoutes: unknown[] = [];
+    const retry = (await planObjective(id, { ...opts, now: next, model: (role, system, prompt, options) => {
+      if (role === 'STRATEGIST') options?.onServed?.('current-writer');
+      if (role === 'CRITIC') suppliedRoutes.push(options?.writerRoutes);
+      return second.model(role, system, prompt, options);
+    } }))!.reading;
+    expect(retry.decision.generationCarry).toMatchObject({ readingId: short.id, candidates: 2 });
+    const inherited = { labels: reported ? ['prior-writer'] : [], incomplete: !reported };
+    expect(retry.calls.carriedWriterRoutes).toEqual(inherited);
+    expect(suppliedRoutes).toEqual([{ labels: [...inherited.labels, 'current-writer'], incomplete: inherited.incomplete }]);
+  });
+
+  it('keeps carried model observations through a second shortfall and rejects an overlapping re-critique', async () => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const writerModels = ['prior-model', 'conflicting-prior-model'];
+    let calls = 0;
+    const first = generate([0, 1, 2, 3]);
+    const short = (await planObjective(id, { ...opts, now, model: async (role, system, prompt, options) => {
+      options?.onServed?.('prior-writer');
+      if (++calls === 1) options?.onReportedModels?.(writerModels);
+      const reply = JSON.parse(await first.model(role, system, prompt, options));
+      reply.strategies[2].steps = [];
+      reply.strategies[3].steps = [];
+      return JSON.stringify(reply);
+    } }))!.reading;
+    expect(short.strategies).toHaveLength(2);
+    expect(first.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+
+    const second = generate([2, 2]);
+    const stillShort = (await planObjective(id, { ...opts, now: next, model: (role, system, prompt, options) => {
+      options?.onServed?.('second-writer');
+      return second.model(role, system, prompt, options);
+    } }))!.reading;
+    expect(stillShort.decision.generationCarry).toMatchObject({ readingId: short.id, candidates: 2 });
+    expect(stillShort.calls.carriedWriterRoutes).toEqual({ labels: ['prior-writer'], incomplete: false, reportedModels: writerModels });
+    expect(stillShort.strategies).toHaveLength(3);
+    expect(stillShort.critique).toEqual([]);
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+
+    let critiques = 0;
+    const model = laneObjectiveModel({
+      config: {
+        url: 'http://router.test/v1', key: null, models: ['current-writer', 'critic-alias'],
+        dailyBudget: 10, timeoutMs: 1000, alternateModel: 'alternate-critic',
+      },
+      completer: async (_config, route, _system, prompt, options) => {
+        options?.onServed?.(route);
+        if (options?.json) {
+          if (++critiques === 1) {
+            options.onReportedModels?.(['independent-model']);
+            return '{"findings":[{"strategy":"S1","kind":"OTHER","severity":"CRITICAL","detail":"no reviewer signs off the chapters","constraint":""}]}';
+          }
+          options.onReportedModels?.([route === 'critic-alias' ? writerModels[1]! : 'alternate-model']);
+          return '{"findings":[]}';
+        }
+        options?.onReportedModels?.(['current-model']);
+        const revising = /^- S1 \|/m.test(prompt);
+        return JSON.stringify({ strategies: revising ? [strategy(0, false, 'S1')] : [strategy(3, false)] });
+      },
+    })!;
+    const complete = (await planObjective(id, {
+      ...opts, now: new Date(next.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), model,
+    }))!.reading;
+    expect(complete.decision.generationCarry).toMatchObject({ readingId: stillShort.id, candidates: 3 });
+    expect(complete.calls.carriedWriterRoutes).toEqual({
+      labels: ['prior-writer', 'second-writer'], incomplete: false, reportedModels: writerModels,
+    });
+    expect(complete.strategies.map((row) => (row as { strategy: { mechanism: string } }).strategy.mechanism)).toEqual(MECHANISMS);
+    const attempts = Array.isArray(complete.calls.attempts) ? complete.calls.attempts : [];
+    expect(attempts.map(({ role, requestedModel, outcome }) => ({ role, requestedModel, outcome }))).toEqual([
+      { role: 'STRATEGIST', requestedModel: 'current-writer', outcome: 'ANSWERED' },
+      { role: 'CRITIC', requestedModel: 'critic-alias', outcome: 'ANSWERED' },
+      { role: 'REVISER', requestedModel: 'current-writer', outcome: 'ANSWERED' },
+      { role: 'CRITIC', requestedModel: 'critic-alias', outcome: 'FAILED' },
+      { role: 'CRITIC', requestedModel: 'alternate-critic', outcome: 'ANSWERED' },
+    ]);
+    expect(attempts[3]).toMatchObject({ reportedModels: [writerModels[1]] });
+    expect(complete.critique).toHaveLength(2);
+    expect(s1(complete).status).toBe('SURVIVED');
+  });
+
+  it('does not carry proposals from a failed initial critique as a generation shortfall', async () => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const first = generate([0, 1, 2, 3], '');
+    const unjudged = (await planObjective(id, { ...opts, now, model: first.model }))!.reading;
+    expect(unjudged.decision.failedRound).toMatchObject({ stage: 'initial-critique' });
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    expect(retry.verdict).toBe('DEGRADED');
+    expect(retry.decision.generationCarry).toBeUndefined();
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
   });
 });

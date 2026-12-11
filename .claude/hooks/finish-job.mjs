@@ -1341,7 +1341,7 @@ export function check(l, { fetch = true } = {}) {
   if (word === 'DELIVER') arm(l, deliverPrompt(l));
   else if (word === 'CONTINUE') arm(l, continuePrompt(l, verdict, shift), { renew: progressed });
   else disarm(l);
-  l.lastCheck = { at: new Date().toISOString(), word, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
+  l.lastCheck = { at: new Date().toISOString(), word, revision: g.ok ? g.head : null, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
   saveLedger(l);
   // After the save: a Bash timeout during the capture can then lose only the capture, never the check's own result.
   if (word === 'DONE' || word === 'BLOCKED') {
@@ -1357,6 +1357,27 @@ export function check(l, { fetch = true } = {}) {
  * changes the check's word, and a capture that cannot run is noted on the ledger, not raised. One record per distinct
  * claim (the same rows checked twice are one claim).
  */
+/** Read native Codex owner turns only from the session rollout. Assistant and tool events are not authority. */
+export function codexClaimOwner(jsonl, sessionId, digests) {
+  const expected = new Set(digests ?? []);
+  if (expected.size === 0) return [];
+  const messages = new Map();
+  let bound = false;
+  for (const line of jsonl.split('\n')) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.type === 'session_meta') {
+      if (entry.payload?.id !== sessionId) return [];
+      bound = true;
+    }
+    const text = entry?.type === 'event_msg' && entry.payload?.type === 'user_message' ? entry.payload.message : null;
+    if (!bound || typeof text !== 'string' || /^FINISH-JOB CODEX CONTINUATION\b|^Continuation run\b/.test(text.trim())) continue;
+    const digest = createHash('sha256').update(text.trim()).digest('hex');
+    if (expected.has(digest) && !messages.has(digest)) messages.set(digest, { at: entry.timestamp ?? '', text });
+  }
+  return messages.size === expected.size ? [...expected].map((digest) => messages.get(digest)) : [];
+}
+
 function captureClaim(l, g) {
   try {
     const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status]), ...(l.trial?.returned ? [l.trial.returned.claimId] : [])]));
@@ -1371,8 +1392,9 @@ function captureClaim(l, g) {
     }
     // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
     if ((l.trial.attempts[fp] ?? 0) >= 3) return;
-    const t = transcriptFor(l.sessionId);
-    if (!t || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
+    const native = process.env.FINISH_JOB_STOP_DRIVER === 'codex';
+    const t = native ? process.env.FINISH_JOB_CODEX_TRANSCRIPT : transcriptFor(l.sessionId);
+    if ((!t && !(native && l.continuation?.owner?.length)) || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
       l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
       return;
     }
@@ -1382,7 +1404,16 @@ function captureClaim(l, g) {
     const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
     // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
     // scheduled prompt that started this session is not the owner's.
-    const said = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
+    const inherited = l.continuation?.owner ?? [];
+    const inheritedDigests = new Set(inherited.map((m) => createHash('sha256').update(m.text.trim()).digest('hex')));
+    const localDigests = (l.ownerDigests ?? []).filter((digest) => !inheritedDigests.has(digest));
+    const said = native
+      ? (t ? codexClaimOwner(fs.readFileSync(t, 'utf8'), l.sessionId, localDigests) : [])
+      : (t ? humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from) : []);
+    if (native && said.length !== localDigests.length) {
+      l.trial.skipped = { at: l.lastCheck.at, why: 'Codex owner turns could not be matched to the active ledger' };
+      return;
+    }
     const since = Date.parse(l.createdAt) - 10 * 60_000;
     const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
     // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
@@ -1405,11 +1436,19 @@ function captureClaim(l, g) {
     // 75 s keeps a DONE check inside a Bash call's default 120 s. The readings have their own 45 s budget.
     const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', '-', '--fp', fp], { cwd: root(), encoding: 'utf8', input, timeout: 90_000 });
     l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
-    if (r.status === 0) l.trial.captured.push(fp);
-    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
+    if (r.status === 0 && /^captured \S+ \(/m.test(r.stdout ?? '')) l.trial.captured.push(fp);
+    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last || 'The trial writer returned no capture receipt.' };
   } catch (e) {
     l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
   }
+}
+
+/** An explicit CLI check may have finished before the native hook supplied its rollout path. */
+export function captureCodexTerminal(sessionId) {
+  const ledger = loadLedger(sessionId);
+  if (!ledger?.lastCheck || !['DONE', 'BLOCKED'].includes(ledger.lastCheck.word)) return;
+  captureClaim(ledger, gitInfo(false));
+  saveLedger(ledger);
 }
 
 // ---------------------------------------------------------------- the correction loop
@@ -1478,7 +1517,7 @@ export function pullReturned(l, { force = false } = {}) {
   if (!newest) return null;
   const v = rec.readRec(`claims/${newest.id}/verdict.json`);
   // Not judged yet: the claim awaits its independent verdict, and an older rejection is superseded by it.
-  if (!v || typeof v.word !== 'string') return null;
+  if (!v || typeof v.word !== 'string' || (v.claimId !== undefined && v.claimId !== newest.id)) return null;
   if (ACCEPTED_WORDS.has(v.word)) {
     if (l.trial.returned) (l.trial.returnsClosed ??= []).push({ claimId: l.trial.returned.claimId, by: newest.id, word: v.word });
     l.trial.returned = null;
@@ -1488,7 +1527,7 @@ export function pullReturned(l, { force = false } = {}) {
   const ownerDigests = new Set(l.ownerDigests ?? []);
   const knownTurns = (Array.isArray(newest.owner) ? newest.owner : [])
     .filter((m) => typeof m?.text === 'string' && ownerDigests.has(createHash('sha256').update(m.text.trim()).digest('hex')));
-  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET')
+  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET' && f.status !== 'NOT_MATERIAL')
     .map((f) => {
       const requirementId = String(f.requirementId);
       const quote = typeof f.text === 'string' ? f.text.trim() : '';
@@ -2008,6 +2047,39 @@ export function ledgerFromTranscript(jsonl) {
   }
 }
 
+export function unfinishedReport(l) {
+  const rows = new Map((l.lastCheck?.rows ?? []).map((row) => [row.id, row]));
+  const returned = l.trial?.returned;
+  const findings = new Map((returned?.findings ?? []).map((finding) => [finding.requirementId, finding]));
+  return {
+    sessionId: l.sessionId,
+    origin: l.continuation?.origin ?? l.sessionId,
+    ownerDigests: l.ownerDigests ?? [],
+    localStatus: l.status,
+    checkedAt: l.lastCheck?.at ?? null,
+    checkedRevision: l.lastCheck?.revision ?? null,
+    requirements: l.requirements.map((requirement) => {
+      const row = rows.get(requirement.id);
+      const finding = findings.get(requirement.id);
+      const evidence = requirement.evidence ?? [];
+      const status = finding ? 'returned_for_correction'
+        : requirement.block ? 'blocker_claimed'
+        : row?.status === 'done' ? 'locally_checked'
+        : evidence.length || requirement.wait ? 'in_progress'
+        : !row || row.status === 'open' ? 'no_work_recorded' : 'cannot_determine';
+      return {
+        id: requirement.id, text: requirement.text, source: requirement.source, status,
+        localCheck: row ?? null, evidence, claimedBlocker: requirement.block ?? null,
+        wait: requirement.wait ?? null,
+        returnedFinding: finding ? { claimId: returned.claimId, ...finding } : null,
+        nextAction: finding?.why || (requirement.block ? 'Verify the claimed prerequisite independently.'
+          : row?.status === 'done' ? 'Obtain independent evidence for this requirement.'
+          : row?.detail || 'Identify and implement the missing outcome.'),
+      };
+    }),
+  };
+}
+
 function brief(l) {
   const rows = l.lastCheck?.rows ?? l.requirements.map((r) => ({ id: r.id, status: 'open', detail: 'not yet checked' }));
   const text = Object.fromEntries(l.requirements.map((r) => [r.id, r.text]));
@@ -2022,6 +2094,7 @@ function brief(l) {
 export function sessionContext(event) {
   const sid = event.session_id;
   if (!sid) return '';
+  const correction = returnRejected(sid);
   let l = loadLedger(sid);
   if (!l && event.transcript_path) {
     try {
@@ -2035,7 +2108,7 @@ export function sessionContext(event) {
     arm(l);
   }
   saveLedger(l);
-  return brief(l);
+  return [correction, brief(l)].filter(Boolean).join('\n\n');
 }
 
 // ---------------------------------------------------------------- hooks
@@ -2343,7 +2416,7 @@ export function cli(argv) {
     return { code: 0, out: brief(l) };
   }
   if (!l) return fail('no ledger for this session. `npm run finish -- init` builds one from the owner\'s messages.');
-  if (cmd === 'status' || !cmd) return { code: 0, out: brief(l) };
+  if (cmd === 'status' || !cmd) return { code: 0, out: flags.json ? JSON.stringify(unfinishedReport(l), null, 2) : brief(l) };
   if (cmd === 'deadline') {
     if (!isOpen(l) && pos[1] !== 'status') return fail(`the assignment is ${l.status}; its deadline is closed.`);
     return deadlineCli(l, pos[1], pos[2], flags, clock());

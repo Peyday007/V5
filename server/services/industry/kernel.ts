@@ -32,7 +32,8 @@
  *   own grant never counts here, because a person winding the sprint down has
  *   said to stop the discovery that grant carried. It runs only in a project
  *   that already holds economic work — a sprint row, a map, or a live money
- *   goal — so a grant given for something else never starts mapping the economy.
+ *   goal — or whose administrator explicitly granted standing commercial
+ *   discovery. Generic research authority cannot start an empty economy map.
  *
  * Absorbing runs whatever the authority says: filing what research already
  * found is not new discovery, the spending happened when it ran.
@@ -49,11 +50,7 @@
  * waiting on this minute. The pressure reading is read here, never changed.
  */
 import { getCashMode } from '../../repos/cashMode.ts';
-import {
-  countLiveNodes,
-  listCapitalForProject,
-  openIndustryRoundsByCandidate,
-} from '../../repos/industry.ts';
+import { listCapitalForProject, openIndustryRoundsByCandidate } from '../../repos/industry.ts';
 import { listGoals, liveGoalNamed } from '../../repos/russellAuthority.ts';
 import { listWorkstreams } from '../../repos/register.ts';
 import { databasePressure } from '../../db/pressure.ts';
@@ -72,6 +69,8 @@ import {
 } from './allocate.ts';
 import { absorb, backfillClaimFacts, mapPricedPayers, openAsks, type Absorbed, type OpenedRound } from './expand.ts';
 import { graphSnapshot, type GraphSnapshot } from './graph.ts';
+import { hasEconomicContext, standingCommercialScope } from './standingScope.ts';
+import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryProject } from './systemCommercialAuthority.ts';
 import type { CashMode, IndustryRoundPurpose, RussellGoal } from '../../domain/types.ts';
 import type { Workstream } from '../../domain/register.ts';
 
@@ -117,6 +116,8 @@ export interface KernelAuthority {
   grantCap: number | null;
   /** Which purposes this authority asks. */
   purposes: readonly IndustryRoundPurpose[] | undefined;
+  /** Whether the live grant explicitly covers starting an empty economy map. */
+  commercialBootstrap?: boolean;
   /** In words, always naming what would change the answer. */
   reason: string;
 }
@@ -130,6 +131,7 @@ export interface KernelAuthority {
  * a sprint already holds.
  */
 export const STANDING_PURPOSES: readonly IndustryRoundPurpose[] = Object.freeze(['BOOTSTRAP', 'MAP', 'SCAN']);
+const SYSTEM_PROJECT_CASH_MODE = 'The dedicated commercial discovery project requires a goal-free project without Cash Mode.';
 
 const NOTHING_ABSORBED: Absorbed = { nodes: [], constraints: [], capital: [], settled: [], refused: [] };
 
@@ -148,16 +150,31 @@ const EMPTY: KernelPass = {
  */
 export function standingWorldGrant(goals: readonly RussellGoal[], now: string): RussellGoal | null {
   return (
-    goals.find(
-      (goal) =>
-        (goal.purpose ?? 'STANDING') === 'STANDING' &&
-        goal.state === 'ACTIVE' &&
-        goal.startsAt <= now &&
-        (!goal.expiresAt || goal.expiresAt > now) &&
-        goal.allowedWork.includes(RESEARCH_WORK_CLASS) &&
-        goal.name !== CASH_DISCOVERY_AUTHORITY_NAME,
-    ) ?? null
+    goals.find((goal) => liveStandingResearchGrant(goal, now) && goal.name !== CASH_DISCOVERY_AUTHORITY_NAME) ?? null
   );
+}
+
+function liveStandingResearchGrant(goal: RussellGoal, now: string): boolean {
+  return (goal.purpose ?? 'STANDING') === 'STANDING' &&
+    goal.state === 'ACTIVE' &&
+    goal.startsAt <= now &&
+    (!goal.expiresAt || goal.expiresAt > now) &&
+    goal.allowedWork.includes(RESEARCH_WORK_CLASS);
+}
+
+async function readKernelStandingScope(projectId: string, now: string, resolvedGrant?: RussellGoal) {
+  if (await isSystemCommercialDiscoveryProject(projectId)) {
+    const system = await getActiveSystemCommercialDiscoveryGrant(projectId);
+    const grant = system && liveStandingResearchGrant(system, now) &&
+      (!resolvedGrant || resolvedGrant.id === system.id) ? system : null;
+    return { grant, scope: { authorized: grant !== null, required: true } };
+  }
+  const history = await listGoals(projectId);
+  const standing = standingWorldGrant(history, now);
+  const grant = standing && resolvedGrant
+    ? history.find((goal) => goal.id === resolvedGrant.id && liveStandingResearchGrant(goal, now)) ?? null
+    : standing;
+  return { grant, scope: await standingCommercialScope(projectId, history, grant) };
 }
 
 /** Whether a goal is live: not archived, cancelled or paused. */
@@ -176,6 +193,17 @@ export async function kernelAuthority(
 ): Promise<KernelAuthority> {
   const now = input.now ?? new Date().toISOString();
   const mode = input.mode !== undefined ? input.mode : await getCashMode(projectId);
+  if (mode && await isSystemCommercialDiscoveryProject(projectId)) {
+    return {
+      allowed: false,
+      basis: null,
+      cashModeId: null,
+      objective: null,
+      grantCap: null,
+      purposes: undefined,
+      reason: SYSTEM_PROJECT_CASH_MODE,
+    };
+  }
   if (mode?.state === 'ACTIVE') {
     const grant = await liveGoalNamed(projectId, CASH_DISCOVERY_AUTHORITY_NAME);
     return {
@@ -188,7 +216,18 @@ export async function kernelAuthority(
       reason: 'Cash Mode is active.',
     };
   }
-  const grant = standingWorldGrant(await listGoals(projectId), now);
+  const { grant, scope } = await readKernelStandingScope(projectId, now);
+  if (scope.required && !scope.authorized) {
+    return {
+      allowed: false,
+      basis: null,
+      cashModeId: null,
+      objective: null,
+      grantCap: null,
+      purposes: undefined,
+      reason: 'Continuing this neutral economy map requires live standing commercial discovery authority.',
+    };
+  }
   if (!grant) {
     const sprint = mode ? `${(await discoveryAllowed(projectId)).reason} ` : '';
     return {
@@ -210,6 +249,7 @@ export async function kernelAuthority(
     objective: null,
     grantCap: grant.maxConcurrent,
     purposes: STANDING_PURPOSES,
+    commercialBootstrap: scope.authorized,
     reason: `The standing research grant "${grant.name}" (${grant.id}) authorizes growing the map with no sprint.`,
   };
 }
@@ -227,17 +267,22 @@ export function resetBackfillIdle(): void {
  * the back-fill — or null when it goes on. Read-only; the census reports it.
  *
  * Cheap for the many projects with no economic work at all: no sprint row,
- * no map, no round still to absorb, and no standing grant over a money goal.
+ * no map, no round still to absorb, and no grant for a neutral bootstrap.
  */
 export async function kernelSkips(projectId: string, mode: CashMode | null): Promise<string | null> {
-  if (mode) return null;
-  const grant = standingWorldGrant(await listGoals(projectId), new Date().toISOString());
+  if (mode) return await isSystemCommercialDiscoveryProject(projectId) ? SYSTEM_PROJECT_CASH_MODE : null;
+  const { grant, scope } = await readKernelStandingScope(projectId, new Date().toISOString());
   const nothingToAbsorb = async () => (await openIndustryRoundsByCandidate(projectId)).size === 0;
+  if (scope.required && !scope.authorized) {
+    return (await nothingToAbsorb())
+      ? 'the neutral economy map requires live standing commercial discovery authority'
+      : null;
+  }
   if (!grant) {
     // Two reads for the ordinary project: no sprint, no grant, nothing still running.
     if (await nothingToAbsorb()) return 'no cash mode row, no standing world grant, and no open industry round to absorb';
-  } else if ((await countLiveNodes(projectId)) === 0 && !(await holdsMoneyGoal(projectId)) && (await nothingToAbsorb())) {
-    return 'no cash mode row; a standing grant is live but the project has no map, no money goal and no open round';
+  } else if (!scope.authorized && !(await hasEconomicContext(projectId, mode)) && (await nothingToAbsorb())) {
+    return 'no cash mode row; a standing grant is live but the project has no map, no money goal, no open round and no explicit standing commercial discovery scope';
   }
   return null;
 }
@@ -262,18 +307,22 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
    * with no sprint row and no live standing grant.
    */
   let harvested = 0;
+  let standingHarvestPending = false;
   if (!mode) {
     onPhase?.('harvest');
     try {
-      harvested = (await harvest({ projectId, limit: 10 })).length;
+      const harvestLimit = 10;
+      harvested = (await harvest({ projectId, limit: harvestLimit })).length;
+      standingHarvestPending = harvested >= harvestLimit;
     } catch (error) {
+      standingHarvestPending = true;
       failures.push(`harvest: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   onPhase?.('absorb');
   let absorbed: Absorbed;
   try {
-    absorbed = await absorb({ projectId });
+    absorbed = await absorb({ projectId, deferScanSettlement: standingHarvestPending });
   } catch (error) {
     failures.push(`absorb: ${error instanceof Error ? error.message : String(error)}`);
     absorbed = NOTHING_ABSORBED;
@@ -353,7 +402,7 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
     };
   }
   if (authority.basis === 'STANDING') {
-    if (!mode && counts.nodes === 0 && !(await holdsMoneyGoal(projectId))) {
+    if (!authority.commercialBootstrap && !(await hasEconomicContext(projectId, mode, counts.nodes))) {
       return { ...EMPTY, absorbed, ...counts, failures, backfilled, payersMapped, libraryStored, harvested };
     }
     if (databasePressure().state === 'SHEDDING') {
@@ -381,7 +430,7 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
 
   onPhase?.('allocation');
   const cap = kernelConcurrency({ spare: await spareSurfaces(projectId), grantCap: authority.grantCap });
-  const plan = await planFrom(snapshot, { cap, purposes: authority.purposes });
+  const plan = await planFrom(snapshot, { cap, purposes: authority.purposes, standing: authority.basis === 'STANDING' });
   /*
    * The §82 transfer (W-8), under either authority and with no live goal: a
    * design a held opening shows working, carried to a buyer population on the
@@ -445,7 +494,7 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
  */
 export async function planFrom(
   snapshot: GraphSnapshot,
-  options: { cap?: number; purposes?: readonly IndustryRoundPurpose[]; signals?: SubjectSignals } = {},
+  options: { cap?: number; purposes?: readonly IndustryRoundPurpose[]; signals?: SubjectSignals; standing?: boolean } = {},
 ): Promise<{ asks: Ask[]; declined: { subject: string; why: string }[] }> {
   const openRounds = snapshot.rounds.filter((one) => one.state === 'OPEN').length;
   const capital = await listCapitalForProject(snapshot.projectId);
@@ -456,6 +505,7 @@ export async function planFrom(
     capitalDecomposed: new Set(capital.map((one) => one.opportunityId)),
     signals: options.signals ?? (await subjectSignals(snapshot)),
     purposes: options.purposes,
+    standing: options.standing,
   });
 }
 
@@ -469,9 +519,15 @@ async function spareSurfaces(projectId: string): Promise<number | null> {
   }
 }
 
-async function holdsMoneyGoal(projectId: string): Promise<boolean> {
-  const goals = await listWorkstreams({ projectIds: [projectId] });
-  return goals.some((goal) => goal.projectId === projectId && liveGoal(goal) && goal.target !== null);
+/** Recheck the standing scope when compiling or launching an industry round. */
+export async function mayRunStandingIndustry(
+  projectId: string,
+  rootQuestion: boolean,
+  resolvedGrant?: RussellGoal,
+): Promise<boolean> {
+  const { grant, scope } = await readKernelStandingScope(projectId, new Date().toISOString(), resolvedGrant);
+  if (!grant) return false;
+  return scope.authorized || (!scope.required && (!rootQuestion || await hasEconomicContext(projectId)));
 }
 
 /**

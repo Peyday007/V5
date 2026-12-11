@@ -91,6 +91,20 @@ beforeEach(() => {
 });
 
 describe('the $10K failure: a status check, a scheduled check-in, a stop', () => {
+  it('reports every owner row when the last check omitted a row', () => {
+    assign(TEN_K);
+    const checked = ledger();
+    checked.lastCheck = { rows: [{ id: 'R1', status: 'done', detail: 'local test passed' }] };
+    checked.requirements[1].block = { code: 'MISSING_AUTHORITY', detail: 'claimed unavailable' };
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(checked));
+    const report = JSON.parse(cli('status', '--json').out);
+    expect(report.requirements).toMatchObject([
+      { id: 'R1', status: 'locally_checked', returnedFinding: null },
+      { id: 'R2', status: 'blocker_claimed', claimedBlocker: { detail: 'claimed unavailable' } },
+      { id: 'R3', status: 'no_work_recorded', text: '3. Start the first transactions the plan names.' },
+    ]);
+  });
+
   it('returns the exact owner quote for an omitted requirement and excludes unbound text', () => {
     assign(TEN_K);
     const l = ledger();
@@ -108,7 +122,16 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
       id, claimedAt, owner: [{ at: claimedAt, text: TEN_K }, { at: claimedAt, text: 'Unbound text must not be quoted.' }],
     }));
     fs.writeFileSync(path.join(record, 'verdict.json'), JSON.stringify({
+      claimId: 'other-claim', word: 'REJECT', firstDivergence: 'Wrong claim correction.',
+    }));
+    expect(assign('Resume the existing work.').out).not.toContain('Wrong claim correction.');
+    const pending = ledger();
+    delete pending.trial.returnPolledAt;
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(pending));
+    fs.writeFileSync(path.join(record, 'verdict.json'), JSON.stringify({
       word: 'REJECT', findings: [
+        { requirementId: 'R1', status: 'NOT_MATERIAL', why: 'Historical context only.' },
+        { requirementId: 'R2', status: 'CANNOT_DETERMINE', why: 'Session attribution is missing.' },
         { requirementId: 'X1', status: 'NOT_MET', why: 'Missing transaction outcome.', text: 'Start the first transactions the plan names.' },
         { requirementId: 'X2', status: 'NOT_MET', why: 'Another finding.', text: 'Unbound text must not be quoted.' },
       ],
@@ -116,8 +139,22 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     const reply = assign('Resume the existing work.');
     const returned = JSON.parse(reply.out).hookSpecificOutput.additionalContext;
     expect(returned).toContain('Omitted owner text: "Start the first transactions the plan names."');
+    expect(returned).toContain('Session attribution is missing.');
+    expect(returned).not.toContain('Historical context only.');
     expect(returned).not.toContain('Unbound text must not be quoted.');
     expect(ledger().status).toBe('ACTIVE');
+  });
+
+  it('reports the revision actually checked, even after the checkout advances', () => {
+    assign(TEN_K);
+    const checkedRevision = sh('git rev-parse HEAD');
+    expect(cli('check').out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(ledger().lastCheck.revision).toBe(checkedRevision);
+    sh('git commit --allow-empty -qm after-check');
+    expect(sh('git rev-parse HEAD')).not.toBe(checkedRevision);
+    const report = JSON.parse(cli('status', '--json').out);
+    expect(report.checkedRevision).toBe(checkedRevision);
+    expect(report.requirements.map((row: { id: string }) => row.id)).toEqual(['R1', 'R2', 'R3']);
   });
 
   it('keeps the objective owned: the stop is refused, then WAITING (not DONE), and the next act after the wake re-arms it', () => {

@@ -20,10 +20,23 @@ import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser, createWorker, grantMembership } from '../server/repos/identity.ts';
 import { russellRouter } from '../server/routes/russell.ts';
+import { cashRouter } from '../server/routes/cash.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
 import { attachContext, newRequestId } from '../server/services/identity/context.ts';
 import { authorityFor, AUTHORITY_LIMITS, suggestedExpiry } from '../server/services/russell/authority.ts';
-import { listGoals, reserve } from '../server/repos/russellAuthority.ts';
-import { listEvents } from '../server/repos/events.ts';
+import { createGoal, listGoals, reserve, revokeGoal } from '../server/repos/russellAuthority.ts';
+import { listEvents, recordEvent } from '../server/repos/events.ts';
+import { mayRunStandingIndustry, runIndustryKernel } from '../server/services/industry/kernel.ts';
+import { seedSubject } from '../server/services/industry/seed.ts';
+import { listIndustryRounds, listNodes } from '../server/repos/industry.ts';
+import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
+import { createProject } from '../server/repos/projects.ts';
+import { createLayer } from '../server/repos/layers.ts';
+import { transitionMission } from '../server/repos/russellMissions.ts';
+import { decideClaim, insertClaims, listFragments, updateFragment } from '../server/repos/research.ts';
+import { compileMission } from '../server/services/russell/compiler.ts';
+import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
+import { judgeCandidate } from '../server/services/russell/planning.ts';
 import type { Principal, ProjectMembership } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -125,6 +138,7 @@ async function withRoutes<T>(
   fn: (
     call: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>,
   ) => Promise<T>,
+  router = russellRouter,
 ): Promise<T> {
   const app = express();
   app.use(express.json());
@@ -139,7 +153,7 @@ async function withRoutes<T>(
     });
     next();
   });
-  app.use('/api/russell', russellRouter);
+  app.use('/api/russell', router);
   app.use((error: any, _req: any, res: any, _next: any) => {
     res.status(typeof error?.status === 'number' ? error.status : 500).json({
       error: String(error?.message ?? error),
@@ -168,6 +182,27 @@ async function withRoutes<T>(
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
+
+it('keeps reserved subject seeding and candidate overrides away from normal project writes', async () => {
+  const reserved = await createProject({ name: 'GB2', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, SYSTEM_COMMERCIAL_PROJECT_ID);
+  const admin = { ...personPrincipal(userId, projectId), isBrainAdmin: true };
+  await withRoutes(admin, async (call) => {
+    const subject = { name: 'Commercial laundry services' };
+    expect((await call('POST', `/projects/${reserved.id}/cash/industries`, subject)).status).toBe(400);
+    expect((await call('POST', `/projects/${projectId}/cash/industries`, subject)).status).toBe(200);
+  }, cashRouter);
+  expect(await listNodes(reserved.id)).toHaveLength(0);
+
+  const candidate = (id: string) => createCandidate({ projectId: id, title: 'Discovery candidate', statement: 'Research the published sources.', visibility: 'SHARED' });
+  const [standing, ordinary] = await Promise.all([candidate(reserved.id), candidate(projectId)]);
+  await withRoutes(admin, async (call) => {
+    const override = { state: 'PARKED', priority: 'PARKED', reason: 'Reviewed by the administrator.' };
+    expect((await call('GET', `/candidates/${standing.id}`)).status).toBe(200);
+    expect((await call('POST', `/candidates/${standing.id}/judgment`, override)).status).toBe(400);
+    expect((await call('POST', `/candidates/${ordinary.id}/judgment`, override)).status).toBe(200);
+  });
+  expect(await getCandidate(standing.id)).toMatchObject({ state: 'CAPTURED', overrideUserId: null });
+});
 
 /*
  * What the card sends now: a name, the one real limit, and a date.
@@ -252,6 +287,158 @@ describe('a person grants it inside Russell', () => {
     expect(granted).toBeTruthy();
     expect(granted!.payload['grantedByUserId']).toBe(userId);
     expect(granted!.payload['surface']).toBe('RUSSELL');
+  });
+
+  it('enforces audited standing scope through grant replacement on a neutral project', async () => {
+    const project = await createProject({ name: 'Neutral standing scope enforcement' });
+    const scopeName = 'Standing commercial discovery';
+    const grant = (name: string) => createGoal({
+      projectId: project.id, ownerUserId: userId, createdByUserId: userId,
+      name, allowedWork: ['RESEARCH'], maxConcurrent: 1,
+      maxMissions: 0, maxFragments: 0, maxProbes: 0,
+    });
+    const scoped = await grant(scopeName);
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+
+    // Test the enforcement contract in isolation. The Authority route does
+    // not yet issue this explicit event, so existing grants cannot opt in.
+    await recordEvent({
+      projectId: project.id, entityType: 'RUSSELL_GOAL', entityId: scoped.id,
+      eventType: 'RUSSELL_AUTHORITY_GRANTED',
+      payload: {
+        surface: 'RUSSELL', name: scopeName, grantedByUserId: userId,
+        standingCommercialDiscovery: true, neutralCommercialProject: true,
+      },
+    });
+    const pass = await runIndustryKernel(project.id);
+    expect(pass.opened.map(({ purpose }) => purpose)).toEqual(['BOOTSTRAP']);
+    expect(await mayRunStandingIndustry(project.id, true, scoped)).toBe(true);
+    await seedSubject({ projectId: project.id, name: 'Commercial laundry services', actorRef: userId });
+    expect(await revokeGoal({ goalId: scoped.id, actorUserId: userId, reason: 'Stop standing scope' })).toBe(true);
+    const generic = await grant('General research');
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await mayRunStandingIndustry(project.id, false, generic)).toBe(false);
+    expect(await mayRunStandingIndustry(project.id, false, scoped)).toBe(false);
+  });
+
+  it('admits neutral commercial bootstrap only after explicit project administrator authority', async () => {
+    const project = await createProject({ name: 'Standing discovery test project' });
+    await createLayer({ projectId: project.id, name: 'Commercial knowledge', orderIndex: 0 });
+    const authorityPath = `/projects/${project.id}/authority`;
+    const optIn = { ...APPROVED, name: 'Standing commercial discovery', maxConcurrent: 6 };
+    await withRoutes(personPrincipal(userId, project.id), async (call) => {
+      expect((await call('POST', authorityPath, optIn)).status).toBe(404);
+    });
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+
+    const admin = { ...personPrincipal(userId, project.id), isBrainAdmin: true };
+    await withRoutes(admin, async (call) => {
+      expect((await call('POST', authorityPath, optIn)).status).toBe(200);
+    });
+    const grants = await listGoals(project.id);
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({ maxExternalSpend: 0, allowedWork: ['RESEARCH'] });
+    const pass = await runIndustryKernel(project.id);
+    expect(pass).toMatchObject({ basis: 'STANDING', nodes: 0 });
+    expect(pass.opened).toHaveLength(1);
+    expect(pass.opened[0]).toMatchObject({ purpose: 'BOOTSTRAP', nodeId: null });
+    expect((await listIndustryRounds(project.id))[0]).toMatchObject({ cashModeId: null });
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+
+    const candidate = (await getCandidate(pass.opened[0]!.candidateId))!;
+    const input = { candidate, project, archive: { claimsConsidered: 0, contradicting: [] } };
+    expect(await judgeCandidate(candidate.id)).toMatchObject({ ok: true, launchable: true });
+    const spec = (await getCandidate(candidate.id))!.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>;
+    expect(spec.envelopeId).toBe('RUSSELL_INDUSTRY_MAP_V1');
+    const launchInput = { ...spec, candidateId: candidate.id };
+    const openedMission = await launch(launchInput);
+    expect(openedMission).toMatchObject({ ok: true, mission: { state: 'RUNNING' } });
+    const orchestrationId = openedMission.mission!.orchestrationId!;
+    const [fragment] = await listFragments(orchestrationId);
+    await updateFragment(fragment!.id, { status: 'ACCEPTED', completedAt: new Date().toISOString(), blockedReason: null });
+    const [claim] = await insertClaims([{
+      orchestrationId,
+      fragmentId: fragment!.id,
+      passId: null,
+      passKey: 'BROAD_SCAN',
+      claim: 'The classification lists commercial laundry services as an industry.',
+      claimType: 'SOURCED_FACT',
+      sourceUrl: 'https://example.test/industry-classification',
+      sourceTitle: 'Industry classification',
+      sourcePublisher: 'Statistics office',
+      sourceDate: '2026-11-01',
+      evidenceExcerpt: 'Commercial laundry services',
+      evidenceLocator: 'Index',
+      evidenceLane: 'sub_structure',
+      structuralFinding: 'SUB_INDUSTRY',
+      structuralSubject: 'Commercial laundry services',
+      retrievedAt: '2026-12-07',
+      confidence: 0.9,
+      validationState: 'SOURCED',
+      validationDetail: null,
+      sourced: true,
+      contentHash: 'commercial-laundry-classification',
+    }]);
+    await decideClaim(claim!.id, { accepted: true });
+    await transitionMission({ missionId: openedMission.mission!.id, from: 'RUNNING', to: 'DONE' });
+    const next = await runIndustryKernel(project.id);
+    expect(next.absorbed.nodes).toEqual([expect.objectContaining({ origin: 'BOOTSTRAP', sourceClaimId: claim!.id })]);
+    const scan = next.opened.find((round) => round.purpose === 'SCAN');
+    expect(scan).toBeDefined();
+    expect(await judgeCandidate(scan!.candidateId)).toMatchObject({ ok: true, launchable: true });
+    const scanCandidate = (await getCandidate(scan!.candidateId))!;
+    const scanSpec = scanCandidate.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>;
+    expect(scanSpec.envelopeId).toBe('RUSSELL_CASH_DISCOVERY_V1');
+
+    await withRoutes(admin, async (call) => {
+      expect((await call('POST', `${authorityPath}/${grants[0]!.id}/revoke`, { reason: 'Stop standing discovery' })).status).toBe(200);
+      expect((await call('POST', authorityPath, APPROVED)).status).toBe(200);
+    });
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await mayRunStandingIndustry(project.id, false, grants[0])).toBe(false);
+    expect(await compileMission(input)).toMatchObject({ ok: false });
+    expect(await launch(launchInput)).toMatchObject({
+      ok: false,
+      mission: null,
+      reason: expect.stringContaining('standing commercial discovery authority'),
+    });
+    expect(await compileMission({ ...input, candidate: scanCandidate })).toMatchObject({ ok: false });
+    expect(await launch({ ...scanSpec, candidateId: scanCandidate.id })).toMatchObject({
+      ok: false,
+      mission: null,
+      reason: expect.stringContaining('standing commercial discovery authority'),
+    });
+  });
+
+  it('does not infer commercial scope from an existing grant name', async () => {
+    await createGoal({
+      projectId,
+      ownerUserId: userId,
+      createdByUserId: userId,
+      name: 'Standing commercial discovery',
+      allowedWork: ['RESEARCH'],
+      maxConcurrent: 1,
+      maxMissions: 0,
+      maxFragments: 0,
+      maxProbes: 0,
+    });
+    expect((await runIndustryKernel(projectId)).opened).toHaveLength(0);
+    expect(await listIndustryRounds(projectId)).toHaveLength(0);
+  });
+
+  it('preserves the existing standing grant path on a project that already had a map before opting in', async () => {
+    await seedSubject({ projectId, name: 'Commercial laundry services', actorRef: userId });
+    const admin = { ...personPrincipal(userId, projectId), isBrainAdmin: true };
+    const authorityPath = `/projects/${projectId}/authority`;
+    await withRoutes(admin, async (call) => {
+      const prior = await call('POST', authorityPath, { ...APPROVED, name: 'Standing commercial discovery' });
+      expect(prior.status).toBe(200);
+      expect((await call('POST', `${authorityPath}/${prior.body.grant.id}/revoke`, { reason: 'Return to existing map authority' })).status).toBe(200);
+      expect((await call('POST', authorityPath, APPROVED)).status).toBe(200);
+    });
+    const pass = await runIndustryKernel(projectId);
+    expect(pass.basis).toBe('STANDING');
+    expect(pass.opened.length).toBeGreaterThan(0);
   });
 });
 

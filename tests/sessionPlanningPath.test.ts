@@ -106,6 +106,29 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
   let digest = '';
   let opp = '';
 
+  it('loads only the newest Brain reading when admitting openings', async () => {
+    const goalId = await goalFrom('Read the currently admitted planning openings.');
+    const { admittedIds, PLANNING_EVENTS } = await import('../server/services/planning/sessionPlanning.ts');
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const write = (at: string, opportunityId: string) => recordWorkstreamEvent({
+      workstreamId: goalId, kind: PLANNING_EVENTS.brain, summary: 'test planner reading',
+      detail: { summary: { openings: [{ opportunityId }] } }, actorRef: 'test:planner', at,
+    });
+    await write('2026-12-02T00:00:00.000Z', 'current-reading');
+    await write('2026-12-01T00:00:00.000Z', 'older-reading');
+
+    const queries = vi.spyOn(getDb(), 'all');
+    try {
+      expect(await admittedIds(goalId)).toEqual(['current-reading']);
+      const reads = queries.mock.calls.filter(([, params]) => params?.[0] === goalId && params[1] === PLANNING_EVENTS.brain);
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.[1]?.[3]).toBe(1);
+    } finally {
+      queries.mockRestore();
+    }
+  });
+
   it('creates the goal from the raw objective, establishes the contract and refuses an unexplained mismatch', async () => {
     goalId = await goalFrom('Collect $3,000 in customer payments within 30 days. Maximum total spending: $500. Maximum cumulative spending before proof of demand: $200.');
     const svc = await import('../server/services/planning/sessionPlanning.ts');

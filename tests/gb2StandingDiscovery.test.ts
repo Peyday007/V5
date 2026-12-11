@@ -37,7 +37,8 @@ import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
-import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
+import { runDiscovery, SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
+import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
 import { carriedGaps, carriedGapsSentence, deepens, MAX_GAP_ROUNDS } from '../server/domain/discoveryDeepening.ts';
@@ -234,9 +235,102 @@ describe('standing discovery with no goal and no sprint', () => {
     expect(deeper!.why).toMatch(/deepened before new ground/);
   });
 
+  it('retains the subject and complete yield of a scan that exceeds one harvest pass', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id)!;
+    await answer(scan.candidateId, {
+      openings: Array.from({ length: 11 }, (_, index) => ({
+        claim: `Hotels pay ${index + 10} EUR per kg for outsourced linen under annual contract ${index}.`,
+        url: `https://buyer-${index}.example.test/linen`,
+        population: seed.node.name,
+      })),
+    });
+
+    const capped = await runIndustryKernel(projectId);
+    expect(capped.failures ?? []).toEqual([]);
+    expect(capped.harvested).toBe(10);
+    const remainder = await runIndustryKernel(projectId);
+    expect(remainder.failures ?? []).toEqual([]);
+    expect(remainder.harvested).toBe(1);
+    const filed = await listOpportunities({ projectId });
+    expect(filed).toHaveLength(11);
+    expect(filed.map((opening) => opening.industryNodeId)).toEqual(Array(11).fill(seed.node.id));
+    const settled = (await listIndustryRounds(projectId)).find((round) => round.candidateId === scan.candidateId);
+    expect(settled).toMatchObject({ state: 'HARVESTED', found: 11 });
+  });
+
+  it('files a finished scan behind a full window of market statistics', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id)!;
+    await answer(scan.candidateId, {
+      openings: [
+        ...Array.from({ length: 40 }, (_, index) => ({
+          claim: `The commercial laundry market is worth ${index + 10} billion EUR.`,
+          url: `https://statistics.example.test/market-${index}`,
+          population: seed.node.name,
+        })),
+        {
+          claim: 'Hotels contract for outsourced laundry weekly at 900 EUR a month.',
+          url: 'https://buyer.example.test/laundry',
+          population: seed.node.name,
+        },
+      ],
+    });
+
+    const pass = await runIndustryKernel(projectId);
+    expect(pass.failures ?? []).toEqual([]);
+    expect(pass.harvested).toBe(1);
+    expect(await listOpportunities({ projectId })).toMatchObject([{ industryNodeId: seed.node.id }]);
+    const settled = (await listIndustryRounds(projectId)).find((round) => round.candidateId === scan.candidateId);
+    expect(settled).toMatchObject({ state: 'HARVESTED', found: 1 });
+  });
+
   it('files nothing with neither a sprint row nor a live standing grant', async () => {
     const { harvest } = await import('../server/services/cash/discovery.ts');
     expect(await harvest({ projectId })).toEqual([]);
+  });
+});
+
+describe('standing discovery with sprint history', () => {
+  it('files a standing scan independently of a wound-down sprint', async () => {
+    expect((await activate({
+      projectId,
+      ownerUserId: userId,
+      actorUserId: userId,
+      objective: 'Maximize usable cash over the next few weeks.',
+    })).ok).toBe(true);
+    await setLifecycle({ projectId, to: 'WINDING_DOWN', actorUserId: userId, reason: 'The sprint is ending' });
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.nodeId === seed.node.id && one.purpose === 'SCAN')!;
+    expect(first.basis).toBe('STANDING');
+    expect(scan).toBeDefined();
+    const orchestrationId = await answer(scan.candidateId, {
+      openings: [{
+        claim: 'Hotels in Germany pay 1.10 EUR per kg for outsourced linen, re-tendered every year.',
+        url: `https://buyers.example.test/${seq}/standing-linen`,
+        population: SUBJECTS[0].name,
+      }],
+    });
+
+    // The coordinator runs this filing pass before it runs the industry kernel.
+    const filed = await runDiscovery(projectId, { sweep: false });
+    expect(filed.harvested).toHaveLength(1);
+    expect(filed.harvested[0]!.opportunity).toMatchObject({
+      cashModeId: null,
+      ownerUserId: userId,
+      industryNodeId: seed.node.id,
+      orchestrationId,
+    });
+
+    const next = await runIndustryKernel(projectId);
+    expect(next.opened.find((one) => one.nodeId === seed.node.id && one.purpose === 'SCAN')?.why)
+      .toMatch(/deepened before new ground/);
   });
 });
 

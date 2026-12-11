@@ -8,6 +8,7 @@ import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createUser } from '../server/repos/identity.ts';
+import { createGoal } from '../server/repos/russellAuthority.ts';
 import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
@@ -15,7 +16,7 @@ import { listProjectConstructionFacts } from '../server/repos/construction.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { backfillClaimFacts } from '../server/services/industry/expand.ts';
 import { profileFor } from '../server/services/russell/compilerProfiles.ts';
-import { diagLines, diagProject, diagProjectIds } from '../scripts/knowledge-census.ts';
+import { diagLines, diagProject, diagProjectIds, standingDiscoveryAuthority } from '../scripts/knowledge-census.ts';
 import type { EvidenceLane, Layer } from '../server/domain/types.ts';
 
 const LANES: EvidenceLane[] = profileFor('RUSSELL_CASH_VALIDATION_V1')!.lanes;
@@ -55,6 +56,31 @@ async function unitEconomicClaims(qualifiers: (string | null)[]): Promise<void> 
 }
 
 describe('census DIAG', () => {
+  it('reads standing research authority outside active sprints, including a project without a map', async () => {
+    const standing = await createProject({ name: 'Standing discovery without a map' });
+    const expired = await createProject({ name: 'Expired discovery grant' });
+    const mapped = await createProject({ name: 'Standing discovery with a map' });
+    await seedSubject({ projectId: mapped.id, name: 'Commercial laundry services', actorRef: ownerId });
+    const now = new Date();
+    const past = new Date(now.getTime() - 3600_000).toISOString();
+    const issue = (projectId: string, expiresAt: string | null) => createGoal({
+      projectId, ownerUserId: ownerId, createdByUserId: ownerId, name: 'Commercial research',
+      allowedWork: ['RESEARCH'], maxMissions: 4, maxFragments: 12, maxConcurrent: 2, maxProbes: 2,
+      startsAt: past, expiresAt,
+    });
+    await issue(standing.id, null);
+    await issue(mapped.id, null);
+    await issue(expired.id, new Date(now.getTime() - 1000).toISOString());
+    await issue(projectId, null);
+
+    const scopes = await standingDiscoveryAuthority(now);
+    expect(scopes).toHaveLength(2);
+    expect(scopes).toEqual(expect.arrayContaining([
+      { projectId: standing.id, liveNodes: 0, kernelSkip: expect.stringContaining('no map') },
+      { projectId: mapped.id, liveNodes: 1, kernelSkip: null },
+    ]));
+  });
+
   it('keeps a mapped project without a cash sprint in the bounded sample', async () => {
     const standing = await createProject({ name: 'Standing industry map' });
     const standingId = 'prj_zz_census_standing';

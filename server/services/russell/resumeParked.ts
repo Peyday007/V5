@@ -82,6 +82,10 @@ import { getCandidate } from '../../repos/russellCandidates.ts';
 import { objectiveQuestionSql } from '../goals/goalWork.ts';
 import { OBJECTIVE_EVIDENCE_ENVELOPE_ID } from '../research/approvalEnvelope.ts';
 import { compileMission } from './compiler.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { industryRoundForCandidate } from '../../repos/industry.ts';
+import { getActiveSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
+import { systemCommercialRoundEnvelope } from '../industry/standingDispatch.ts';
 
 export interface ResumedAuthorityCandidate {
   candidateId: string;
@@ -94,6 +98,53 @@ interface ParkedCandidateRow {
   project_id: string;
   reason: string | null;
   judgment: string;
+}
+
+/** An old first standing bootstrap never launched because the project had no filing layer. */
+async function resumeSystemCommercialFilingPark(): Promise<ResumedAuthorityCandidate | null> {
+  const projectId = SYSTEM_COMMERCIAL_PROJECT_ID;
+  const blockedBy = 'this project having a layer to file the work under';
+  const row = await getDb().get<ParkedCandidateRow>(
+    `SELECT c.id, c.project_id, c.reason, c.judgment
+       FROM industry_rounds r JOIN russell_candidates c ON c.id = r.candidate_id AND c.project_id = r.project_id
+      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP' AND r.round = 1
+        AND r.cash_mode_id IS NULL AND r.node_id IS NULL AND r.bucket_id IS NULL AND r.opportunity_id IS NULL
+        AND c.state = 'PARKED' AND c.priority = 'PARKED' AND c.override_user_id IS NULL
+        AND c.judgment LIKE ?`,
+    [projectId, `%${blockedBy}%`],
+  );
+  if (!row) return null;
+  const judgment = parseJson<{ decidedBy?: string; blockedBy?: string; envelopeId?: string }>(row.judgment, {});
+  if (judgment.decidedBy !== 'COMPILER' || judgment.blockedBy !== blockedBy ||
+      judgment.envelopeId !== 'RUSSELL_INDUSTRY_MAP_V1') return null;
+  return getDb().transaction(async () => {
+    const grant = await getActiveSystemCommercialDiscoveryGrant(projectId);
+    const candidate = await getCandidate(row.id);
+    const round = await industryRoundForCandidate(row.id);
+    if (!grant || !candidate || !round || systemCommercialRoundEnvelope(candidate, round) !== judgment.envelopeId) return null;
+
+    const at = nowIso();
+    const moved = await getDb().run(
+      `UPDATE russell_candidates SET state = 'CAPTURED', priority = NULL, ordinal = NULL, reason = NULL, updated_at = ?
+        WHERE id = ? AND project_id = ? AND state = 'PARKED' AND priority = 'PARKED' AND judgment = ?
+          AND override_user_id IS NULL
+          AND EXISTS (SELECT 1 FROM industry_rounds r WHERE r.id = ? AND r.candidate_id = russell_candidates.id AND r.state = 'OPEN')
+          AND NOT EXISTS (SELECT 1 FROM russell_missions m WHERE m.candidate_id = russell_candidates.id)
+          AND EXISTS (SELECT 1 FROM layers l WHERE l.project_id = russell_candidates.project_id)
+          AND EXISTS (SELECT 1 FROM russell_goals g WHERE g.id = ? AND g.project_id = russell_candidates.project_id
+                        AND g.state = 'ACTIVE' AND g.starts_at <= ? AND g.expires_at IS NULL)`,
+      [at, row.id, projectId, row.judgment, round.id, grant.id, at],
+    );
+    if (moved.changes !== 1) return null;
+    await recordCashEvent({
+      projectId,
+      kind: 'RUSSELL_AUTHORITY_PARK_RESUMED',
+      actorRef: 'BRAIN',
+      summary: 'The first standing commercial bootstrap can be judged under system authority with a filing layer.',
+      detail: { candidateId: row.id, previousReason: row.reason, roundId: round.id, goalId: grant.id },
+    });
+    return { candidateId: row.id, projectId, previousReason: row.reason };
+  });
 }
 
 /**
@@ -163,6 +214,7 @@ export async function resumeParkedForProject(input: {
   projectId: string;
   limit?: number;
 }): Promise<ResumedAuthorityCandidate[]> {
+  if (input.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) return [];
   const decision = await checkAuthority({
     projectId: input.projectId,
     workClass: RESEARCH_WORK_CLASS,
@@ -213,10 +265,10 @@ export async function resumeParkedAcrossProjects(
 ): Promise<ResumedAuthorityCandidate[]> {
   const rows = await getDb().all<ParkedCandidateRow>(
     `SELECT id, project_id, reason, judgment FROM russell_candidates
-      WHERE state = 'PARKED' AND priority = 'PARKED' AND project_id IS NOT NULL
+      WHERE state = 'PARKED' AND priority = 'PARKED' AND project_id <> ?
       ORDER BY created_at, rowid
       LIMIT ?`,
-    [Math.max(1, limit ?? 25)],
+    [SYSTEM_COMMERCIAL_PROJECT_ID, Math.max(1, limit ?? 25)],
   );
 
   // Older GB1 evidence questions were refused before they reached the ordinary
@@ -226,7 +278,7 @@ export async function resumeParkedAcrossProjects(
   const objectiveRows = await getDb().all<ParkedCandidateRow>(
     `SELECT c.id, c.project_id, c.reason, c.judgment
        FROM russell_candidates c JOIN projects p ON p.id = c.project_id
-      WHERE c.state = 'PARKED' AND c.priority = 'PARKED'
+      WHERE c.state = 'PARKED' AND c.priority = 'PARKED' AND c.project_id <> ?
         AND c.reason = 'Brain could not specify this: no standing research authorization is defined for the project "' || p.slug || '", so Brain has no limits to compile a mission inside'
         AND ${objectiveQuestionSql('c')}
         AND NOT EXISTS (SELECT 1 FROM cash_modes m WHERE m.project_id = c.project_id)
@@ -236,14 +288,17 @@ export async function resumeParkedAcrossProjects(
                        AND g.allowed_work LIKE '%"RESEARCH"%')
       ORDER BY c.created_at, c.rowid
       LIMIT ?`,
-    [now, now, Math.max(1, limit ?? 25)],
+    [SYSTEM_COMMERCIAL_PROJECT_ID, now, now, Math.max(1, limit ?? 25)],
   );
 
   const authorized = new Map<string, boolean>();
   const runningCashMode = new Map<string, boolean>();
   const out: ResumedAuthorityCandidate[] = [];
+  const systemResumed = await resumeSystemCommercialFilingPark();
+  if (systemResumed) out.push(systemResumed);
 
   for (const row of rows) {
+    if (out.length >= Math.max(1, limit ?? 25)) break;
     if (!blockedOnStandingAuthority(row.judgment)) continue;
 
     let cashMode = runningCashMode.get(row.project_id);

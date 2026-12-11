@@ -1,4 +1,4 @@
-import { runIndustryProjectSlice } from '../server/services/russell/loop.ts';
+import { runIndustryProjectSlice as runBoundedIndustryProjectSlice } from '../server/services/russell/loop.ts';
 /**
  * The self-expanding industry kernel: where Brain looks, and how it decides.
  *
@@ -751,6 +751,19 @@ describe('research prioritization', () => {
     const visited = new Set<string>();
     const calls: string[] = [];
     const visit = async (project: { id: string }) => { calls.push(project.id); };
+
+    const runIndustryProjectSlice = (
+      projects: readonly { id: string }[],
+      visitedIds: Set<string>,
+      shouldYield: () => boolean,
+      visitProject: (project: { id: string }) => Promise<void>,
+    ) => {
+      let elapsedMs = 0;
+      return runBoundedIndustryProjectSlice(async () => projects, visitedIds, 300_000, async (project) => {
+        await visitProject(project);
+        if (shouldYield()) elapsedMs = 250_000;
+      }, () => elapsedMs);
+    };
 
     expect(await runIndustryProjectSlice([first, second, third], visited, () => true, visit)).toBe(2);
     expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(1);

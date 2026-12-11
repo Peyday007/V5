@@ -55,6 +55,7 @@
  * is work that is safe to perform more than once.
  */
 import { getDb } from '../db/database.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { recordEvent } from './events.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso, parseJson, toJson } from './util.ts';
@@ -435,6 +436,8 @@ export interface BinConfinement {
 export interface ClaimInput {
   workerId: string;
   credentialId?: string | null;
+  /** Server-side free-lane caller only. External connectors cannot claim this project. */
+  systemCommercialFreeLane?: true;
   /** Live membership, read this request. Never anything the caller sent. */
   scopes: ClaimScope[];
   workTypes?: string[];
@@ -520,7 +523,9 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
   const db = getDb();
   const limit = Math.min(MAX_CLAIM_BATCH, Math.max(1, input.limit ?? 1));
   const leaseMs = clampLeaseMs(input.leaseMs);
-  const projectIds = input.scopes.map((scope) => scope.projectId);
+  const projectIds = input.scopes.map((scope) => scope.projectId).filter((projectId) =>
+    projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || (input.systemCommercialFreeLane === true && !input.credentialId),
+  );
   if (projectIds.length === 0) return [];
 
   const heldByProject = new Map<string, Set<string>>();
