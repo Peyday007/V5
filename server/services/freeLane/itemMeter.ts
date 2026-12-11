@@ -28,6 +28,7 @@
  *
  * In memory only; nothing here is a store. Pure apart from reading the process clock.
  */
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 
 export interface ItemUsage {
   modelCalls: number;
@@ -66,7 +67,7 @@ export const utf8Bytes = (value: unknown): number => {
  * were in flight through it.
  */
 export class ItemMeters {
-  private readonly inFlight = new Map<string, ItemUsage>();
+  private readonly inFlight = new Map<string, { usage: ItemUsage; dedicatedGb2Project: boolean }>();
   private lastCpu: number;
 
   constructor(private readonly clock: Clock = processClock) {
@@ -80,27 +81,28 @@ export class ItemMeters {
     const rss = this.clock.rss();
     if (this.inFlight.size === 0) return;
     const share = spent / this.inFlight.size;
-    for (const usage of this.inFlight.values()) {
+    for (const { usage } of this.inFlight.values()) {
       usage.cpuMicros += share;
       if (rss > usage.peakRssBytes) usage.peakRssBytes = rss;
     }
   }
 
   /** Opens a meter for one item; the returned object is the item's running tally. */
-  open(key: string): ItemUsage {
+  open(key: string, projectId: string): ItemUsage {
     this.settle();
     const usage: ItemUsage = {
       modelCalls: 0, modelCallsAvoided: 0, cpuMicros: 0, peakRssBytes: this.clock.rss(), rssShareBytes: 0,
       dbCalls: 0, dbMs: 0, networkBytesOut: 0, networkBytesIn: 0,
     };
-    this.inFlight.set(key, usage);
+    this.inFlight.set(key, { usage, dedicatedGb2Project: projectId === SYSTEM_COMMERCIAL_PROJECT_ID });
     return usage;
   }
 
   /** Closes the item's meter and returns what it used, CPU settled to now. */
   close(key: string): ItemUsage | null {
-    const usage = this.inFlight.get(key);
-    if (!usage) return null;
+    const meter = this.inFlight.get(key);
+    if (!meter) return null;
+    const { usage } = meter;
     this.settle();
     usage.rssShareBytes = Math.round(this.clock.rss() / this.inFlight.size);
     this.inFlight.delete(key);
@@ -110,6 +112,15 @@ export class ItemMeters {
 
   get size(): number {
     return this.inFlight.size;
+  }
+
+  /** Fixed project attribution at sample time, with no item or project IDs in the reading. */
+  activeProjectCounts(): { dedicatedGb2Project: number; other: number } {
+    let dedicatedGb2Project = 0;
+    for (const meter of this.inFlight.values()) {
+      if (meter.dedicatedGb2Project) dedicatedGb2Project += 1;
+    }
+    return { dedicatedGb2Project, other: this.inFlight.size - dedicatedGb2Project };
   }
 }
 

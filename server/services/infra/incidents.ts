@@ -50,6 +50,7 @@ import {
 import { newId, nowIso, parseJson } from '../../repos/util.ts';
 import { sameProviderSession, sessionSpellings } from '../../domain/sessionRef.ts';
 import { goalPlanningRuntime } from '../planning/planningMeter.ts';
+import { itemMeters } from '../freeLane/itemMeter.ts';
 
 /** How long after a fire a session that will arrive normally has arrived. */
 export const ARRIVAL_WINDOW_MS = 15 * 60_000;
@@ -504,6 +505,7 @@ export function processReadings(): Record<string, unknown> {
     pendingIncidentWrites: pending.size,
     credentialless: credentiallessReading(),
     goalPlanning: goalPlanningRuntime,
+    freeLaneActiveHandlers: itemMeters.activeProjectCounts(),
   };
 }
 

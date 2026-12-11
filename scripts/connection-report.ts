@@ -608,6 +608,9 @@ async function main(): Promise<void> {
     const r = safeJson(proc.readings);
     console.log(`  ${proc.instance_id}  started ${proc.started_at}  alive ${proc.alive_at}  revision ${String(r['revision'] ?? '?')}`);
     console.log(`    pools        ${JSON.stringify(r['pools'] ?? null)}`);
+    const active = r['freeLaneActiveHandlers'] as { dedicatedGb2Project: number; other: number } | undefined;
+    if (active) console.log(`    handlers     free lane at sample: dedicated GB2 project ${active.dedicatedGb2Project}, other ${active.other}`);
+    else console.log('    handlers     free lane unobserved');
     console.log(`    infra felt   ${JSON.stringify(r['infraFailures'] ?? {})}`);
     const latency = (r['latency'] ?? {}) as Record<string, { count: number; p50: number; p95: number; max: number }>;
     for (const [op, l] of Object.entries(latency)) {
