@@ -51,7 +51,9 @@ describe('closed-case grounding follow-up', () => {
       const summary = obligations.join(' ');
       const refs = (prompt: string) => [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8)
         .map((match) => ({ statement: match[2]!, source: match[1]!, basis: 'GIVEN' }));
-      const original = { ...leading };
+      const original: Omit<typeof leading, 'assumptions'> & {
+        assumptions: { statement: string; basis: string; source: string | null }[];
+      } = { ...leading };
       const calls: ObjectiveRole[] = [];
       const model: ObjectiveModel = async (role, _system, prompt) => {
         calls.push(role);
