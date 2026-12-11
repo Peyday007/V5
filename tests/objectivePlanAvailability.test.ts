@@ -240,6 +240,33 @@ describe('a novel objective (translation-memory licensing to German engineering 
     expect((reading.strategies as Judged[]).find((j) => j.strategy.key === 'S1')!.status).toBe('SURVIVED');
   });
 
+  it.each([
+    ['{"strategies":[', 'INVALID_JSON_OBJECT', 'did not contain a valid JSON object'],
+    ['{"strategies":{}}', 'NO_STRATEGIES_ARRAY', 'did not contain a top-level strategies array'],
+  ])('retries revision envelope %s with format guidance and still re-critiques the repair', async (firstReply, category, feedback) => {
+    const id = await goal('License our translation memory to two German engineering firms within 60 days', 'Two signed annual licences');
+    const { model: healthy, calls } = lane(LICENSING, () => '{"findings":[]}');
+    const revisionPrompts: string[] = [];
+    const model: ObjectiveModel = async (role, system, prompt, opts) => {
+      if (role !== 'REVISER') return healthy(role, system, prompt, opts);
+      revisionPrompts.push(prompt);
+      if (!opts?.retry || !prompt.includes(feedback)) return firstReply;
+      expect(prompt).toContain('Return one JSON object matching the response format above');
+      return healthy(role, system, prompt, opts);
+    };
+
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    expect(revisionPrompts).toHaveLength(2);
+    expect(revisionPrompts[0]).not.toContain(feedback);
+    const attempts = reading.calls.attempts as { role: ObjectiveRole }[];
+    expect(attempts.filter((attempt) => attempt.role === 'REVISER')).toEqual([
+      expect.objectContaining({ outcome: 'REFUSED', refusalCategory: category }),
+      expect.objectContaining({ outcome: 'ANSWERED' }),
+    ]);
+    expect(calls.filter((call) => call.role === 'CRITIC')).toHaveLength(2);
+    expect((reading.strategies as Judged[]).find((j) => j.strategy.key === 'S1')?.status).toBe('SURVIVED');
+  });
+
   it('a reviser that cannot be had degrades the reading; the strategy is rejected on its code defect, not on the outage', async () => {
     const id = await goal('License our translation memory to three Austrian machine builders within 60 days', 'Three signed annual licences');
     const { model } = lane(LICENSING, () => '{"findings":[]}', { reviser: () => '' });

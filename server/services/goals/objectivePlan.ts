@@ -648,15 +648,17 @@ function parseStrategyList(list: unknown[], sources: StrategySources, held: Obje
 }
 
 type CritiqueRefusal = 'EMPTY_ANSWER' | 'INVALID_JSON_OBJECT' | 'NO_FINDINGS_ARRAY';
-type AnswerRefusal = CritiqueRefusal | 'NO_ACTIONABLE_REVISIONS';
-const CRITIC_FORMAT_RETRY: Record<CritiqueRefusal, string> = {
+type FormatRefusal = CritiqueRefusal | 'NO_STRATEGIES_ARRAY';
+type AnswerRefusal = FormatRefusal | 'NO_ACTIONABLE_REVISIONS';
+const FORMAT_REFUSAL_DETAIL: Record<FormatRefusal, string> = {
   EMPTY_ANSWER: 'did not contain any message content',
   INVALID_JSON_OBJECT: 'did not contain a valid JSON object',
   NO_FINDINGS_ARRAY: 'did not contain a top-level findings array',
+  NO_STRATEGIES_ARRAY: 'did not contain a top-level strategies array',
 };
 
 function criticFormatRetry(refusal: CritiqueRefusal): string {
-  return `The previous critique ${CRITIC_FORMAT_RETRY[refusal]}. Return one JSON object matching the response format above. Include the findings array and every required deliverable review.`;
+  return `The previous critique ${FORMAT_REFUSAL_DETAIL[refusal]}. Return one JSON object matching the response format above. Include the findings array and every required deliverable review.`;
 }
 
 /** The critic's findings, or null when the answer is off-shape. A finding about an unknown strategy is refused. */
@@ -1969,7 +1971,7 @@ async function ask<T>(
   role: ObjectiveRole,
   system: string,
   prompt: string,
-  accept: (answer: string, onRefused: (category: CritiqueRefusal) => void) => T | null,
+  accept: (answer: string, onRefused: (category: FormatRefusal) => void) => T | null,
   retryNoProgress?: (value: T) => string | null,
 ): Promise<{ ok: true; value: T } | { ok: false; unavailable: ModelUnavailable }> {
   let reason = 'the reading spent its budget before the call';
@@ -2020,7 +2022,7 @@ async function ask<T>(
       log.errors.push(`${role}: ${reason}`);
       continue;
     }
-    let refusalCategory: CritiqueRefusal | undefined;
+    let refusalCategory: FormatRefusal | undefined;
     const value = accept(answer, (category) => { refusalCategory = category; });
     if (value !== null) {
       const retryHint = retryNoProgress?.(value);
@@ -2040,7 +2042,13 @@ async function ask<T>(
       return { ok: true, value };
     }
     record('REFUSED', refusalCategory);
-    if (role === 'CRITIC' && attempt === 0 && refusalCategory) formatRetry = criticFormatRetry(refusalCategory);
+    if (attempt === 0 && refusalCategory) {
+      if (role === 'CRITIC' && refusalCategory !== 'NO_STRATEGIES_ARRAY') {
+        formatRetry = criticFormatRetry(refusalCategory);
+      } else if (role === 'REVISER' && refusalCategory !== 'NO_FINDINGS_ARRAY') {
+        formatRetry = `The previous revision ${FORMAT_REFUSAL_DETAIL[refusalCategory]}. Return one JSON object matching the response format above. Include the strategies array with complete revisions using the original keys.`;
+      }
+    }
     reason = 'answer refused (off-shape)';
     log.errors.push(`${role}: ${reason}`);
   }
@@ -2416,10 +2424,17 @@ async function repairLoop(
         priorRepair.unparsed,
         priorRepair,
       ),
-      (text) => {
+      (text, onRefused) => {
         const body = jsonBody(text);
-        const strategies = body?.['strategies'];
-        if (!Array.isArray(strategies)) return null;
+        if (!body) {
+          onRefused(text.trim() ? 'INVALID_JSON_OBJECT' : 'EMPTY_ANSWER');
+          return null;
+        }
+        const strategies = body['strategies'];
+        if (!Array.isArray(strategies)) {
+          onRefused('NO_STRATEGIES_ARRAY');
+          return null;
+        }
         const parsed = new Map<string, ObjectiveStrategy>();
         let refused = 0;
         for (const { strategy } of toRevise) {
