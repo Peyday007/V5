@@ -24,6 +24,7 @@ import { getBin } from '../server/repos/bins.ts';
 import { pause } from '../server/services/goals/decide.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { advanceGoals } from '../server/services/goals/tick.ts';
+import { assembleGoals, type GoalsSnapshot } from '../server/services/goals/model.ts';
 import type { BinManifest } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -122,6 +123,35 @@ describe('a goals tick', () => {
     const after = await statementsDuring(() => advanceGoals());
 
     expect(after).toBe(before);
+  });
+
+  it('attributes assembly stages on the goals tick without changing its snapshot or read count', async () => {
+    await goalWithWork('Assemble this live goal');
+    const now = new Date().toISOString();
+    const expected = [
+      'assemble-goals:read-workstreams',
+      'assemble-goals:read-links',
+      'assemble-goals:linked-work',
+      'assemble-goals:rank-snapshots',
+      'assemble-goals:work-dispatch-view',
+    ];
+    const tickPhases: string[] = [];
+    await advanceGoals({ now, onPhase: (phase) => tickPhases.push(phase) });
+    const start = tickPhases.indexOf('assemble-goals');
+    expect(tickPhases.slice(start, tickPhases.indexOf('reconcile-holds'))).toEqual(['assemble-goals', ...expected]);
+
+    const inputs = { projectIds: null, includeArchived: false, now };
+    let baseline: GoalsSnapshot | undefined;
+    let observed: GoalsSnapshot | undefined;
+    const baselineReads = await statementsDuring(async () => { baseline = await assembleGoals(inputs); });
+    const observedPhases: string[] = [];
+    const observedReads = await statementsDuring(async () => {
+      observed = await assembleGoals({ ...inputs, onPhase: (phase) => observedPhases.push(phase) });
+    });
+
+    expect(observedPhases).toEqual(expected);
+    expect(observed).toEqual(baseline);
+    expect(observedReads).toBe(baselineReads);
   });
 
   it('still releases a hold an archived goal left behind, and says why', async () => {
