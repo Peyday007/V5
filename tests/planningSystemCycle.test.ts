@@ -430,6 +430,23 @@ describe('the planning cycle on real Brain services', () => {
     expect('error' in report.forecast ? null : report.forecast.requestedDeadline).toMatchObject({ at: null, kind: 'UNKNOWN' });
     expect(report.progress.readiness.goalStatus).toBe('NO_PUBLISHED_PLAN');
     expect(report.objectiveLoop).toMatchObject({ readingId: reading.id, verdict: 'NEEDS_EVIDENCE', elapsedMs: null, iterations, research });
+    expect(report.objectiveLoop).toHaveProperty('modelAttempts', null);
+
+    const later = new Date(Date.parse(reading.createdAt) + 1);
+    const attempts = [
+      { role: 'STRATEGIST', ms: 16572, outcome: 'ANSWERED' },
+      { role: 'STRATEGIST', ms: 15665, outcome: 'ANSWERED' },
+    ];
+    const { reading: degraded } = await insertObjectiveReading({
+      goalId, readingKey: 'meter-generation-failure', inputsDigest: 'fixture', verdict: 'DEGRADED', chosenStrategy: null,
+      interpretation: {}, strategies: [], critique: [], decision: { elapsedMs: 32808 }, calls: { attempts },
+      error: 'No valid plan candidates returned', createdAt: later.toISOString(),
+    });
+    const degradedReport = await planningReport(goalId, later);
+    expect(degradedReport.objectiveLoop).toMatchObject({
+      readingId: degraded.id, verdict: 'DEGRADED', elapsedMs: 32808,
+      modelAttempts: attempts, iterations: null, failedRound: null,
+    });
     await (await import('../server/repos/register.ts')).archiveWorkstream(goalId, 'next test case');
   }, 300_000);
 
@@ -452,6 +469,77 @@ describe('the planning cycle on real Brain services', () => {
     expect(waited.pools).toEqual({ ROUTINES: { capacity: 3, running: 1, waiting: 4 }, FREE_LANE: { capacity: 2, running: 0, waiting: 1 } });
     forgetUtilization();
   });
+
+  it('reports the selected evaluated objective artifact and stored evidence references only', async () => {
+    const { createWorkstream, archiveWorkstream } = await import('../server/repos/register.ts');
+    const { insertObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+    const { planningReport } = await import('../server/services/planning/planningMeter.ts');
+    const words = 'Draft a starter plan for a pet-sitting business with one meter on site.';
+    const { id: goalId } = await createWorkstream({
+      projectId: world.projectId, title: 'Objective receipt test', intent: words,
+      purpose: 'CAPABILITY', createdByUserId: world.userId,
+    });
+    const now = new Date();
+    const { reading: legacy } = await insertObjectiveReading({
+      goalId, readingKey: 'meter-legacy', inputsDigest: 'fixture', verdict: 'NEEDS_EVIDENCE', chosenStrategy: null,
+      interpretation: null as never, strategies: [], critique: [], decision: { elapsedMs: 100 }, calls: {}, error: null,
+      createdAt: now.toISOString(),
+    });
+    const report = await planningReport(goalId, now);
+    expect(report.objectiveLoop).toMatchObject({ readingId: legacy.id, verdict: 'NEEDS_EVIDENCE', elapsedMs: 100 });
+    expect(report.objectiveLoop).toHaveProperty('receipt', {
+      inputsDigest: 'fixture',
+      schedulerTurn: null, provenance: null, interpretation: null,
+      chosenStrategy: null, selected: null, critique: null, carriedWriterRoutes: null,
+    });
+    const { getDb } = await import('../server/db/database.ts');
+    await getDb().run('UPDATE goal_objective_readings SET interpretation = ? WHERE id = ?', ['["unexpected shape"]', legacy.id]);
+    const malformed = await planningReport(goalId, now);
+    expect(malformed.objectiveLoop).toMatchObject({
+      readingId: legacy.id, verdict: 'NEEDS_EVIDENCE', elapsedMs: 100,
+      receipt: { interpretation: null },
+    });
+    const selectedStrategy = {
+      key: 'S2', name: 'Checked starter route',
+      assumptions: [
+        { basis: 'EVIDENCE', statement: 'A supplier provides the check.', source: 'claim:fixture-supplier' },
+        { basis: 'GIVEN', statement: 'One meter is available.', source: `goal:${goalId}:premise:1` },
+        { basis: 'ASSUMPTION', statement: 'A buyer may return.', source: null },
+      ],
+    };
+    const finding = { strategy: 'S1', kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', by: 'CODE', detail: 'An earlier check is missing.' };
+    const critique = [{ round: 1, findings: [finding], refuted: [] }];
+    const provenance = {
+      governingIntent: { intentId: 'INT-PLANNING-SYSTEM', version: 1, digest: 'a'.repeat(64) },
+      codeRevision: 'b'.repeat(40),
+    };
+    const carriedWriterRoutes = { labels: ['inherited-writer'], reportedModels: ['vendor/writer'], incomplete: false };
+    const interpretation = { objective: words, commercial: true };
+    const deliverableReview = { verdict: 'COMPLETE', detail: 'Checked current schedule.', outputQuotes: ['Checked starter route'] };
+    const readyAt = new Date(now.getTime() + 1);
+    const { reading: ready } = await insertObjectiveReading({
+      goalId, readingKey: 'meter-checked-receipt', inputsDigest: 'checked-inputs', verdict: 'PLAN_READY', chosenStrategy: 'S2',
+      interpretation,
+      strategies: [
+        { strategy: { key: 'S1', name: 'Rejected alternative' }, status: 'REJECTED', findings: [finding] },
+        { strategy: selectedStrategy, status: 'SURVIVED', findings: [], rejectedBecause: [], deliverableReview,
+          uncritiquedRevision: { key: 'S2', name: 'Unchecked alternative' } },
+      ],
+      critique, decision: { schedulerTurn: 'REGULAR', provenance }, calls: { carriedWriterRoutes },
+      error: null, createdAt: readyAt.toISOString(),
+    });
+    const readyReport = await planningReport(goalId, readyAt);
+    expect(readyReport.objectiveLoop).toMatchObject({
+      readingId: ready.id, readAt: readyAt.toISOString(), verdict: 'PLAN_READY',
+    });
+    expect(readyReport.objectiveLoop).toHaveProperty('receipt', {
+      inputsDigest: 'checked-inputs',
+      schedulerTurn: 'REGULAR', provenance, interpretation, chosenStrategy: 'S2',
+      selected: { strategy: selectedStrategy, status: 'SURVIVED', findings: [], refuted: null, rejectedBecause: [], deliverableReview },
+      critique, carriedWriterRoutes,
+    });
+    await archiveWorkstream(goalId, 'next test case');
+  }, 300_000);
 
   it('a second reviewer holding the review cannot read the first reviewer’s verdict until it records its own; findings are routed and reported', async () => {
     const { createGoal } = await import('../server/services/goals/decide.ts');
