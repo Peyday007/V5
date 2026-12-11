@@ -3705,6 +3705,7 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
   }
   if (standingBootstrapRead || Date.now() < nextStandingBootstrapLookupAt) return undefined;
 
+  const lookupEndsAt = performance.now() + STANDING_BOOTSTRAP_LOOKUP_MS;
   const read = (async () => {
     const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
     if (!grant) return null;
@@ -3740,7 +3741,8 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
   const packet = await Promise.race([read, deadline]);
   clearTimeout(timer);
   try {
-    if (packet === null) {
+    // A settled read can win the race before a delayed timer callback runs.
+    if (packet === null || performance.now() >= lookupEndsAt) {
       // Share the scope refresh cadence for misses only. No approval is carried to a later turn.
       nextStandingBootstrapLookupAt = Date.now() + FREE_LANE_SCOPE_REFRESH_MS;
       return undefined;

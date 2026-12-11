@@ -139,6 +139,33 @@ it('bounds a standing claim turn while preserving the ordinary queue and exact f
   expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ leaseGeneration: 1 });
 });
 
+it('serves ordinary work when the standing lookup settles after its deadline before the timer fires', async () => {
+  const { projectId, layerId, reserved } = await claimFixture();
+  const ordinary = await (await ordinaryResearch(projectId, layerId))(9);
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const wallNow = Date.now.bind(Date);
+  vi.spyOn(Date, 'now').mockImplementation(() => wallNow() + 120_000);
+  let elapsed = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+  const db = getDb();
+  const get = db.get.bind(db);
+  const lookup = vi.spyOn(db, 'get').mockImplementation(async (sql, params) => {
+    if (!sql.includes('SELECT m.orchestration_id AS id')) return get(sql, params);
+    const row = await get(sql, params);
+    elapsed += 1_001;
+    return row;
+  });
+  const unused = vi.fn(async () => { throw new Error('Fixture stopped before external I/O'); });
+  const turn = await takeOne({
+    worker: workers[0]!, workers, index: 0, config, completer: unused, fetchSource: unused, search: unused,
+    systemCommercialIo: { fetchSource: unused, search: unused },
+  });
+  expect(lookup.mock.calls.filter(([sql]) => sql.includes('SELECT m.orchestration_id AS id'))).toHaveLength(1);
+  expect(turn.claimed?.workItemId).toBe(ordinary.id);
+  expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', leaseGeneration: 0, attemptCount: 0 });
+});
+
 async function ordinaryResearch(projectId: string, layerId: string) {
   const question = 'Find official purchasing data for the fixture.';
   const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: question });
