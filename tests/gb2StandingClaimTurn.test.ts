@@ -2,15 +2,17 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { createBin } from '../server/repos/bins.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
-import { createFragments, createOrchestration, listClaimsForFragment } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { enqueueWork, getWorkItem, listWorkItemsForOrchestration } from '../server/repos/workQueue.ts';
+import { claimWork, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
 import { ensureFreeWorkers, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
 import { controlStep, startAdaptivePool, standingVerificationRecoveryExecutors, stopAdaptivePool } from '../server/services/freeLane/capacity.ts';
 import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
+import { workType } from '../server/services/queue/workTypes.ts';
+import { advancePacket, concludeUnworkablePackets } from '../server/services/research/packetRunner.ts';
 import { judgeCandidate } from '../server/services/russell/planning.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 import { freshProject, teardown } from './helpers.ts';
@@ -373,3 +375,55 @@ it.each([
     await getDb().run("UPDATE work_items SET available_at = '9999-01-01T00:00:00.000Z' WHERE id = ?", [ordinary.id]);
   }
 });
+
+it('uses the active native pair to resume an original verifier excluded by both research leases', async () => {
+  const { reserved: { projectId, orchestrationId, bootstrap } } = await claimFixture();
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const [researcher, verifier] = workers;
+  // Seed the actual lease history left by the previous claim policy. The
+  // current native take path will preserve the second worker on the repair.
+  for (const [index, worker] of workers.entries()) {
+    const [lease] = await claimWork({
+      workerId: worker.workerId, systemCommercialFreeLane: true, orchestrationId,
+      workTypes: ['RESEARCH_FRAGMENT'], scopes: [{ projectId, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes] }],
+    });
+    expect(lease).toMatchObject({ workItemId: bootstrap.id, leaseGeneration: index + 1 });
+    const proof = { ...lease!, workerId: worker.workerId };
+    expect(index === 0 ? await releaseWork(proof, 'Fixture timeout') : await completeWork(proof, { summary: 'Fixture claims' }))
+      .toMatchObject({ ok: true });
+  }
+  const [original] = await listFragments(orchestrationId);
+  const claims = await insertClaims([{
+    orchestrationId, fragmentId: original!.id, passId: null, passKey: 'TARGETED',
+    claim: structure, sourceUrl: url, sourceTitle: 'Fixture text', sourcePublisher: 'Fixture',
+    evidenceExcerpt: page, evidenceLocator: 'section 1', evidenceLane: 'sub_structure',
+    sourceDate: '2026-12-01', retrievedAt: '2026-12-01', confidence: 0.8, validationState: 'SOURCED',
+    validationDetail: null, sourced: true, accepted: false, contentHash: 'fixture',
+  }]);
+  await updateFragment(original!.id, { status: 'VALIDATING' });
+  await advancePacket(orchestrationId);
+  const [queued] = (await listWorkItemsForOrchestration(orchestrationId)).filter((item) => item.workType === 'RESEARCH_VERIFY');
+  expect(queued).toMatchObject({ state: 'QUEUED', leaseGeneration: 0 });
+  const oldLeases = await listLeases(bootstrap.id);
+  const completer = vi.fn(async () => { throw new Error('The reconciliation does not call providers'); });
+  const search = vi.fn(async () => []);
+  startAdaptivePool({
+    config, completer, fetchSource: readSource, search, pressure: () => ({ db: false, lagMs: 0, cpu: 0 }),
+    poolMax: null, grants: async () => [], stageReading: async () => null,
+  }, 60_000);
+  await vi.waitFor(async () => {
+    expect(await standingVerificationRecoveryExecutors(projectId)).toEqual({
+      researcherWorkerId: researcher!.workerId, verifierWorkerId: verifier!.workerId,
+    });
+  }, { timeout: 12_000, interval: 100 });
+  expect(await concludeUnworkablePackets(10)).toEqual([{ orchestrationId, retired: 1 }]);
+  expect(await getWorkItem(queued!.id)).toMatchObject({ state: 'CANCELLED', attemptCount: 0, leaseGeneration: 1 });
+  expect(await listLeases(queued!.id)).toEqual([]);
+  const [previous, repair] = await listFragments(orchestrationId);
+  expect(previous).toMatchObject({ id: original!.id, status: 'BLOCKED' });
+  expect(repair).toMatchObject({ attempt: 2, parentFragmentId: original!.id });
+  expect(await listClaimsForFragment(repair!.id)).toEqual([]);
+  expect(await listClaimsForFragment(original!.id)).toEqual(claims);
+  expect(await listLeases(bootstrap.id)).toEqual(oldLeases);
+}, 30_000);
