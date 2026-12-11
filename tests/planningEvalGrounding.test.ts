@@ -1,0 +1,48 @@
+import { execFileSync } from 'node:child_process';
+import { expect, it } from 'vitest';
+import { getDb } from '../server/db/database.ts';
+import { insertObjectiveReading } from '../server/repos/objectiveReadings.ts';
+import { createProject } from '../server/repos/projects.ts';
+import { createWorkstream } from '../server/repos/register.ts';
+import { freshProject, testDatabaseKind } from './helpers.ts';
+
+it.skipIf(testDatabaseKind !== 'sqlite')('reports bounded stored grounding outcomes in the existing objective-only read', async () => {
+  await freshProject();
+  const cases = {
+    rejected: { closedCaseGrounding: {
+      outcome: 'REVIEW_NOT_ACCEPTED', round: 6, elapsedMs: 3200, revisionMs: 1200, critiqueMs: 1700,
+      review: { verdict: 'INCOMPLETE', detail: 'unpublished-review-text', outputQuotes: ['unpublished-quote'] },
+      rejectedDraft: { totalFindings: 11, totalRefuted: 0, findings: ['unpublished-finding'], refuted: [] },
+    } },
+    retry: { closedCaseGroundingRetry: {
+      outcome: 'INPUT_OR_DRAFT_MISMATCH', round: 2, elapsedMs: 0, predecessor: 'unpublished-predecessor',
+      pending: { revised: 'unpublished-pending-draft' },
+    } },
+    legacy: {},
+  };
+  for (const [kase, decision] of Object.entries(cases)) {
+    const project = await createProject({ name: `Planning evaluation grounding ${kase}` });
+    const goal = await createWorkstream({ projectId: project.id, title: 'Restore the exhibit',
+      intent: 'Restore the exhibit before the museum opens.', purpose: 'CAPABILITY', createdByUserId: null });
+    await insertObjectiveReading({ goalId: goal.id, readingKey: 'fixture', inputsDigest: 'fixture', verdict: 'NEEDS_EVIDENCE',
+      chosenStrategy: 'S1', interpretation: {}, strategies: [], critique: [], decision, calls: {}, error: null,
+      createdAt: new Date().toISOString() });
+  }
+
+  const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((one) => one.file)!.file;
+  const output = execFileSync(process.execPath,
+    ['--import', 'tsx', 'scripts/planningEval.ts', 'read', '--run', 'grounding', '--objective-only'],
+    { env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file }, encoding: 'utf8', timeout: 15_000 });
+  const result = (kase: string) => {
+    const prefix = `EVAL_OBJECTIVE ${kase} `;
+    return JSON.parse(output.split('\n').find((line) => line.startsWith(prefix))!.slice(prefix.length));
+  };
+  expect(result('rejected').closedCaseGrounding).toEqual({
+    outcome: 'REVIEW_NOT_ACCEPTED', round: 6, elapsedMs: 3200, revisionMs: 1200, critiqueMs: 1700,
+    reviewVerdict: 'INCOMPLETE', rejectedDraft: { totalFindings: 11, totalRefuted: 0 },
+  });
+  expect(result('retry').closedCaseGroundingRetry).toEqual({ outcome: 'INPUT_OR_DRAFT_MISMATCH', round: 2, elapsedMs: 0 });
+  expect(result('legacy')).not.toHaveProperty('closedCaseGrounding');
+  expect(result('legacy')).not.toHaveProperty('closedCaseGroundingRetry');
+  expect(output).not.toContain('unpublished-');
+});
