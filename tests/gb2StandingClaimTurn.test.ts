@@ -38,7 +38,13 @@ async function readyStandingBootstrap() {
   return { projectId, orchestrationId, bootstrap: bootstrap! };
 }
 
-async function ordinaryResearch(projectId: string, layerId: string) {
+it('bounds a standing claim turn while preserving the ordinary queue and exact free authority', async () => {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  resetFreeLaneMemberships();
+  const fixture = await freshProject();
+  const projectId = fixture.project.id;
+  const layerId = (await fixture.layerByName('Monetization Logic')).id;
+  const reserved = await readyStandingBootstrap();
   const question = 'Find official purchasing data for the fixture.';
   const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: question });
   const orchestration = await createOrchestration({
@@ -62,27 +68,12 @@ async function ordinaryResearch(projectId: string, layerId: string) {
       retry: { maxAttempts: 3, backoffSeconds: 60 }, stoppingConditions: [],
     },
   });
-  return (priority: number) => enqueueWork({
-    projectId, orchestrationId: orchestration.id, fragmentId: fragment!.id, workType: 'RESEARCH_FRAGMENT',
-    priority, createdByType: 'SYSTEM',
-  });
-}
-
-async function claimFixture() {
-  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
-  resetFreeLaneFitness();
-  resetFreeLaneMemberships();
-  const { project, layerByName } = await freshProject();
-  const { id: layerId } = await layerByName('Monetization Logic');
-  return { projectId: project.id, layerId, reserved: await readyStandingBootstrap() };
-}
-
-it('bounds a standing claim turn while preserving the ordinary queue and exact free authority', async () => {
-  const { projectId, layerId, reserved } = await claimFixture();
-  const addOrdinary = await ordinaryResearch(projectId, layerId);
   const ordinary = [];
   for (let i = 0; i < 4; i += 1) {
-    ordinary.push(await addOrdinary(reserved.bootstrap.priority + 1));
+    ordinary.push(await enqueueWork({
+      projectId, orchestrationId: orchestration.id, fragmentId: fragment!.id, workType: 'RESEARCH_FRAGMENT',
+      priority: reserved.bootstrap.priority + 1, createdByType: 'SYSTEM',
+    }));
   }
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'free-fixture,free-checker' })!;
   const workers = await ensureFreeWorkers(config);
@@ -147,6 +138,45 @@ it('bounds a standing claim turn while preserving the ordinary queue and exact f
   expect(nextTurn.claimed).toMatchObject({ projectId });
   expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ leaseGeneration: 1 });
 });
+
+async function ordinaryResearch(projectId: string, layerId: string) {
+  const question = 'Find official purchasing data for the fixture.';
+  const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: question });
+  const orchestration = await createOrchestration({
+    projectId, layerId, runId: run.id, title: question, assignment: question, provider: 'WORKER', autoApprove: false,
+  });
+  const [fragment] = await createFragments([{
+    orchestrationId: orchestration.id, projectId, layerId, fragmentIndex: 0, fragmentKey: 'ordinary',
+    question, geography: 'United States', timeframe: '2025', population: 'Purchasing managers',
+    definitions: 'Units purchased', requiredEvidence: [{ id: 'units', description: 'official data', necessity: 'REQUIRED' }],
+    acceptableSourceTypes: ['official statistics'], excludedSourceTypes: [], completionCriteria: ['A published figure'],
+    dependsOn: [], minIndependentSources: 1, status: 'QUEUED',
+  }]);
+  await createBin({
+    projectId, kind: 'RESEARCH_PACKET', title: question, objective: question, orchestrationId: orchestration.id,
+    completionContract: 'RESEARCH_PACKET_V1', createdByType: 'SYSTEM', ready: true,
+    manifest: {
+      objective: question, why: 'Local claim fixture',
+      lineage: { projectId, layerId, goal: question, orchestrationId: orchestration.id },
+      units: [], acceptableSources: [], excludedSources: [], evidence: [], outputs: [],
+      authorizedActions: [], prohibitedActions: [], budgetUnits: 1,
+      retry: { maxAttempts: 3, backoffSeconds: 60 }, stoppingConditions: [],
+    },
+  });
+  return (priority: number) => enqueueWork({
+    projectId, orchestrationId: orchestration.id, fragmentId: fragment!.id, workType: 'RESEARCH_FRAGMENT',
+    priority, createdByType: 'SYSTEM',
+  });
+}
+
+async function claimFixture() {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  resetFreeLaneFitness();
+  resetFreeLaneMemberships();
+  const { project, layerByName } = await freshProject();
+  const { id: layerId } = await layerByName('Monetization Logic');
+  return { projectId: project.id, layerId, reserved: await readyStandingBootstrap() };
+}
 
 const url = 'https://www.census.gov/library/publications/2026/econ/industry-classification.html';
 const structure = 'The industry classification divides economic activity into agriculture, manufacturing, and services.';
