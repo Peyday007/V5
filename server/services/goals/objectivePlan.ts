@@ -1683,7 +1683,7 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
+export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[]; clearedChecks?: readonly DefectRef[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
   const codeChanges = (key: string, defects: readonly DefectRef[] = []) => defects
     .filter((defect) => defect.strategy === key && defect.by === 'CODE')
     .map(({ kind, detail }) => `[${kind}] ${detail}`)
@@ -1702,8 +1702,11 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
     ...items.map((i) => {
       const fixed = codeChanges(i.strategy.key, priorRepair?.fixed);
       const introduced = codeChanges(i.strategy.key, priorRepair?.introduced);
+      const justMentioned = new Set(fixed && introduced ? priorRepair?.fixed.map(defectKey) : []);
+      const cleared = codeChanges(i.strategy.key, i.clearedChecks?.filter((defect) => !justMentioned.has(defectKey(defect))));
       return `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
         (fixed && introduced ? `\n  Prior repair changed deterministic checks: no longer failed ${fixed}; newly failed ${introduced}. Preserve the correction while resolving the new failure.` : '') +
+        (cleared ? `\n  Earlier deterministic failures to avoid: ${cleared}. These details describe earlier failures. Keep these checks passing while repairing the current findings.` : '') +
         (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : '') +
         (previouslyUnparsed.includes(i.strategy.key) ? `\n  No parseable revision for key ${i.strategy.key} in the preceding round. Keep its key and include every required field at the top level of the strategy.` : '');
     }),
@@ -2245,6 +2248,23 @@ export function defectDiff(before: DefectRef[], after: DefectRef[]): { fixed: De
   return { fixed: before.filter((d) => !is.has(defectKey(d))), introduced: after.filter((d) => !was.has(defectKey(d))) };
 }
 
+/** Use the existing deterministic defect identity, never paraphrased critic findings. */
+function clearedCodeChecks(strategy: string, iterations: readonly RepairIteration[]): DefectRef[] {
+  const seen = new Set(iterations.at(-1)?.found.map(defectKey));
+  const cleared: DefectRef[] = [];
+  for (const { fixed } of [...iterations].reverse()) {
+    for (const defect of fixed) {
+      if (defect.strategy !== strategy || defect.by !== 'CODE') continue;
+      const key = defectKey(defect);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleared.push(defect);
+      if (cleared.length === OBJECTIVE_MAX_REPAIR_ROUNDS) return cleared;
+    }
+  }
+  return cleared;
+}
+
 type RepairOutcome =
   | { ok: true; iterations: RepairIteration[] }
   | { ok: false; stage: 'revision' | 're-critique'; unavailable: ModelUnavailable; pending: string[]; iterations: RepairIteration[]; failedRound: Pick<RepairIteration, 'round' | 'elapsedMs' | 'revisionMs' | 'critiqueMs'> };
@@ -2314,7 +2334,12 @@ async function repairLoop(
       revisePrompt(
         interp,
         evidence,
-        toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) })),
+        toRevise.map((j) => ({
+          strategy: j.strategy,
+          findings: critical(j.findings),
+          previously: previously.get(j.strategy.key),
+          clearedChecks: clearedCodeChecks(j.strategy.key, iterations),
+        })),
         priorRepair.unparsed,
         priorRepair,
       ),
@@ -2420,16 +2445,18 @@ async function groundClosedCase(
   const original = leading.strategy;
   const round = last.round + 1;
   const started = performance.now();
-  const hint = '\nFor this closed case, preserve the independently judged steps, mechanism, resources, and time and cost fields exactly. ' +
-    'Re-ground the strategy using only relevant exact GIVEN premises and their refs. Document requested totals and condition checks in summary or obligations, with supporting steps or figures.' +
-    (incomplete ? '\nResolve these missing deliverables from the independent critique: ' + JSON.stringify(incomplete) : '');
-  const written = await ask(model, log, deadline, 'REVISER', STRATEGIST,
-    revisePrompt(interp, evidence, [{ strategy: original, findings: [] }]) + hint,
-    (text) => {
-      const strategies = jsonBody(text)?.['strategies'];
-      const row = Array.isArray(strategies) ? strategies.find((item) => item?.key === original.key) : null;
-      return parseStrategy(row, sources, original.key, ordinalSchedule(interp));
-    });
+  const prompt = [
+    ...briefLines(interp, evidence),
+    'Complete the documentation for this independently judged closed-case candidate. The code preserves its steps, mechanism, resources, and time and cost fields.',
+    'Give a non-empty summary and an obligations array. Document the requested totals and condition checks in those fields, citing the supporting steps or figures. Do not claim a check passed without support.',
+    ...(unsupported ? ['Re-ground the strategy using only relevant exact GIVEN premises and their refs.'] : []),
+    ...(incomplete ? ['Resolve these missing deliverables from the independent critique: ' + JSON.stringify(incomplete)] : []),
+    `- ${original.key} | ${JSON.stringify(original)}`,
+    `Reply exactly: {"completion":{"key":"${original.key}","summary":"<summary>","obligations":["<condition or total>"]${unsupported ? ',"assumptions":[{"statement":"<exact premise>","basis":"GIVEN","source":"<premise ref>"}]' : ''}}}`,
+  ].join('\n');
+  const system = 'Document the requested outputs of the supplied plan. Preserve its executable work and do not invent facts. Answer only with a JSON object.';
+  const written = await ask(model, log, deadline, 'REVISER', system, prompt,
+    (text) => parseGroundingReply(text, original, sources, ordinalSchedule(interp), unsupported));
   const revisionMs = Math.round(performance.now() - started);
   const record = (outcome: string, critiqueMs?: number, review?: DeliverableReview | null) => {
     const elapsedMs = Math.round(performance.now() - started);
@@ -2445,7 +2472,10 @@ async function groundClosedCase(
       ...(review ? { review } : {}),
     };
   };
-  if (!written.ok) return record('REVISION_UNAVAILABLE');
+  if (!written.ok) return {
+    ...record('REVISION_UNAVAILABLE'),
+    pendingRevision: { inputSignature: groundingSignature(interp, evidence), originalSignature: groundingSignature(original) },
+  };
 
   const revised = groundedDraft(original, written.value, unsupported);
   if (!revised) return record('REWRITE_NOT_ACCEPTED');
@@ -2471,6 +2501,30 @@ async function groundClosedCase(
   return record('ACCEPTED', critiqueMs, review);
 }
 
+
+function parseGroundingReply(
+  text: string, original: ObjectiveStrategy, sources: StrategySources, allowOrdinal: boolean, unsupported: boolean,
+): ObjectiveStrategy | null {
+  const body = jsonBody(text);
+  if (!body) return null;
+  if (!('completion' in body)) {
+    // A full reply still passes the original parser and immutable-plan comparison.
+    const strategies = body['strategies'];
+    const row = Array.isArray(strategies) ? strategies.find((item) => item?.key === original.key) : null;
+    return parseStrategy(row, sources, original.key, allowOrdinal);
+  }
+
+  const patch = body['completion'] as Record<string, unknown> | null;
+  const fields = unsupported ? ['key', 'summary', 'obligations', 'assumptions'] : ['key', 'summary', 'obligations'];
+  if (!patch || typeof patch !== 'object' || Object.keys(patch).some((key) => !fields.includes(key)) ||
+      patch['key'] !== original.key || !str(patch['summary'], 600) ||
+      !Array.isArray(patch['obligations']) || patch['obligations'].some((entry) => !str(entry, 300)) ||
+      (unsupported && !Array.isArray(patch['assumptions']))) return null;
+  return parseStrategy({
+    ...original, summary: patch['summary'], obligations: patch['obligations'],
+    assumptions: unsupported ? patch['assumptions'] : original.assumptions,
+  }, sources, original.key, allowOrdinal);
+}
 
 function groundingSignature(...parts: unknown[]): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -2517,9 +2571,11 @@ function pendingGroundingReview(reading: Pick<ObjectiveReadingRecord, 'decision'
     sourceReadingKey?: string;
     sourceGoverningSignature?: string;
     pending?: { revised: unknown; inputSignature: string; originalSignature: string };
+    pendingRevision?: { inputSignature: string; originalSignature: string };
   } | undefined;
   return reading.verdict === 'NEEDS_EVIDENCE' &&
-    grounding?.outcome === 'CRITIQUE_UNAVAILABLE' && grounding.pending ? grounding : null;
+    ((grounding?.outcome === 'CRITIQUE_UNAVAILABLE' && grounding.pending) ||
+      (grounding?.outcome === 'REVISION_UNAVAILABLE' && grounding.pendingRevision)) ? grounding : null;
 }
 
 
@@ -2664,19 +2720,19 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const predecessor = stored.latest;
   const grounding = predecessor && pendingGroundingReview(predecessor);
   if (predecessor && grounding && (!model || !schedulerTurn)) return { reading: predecessor, created: false };
-  const sameGroundingContext = grounding?.pending &&
-    grounding.pending.inputSignature === groundingSignature(interp, evidence) &&
-    grounding.sourceGoverningSignature === groundingSignature(readingContext.provenance.governingIntent);
-  if (stored.count === 1 && predecessor && grounding?.pending && sameGroundingContext) {
+  const pendingContext = grounding?.pending ?? grounding?.pendingRevision;
+  const sameGroundingContext = pendingContext && pendingContext.inputSignature === groundingSignature(interp, evidence) &&
+    grounding?.sourceGoverningSignature === groundingSignature(readingContext.provenance.governingIntent);
+  if (stored.count === 1 && predecessor && grounding && ((grounding.pending && sameGroundingContext) || grounding.pendingRevision)) {
     const started = performance.now();
     const judged = predecessor.strategies as JudgedStrategy[];
     const leading = leadingClosedCaseCandidate(interp, judged);
     const pending = grounding.pending;
-    const exactInput = grounding.sourceReadingKey === predecessor.readingKey && predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest &&
-      closedCase;
+    const exactInput = sameGroundingContext && grounding.sourceReadingKey === predecessor.readingKey &&
+      predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest && closedCase;
     const original = leading?.strategy;
     const exactLead = original && original.key === grounding.strategy && original.key === predecessor.chosenStrategy &&
-      pending.originalSignature === groundingSignature(original);
+      pendingContext?.originalSignature === groundingSignature(original);
     const round = grounding.round;
     const priorCritique = predecessor.critique[predecessor.critique.length - 1] as { round?: number } | undefined;
     const priorIterations = (predecessor.decision.iterations ?? []) as RepairIteration[];
@@ -2686,16 +2742,28 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       priorCritique?.round !== undefined && priorCritique.round > 0 && priorCritique.round < round && lastIteration !== undefined &&
       ((lastIteration.stopped === 'NO_CRITICAL' && lastIteration.round === round - 1) ||
         (lastIteration.stopped === 'MAX_ROUNDS' && lastIteration.round === round && round === OBJECTIVE_MAX_REPAIR_ROUNDS));
-    const parsed = exactInput && exactLead && exactRound ? parseStrategy(pending.revised, sources, original.key, allowOrdinal) : null;
+    const parsed = pending && exactInput && exactLead && exactRound ? parseStrategy(pending.revised, sources, original.key, allowOrdinal) : null;
     const draft = parsed && original ? groundedDraft(original, parsed, assumptionShare(original) > MAX_UNSUPPORTED_SHARE) : null;
-    const exactDraft = draft && groundingSignature(draft) === groundingSignature(pending.revised);
+    const exactDraft = pending && draft && groundingSignature(draft) === groundingSignature(pending.revised);
     log.carriedWriterRoutes = writerRoutesFrom(predecessor.calls.attempts, predecessor.calls.carriedWriterRoutes);
     const checked = model && leading && exactDraft
       ? await reviewGroundedDraft(model, log, deadline, interp, evidence, judged, leading, draft)
       : null;
-    const critiqueRounds = [...predecessor.critique];
-    const elapsedMs = Math.round(performance.now() - started);
+    const critiqueRounds = [...predecessor.critique] as Parameters<typeof groundClosedCase>[7];
     let iterations = priorIterations;
+    let revisionRetry: Awaited<ReturnType<typeof groundClosedCase>> = null;
+    if (model && grounding.pendingRevision && exactInput && exactLead && exactRound) {
+      // Reopen only the already allotted completion round, retaining the
+      // independently checked candidate and the original attempt's receipt.
+      const retryIterations = priorIterations.filter((item) => item.round < round).map((item) => ({ ...item }));
+      const previousIteration = retryIterations.at(-1);
+      if (previousIteration?.round === round - 1) {
+        previousIteration.stopped = lastIteration.stopped === 'MAX_ROUNDS' ? 'GROUNDING_RESERVED' : 'NO_CRITICAL';
+        revisionRetry = await groundClosedCase(model, log, deadline, interp, evidence, sources, judged, critiqueRounds, retryIterations);
+        if (revisionRetry?.outcome === 'ACCEPTED') iterations = retryIterations;
+      }
+    }
+    const elapsedMs = Math.round(performance.now() - started);
     if (leading && checked?.outcome === 'ACCEPTED' && round !== undefined) {
       Object.assign(leading, checked.proposal);
       critiqueRounds.push({ round, findings: checked.findings, refuted: checked.refuted });
@@ -2707,8 +2775,9 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
         unparsed: [], found: remaining, fixed: [], introduced: [],
         stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
     }
-    const decision = checked?.outcome === 'ACCEPTED' ? decideObjective(interp, judged, construction.questions) : null;
-    const outcome = checked?.outcome ?? 'INPUT_OR_DRAFT_MISMATCH';
+    const decision = checked?.outcome === 'ACCEPTED' || revisionRetry?.outcome === 'ACCEPTED'
+      ? decideObjective(interp, judged, construction.questions) : null;
+    const outcome = checked?.outcome ?? revisionRetry?.outcome ?? 'INPUT_OR_DRAFT_MISMATCH';
     return persist(inputs, now, {
       verdict: decision?.verdict ?? predecessor.verdict,
       chosen: decision?.chosen ?? predecessor.chosenStrategy,
@@ -2716,6 +2785,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       decision: { ...(decision ?? decideObjective(interp, judged, construction.questions)), ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), iterations,
         closedCaseGroundingRetry: { predecessor: predecessor.id, outcome, round,
           strategy: grounding.strategy, elapsedMs,
+          ...(revisionRetry ? { revisionMs: revisionRetry.revisionMs, critiqueMs: revisionRetry.critiqueMs, review: revisionRetry.review } : {}),
           ...(checked && 'review' in checked ? { review: checked.review } : {}) } },
       log, error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
     });
@@ -2784,6 +2854,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     : null;
   const closedCaseGrounding = groundingResult && {
     ...groundingResult, pending: stored.count === 0 && 'pending' in groundingResult ? groundingResult.pending : undefined,
+    pendingRevision: stored.count === 0 && 'pendingRevision' in groundingResult ? groundingResult.pendingRevision : undefined,
     sourceReadingKey: inputs.readingKey,
     sourceGoverningSignature: groundingSignature(readingContext.provenance.governingIntent),
   };
