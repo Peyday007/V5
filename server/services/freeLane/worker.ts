@@ -2932,6 +2932,9 @@ export function notTheAnswer(reason: string): boolean {
 }
 
 let fitness: { at: number; unfit: Set<string> } | null = null;
+function cachedModelFitness(at: number): Set<string> | null {
+  return fitness && at - fitness.at < 5 * 60_000 ? fitness.unfit : null;
+}
 /** Tests: forget the cached fitness reading. */
 export function resetFreeLaneFitness(): void {
   fitness = null;
@@ -2941,7 +2944,8 @@ export function resetFreeLaneFitness(): void {
   failedBy.clear();
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
-  if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
+  const cached = cachedModelFitness(now);
+  if (cached) return cached;
   const rows = await answerRows(now);
   // The RunPod slot is its own model only while the GPU is answering.
   const alias: Record<string, string> = {};
@@ -3235,9 +3239,14 @@ const membershipCache = new Map<string, { at: number; projects: string[] }>();
 export function resetFreeLaneMemberships(): void {
   membershipCache.clear();
 }
-async function projectsFor(worker: FreeWorker): Promise<string[]> {
+/** Use the same still-current worker scope read as the native claim path. */
+function cachedWorkerProjects(worker: FreeWorker, at: number): string[] | null {
   const cached = membershipCache.get(worker.workerId);
-  if (cached && Date.now() - cached.at < FREE_LANE_SCOPE_REFRESH_MS) return cached.projects;
+  return cached && at - cached.at < FREE_LANE_SCOPE_REFRESH_MS ? cached.projects : null;
+}
+async function projectsFor(worker: FreeWorker): Promise<string[]> {
+  const cached = cachedWorkerProjects(worker, Date.now());
+  if (cached) return cached;
   const projects = await ensureMemberships(worker);
   membershipCache.set(worker.workerId, { at: Date.now(), projects });
   return projects;
@@ -3684,6 +3693,41 @@ export function systemCommercialFreeLaneRoute(config: LaneConfig, model: string)
   return config.models.includes(route) || route === config.alternateModel || route === config.fallbackModel ? route : null;
 }
 
+function standingCommercialRoles(workers: readonly FreeWorker[], config: LaneConfig) {
+  const [researcher, verifier] = workers;
+  if (!researcher || !verifier || researcher.workerId === verifier.workerId) return null;
+  const researchRoute = systemCommercialFreeLaneRoute(config, researcher.model);
+  const verifyRoute = systemCommercialFreeLaneRoute(config, verifier.model);
+  if (!researchRoute || !verifyRoute || researchRoute === verifyRoute) return null;
+  return { researcher, verifier, researchRoute, verifyRoute };
+}
+
+/**
+ * Whether the actual native workers have a configured independent path for a
+ * fresh reserved fragment. Reuse current native scope and fitness observations.
+ * This reads no providers and never grants scope or spends a route probe.
+ */
+export function standingVerificationRoleWitness(
+  projectId: string,
+  workers: readonly FreeWorker[],
+  config: LaneConfig,
+  at = Date.now(),
+): { researcherWorkerId: string; verifierWorkerId: string } | null {
+  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || !systemCommercialDiscoveryEnabled()) return null;
+  const roles = standingCommercialRoles(workers, config);
+  const unfit = cachedModelFitness(at);
+  if (!roles || !unfit) return null;
+  const { researcher, verifier, researchRoute, verifyRoute } = roles;
+  if (!cachedWorkerProjects(researcher, at)?.includes(projectId) ||
+      !cachedWorkerProjects(verifier, at)?.includes(projectId)) return null;
+  const hold = (model: string) => routeHold(model, at);
+  if (hold(researchRoute) || hold(verifyRoute) || !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) return null;
+  const verifyType = 'RESEARCH_VERIFY';
+  if (heldBackFor(verifyRoute, verifyType, [researchRoute, verifyRoute], unfit, hold) &&
+      !pairProbeDue(verifyRoute, verifyType, at)) return null;
+  return { researcherWorkerId: researcher.workerId, verifierWorkerId: verifier.workerId };
+}
+
 async function systemCommercialWorkGrant(orchestrationId: string | null): Promise<string | null> {
   if (!orchestrationId) return null;
   const mission = await getMissionByOrchestration(orchestrationId);
@@ -3773,15 +3817,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const producersOf = new Map<string, ReadonlySet<string>>();
   const workerModels = workers.map((w) => w.model);
   const freeModels = [...new Set(workerModels.flatMap((model) => systemCommercialFreeLaneRoute(config, model) ?? []))];
-  const [standingResearcher, standingVerifier] = workers;
-  const standingResearchRoute = standingResearcher && systemCommercialFreeLaneRoute(config, standingResearcher.model);
-  const standingVerifyRoute = standingVerifier && systemCommercialFreeLaneRoute(config, standingVerifier.model);
   // A refunded lease still excludes its worker from verifying this fragment.
-  // Reserve the second principal even on spillover, and require its own free route.
-  const canResearchStanding = standingResearcher?.workerId === worker.workerId && Boolean(
-    standingVerifier && standingVerifier.workerId !== worker.workerId &&
-    standingResearchRoute && standingVerifyRoute && standingResearchRoute !== standingVerifyRoute,
-  );
+  const standingRoles = standingCommercialRoles(workers, config);
+  const canResearchStanding = standingRoles?.researcher.workerId === worker.workerId;
   const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
   const admit = async (item: WorkItemRow) => {
@@ -3820,6 +3858,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     const otherHold = (model: string): string | null =>
       routeHold(model) ?? ((cooldown.get(cooldownKey(model, item.id)) ?? 0) > Date.now() ? 'cooling down after a provider failure' : null);
     let defaultRoute = preferredRoute;
+    const standingVerifyRoute = standingRoles?.verifyRoute;
     if (standingFragment && standingVerifyRoute && !routeHold(preferredRoute) &&
         !unfit.has(`${preferredRoute}|RESEARCH_VERIFY`) && !unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`) &&
         !otherHold(standingVerifyRoute) &&

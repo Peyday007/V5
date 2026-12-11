@@ -47,6 +47,7 @@ import {
   discoverCandidates,
   freeLaneSkips,
   runpodEligibleFreeLaneLeases,
+  standingVerificationRoleWitness,
   type FreeWorker,
 } from './worker.ts';
 
@@ -978,6 +979,21 @@ async function runControlStep(gen: number): Promise<ControlReading | null> {
 /** Whether this process's pool is running (the activation's recovery restarts one that is not). */
 export function adaptivePoolRunning(): boolean {
   return controlTimer !== null;
+}
+
+/** The current adaptive pool's scoped structural verdict for a fresh attempt. */
+export async function standingVerificationRecoveryExecutors(
+  projectId: string,
+): Promise<{ researcherWorkerId: string; verifierWorkerId: string } | null> {
+  if (stopped || !adaptivePoolRunning() || workersCache.length !== 2) return null;
+  const config = poolOptions.config ?? laneConfig();
+  if (!config || config.models.length !== workersCache.length) return null;
+  const active = workersCache.every((worker, index) => {
+    const pool = pools.get(worker.model);
+    return config.models[index] === worker.model && pool?.worker.workerId === worker.workerId &&
+      pool.target > 0 && pool.running > 0;
+  });
+  return active ? standingVerificationRoleWitness(projectId, workersCache, config) : null;
 }
 
 /**

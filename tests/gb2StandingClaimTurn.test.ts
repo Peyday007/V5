@@ -6,7 +6,8 @@ import { createFragments, createOrchestration, listClaimsForFragment } from '../
 import { createRun } from '../server/repos/runs.ts';
 import { enqueueWork, getWorkItem, listWorkItemsForOrchestration } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
-import { ensureFreeWorkers, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, takeOne } from '../server/services/freeLane/worker.ts';
+import { ensureFreeWorkers, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
+import { controlStep, startAdaptivePool, standingVerificationRecoveryExecutors, stopAdaptivePool } from '../server/services/freeLane/capacity.ts';
 import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
@@ -15,6 +16,7 @@ import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 import { freshProject, teardown } from './helpers.ts';
 
 afterEach(async () => {
+  stopAdaptivePool();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await teardown();
@@ -157,6 +159,50 @@ const readSource = vi.fn(async (asked: string): Promise<SourceFetch> => ({
   retrievedAt: new Date().toISOString(), sha256: 'fixture', text: page, truncated: false, totalChars: page.length,
 }));
 
+it('reads the active reserved role pair without provisioning, dispatching, or making a provider call', async () => {
+  const { projectId, reserved } = await claimFixture();
+  await getDb().run("UPDATE work_items SET available_at = '9999-01-01T00:00:00.000Z' WHERE id = ?", [reserved.bootstrap.id]);
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const expected = { researcherWorkerId: workers[0]!.workerId, verifierWorkerId: workers[1]!.workerId };
+  expect(standingVerificationRoleWitness(reserved.projectId, workers, config)).toBeNull();
+  expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toBeNull();
+  const completer = vi.fn(async () => { throw new Error('The role witness does not call providers'); });
+  const search = vi.fn(async () => []);
+  startAdaptivePool({
+    config, completer, fetchSource: readSource, search, pressure: () => ({ db: false, lagMs: 0, cpu: 0 }),
+    poolMax: null, grants: async () => [], stageReading: async () => null,
+  }, 60_000);
+  await vi.waitFor(async () => {
+    expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toEqual(expected);
+  }, { timeout: 12_000, interval: 100 });
+  const db = getDb();
+  const get = vi.spyOn(db, 'get');
+  const all = vi.spyOn(db, 'all');
+  const run = vi.spyOn(db, 'run');
+  const before = [get.mock.calls.length, all.mock.calls.length, run.mock.calls.length];
+  const exact = standingVerificationRecoveryExecutors(reserved.projectId);
+  const ordinary = standingVerificationRecoveryExecutors(projectId);
+  expect([get.mock.calls.length, all.mock.calls.length, run.mock.calls.length]).toEqual(before);
+  await expect(exact).resolves.toEqual(expected);
+  await expect(ordinary).resolves.toBeNull();
+  expect(standingVerificationRoleWitness(reserved.projectId, workers, config, Date.now() + 61_000)).toBeNull();
+  vi.stubEnv('BRAIN_GB2_STOP', '1');
+  expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toBeNull();
+  vi.stubEnv('BRAIN_GB2_STOP', undefined);
+  await vi.waitFor(async () => {
+    expect((await controlStep())?.models).toEqual([
+      expect.objectContaining({ busy: 0 }),
+      expect.objectContaining({ busy: 0 }),
+    ]);
+  }, { timeout: 12_000, interval: 100 });
+  stopAdaptivePool();
+  expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toBeNull();
+  expect(completer).not.toHaveBeenCalled();
+  expect(search).not.toHaveBeenCalled();
+  expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+}, 30_000);
+
 it.each([
   { models: 'fixture-a', sharedPrincipal: false, missing: 'a second worker' },
   { models: 'fixture-a,fixture-a', sharedPrincipal: false, missing: 'a distinct free route' },
@@ -236,8 +282,12 @@ it.each([
   const handedBack = await take(0);
   expect(handedBack).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id } });
   expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
+  expect(standingVerificationRoleWitness(reserved.projectId, workers, config)).toBeNull();
 
   expect((await take(1, true)).claimed).toBeNull();
+  expect(standingVerificationRoleWitness(reserved.projectId, workers, config)).toEqual({
+    researcherWorkerId: workers[0]!.workerId, verifierWorkerId: workers[1]!.workerId,
+  });
 
   refund = false;
   if (!waitForPreferred) {
@@ -248,6 +298,7 @@ it.each([
         recordRouteOutcome(route, { ok: false, why: 'model call failed [provider availability]: fixture hold' });
       }
       expect(routeHold(route)).not.toBeNull();
+      expect(standingVerificationRoleWitness(reserved.projectId, workers, config)).toBeNull();
       expect((await take(0)).claimed).toBeNull();
       expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
       resetRouteHealth();
