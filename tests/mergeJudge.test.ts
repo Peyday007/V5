@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JavaScript module without type declarations
-import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, intentDigest as judgeDigest, loadAdapters, OVERSIGHT_CORE, ownerClaims, protectedFiles, PROVIDER_HOSTS, readOwnerMessages, reviewFor, sourceClaim, sourceDirReader, sourceFileOf, STRICT_SCHEMA, tokensFrom, tokenVariable, verifyOwnerRegistration, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
+import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, intentDigest as judgeDigest, loadAdapters, OVERSIGHT_CORE, ownerClaims, protectedFiles, PROVIDER_HOSTS, readOwnerMessages, reviewFor, sourceClaim, sourceDirReader, sourceFileOf, STRICT_SCHEMA, judgeFailureKind, recordJudgeDiagnostic, reviewPolicyKey, reviewSweepDecision, withReviewPolicy, JUDGE_RETRY_COOLDOWN_MS, tokensFrom, tokenVariable, verifyOwnerRegistration, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -537,5 +537,174 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     // Both of the owner's instructions are preserved whole, beside where the judge reads them.
     for (const n of ['04', '05']) expect(sourceClaim(fs.readFileSync(`objectives/programs/instruction-fidelity/release-${n}.source.json`, 'utf8'))).toMatchObject({ provider: 'anthropic', conversationId: 'session_01QF5Tk95hXNNvFid1qLiWDe' });
     expect(sourceFileOf(RELEASE)).toBe(SIDECAR);
+  });
+});
+
+
+describe('review sweep recovery uses real verdicts and the current trusted policy', () => {
+  const head = '1b97a2785601bf2e817177ceeed84bbc09445c6e';
+  const policy = 'a'.repeat(64);
+  const oldPolicy = 'b'.repeat(64);
+  const now = Date.parse('2026-12-11T23:00:00Z');
+  const comment = (body: string, key: string | null = policy, at = now - 1_000) => ({
+    user: { login: 'tonycapecod' }, commit_id: head, state: 'COMMENTED', submitted_at: new Date(at).toISOString(),
+    body: withReviewPolicy({ event: 'COMMENT', body: `<!-- merge-judge -->\n${body}` }, key).body,
+  });
+  it('reconsiders the real #1778 owner-blocked head under the new delegation policy', () => {
+    // Review 6257244197, 2026-12-09: same head, a COMMENTED owner gate for deploy.yml.
+    const old = comment('**Owner review required.**\n- `.github/workflows/deploy.yml`', null);
+    expect(reviewSweepDecision([old], 'tonycapecod', head, policy, now)).toEqual({ needed: true, reason: 'POLICY_CHANGED' });
+    const current = comment('**Owner review required.**');
+    expect(reviewSweepDecision([old, current], 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'CURRENT_OWNER_GATE' });
+    expect(reviewSweepDecision([comment('**Owner review required.**', oldPolicy)], 'tonycapecod', head, policy, now).needed).toBe(true);
+  });
+  it.each(['APPROVED', 'CHANGES_REQUESTED'])('keeps an actual exact-head %s final', (state) => {
+    const r = { ...comment('a real judgment', null), state };
+    expect(reviewSweepDecision([r], 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'JUDGED' });
+    expect(reviewSweepDecision([{ ...r, commit_id: 'other-head' }], 'tonycapecod', head, policy, now).needed).toBe(true);
+    expect(reviewSweepDecision([{ ...r, user: { login: 'crashdummybot' } }], 'tonycapecod', head, policy, now).needed).toBe(true);
+    expect(reviewSweepDecision([{ ...r, state: 'DISMISSED' }], 'tonycapecod', head, policy, now).needed).toBe(true);
+  });
+  it('does not mistake a comment claiming approval for a submitted approval', () => {
+    expect(reviewSweepDecision([comment('**Approved by the merge judge.**')], 'tonycapecod', head, policy, now).needed).toBe(true);
+  });
+  it('three failed attempts back off and then become eligible without a push or an owner prompt', () => {
+    const last = now - 1_000;
+    const failures = [3_000, 2_000, 1_000].map((ms) => comment('**Not judged** (provider unavailable)', policy, now - ms));
+    expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'RETRY_BACKOFF', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
+    expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, last + JUDGE_RETRY_COOLDOWN_MS)).toEqual({ needed: true, reason: 'RETRY_DUE', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
+    failures.push(comment('**Not judged** (still unavailable)', policy, last + JUDGE_RETRY_COOLDOWN_MS));
+    expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, last + JUDGE_RETRY_COOLDOWN_MS + 1).needed).toBe(false);
+  });
+  it('honors the last canonical marker and does not reset backoff on unrelated commits', () => {
+    const r = comment(`**Owner review required.**\n<!-- merge-judge-policy:${oldPolicy} -->`);
+    expect(reviewSweepDecision([r], 'tonycapecod', head, policy, now).needed).toBe(false);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-policy-'));
+    try {
+      for (const f of ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md']) {
+        fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), f);
+      }
+      const key = reviewPolicyKey(dir);
+      fs.writeFileSync(path.join(dir, 'unrelated.txt'), 'new app release');
+      expect(reviewPolicyKey(dir)).toBe(key);
+      fs.appendFileSync(path.join(dir, '.github/CODEOWNERS'), '\nnew delegation');
+      expect(reviewPolicyKey(dir)).not.toBe(key);
+      expect(() => reviewPolicyKey(path.join(dir, 'missing'))).toThrow();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('the live workflow calls the canonical sweep and tags its exact-head review', () => {
+    const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+    expect(wf).toContain('node trusted/scripts/merge-judge.mjs sweep');
+    expect(wf).toContain('gh api --paginate --slurp');
+    expect(wf).toContain('node trusted/scripts/merge-judge.mjs policy-key trusted > case/policy-key.txt');
+    expect(wf).toContain('"$JUDGE_OUTCOME" "$(cat case/policy-key.txt)" > review.json');
+    expect(wf).not.toContain('or length >= 3 then 1 else 0');
+  });
+});
+
+describe('judge failure evidence is bounded and cannot contain model or credential text', () => {
+  it('classifies transport, timeout, malformed and incomplete replies without retaining their bodies', () => {
+    expect(judgeFailureKind(new Error('GitHub Models returned HTTP 200 with a non-JSON response.'))).toEqual({ kind: 'NON_JSON', status: 200 });
+    expect(judgeFailureKind({ name: 'AbortError', message: 'secret-token-in-message' })).toEqual({ kind: 'TIMEOUT' });
+    expect(judgeFailureKind(new SyntaxError('secret-token-in-response'))).toEqual({ kind: 'MALFORMED_JSON' });
+    expect(judgeFailureKind(new Error('Local model returned no complete verdict.'))).toEqual({ kind: 'INCOMPLETE_VERDICT' });
+  });
+  it('records only allowlisted fields even when unexpected properties and finish reasons contain a secret', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-diagnostic-'));
+    try {
+      recordJudgeDiagnostic({ backend: 'local', kind: 'TIMEOUT', elapsedMs: 1200000, inputBytes: 48000,
+        finishReason: 'credential-secret', completionTokens: -1, response: 'credential-secret', prompt: 'credential-secret' }, dir);
+      recordJudgeDiagnostic({ backend: 'local-runtime', kind: 'DOWNLOAD_MODEL', status: 22 }, dir);
+      const text = fs.readFileSync(path.join(dir, 'judge-diagnostics.jsonl'), 'utf8');
+      expect(text).not.toContain('credential-secret');
+      expect(text.trim().split('\n').map((x) => JSON.parse(x))).toEqual([
+        { backend: 'local', kind: 'TIMEOUT', elapsedMs: 1200000, inputBytes: 48000, status: null, completionTokens: null, finishReason: null },
+        { backend: 'local-runtime', kind: 'DOWNLOAD_MODEL', elapsedMs: null, inputBytes: null, status: 22, completionTokens: null, finishReason: null },
+      ]);
+      expect(() => recordJudgeDiagnostic({ backend: 'credential-secret', kind: 'TIMEOUT' }, dir)).toThrow('Invalid judge diagnostic class.');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('uploads only the safe diagnostic receipt and retains temporary server log isolation', () => {
+    const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+    expect(wf).toContain('path: case/judge-diagnostics.jsonl');
+    expect(wf).not.toMatch(/path:.*server\.log/);
+    const local = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
+    expect(local).toContain('diagnostic local-runtime "$local_stage" "$status"');
+    expect(local).toContain('rm -rf "$runner"');
+    expect(local).toContain('env -i PATH="$PATH" HOME="$runner"');
+  });
+});
+
+
+describe('normal judge CLI failure paths keep safe evidence and their original exit status', () => {
+  const root = process.cwd();
+  function fixture() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-cli-'));
+    fs.mkdirSync(path.join(dir, 'case'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'trusted/scripts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'trusted/docs/engineering-trial'), { recursive: true });
+    for (const f of ['scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md']) fs.copyFileSync(path.join(root, f), path.join(dir, 'trusted', f));
+    fs.writeFileSync(path.join(dir, 'case/pr.json'), JSON.stringify({ number: 1, title: 'fixture', body: 'controlled input', user: { login: 'fixture' }, base: { sha: 'base' }, head: { sha: 'head' } }));
+    fs.writeFileSync(path.join(dir, 'case/diff.patch'), 'diff --git a/server/example.ts b/server/example.ts\n+fixture\n');
+    fs.writeFileSync(path.join(dir, 'case/files.txt'), 'server/example.ts\n');
+    fs.writeFileSync(path.join(dir, 'case/owner-registration.json'), '{"applies":false}');
+    return dir;
+  }
+  it('records a failed download without calling any network client or turning failure into success', async () => {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const run = promisify(execFile);
+    const dir = fixture();
+    try {
+      fs.mkdirSync(path.join(dir, 'bin'));
+      // Every curl resolves to this local stub; it never invokes a networking program.
+      fs.writeFileSync(path.join(dir, 'bin/curl'), '#!/bin/sh\nexit 22\n', { mode: 0o755 });
+      const result = await run('bash', [path.join(root, '.github/scripts/merge-judge-local.sh')], { cwd: dir, env: { PATH: `${dir}/bin:${process.env.PATH}` } }).then(() => ({ code: 0 }), (error) => ({ code: error.code }));
+      expect(result.code).toBe(22);
+      const receipt = JSON.parse(fs.readFileSync(path.join(dir, 'case/judge-diagnostics.jsonl'), 'utf8'));
+      expect(receipt).toMatchObject({ backend: 'local-runtime', kind: 'DOWNLOAD_RUNNER', status: 22 });
+      expect(fs.existsSync(path.join(dir, 'case/verdict.json'))).toBe(false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('records a real incomplete local HTTP response with safe finish metadata and no model content', async () => {
+    const { createServer } = await import('node:http');
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const run = promisify(execFile);
+    const dir = fixture();
+    let requests = 0;
+    const server = createServer((req, res) => {
+      requests++; req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: 'MODEL_CONTENT_MUST_NOT_BE_RETAINED' } }], usage: { completion_tokens: 123 } }));
+    });
+    try {
+      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(18791, '127.0.0.1', resolve); });
+      const result = await run(process.execPath, ['trusted/scripts/merge-judge-openai.mjs', '--local'], { cwd: dir, env: { PATH: process.env.PATH } }).then(() => ({ code: 0 }), (error) => ({ code: error.code }));
+      expect(result.code).not.toBe(0);
+      expect(requests).toBe(1);
+      const raw = fs.readFileSync(path.join(dir, 'case/judge-diagnostics.jsonl'), 'utf8');
+      expect(raw).not.toContain('MODEL_CONTENT_MUST_NOT_BE_RETAINED');
+      expect(JSON.parse(raw)).toMatchObject({ backend: 'local', kind: 'INCOMPLETE_VERDICT', finishReason: 'length', completionTokens: 123 });
+      expect(JSON.parse(raw).inputBytes).toBeGreaterThan(0);
+    } finally {
+      server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('tags a canonical CLI review and the normal sweep consumes that exact policy', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const dir = fixture();
+    const policy = 'c'.repeat(64);
+    try {
+      fs.writeFileSync(path.join(dir, 'case/verdict.json'), JSON.stringify({ verdict: 'OWNER_REVIEW', findings: [] }));
+      fs.writeFileSync(path.join(dir, 'case/protected.txt'), '.github/CODEOWNERS');
+      const invoke = (args: string[]) => execFileSync(process.execPath, ['trusted/scripts/merge-judge.mjs', ...args], { cwd: dir, env: { PATH: process.env.PATH }, encoding: 'utf8' });
+      const review = JSON.parse(invoke(['review', 'case/verdict.json', 'case/protected.txt', 'success', policy]));
+      expect(review.event).toBe('COMMENT');
+      fs.writeFileSync(path.join(dir, 'case/reviews.json'), JSON.stringify([{ ...review, state: 'COMMENTED', commit_id: 'head', user: { login: 'tonycapecod' }, submitted_at: '2026-12-11T23:00:00Z' }]));
+      expect(JSON.parse(invoke(['sweep', 'case/reviews.json', 'tonycapecod', 'head', policy])).needed).toBe(false);
+      expect(JSON.parse(invoke(['sweep', 'case/reviews.json', 'tonycapecod', 'head', 'd'.repeat(64)])).needed).toBe(true);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
