@@ -74,7 +74,7 @@ it('bounds a standing claim turn while preserving the ordinary queue and exact f
       priority: reserved.bootstrap.priority + 1, createdByType: 'SYSTEM',
     }));
   }
-  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'free-fixture' })!;
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'free-fixture,free-checker' })!;
   const workers = await ensureFreeWorkers(config);
   const freeModel = vi.fn(async () => { throw new Error('Fixture stopped before any provider request'); });
   const noFetch = vi.fn(async () => { throw new Error('Unexpected source call'); });
