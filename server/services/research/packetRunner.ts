@@ -42,7 +42,7 @@ import { goalDiveSql, goalIdeaSql, goalPriceSql, liveGoalOpeningIdsSql } from '.
 import { getMissionByOrchestration, STALLED_HOLD_HOURS } from '../../repos/russellMissions.ts';
 import { envelopeAvailable, getApprovalEnvelope, planFitsEnvelope } from './approvalEnvelope.ts';
 import { getProject } from '../../repos/projects.ts';
-import { authorityNow, getGoal, getReservation, readmitReservation } from '../../repos/russellAuthority.ts';
+import { authorityNow, getGoal, getReservation, readmitReservation, withReservationAdmission } from '../../repos/russellAuthority.ts';
 import { dependencyKeys } from '../../domain/dependencies.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { getActiveSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
@@ -3214,7 +3214,7 @@ async function standingVerificationCandidate(lock = false): Promise<StandingVeri
 }
 
 /** Resume one dedicated bootstrap whose exact verifier is excluded by both native research leases. */
-async function retireStandingVerification(): Promise<{ orchestrationId: string; readmitted: boolean } | null> {
+async function retireStandingVerification(): Promise<{ orchestrationId: string; advanced: boolean } | null> {
   if (!systemCommercialDiscoveryEnabled()) return null;
   const candidate = await standingVerificationCandidate();
   if (!candidate) return null;
@@ -3224,7 +3224,7 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
   const pair = await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (!pair || pair.researcherWorkerId === pair.verifierWorkerId) return null;
   const db = getDb();
-  return await db.transaction(async () => {
+  const retire = async () => {
     const current = await standingVerificationCandidate(true);
     if (!current || current.work_id !== candidate.work_id || current.fragment_id !== candidate.fragment_id ||
         current.grant_id !== candidate.grant_id || current.reservation_id !== candidate.reservation_id) return null;
@@ -3262,8 +3262,21 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
       throw new StandingVerificationReadmissionRefused();
     }
     await updateFragment(fragment.id, { status: 'BLOCKED', blockedReason: reason, completedAt: queueNow() });
-    return { orchestrationId: current.orchestration_id, readmitted: needsReadmission };
-  }).catch((error: unknown) => {
+    if (needsReadmission) {
+      // Hold, ordinary replacement and its progress timestamp become visible
+      // together. Renewal must never see a revived hold on the old idle age.
+      const resumed = await advancePacket(orchestration.id);
+      if (!resumed.enqueued.some((item) => item.workType === 'RESEARCH_FRAGMENT')) {
+        throw new StandingVerificationReadmissionRefused();
+      }
+      await updateOrchestration(orchestration.id, { status: 'RESEARCHING' });
+    }
+    return { orchestrationId: current.orchestration_id, advanced: needsReadmission };
+  };
+  const retirement = candidate.stalled_hold
+    ? withReservationAdmission(candidate.grant_id, 'MISSION', retire)
+    : db.transaction(retire);
+  return retirement.catch((error: unknown) => {
     if (error instanceof StandingVerificationReadmissionRefused) return null;
     throw error;
   });
@@ -3427,17 +3440,8 @@ export async function concludeUnworkablePackets(
   }
   const strandedStanding = await retireStandingVerification();
   if (strandedStanding) {
-    const { orchestrationId, readmitted } = strandedStanding;
-    const resumed = await advancePacket(orchestrationId);
-    if (readmitted && resumed.enqueued.some((item) => item.workType === 'RESEARCH_FRAGMENT')) {
-      // An ordinary repair can enqueue while already RESEARCHING, without
-      // updating that status. Record the real movement so the next renewal
-      // does not lapse the hold on the replacement's previous idle age.
-      await getDb().run(
-        "UPDATE research_orchestrations SET updated_at = ? WHERE id = ? AND status = 'RESEARCHING'",
-        [queueNow(), orchestrationId],
-      );
-    }
+    const { orchestrationId, advanced } = strandedStanding;
+    if (!advanced) await advancePacket(orchestrationId);
     out.push({ orchestrationId, retired: 1 });
   }
   // Same tick, same owner: a live packet with nothing outstanding and no recent

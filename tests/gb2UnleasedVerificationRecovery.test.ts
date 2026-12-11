@@ -3,7 +3,7 @@ import { getDb, outsideTransaction } from '../server/db/database.ts';
 import { createWorker } from '../server/repos/identity.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { getMissionByOrchestration, renewLiveMissionReservations, STALLED_HOLD_HOURS } from '../server/repos/russellMissions.ts';
-import { authorityNow, getReservation, reserve, revokeGoal } from '../server/repos/russellAuthority.ts';
+import { authorityNow, getReservation, readmitReservationOutcome, reserve, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { createFragments, createOrchestration, currentFragments, getOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
 import { cancelWork, claimWork, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, proveLeaseOwnership, releaseWork } from '../server/repos/workQueue.ts';
@@ -395,3 +395,52 @@ it.each(['STOP', 'REVOKED'])('preserves a stalled verifier under %s standing aut
   await expectSweepPreserves(packet, fixture);
   expect(await getReservation(reservation.id)).toEqual(reservation);
 });
+
+it.skipIf(testDatabaseKind !== 'postgres')('serializes stalled recovery against a distinct readmission and publishes fresh progress with its hold', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const competing = await reserve({
+    goalId: reservation.goalId, kind: 'MISSION', idempotencyKey: 'fixture-distinct-lapsed-hold',
+  });
+  expect(competing.ok).toBe(true);
+  await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [
+    reservation.expiresAt, competing.reservation!.id,
+  ]);
+
+  const db = getDb();
+  const originalRun = db.run.bind(db);
+  let competingReadmit: Promise<string> | undefined;
+  let startCompetingLock!: () => void;
+  const competingLockReached = new Promise<void>((resolve) => { startCompetingLock = resolve; });
+  let paused = false;
+  vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+    if (paused && sql.includes('pg_advisory_xact_lock')) startCompetingLock();
+    const result = await originalRun(sql, params);
+    if (!paused && sql.includes('SELECT COALESCE(SUM(amount), 0)') && params?.[1] === reservation.id) {
+      paused = true;
+      // A second connection sees neither readmission nor replacement yet.
+      await outsideTransaction(async () => {
+        expect(await getReservation(reservation.id)).toEqual(reservation);
+        expect(await listFragments(packet.orchestrationId)).toMatchObject([{ id: fixture.fragment.id }]);
+        await renewLiveMissionReservations(10);
+      });
+      competingReadmit = outsideTransaction(() => readmitReservationOutcome(competing.reservation!.id));
+      await Promise.race([competingReadmit, competingLockReached]);
+    }
+    return result;
+  });
+
+  expect(await concludeUnworkablePackets(10)).toEqual([{ orchestrationId: packet.orchestrationId, retired: 1 }]);
+  expect(paused).toBe(true);
+  expect(await competingReadmit).toBe('REFUSED');
+  await renewLiveMissionReservations(10);
+  expect((await getReservation(reservation.id))!.expiresAt > authorityNow()).toBe(true);
+  expect((await getReservation(competing.reservation!.id))!.expiresAt <= authorityNow()).toBe(true);
+  expect(await listFragments(packet.orchestrationId)).toMatchObject([
+    { id: fixture.fragment.id, status: 'BLOCKED' },
+    { attempt: 2, parentFragmentId: fixture.fragment.id, status: 'QUEUED' },
+  ]);
+}, 30_000);

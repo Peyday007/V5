@@ -524,9 +524,18 @@ export async function reserve(input: {
    * never interleaves, so its suite could not see it. Under the lock the second
    * caller counts only after the first has committed.
    */
+  return withReservationAdmission(goal.id, input.kind, () => reserveLocked(goal, input, now));
+}
+
+/** Serialize admissions for the same grant and kind, before taking row locks. */
+export async function withReservationAdmission<T>(
+  goalId: string,
+  kind: ReservationKind,
+  admit: () => Promise<T>,
+): Promise<T> {
   return getDb().transaction(async () => {
-    await lockReservations(goal.id, input.kind);
-    return reserveLocked(goal, input, now);
+    await lockReservations(goalId, kind);
+    return admit();
   });
 }
 
@@ -1078,14 +1087,26 @@ export async function readmitReservationOutcome(
   reservationId: string,
   ttlMinutes = 120,
 ): Promise<'ADMITTED' | 'ALREADY' | 'REFUSED'> {
-  const rows = await getDb().all<RussellReservationRow>(
-    'SELECT * FROM russell_budget_reservations WHERE id = ?',
-    [reservationId],
-  );
-  const row = rows[0];
-  if (!row || row.state !== 'HELD') return 'REFUSED';
-  const now = authorityNow();
-  if (row.expires_at > now) return 'ALREADY';
+  const db = getDb();
+  const sql = 'SELECT * FROM russell_budget_reservations WHERE id = ?';
+  const original = await db.get<RussellReservationRow>(sql, [reservationId]);
+  if (!original || original.state !== 'HELD') return 'REFUSED';
+  if (original.expires_at > authorityNow()) return 'ALREADY';
+  return withReservationAdmission(original.goal_id, original.kind as ReservationKind, async () => {
+    const row = await db.get<RussellReservationRow>(sql, [reservationId]);
+    if (!row || row.state !== 'HELD') return 'REFUSED';
+    const now = authorityNow();
+    if (row.expires_at > now) return 'ALREADY';
+    return readmitLocked(row, ttlMinutes, now);
+  });
+}
+
+async function readmitLocked(
+  row: RussellReservationRow,
+  ttlMinutes: number,
+  now: string,
+): Promise<'ADMITTED' | 'ALREADY' | 'REFUSED'> {
+  const reservationId = row.id;
   const goal = await getGoal(row.goal_id);
   if (!goal) return 'REFUSED';
   const limit = ceilingsFor(goal, row.kind as ReservationKind).active;
