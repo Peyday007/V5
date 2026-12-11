@@ -67,7 +67,7 @@ interface ObjectiveStartupAdmission {
 interface OrdinaryPlanningTurn {
   firstLane: 'OBJECTIVE' | 'TARGETED';
   maxReads: number | null;
-  objective: 'PENDING' | 'ATTEMPTED' | 'CAPPED_TARGETED' | 'PRIOR_RELIEF' | 'TARGETED_THROW';
+  objective: 'PENDING' | 'ATTEMPTED' | 'CAPPED_TARGETED' | 'PRIOR_RELIEF' | 'GUARD_ENDED' | 'TARGETED_THROW';
   targetedFailureIsInfra?: boolean;
 }
 
