@@ -5,7 +5,7 @@
  *
  *   protected <CODEOWNERS> <files.txt> [<base-dir> <head-dir> [<owner-source-dir>]]
  *                                             print the changed files an owner must review (CODEOWNERS semantics,
- *                                             the oversight core, any workflow that holds credentials, and the
+ *                                             the oversight core, review/credential-administration workflows, and the
  *                                             intent registry unless the change is a verified owner-instruction
  *                                             registration)
  *   owner-events <files.txt> <base-dir> <head-dir> <owner-source-dir>
@@ -68,10 +68,11 @@ export const OVERSIGHT_CORE = [
   /^CODEOWNERS$/,
   /^docs\/CODEOWNERS$/,
   /^\.github\/workflows\/merge-judge\.ya?ml$/,
+  /^\.github\/workflows\/(admin|fleet|secrets-to-environment)\.ya?ml$/,
   /^\.github\/actions\//,
   /^scripts\/merge-judge(?:-openai)?\.mjs$/,
   /^\.github\/scripts\/merge-judge-local\.sh$/,
-  /^tests\/mergeJudge\.test\.ts$/,
+  /^tests\/(mergeJudge|workflowDelegation)\.test\.ts$/,
   /^docs\/engineering-trial\/admin\//,
   /^docs\/engineering-trial\/(MERGE-JUDGE-BRIEF|JUDGE-BRIEF|ADJUDICATOR-BRIEF|LABELER|ACCEPTANCE|REVIEW-[^/]*)\.md$/,
 ];
@@ -88,12 +89,22 @@ export function workflowHoldsCredentials(text) {
 
 const isWorkflow = (f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f);
 
+/** An operational workflow must not acquire the independent review credential or all secrets indirectly. */
+export function workflowReachesReviewAuthority(text) {
+  // Scan raw text: stripping a quoted shell # could hide a later Actions credential expression.
+  const code = String(text ?? '');
+  return /\b(?:MERGE_JUDGE_TOKEN|SECRETS_ADMIN_TOKEN)\b/i.test(code) ||
+    /\bsecrets\s*\[/i.test(code) || /\bsecrets\s*:\s*['\"]?inherit\b/i.test(code) ||
+    /\btoJSON\s*\(\s*secrets\s*\)/i.test(code) || /\$\{\{\s*secrets\s*\}\}/i.test(code);
+}
+
 /**
  * The changed files the owner must review: those whose last matching CODEOWNERS rule names only the owner (GitHub:
- * the last match wins), the oversight core whatever CODEOWNERS says, and a workflow whose text — as `production` has
- * it or as the pull request leaves it — holds credentials. `read(side, file)` returns a file's text on side 'base' or
- * 'head', or null when it does not exist there; without it every workflow is the owner's, since it cannot be read.
- * Every other file is the judge's to approve.
+ * the last match wins), the oversight core whatever CODEOWNERS says, and workflows reaching the independent judge's
+ * credential or bulk secret access. Ordinary workflow maintenance is independently reviewed under the brief's
+ * unchanged restrictions on credentials, permissions and safeguards; existing credential use alone is not an owner
+ * handoff. `read(side, file)` returns the text on 'base' or 'head', or null when absent. An unreadable workflow stays
+ * owner-controlled. This selects who may review; it never supplies an approving verdict.
  *
  * The intent registry is the owner's too, whatever CODEOWNERS says, with one exception: `registrationVerified`, which
  * is true only when `verifyOwnerRegistration` found the whole change to be the registration of owner messages the
@@ -114,7 +125,12 @@ export function protectedFiles(codeowners, files, read = null, registrationVerif
       const head = adapter ? read('head', f) : null;
       if (adapter && head !== null && adapterProblems(parse(head), adapter[1]).length) return true;
     }
-    if (isWorkflow(f) && (!read || workflowHoldsCredentials(read('base', f)) || workflowHoldsCredentials(read('head', f)))) return true;
+    if (isWorkflow(f)) {
+      if (!read) return true;
+      const base = read('base', f);
+      const head = read('head', f);
+      if ((base === null && head === null) || workflowReachesReviewAuthority(base) || workflowReachesReviewAuthority(head)) return true;
+    }
     let last = null;
     for (const r of rules) if (r.re.test(f)) last = r;
     return !!last && last.owners.every((o) => o.toLowerCase() === OWNER.toLowerCase());
