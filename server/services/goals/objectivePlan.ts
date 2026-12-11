@@ -1818,13 +1818,18 @@ async function readInputs(
   for (const l of links.slice(0, 20)) evidence.push({ ref: `link:${l.kind}:${l.ref}`, text: `${l.relation.toLowerCase()} ${l.kind.toLowerCase()}: ${l.label}` });
   const answers = await objectiveAnswers(goal, read);
   evidence.push(...answers);
+  // The mapper projects an unstarted execution window onto the current clock.
+  // Its duration is the input until execution anchors a calendar deadline.
+  const relativeDeadlineDays = !goal.executionStartedAt && (goal.executionWindowDays ?? 0) > 0
+    ? goal.executionWindowDays
+    : null;
   const digest = createHash('sha256')
     .update(
       JSON.stringify({
         t: goal.title,
         i: goal.intent,
         o: goal.outcome,
-        d: goal.dueAt,
+        d: relativeDeadlineDays === null ? goal.dueAt : { daysFromExecutionStart: relativeDeadlineDays },
         p: goal.projectId,
         l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort(),
         // Only when answers exist, so a goal with none keeps the key it was read under.

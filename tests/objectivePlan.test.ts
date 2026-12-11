@@ -3,11 +3,12 @@
  * strategies that differ in mechanism, critiqued independently, revised once,
  * and decided by code. The model is a deterministic fake injected per test.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream, linkWorkstream, listWorkstreamEvents } from '../server/repos/register.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
+import { setGoalTerms, startGoalExecution } from '../server/repos/goals.ts';
 import {
   advanceObjectivePlans,
   codeFindings,
@@ -518,6 +519,52 @@ describe('a release re-reads a no-target goal', () => {
 });
 
 describe('advanceObjectivePlans', () => {
+  it('holds a relative execution deadline until execution starts, then rechecks the anchored deadline', async () => {
+    const id = await goal('Build or expand a cleaning business in Harrisburg', 'Ten recurring commercial clients under contract');
+    await linkWorkstream({ workstreamId: id, kind: 'PASSAGE', ref: 'psg_execution_terms', relation: 'EVIDENCE', label: 'facility managers quote recurring cleaning rates', recordedBy: 'BRAIN' });
+    await setGoalTerms(id, { executionWindowDays: 90 });
+    const { model, calls } = fakeModel({ generate: (ref) => JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy(s, ref)) }) });
+    const later = new Date(now.getTime() + 1_000);
+    const run = (at: Date) => advanceObjectivePlans(at, { model, construction: false });
+    vi.setSystemTime(now);
+    try {
+      expect(await run(now)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+      const first = await latestObjectiveReading(id);
+      expect(first?.interpretation).toMatchObject({ constraints: expect.arrayContaining([
+        expect.objectContaining({ id: 'deadline', value: 90, statement: 'done within 90 days of the start of commercial execution' }),
+      ]) });
+      const before = calls.length;
+      vi.setSystemTime(later);
+      expect(await run(later)).toMatchObject({ read: 0, skipped: 'no goal due' });
+      expect(calls).toHaveLength(before);
+
+      // Same absolute date the previous mapper computed. Transitioning from
+      // an unstarted execution window to an anchored deadline still changes the constraint.
+      const anchored = new Date(now.getTime() + 90 * 86_400_000).toISOString();
+      expect(await startGoalExecution(id, now.toISOString(), anchored)).toBe(true);
+      expect(await run(later)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+      const second = await latestObjectiveReading(id);
+      expect(second?.readingKey).not.toBe(first?.readingKey);
+      expect(second?.interpretation).toMatchObject({ constraints: expect.arrayContaining([
+        expect.objectContaining({ id: 'deadline', value: 90, statement: 'done by 2027-02-12 (90 days)' }),
+      ]) });
+      expect(await run(later)).toMatchObject({ read: 0, skipped: 'no goal due' });
+
+      // A later amendment that makes the previous plan physically too slow
+      // must replace the ready verdict in this window.
+      expect(await setGoalTerms(id, { executionWindowDays: 5 })).toBe(true);
+      const amendedAt = new Date(later.getTime() + 1_000);
+      vi.setSystemTime(amendedAt);
+      expect(await run(amendedAt)).toMatchObject({ read: 1, goalId: id, verdict: 'NOT_SUPPORTED' });
+      expect(await latestObjectiveReading(id)).toMatchObject({
+        chosenStrategy: null,
+        decision: { failedConstraint: { id: 'deadline' } },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('plans one due goal per call, and a restart on the same inputs writes no duplicate and calls no model', async () => {
     const a = await goal('Launch a product with three dependent workstreams', 'Live product');
     const b = await goal('Build or expand a cleaning business in Harrisburg', 'Ten clients');
