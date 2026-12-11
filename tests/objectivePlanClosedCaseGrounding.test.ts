@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream } from '../server/repos/register.ts';
-import { advanceObjectivePlans, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
+import type { Completer } from '../server/services/cheap/lane.ts';
+import { advanceObjectivePlans, laneObjectiveModel, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
 import { freshProject } from './helpers.ts';
 
 // Exact held-out observatory objective and leading stored candidate from production reading gor_b9e90f555eed43b4a198.
@@ -539,6 +540,80 @@ describe('explicit supplied ordinal schedule redo', () => {
     expect(reading.verdict).toBe('PLAN_READY');
     expect(reading.chosenStrategy).toBe('S1');
     expect(JSON.stringify(reading)).not.toContain(unpersisted);
+  });
+
+  it.each([
+    { previous: 'INVALID_JSON_OBJECT', next: 'valid', feedback: 'did not contain a valid JSON object' },
+    { previous: 'NO_FINDINGS_ARRAY', next: 'valid', feedback: 'did not contain a top-level findings array' },
+    { previous: 'EMPTY_ANSWER', next: 'valid', feedback: 'did not contain any message content' },
+    { previous: 'INVALID_JSON_OBJECT', next: 'EMPTY_ANSWER', feedback: 'did not contain a valid JSON object' },
+    { previous: 'INVALID_JSON_OBJECT', next: 'INVALID_JSON_OBJECT', feedback: 'did not contain a valid JSON object' },
+  ] as const)('formats only the bounded re-critique retry after $previous with $next alternate output', async ({ previous, next, feedback }) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Re-critique formatting retry', intent: base, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const rawMarker = 'raw invalid model reply must stay outside the retry';
+    const refusals = {
+      INVALID_JSON_OBJECT: `{"findings":[${rawMarker}`,
+      NO_FINDINGS_ARRAY: JSON.stringify({ detail: rawMarker }),
+      EMPTY_ANSWER: '',
+    };
+    const completeReview = JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+    const criticPrompts: { route: string; prompt: string }[] = [];
+    const completer: Completer = async (_config, route, system, prompt, options) => {
+      options?.onServed?.(route);
+      options?.onReportedModels?.([`fixture/${route}`]);
+      if (route === 'writer') {
+        const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+        const steps = system.includes('Propose one revised schedule')
+          ? leading.steps.map((step) => step.id === '3' ? { ...step, dependsOn: ['missing'] } : step)
+          : leading.steps;
+        return JSON.stringify({ strategies: [{
+          ...leading, key: 'S1', steps, obligations: [totals],
+          assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+        }] });
+      }
+      criticPrompts.push({ route, prompt });
+      if (criticPrompts.length === 1) return completeReview;
+      if (route === 'critic') return refusals[previous];
+      if (next !== 'valid') return refusals[next];
+      return prompt.includes(feedback) ? completeReview : refusals.EMPTY_ANSWER;
+    };
+    const model = laneObjectiveModel({
+      config: { url: 'http://unused', key: null, models: ['writer', 'critic'], alternateModel: 'alternate-critic', dailyBudget: 1, timeoutMs: 100 },
+      completer,
+    })!;
+    const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+    const answered = next === 'valid';
+    expect(reading.verdict).toBe(answered ? 'PLAN_READY' : 'DEGRADED');
+    expect(reading.chosenStrategy).toBe(answered ? 'S1' : null);
+    expect(criticPrompts.map(({ route }) => route)).toEqual(['critic', 'critic', 'alternate-critic']);
+    expect(criticPrompts[0]!.prompt).not.toContain(feedback);
+    expect(criticPrompts[1]!.prompt).not.toContain(feedback);
+    expect(criticPrompts[2]!.prompt).toBe(
+      `${criticPrompts[1]!.prompt}\nThe previous critique ${feedback}. Return one JSON object matching the response format above. Include the findings array and every required deliverable review.`,
+    );
+    expect(criticPrompts[2]!.prompt).not.toContain(rawMarker);
+    expect(JSON.stringify(reading)).not.toContain(rawMarker);
+    expect(reading.calls.attempts).toEqual([
+      expect.objectContaining({ role: 'STRATEGIST', outcome: 'ANSWERED' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED' }),
+      expect.objectContaining({ role: 'REVISER', outcome: 'ANSWERED' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'REFUSED', refusalCategory: previous }),
+      expect.objectContaining(answered
+        ? { role: 'CRITIC', outcome: 'ANSWERED', servedModel: 'alternate-critic', reportedModels: ['fixture/alternate-critic'] }
+        : { role: 'CRITIC', outcome: 'REFUSED', refusalCategory: next }),
+    ]);
+    if (answered) {
+      expect(reading.decision.iterations).toEqual([
+        expect.objectContaining({ round: 1, found: [expect.objectContaining({ strategy: 'S1' })] }),
+        expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ strategy: 'S1' })], introduced: [] }),
+      ]);
+    } else {
+      expect(reading.decision.failedRound).toMatchObject({ stage: 're-critique', round: 2 });
+      expect(reading.critique).toHaveLength(1);
+    }
   });
 
   it('revalidates the previous independently critiqued components on the same redo', async () => {
