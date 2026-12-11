@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { processReadings } from '../server/services/infra/incidents.ts';
-import { observeRussellTick, russellTickReading } from '../server/services/planning/planningMeter.ts';
+import { observeRussellPhase, observeRussellTick, russellTickReading } from '../server/services/planning/planningMeter.ts';
 import { runPass } from '../server/services/russell/loop.ts';
 
 function signal() {
@@ -56,4 +56,44 @@ it('carries the claimed tick’s awaited pass without letting late nested work c
     finish();
   }
   expect(russellTickReading()).toBeNull();
+});
+
+it('shows a child phase while the owning guard awaits and ignores later phase reports', async () => {
+  const report = { passFailures: [] };
+  const finish = observeRussellTick(report, 42);
+  const entered = signal();
+  const releaseLate = signal();
+  const lateDone = signal();
+  const releaseNext = signal();
+  try {
+    const goals = runPass(report, 'goals-phase-fixture', async () => {
+      observeRussellPhase('assemble-goals');
+      entered.release();
+      await releaseLate.waiting;
+      observeRussellPhase('reconcile-holds');
+      lateDone.release();
+    }, 30, () => 'assemble-goals');
+    await entered.waiting;
+    expect(russellTickReading()).toMatchObject({
+      generation: 42, awaiting: { pass: 'goals-phase-fixture', phase: 'assemble-goals' },
+    });
+    expect(await goals).toBe(false);
+    expect(report.passFailures).toEqual([
+      { pass: 'goals-phase-fixture', error: expect.stringMatching(/^assemble-goals: /) },
+    ]);
+
+    const next = runPass(report, 'next', async () => {
+      observeRussellPhase('current');
+      await releaseNext.waiting;
+    });
+    releaseLate.release();
+    await lateDone.waiting;
+    expect(russellTickReading()).toMatchObject({ generation: 42, awaiting: { pass: 'next', phase: 'current' } });
+    releaseNext.release();
+    expect(await next).toBe(true);
+  } finally {
+    releaseLate.release();
+    releaseNext.release();
+    finish();
+  }
 });

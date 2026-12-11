@@ -203,7 +203,7 @@ import { advanceGoals, type GoalTickReport } from '../goals/tick.ts';
 import { activateGoalSprints } from './goalSprint.ts';
 import { advanceGoalPlans, GoalReadsFailedError } from '../goals/plan.ts';
 import { advanceObjectivePlans } from '../goals/objectivePlan.ts';
-import { goalPlanningRuntime, observeRussellPass, observeRussellTick } from '../planning/planningMeter.ts';
+import { goalPlanningRuntime, observeRussellPass, observeRussellPhase, observeRussellTick } from '../planning/planningMeter.ts';
 import { advanceResearchGoals, type GoalContinuationReport } from '../research/goalContinuation.ts';
 import { scanIfStale } from '../selfmodel/refresh.ts';
 import { watchIdleOnTick } from '../engineering/watchdog.ts';
@@ -1723,9 +1723,14 @@ async function tickOnce(owner: string): Promise<TickReport> {
     });
 
     const goalsCheckedAt = startupClaim ? new Date().toISOString() : null;
-    const goalsCompleted = await runPass(report, 'goals', async () => {
-      report.goals = await advanceGoals();
-    });
+    let goalsPhase = 'entry';
+    const goalsCompleted = await runPass(report, 'goals', async (mayBegin) => {
+      report.goals = await advanceGoals({ onPhase: (phase) => {
+        if (!mayBegin()) return;
+        goalsPhase = phase;
+        observeRussellPhase(phase);
+      } });
+    }, undefined, () => goalsPhase);
     const startupGoals = goalsCheckedAt
       ? { checkedAt: goalsCheckedAt, guardReturnedAt: new Date().toISOString(), completedWithinGuard: goalsCompleted }
       : null;

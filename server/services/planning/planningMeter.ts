@@ -96,6 +96,7 @@ interface AwaitedRussellPass {
   name: string;
   startedAt: string;
   startedMs: number;
+  phase?: string;
   parent: AwaitedRussellPass | undefined;
 }
 
@@ -133,6 +134,12 @@ export async function observeRussellPass<T>(report: object, name: string, run: (
   }
 }
 
+/** Late work from a settled guard cannot relabel a different active pass. */
+export function observeRussellPhase(phase: string): void {
+  const pass = awaitedRussellPass.getStore();
+  if (pass && russellTick?.current === pass) pass.phase = phase;
+}
+
 export function russellTickReading() {
   if (!russellTick) return null;
   const { generation, current } = russellTick;
@@ -140,6 +147,7 @@ export function russellTickReading() {
     generation,
     awaiting: current ? {
       pass: current.name, startedAt: current.startedAt,
+      ...(current.phase === undefined ? {} : { phase: current.phase }),
       elapsedMs: Math.round(performance.now() - current.startedMs),
     } : null,
   };
