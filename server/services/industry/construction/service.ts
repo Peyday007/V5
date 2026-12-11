@@ -36,6 +36,7 @@ import { goalExecutionPolicy } from '../../../domain/goalPolicy.ts';
 import type { Actor, ActorRole, Chokepoint, Fact, FactSource, FailureMode, Gate, IndustryEvidence, Segment, Adjacency, Flow } from '../../../domain/construction.ts';
 import { SEED_ROLES } from './roles.ts';
 import type { IndustryNode, OpportunityConstraint } from '../../../domain/types.ts';
+import { geoLabel, marketCodeIn } from '../../../domain/commercialKnowledge.ts';
 import type { Workstream } from '../../../domain/register.ts';
 import { constructIndustry, type Construction, type ConstructionGoal } from './construction.ts';
 import { interpretIntent, type IntentOverrides } from './intent.ts';
@@ -140,15 +141,22 @@ export function evidenceFromMap(nodes: IndustryNode[], constraints: OpportunityC
  * (W-9). A map root is a subject research established about the whole
  * economy, and a pack measured in one market (the last-mile pack is Metro
  * Detroit, with undated estimates) would hand a world-level subject that
- * market's actors and figures. Every map-root caller leaves it unset.
+ * market's actors and figures. Every map-root caller leaves it unset. A goal
+ * that names a different market must also be read without those inputs.
  */
 export function assembleEvidence(input: { text: string; industry: string | null; geography: string | null; map: ReturnType<typeof evidenceFromMap>; recorded: IndustryEvidence['facts']; operatorNamed?: boolean }): IndustryEvidence {
-  const pack = input.operatorNamed ? referenceFor(`${input.industry ?? ''} ${input.text}`) : null;
-  const base: IndustryEvidence = pack
-    ? pack.build()
+  const reference = input.operatorNamed ? referenceFor(`${input.industry ?? ''} ${input.text}`)?.build() : null;
+  const market = reference && !input.geography ? marketCodeIn(input.text) : null;
+  const geography = input.geography ?? (market ? geoLabel(market) : null);
+  // A country or state match cannot establish the same local market. The pack
+  // also carries buyers and legal gates, which have no comparable-evidence tier.
+  const otherMarket = reference?.geography && geography &&
+    reference.geography.trim().toLowerCase() !== geography.trim().toLowerCase();
+  const base: IndustryEvidence = reference && !otherMarket
+    ? reference
     : {
         industry: input.industry ?? 'unnamed industry',
-        geography: input.geography,
+        geography,
         workUnit: 'unit of work',
         capacityUnit: 'capacity unit',
         needsEquipment: EQUIPMENT_WORDS.test(input.text),
@@ -165,10 +173,8 @@ export function assembleEvidence(input: { text: string; industry: string | null;
         facts: [],
         provenance: [],
       };
-  if (input.geography && pack && base.geography !== input.geography) {
-    // A pack about another market is about another market: every figure in it is a comparable.
-    base.provenance.push(`reference pack measured for ${base.geography}; the operator named ${input.geography}`);
-    base.geography = input.geography;
+  if (reference && otherMarket) {
+    base.provenance.push(`reference pack for ${reference.geography} excluded from the ${geography} reading`);
   }
   const names = new Set(base.actors.map((a) => a.name.toLowerCase()));
   const m = input.map;
