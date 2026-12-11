@@ -480,6 +480,40 @@ describe('a NEEDS_EVIDENCE reading researches its unknowns (independent evaluati
   });
 });
 
+it('opens deferred objective questions once earlier questions already have persisted candidates', async () => {
+  const id = await goal('Launch a product with three dependent workstreams', 'The product is live with its three workstreams delivered');
+  const questions = [
+    'customers will pay a market rate',
+    'two suppliers have capacity',
+    'the integration is available',
+    'the operating license permits deployment',
+    'a validator can sign off before launch',
+  ];
+  const { model } = fakeModel({
+    generate: (ref) => JSON.stringify({
+      strategies: FIVE.slice(0, 4).map((spec) => ({
+        ...strategy({ ...spec, brokenDependency: false }, ref),
+        assumptions: questions.map((statement) => ({ statement, basis: 'ASSUMPTION' })),
+      })),
+    }),
+  });
+  const opts = { model, construction: false, claimsAnsweringScope: async () => [] };
+  const opened = async () => (await getDb().all<{ title: string }>(
+    'SELECT title FROM russell_candidates WHERE project_id = ? ORDER BY title',
+    [projectId],
+  )).map((row) => row.title);
+  const titles = (count: number) => questions.slice(0, count).map((question) => `Causal unknown: whether ${question}`).sort();
+
+  const first = await planObjective(id, { ...opts, now });
+  expect(first!.reading.verdict).toBe('NEEDS_EVIDENCE');
+  expect(await opened()).toEqual(titles(3));
+
+  const next = new Date(now.getTime() + OBJECTIVE_REFRESH_MS);
+  const second = await planObjective(id, { ...opts, now: next });
+  expect(second).toMatchObject({ created: true, reading: { verdict: 'NEEDS_EVIDENCE' } });
+  expect(await opened()).toEqual(titles(5));
+});
+
 describe('the critic is asked for the owner\'s structural defects, one by one (INT-PLANNER-READINESS)', () => {
   it('names economics per sale, transaction links, ownership, handoffs, obligations, and consistent severity', async () => {
     const id = await goal('Win the first paying client for a bookkeeping clean-up service');
