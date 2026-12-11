@@ -5,7 +5,7 @@
  * PLANNING_FORECAST event when the forecast changed, so later finishes can measure the estimate's bias.
  */
 import { getDb } from '../../db/database.ts';
-import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
+import { latestObjectiveReading, type ObjectiveReadingRecord } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import type { DurationSample } from '../../domain/deadlinePlan.ts';
 import { digestOf } from '../../domain/sessionPlanning.ts';
@@ -19,6 +19,7 @@ import {
   type MeterItem,
   type RoutedFinding,
 } from '../../domain/planningCycle.ts';
+import type { JudgedStrategy } from '../goals/objectivePlan.ts';
 
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
 const DAY = 86_400_000;
@@ -318,6 +319,34 @@ export async function gpuReading(now: Date = new Date()): Promise<MeterInput['gp
   };
 }
 
+/** The selected, evaluated artifact and its stored receipts. Citation refs are not snapshots of their sources. */
+function objectiveReadingReceipt(reading: ObjectiveReadingRecord) {
+  const judged = reading.strategies as (Partial<JudgedStrategy> | null)[];
+  const chosen = reading.chosenStrategy && Array.isArray(judged)
+    ? judged.find((row) => row?.strategy?.key === reading.chosenStrategy)
+    : undefined;
+  const { interpretation } = reading;
+  const hasInterpretation = interpretation && typeof interpretation === 'object' &&
+    !Array.isArray(interpretation) && Object.keys(interpretation).length > 0;
+  return {
+    inputsDigest: reading.inputsDigest,
+    schedulerTurn: reading.decision.schedulerTurn ?? null,
+    provenance: reading.decision.provenance ?? null,
+    interpretation: hasInterpretation ? interpretation : null,
+    chosenStrategy: reading.chosenStrategy,
+    selected: chosen?.strategy ? {
+      strategy: chosen.strategy,
+      status: chosen.status ?? null,
+      findings: chosen.findings ?? null,
+      refuted: chosen.refuted ?? null,
+      rejectedBecause: chosen.rejectedBecause ?? null,
+      deliverableReview: chosen.deliverableReview ?? null,
+    } : null,
+    critique: Array.isArray(reading.critique) && reading.critique.length ? reading.critique : null,
+    carriedWriterRoutes: reading.calls.carriedWriterRoutes ?? null,
+  };
+}
+
 /** The whole report for one goal. */
 export async function planningReport(goalId: string, now: Date = new Date(), options: { poolReadBoundMs?: number } = {}) {
   // Where a report's time goes, per stage (production 2026-12-01: the live report took minutes, past the connector's 60 s).
@@ -336,6 +365,7 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
     verdict: reading.verdict,
     elapsedMs: reading.decision.elapsedMs ?? null,
     modelAttempts: Array.isArray(reading.calls.attempts) ? reading.calls.attempts : null,
+    receipt: objectiveReadingReceipt(reading),
     iterations: reading.decision.iterations ?? null,
     failedRound: reading.decision.failedRound ?? null,
     acrossReadings: reading.decision.acrossReadings ?? null,
