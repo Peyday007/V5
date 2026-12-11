@@ -38,7 +38,7 @@ const leading = {
 };
 
 describe('closed-case grounding follow-up', () => {
-  it.each(['exact', 'contradictory', 'extended', 'unattested'] as const)(
+  it.each(['exact', 'contradictory', 'extended', 'unattested', 'derived'] as const)(
     'checks the film-canister premise correction against the exact completed plan (%s)',
     async (mode) => {
       const { project } = await freshProject();
@@ -69,7 +69,9 @@ describe('closed-case grounding follow-up', () => {
       const goal = await createWorkstream({ projectId: project.id, title: 'Film canisters', intent,
         purpose: 'CAPABILITY', createdByUserId: null });
       const calls: ObjectiveRole[] = [];
+      const accepted = mode === 'exact' || mode === 'derived';
       const refusesCompletion = mode === 'contradictory' || mode === 'extended';
+      const capacity = 'Two staff checking two canisters each can check all four in one slot.';
       const safeguard = 'During slot-4 reconciliation, account for A–H against the two batches and withhold sealing if a label is missing or duplicated.';
       const model: ObjectiveModel = async (role, _system, prompt) => {
         calls.push(role);
@@ -79,25 +81,35 @@ describe('closed-case grounding follow-up', () => {
         ] });
         if (role === 'REVISER') {
           const transfer = initial.assumptions[1]!;
-          const assumptions = mode === 'contradictory' ? initial.assumptions : [mode === 'extended'
+          let assumptions: { statement: string; basis: string; source: string | null }[] = mode === 'contradictory' ? initial.assumptions : [mode === 'extended'
             ? { ...transfer, statement: `${transfer.statement}. One staff member can transfer it alone.` } : transfer];
+          if (mode === 'derived') {
+            const card = prompt.split('\n').find((line) => line.endsWith(` | ${transfer.statement}.`));
+            const source = card?.split(' | ')[0]?.slice(2);
+            expect(source).toMatch(/^goal:.+:premise:\d+$/);
+            assumptions = [
+              { statement: `${transfer.statement}.`, basis: 'GIVEN', source: source! },
+              { statement: capacity, basis: 'ASSUMPTION', source: null },
+            ];
+          }
           return JSON.stringify({ completion: { key: 'S1', summary: initial.summary, obligations: [safeguard], assumptions } });
         }
         if (!calls.includes('REVISER')) return JSON.stringify({
           findings: [], deliverableReviews: { S1: { verdict: 'COMPLETE', detail: initial.mechanism, outputQuotes: [initial.mechanism] } },
         });
         expect(prompt).toContain('"statement":"Transfer can occur only after all canisters in that batch have passed a surface check.","basis":"GIVEN"');
+        if (mode === 'derived') expect(prompt).toContain(capacity);
         return JSON.stringify({ findings: [], ...(mode === 'unattested' ? {} : {
           deliverableReview: { verdict: 'COMPLETE', detail: safeguard, outputQuotes: [safeguard, initial.mechanism] },
         }) });
       };
       const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
-      expect(reading.verdict).toBe(mode === 'exact' ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
-      expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: mode === 'exact'
+      expect(reading.verdict).toBe(accepted ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+      expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: accepted
         ? 'ACCEPTED' : refusesCompletion ? 'REWRITE_NOT_ACCEPTED' : 'REVIEW_NOT_ACCEPTED' });
       expect(calls.filter((role) => role === 'CRITIC')).toHaveLength(refusesCompletion ? 1 : 2);
       expect(reading.strategies[0]).toMatchObject({ strategy: { steps: initial.steps,
-        ...(mode === 'exact' ? { obligations: [safeguard] } : { assumptions: initial.assumptions }) },
+        ...(accepted ? { obligations: [safeguard] } : { assumptions: initial.assumptions }) },
       });
     },
   );
