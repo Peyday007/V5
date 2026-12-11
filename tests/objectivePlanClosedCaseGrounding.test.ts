@@ -101,7 +101,15 @@ describe('closed-case grounding follow-up', () => {
         expect(prompt).toContain('"statement":"Transfer can occur only after all canisters in that batch have passed a surface check.","basis":"GIVEN"');
         if (mode === 'derived') expect(prompt).toContain(capacity);
         return JSON.stringify({ findings: [], ...(mode === 'unattested' ? {} : {
-          deliverableReview: { verdict: 'COMPLETE', detail: safeguard, outputQuotes: [safeguard, initial.mechanism] },
+          deliverableReview: {
+            verdict: 'COMPLETE', detail: safeguard, outputQuotes: [safeguard, initial.mechanism],
+            safeguardChecks: [{
+              constraint: 'rule_owner_6',
+              actionQuote: 'account for A–H against the two batches',
+              checkQuote: 'withhold sealing if a label is missing or duplicated',
+              reason: 'Matching both batches against each expected label catches an incomplete or duplicate inventory before sealing.',
+            }],
+          },
         }) });
       };
       const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
