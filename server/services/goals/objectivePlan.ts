@@ -2407,7 +2407,7 @@ async function groundClosedCase(
     ...briefLines(interp, evidence),
     'Complete the documentation for this independently judged closed-case candidate. The code preserves its steps, mechanism, resources, and time and cost fields.',
     'Give a non-empty summary and an obligations array. Document the requested totals and condition checks in those fields, citing the supporting steps or figures. Do not claim a check passed without support.',
-    ...(unsupported ? ['Re-ground the strategy using only relevant exact GIVEN premises and their refs.'] : []),
+    ...(unsupported ? ['Re-ground the strategy using only relevant exact GIVEN premises and their refs. Do not repeat an unsupported claim or hide a condition the steps actually rely on. The independent reviewer will check the unchanged steps against the supplied facts.'] : []),
     ...(incomplete ? ['Resolve these missing deliverables from the independent critique: ' + JSON.stringify(incomplete)] : []),
     `- ${original.key} | ${JSON.stringify(original)}`,
     `Reply exactly: {"completion":{"key":"${original.key}","summary":"<summary>","obligations":["<condition or total>"]${unsupported ? ',"assumptions":[{"statement":"<exact premise>","basis":"GIVEN","source":"<premise ref>"}]' : ''}}}`,
@@ -2480,8 +2480,22 @@ function parseGroundingReply(
       (unsupported && !Array.isArray(patch['assumptions']))) return null;
   return parseStrategy({
     ...original, summary: patch['summary'], obligations: patch['obligations'],
-    assumptions: unsupported ? patch['assumptions'] : original.assumptions,
+    assumptions: unsupported ? groundExactPremiseQuotes(patch['assumptions'] as unknown[], sources) : original.assumptions,
   }, sources, original.key, allowOrdinal);
+}
+
+/** Restore omitted citations only in the bounded completion reply, which still needs fresh independent review. */
+function groundExactPremiseQuotes(assumptions: unknown[], sources: StrategySources): unknown[] {
+  if (!('get' in sources)) return assumptions;
+  const premises = [...sources.values()].filter((record) => record.given);
+  return assumptions.map((item) => {
+    const row = item as Partial<StrategyAssumption> | null;
+    if (row?.basis !== 'ASSUMPTION' || row.source != null || typeof row.statement !== 'string') return item;
+    const statement = row.statement.trim();
+    const matches = premises.filter((premise) => premise.text === statement || premise.text === `${statement}.`);
+    if (matches.length !== 1) return item;
+    return { statement: matches[0]!.text, basis: 'GIVEN', source: matches[0]!.ref };
+  });
 }
 
 function groundingSignature(...parts: unknown[]): string {
@@ -2495,7 +2509,7 @@ function groundedDraft(original: ObjectiveStrategy, draft: ObjectiveStrategy, un
   const originalGivenCount = original.assumptions.filter((item) => item.basis === 'GIVEN').length;
   const sameDeliverables = draft.summary === original.summary && JSON.stringify(draft.obligations) === JSON.stringify(original.obligations);
   if (facts(draft) !== facts(original) || assumptionShare(draft) > MAX_UNSUPPORTED_SHARE ||
-      (unsupported && given.length <= originalGivenCount) || (!unsupported && sameDeliverables) ||
+      (unsupported && (given.length <= originalGivenCount || assumptionShare(draft) > 0)) || (!unsupported && sameDeliverables) ||
       new Set(given.map((item) => item.source)).size !== given.length) return null;
 
   return { ...original, summary: draft.summary, obligations: draft.obligations, assumptions };
