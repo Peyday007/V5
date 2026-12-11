@@ -1416,7 +1416,98 @@ function dollars(text: string): number | null {
   return m ? Number(m[1]!.replace(/,/g, '')) : null;
 }
 
-/** Read one reserved-project bootstrap chain without exposing the question or packet content. */
+async function standingFiledFollowup(projectId: string, packetId: string, completedAt: string) {
+  const { parseJson } = await import('../server/repos/util.ts');
+  const { redactUrl, redactText } = await import('../server/services/sources/browser/redaction.ts');
+  const sourceLink = (raw: string | null): string | null => {
+    if (!raw || raw.length > 512) return null;
+    try {
+      const url = new URL(raw);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+      url.hash = '';
+      return redactText(redactUrl(url.href));
+    } catch {
+      return null;
+    }
+  };
+  const db = getDb();
+  const limit = 5;
+  const nodes = await db.all<{ id: string; claim_id: string; source_url: string; created_at: string }>(
+    `SELECT n.id, c.id AS claim_id, c.source_url, n.created_at
+       FROM industry_nodes n JOIN research_claims c ON c.id = n.source_claim_id
+      WHERE n.project_id = ? AND n.origin = 'BOOTSTRAP' AND n.parent_id IS NULL
+        AND c.orchestration_id = ? AND c.accepted = 1 AND c.sourced = 1 AND c.source_url <> ''
+      ORDER BY n.created_at, n.id LIMIT ?`,
+    [projectId, packetId, limit + 1],
+  );
+  const nodeIds = nodes.slice(0, limit).map((node) => node.id);
+  const rounds = nodeIds.length === 0 ? [] : await db.all<{
+    id: string; node_id: string; purpose: string; candidate_id: string; mission_id: string; packet_id: string;
+    opened_at: string; harvested_at: string; found: number; event_detail: string | null;
+    claim_id: string | null; source_url: string | null;
+  }>(
+    `SELECT r.id, r.node_id, r.purpose, r.candidate_id, m.id AS mission_id, o.id AS packet_id,
+            r.opened_at, r.harvested_at, r.found, (
+              SELECT e.detail FROM cash_events e
+               WHERE e.project_id = r.project_id AND e.actor_ref = 'BRAIN' AND e.kind = 'INDUSTRY_ROUND_OPENED'
+                 AND e.created_at >= r.opened_at AND e.detail LIKE '%"roundId":"' || r.id || '"%'
+               ORDER BY e.created_at, e.id LIMIT 1
+            ) AS event_detail, c.id AS claim_id, c.source_url
+       FROM industry_rounds r
+       JOIN industry_nodes n ON n.id = r.node_id AND n.project_id = r.project_id
+       JOIN russell_candidates candidate ON candidate.id = r.candidate_id AND candidate.project_id = r.project_id
+       JOIN russell_missions m ON m.id = (
+         SELECT id FROM russell_missions WHERE project_id = r.project_id AND candidate_id = candidate.id
+          ORDER BY attempt DESC, created_at DESC, id DESC LIMIT 1
+       ) AND m.state = 'DONE'
+       JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = r.project_id AND o.fixture = 0
+       LEFT JOIN research_claims c ON c.id = (
+         SELECT id FROM research_claims WHERE orchestration_id = o.id AND accepted = 1 AND sourced = 1 AND source_url <> ''
+          ORDER BY created_at, id LIMIT 1
+       )
+      WHERE r.project_id = ? AND COALESCE(r.node_id, '-') IN (${nodeIds.map(() => '?').join(', ')})
+        AND r.purpose IN ('MAP', 'SCAN') AND r.cash_mode_id IS NULL AND r.state = 'HARVESTED'
+        AND r.opened_at >= n.created_at AND r.harvested_at IS NOT NULL
+        AND o.status IN ('COMPLETE', 'COMPLETE_WITH_GAPS') AND o.completed_at <= r.harvested_at
+      ORDER BY r.harvested_at, r.id LIMIT ?`,
+    [projectId, ...nodeIds, limit + 1],
+  );
+  return {
+    status: 'READ',
+    packetId,
+    nodes: nodes.slice(0, limit).map((node) => ({ id: node.id, claimId: node.claim_id, sourceUrl: sourceLink(node.source_url), filedAt: node.created_at })),
+    settledFollowups: rounds.slice(0, limit).map((round) => {
+      const opened = parseJson<Record<string, unknown> | null>(round.event_detail, null);
+      return {
+        id: round.id, nodeId: round.node_id, purpose: round.purpose, candidateId: round.candidate_id,
+        missionId: round.mission_id, packetId: round.packet_id, openedAt: round.opened_at, harvestedAt: round.harvested_at, found: round.found,
+        openedAfterBootstrapCompletion: round.opened_at >= completedAt,
+        brainOpeningRecorded: opened?.['roundId'] === round.id && opened['nodeId'] === round.node_id && opened['candidateId'] === round.candidate_id,
+        source: round.claim_id ? { claimId: round.claim_id, sourceUrl: sourceLink(round.source_url) } : null,
+      };
+    }),
+    truncated: nodes.length > limit || rounds.length > limit,
+  };
+}
+
+async function readOptionalStandingFiling(projectId: string, packetId: string, completedAt: string) {
+  const db = getDb();
+  const read = () => standingFiledFollowup(projectId, packetId, completedAt);
+  if (db.dialect !== 'postgres') return await read();
+  // A timed-out optional statement rolls back its own transaction (or savepoint).
+  // The exact bootstrap and slot reads have already completed outside it.
+  return db.transaction(async () => {
+    const prior = await db.get<{ setting: string }>("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'");
+    if (!prior) throw new Error('Could not read the current PostgreSQL statement deadline.');
+    const limitMs = Math.min(Number(prior.setting) || 2_500, 2_500);
+    await db.get("SELECT set_config('statement_timeout', ?, true)", [String(limitMs)]);
+    const result = await read();
+    await db.get("SELECT set_config('statement_timeout', ?, true)", [prior.setting]);
+    return result;
+  });
+}
+
+/** Read the reserved-project bootstrap chain and its bounded filed lineage. */
 export async function standingBootstrapLines(projectId: string): Promise<string[]> {
   if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error('Standing bootstrap requires the reserved --project.');
   const { parseJson } = await import('../server/repos/util.ts');
@@ -1485,9 +1576,13 @@ export async function standingBootstrapLines(projectId: string): Promise<string[
   const eligible = candidateId === null ? false : await launchableInProject(projectId, candidateId)
     .then((count) => count === 1)
     .catch(() => ({ error: 'LAUNCH_ELIGIBILITY_READ_FAILED' }));
+  const filed = bootstrap?.state === 'HARVESTED' && bootstrap.orchestration_id && bootstrap.packet_completed_at
+    ? await readOptionalStandingFiling(projectId, bootstrap.orchestration_id, bootstrap.packet_completed_at).catch(() => ({ status: 'UNMEASURED' }))
+    : { status: 'BOOTSTRAP_UNSETTLED' };
   return [
     `GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`,
     `GB2_LAUNCH ${JSON.stringify({ projectId, candidateId, slots, eligible })}`,
+    `GB2_FILED_FOLLOWUP ${JSON.stringify(filed)}`,
     `GB2_BOOTSTRAP ${JSON.stringify(lineage)}`,
   ];
 }
