@@ -1663,9 +1663,19 @@ function redoGenerationFeedback({ proposed, refused }: Pick<ReturnType<typeof pa
     'Omit days or set it to null. Each dependsOn entry names an earlier step id; use an empty array for root steps. The critic will check the schedule and evidence after parsing.';
 }
 
+/** Reuse only the owner's explicit safeguard deliverables already retained as verbatim rules. */
+function safeguardOutputAnchors(interp: ObjectiveInterpretation): ObjectiveConstraint[] {
+  return interp.constraints.filter((constraint) => constraint.kind === 'STATED_RULE' &&
+    constraint.id.startsWith('rule_owner_') && /^the owner's words: "how to avoid\b/i.test(constraint.statement));
+}
+
 export function critiquePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[], reviewDeliverables: boolean | 'per-strategy' = false): string {
   const findingsShape = '{"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}';
-  const receiptShape = '{"verdict":"COMPLETE|INCOMPLETE","detail":"what was verified or what is missing","outputQuotes":["verbatim excerpt from this strategy"]}';
+  const safeguards = reviewDeliverables ? safeguardOutputAnchors(interp) : [];
+  const safeguardShape = safeguards.length
+    ? ',"safeguardChecks":[{"constraint":"<requested safeguard ID>","actionQuote":"verbatim safeguard action","checkQuote":"verbatim observable check","reason":"how the action and check address the request"}]'
+    : '';
+  const receiptShape = `{"verdict":"COMPLETE|INCOMPLETE","detail":"what was verified or what is missing","outputQuotes":["verbatim excerpt from this strategy"]${safeguardShape}}`;
   const reviewShape = reviewDeliverables === 'per-strategy'
     ? `${findingsShape.slice(0, -1)},"deliverableReviews":{"<strategy key>":${receiptShape}}}`
     : `${findingsShape.slice(0, -1)},"deliverableReview":${receiptShape}}`;
@@ -1690,6 +1700,10 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
       // Initial and structural re-critique use a receipt per key. Grounding reviews only the revised strategy.
       // The parser checks that each excerpt appears in that exact candidate, not that its numbers are correct.
       'For COMPLETE, put verbatim excerpts supporting every requested output in outputQuotes, using only this strategy’s summary, mechanism, step actions, resources, obligations or kill criteria. Copy claimed totals with their units. Use at most 12 excerpts, grouping outputs in one excerpt where possible. For INCOMPLETE, give the missing or unsupported output in detail and use an empty outputQuotes array.',
+    ] : []),
+    ...(safeguards.length ? [
+      `Explicit safeguard requests: ${safeguards.map(({ id, statement }) => `[${id}] ${statement}`).join(' / ')}.`,
+      'For COMPLETE, provide one safeguardChecks entry per listed ID. Quote the action and the observable pass, failure or stop condition from the exact candidate. A quote can serve both fields when it contains both. Explain why the quoted action and check address this request. A schedule, a generic check label or a restatement of the risk does not show how to avoid it. For INCOMPLETE use an empty safeguardChecks array.',
     ] : []),
     ...(reviewDeliverables === 'per-strategy' ? ['Return a separate deliverable review keyed by each strategy id, even when findings is empty.'] : []),
     `Reply exactly: ${reviewDeliverables ? reviewShape : findingsShape}`,
@@ -2034,10 +2048,18 @@ interface DeliverableReviewBasis {
   modelIdentityDistinct: boolean | null;
 }
 
+interface SafeguardCheck {
+  constraint: string;
+  actionQuote: string;
+  checkQuote: string;
+  reason: string;
+}
+
 interface DeliverableReview {
   verdict: 'COMPLETE' | 'INCOMPLETE';
   detail: string;
   outputQuotes?: string[];
+  safeguardChecks?: SafeguardCheck[];
   basis?: DeliverableReviewBasis;
 }
 
@@ -2077,6 +2099,22 @@ function candidateOutputQuotes(strategy: ObjectiveStrategy, raw: unknown): strin
     /[\p{L}\p{N}]/u.test(quote) && fields.some((field) => field.includes(quote))) ? raw : null;
 }
 
+/** Check the receipt's coverage and exact quotations. The critic still judges what they show. */
+function candidateSafeguardChecks(
+  strategy: ObjectiveStrategy, anchors: readonly ObjectiveConstraint[], raw: unknown,
+): SafeguardCheck[] | null {
+  if (!Array.isArray(raw) || raw.length !== anchors.length) return null;
+  const checks: SafeguardCheck[] = [];
+  for (const { id } of anchors) {
+    const check = raw.find((entry) => entry?.constraint === id);
+    const quotes = candidateOutputQuotes(strategy, [check?.actionQuote, check?.checkQuote]);
+    const reason = str(check?.reason, 600);
+    if (!quotes || !reason) return null;
+    checks.push({ constraint: id, actionQuote: quotes[0]!, checkQuote: quotes[1]!, reason });
+  }
+  return checks;
+}
+
 /** Critique strategies: the model's findings plus code's, or why the critic could not be had. */
 async function critique(
   model: ObjectiveModel,
@@ -2090,6 +2128,7 @@ async function critique(
   const keys = new Set(strategies.map((s) => s.key));
   const ids = new Set(interp.constraints.map((c) => c.id));
   const prompt = critiquePrompt(interp, evidence, strategies, requireDeliverableReview);
+  const safeguards = requireDeliverableReview ? safeguardOutputAnchors(interp) : [];
   const answer = await ask(model, log, deadline, 'CRITIC', CRITIC, prompt,
     (text, onRefused) => {
       const parsed = parseCritique(text, keys, ids, onRefused);
@@ -2104,9 +2143,16 @@ async function critique(
         const detail = str(review?.detail, 600);
         if (verdict === 'COMPLETE') {
           const outputQuotes = candidateOutputQuotes(strategy, review?.outputQuotes);
-          deliverableReviews.set(key, detail && outputQuotes
-            ? { verdict, detail, outputQuotes }
-            : { verdict: 'INCOMPLETE', detail: 'The independent critique did not quote the requested outputs from this exact candidate.' });
+          const safeguardChecks = safeguards.length
+            ? candidateSafeguardChecks(strategy, safeguards, review?.safeguardChecks)
+            : [];
+          if (!detail || !outputQuotes) {
+            deliverableReviews.set(key, { verdict: 'INCOMPLETE', detail: 'The independent critique did not quote the requested outputs from this exact candidate.' });
+          } else if (!safeguardChecks) {
+            deliverableReviews.set(key, { verdict: 'INCOMPLETE', detail: `The independent critique did not ground each requested safeguard action and check in this exact candidate: ${safeguards.map(({ statement }) => statement).join(' / ')}.` });
+          } else {
+            deliverableReviews.set(key, { verdict, detail, outputQuotes, ...(safeguardChecks.length ? { safeguardChecks } : {}) });
+          }
         } else if (verdict === 'INCOMPLETE' && detail) {
           deliverableReviews.set(key, { verdict, detail });
         }
@@ -2462,7 +2508,7 @@ async function groundClosedCase(
     ...briefLines(interp, evidence),
     'Complete the documentation for this independently judged closed-case candidate. The code preserves its steps, mechanism, resources, and time and cost fields.',
     'Give a non-empty summary and an obligations array. Document the requested totals and condition checks in those fields, citing the supporting steps or figures. Do not claim a check passed without support.',
-    ...(unsupported ? ['Re-ground the strategy using only relevant exact GIVEN premises and their refs.'] : []),
+    ...(unsupported ? ['Re-ground the strategy using only relevant exact GIVEN premises and their refs. Show any derived checks in the requested outputs and explain their premises. Do not hide an unsupported condition the steps rely on. The independent reviewer will check the unchanged steps against the supplied facts.'] : []),
     ...(incomplete ? ['Resolve these missing deliverables from the independent critique: ' + JSON.stringify(incomplete)] : []),
     `- ${original.key} | ${JSON.stringify(original)}`,
     `Reply exactly: {"completion":{"key":"${original.key}","summary":"<summary>","obligations":["<condition or total>"]${unsupported ? ',"assumptions":[{"statement":"<exact premise>","basis":"GIVEN","source":"<premise ref>"}]' : ''}}}`,
@@ -2533,10 +2579,30 @@ function parseGroundingReply(
       patch['key'] !== original.key || !str(patch['summary'], 600) ||
       !Array.isArray(patch['obligations']) || patch['obligations'].some((entry) => !str(entry, 300)) ||
       (unsupported && !Array.isArray(patch['assumptions']))) return null;
-  return parseStrategy({
+  const candidate = {
     ...original, summary: patch['summary'], obligations: patch['obligations'],
-    assumptions: unsupported ? patch['assumptions'] : original.assumptions,
-  }, sources, original.key, allowOrdinal);
+    assumptions: unsupported ? patch['assumptions'] as unknown[] : original.assumptions,
+  };
+  const authored = parseStrategy(candidate, sources, original.key, allowOrdinal);
+  if (!authored || !unsupported || !assumptionShare(authored)) return authored;
+  const assumptions = groundExactPremiseQuotes(candidate.assumptions, sources);
+  const recovered = parseStrategy({ ...candidate, assumptions }, sources, original.key, allowOrdinal);
+  // Restoring a citation cannot make an additional unsupported claim pass by lowering its share.
+  return recovered && assumptionShare(recovered) === 0 ? recovered : authored;
+}
+
+/** Restore omitted citations only in the bounded completion reply, which still needs fresh independent review. */
+function groundExactPremiseQuotes(assumptions: unknown[], sources: StrategySources): unknown[] {
+  if (!('get' in sources)) return assumptions;
+  const premises = [...sources.values()].filter((record) => record.given);
+  return assumptions.map((item) => {
+    const row = item as Partial<StrategyAssumption> | null;
+    if (row?.basis !== 'ASSUMPTION' || row.source != null || typeof row.statement !== 'string') return item;
+    const statement = row.statement.trim();
+    const matches = premises.filter((premise) => premise.text === statement || premise.text === `${statement}.`);
+    if (matches.length !== 1) return item;
+    return { statement: matches[0]!.text, basis: 'GIVEN', source: matches[0]!.ref };
+  });
 }
 
 function groundingSignature(...parts: unknown[]): string {

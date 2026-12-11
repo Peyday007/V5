@@ -39,6 +39,90 @@ const leading = {
 };
 
 describe('closed-case grounding follow-up', () => {
+  it.each(['exact', 'contradictory', 'extended', 'unattested', 'derived'] as const)(
+    'checks the film-canister premise correction against the exact completed plan (%s)',
+    async (mode) => {
+      const { project } = await freshProject();
+      const intent = "Produce an executable plan for relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5. All case facts follow and are authoritative. No outside research or actions are permitted. Two staff members are available for each of the five slots. Four canisters require a one-slot surface check by one person in the staging area, and one person can check two at a time. The other four already passed and need no further surface check. Each transfer batch handles at most four canisters in one slot and requires both staff at once. Transfer can occur only after all canisters in that batch have passed a surface check. A single inventory reconciliation takes one staff member one slot after both transfers. A single cabinet seal takes both staff one slot after reconciliation. Each staff member can do only one task per slot. All equipment is pre-approved and on site. No waiting or other task is required. Work out dependency order, staff use per slot, how to avoid missing or duplicating canisters, and the final completion time from these facts.";
+      const initial = {
+        name: "Two‑Stage Transfer with Parallel Reconciliation",
+        mechanism: "Surface checks in slot 1, two transfer batches in slots 2‑3, single reconciliation in slot 4, cabinet seal in slot 5.",
+        summary: "The four canisters requiring checks are inspected in the first slot. The eight canisters are moved in two batches of four, one per slot. After both batches, one staff performs inventory reconciliation, then both staff seal the cabinet in the final slot, meeting the deadline.",
+        steps: [
+          {"id": "1", "action": "Surface check canisters A & B (staff 1) and C & D (staff 2)", "dependsOn": [], "days": null, "startSlot": 1, "endSlot": 1},
+          {"id": "2", "action": "Transfer canisters A, B, C, D (both staff)", "dependsOn": ["1"], "days": null, "startSlot": 2, "endSlot": 2},
+          {"id": "3", "action": "Transfer canisters E, F, G, H (both staff)", "dependsOn": ["2"], "days": null, "startSlot": 3, "endSlot": 3},
+          {"id": "4", "action": "Inventory reconciliation (staff 1)", "dependsOn": ["3"], "days": null, "startSlot": 4, "endSlot": 4},
+          {"id": "5", "action": "Cabinet seal (both staff)", "dependsOn": ["4"], "days": null, "startSlot": 5, "endSlot": 5},
+        ],
+        resources: ["2 staff"],
+        timeDays: null,
+        costUsd: {"low": 0, "high": 0},
+        risks: ['Parallel reconciliation may cause confusion if records are not synced'],
+        assumptions: [
+          {"statement": "Both staff can perform inventory reconciliation simultaneously", "basis": "ASSUMPTION", "source": null},
+          {"statement": "Transfer can occur only after all canisters in that batch have passed a surface check", "basis": "ASSUMPTION", "source": null},
+        ],
+        wouldChange: ['If reconciliation must be done sequentially'],
+        killCriteria: ["Any staff becomes unavailable"],
+        obligations: ["Maintain synchronized logs for reconciliation"],
+      };
+      const goal = await createWorkstream({ projectId: project.id, title: 'Film canisters', intent,
+        purpose: 'CAPABILITY', createdByUserId: null });
+      const calls: ObjectiveRole[] = [];
+      const accepted = mode === 'exact' || mode === 'derived';
+      const refusesCompletion = mode === 'contradictory' || mode === 'extended';
+      const capacity = 'Two staff checking two canisters each can check all four in one slot.';
+      const safeguard = 'During slot-4 reconciliation, account for A–H against the two batches and withhold sealing if a label is missing or duplicated.';
+      const model: ObjectiveModel = async (role, _system, prompt) => {
+        calls.push(role);
+        if (role === 'STRATEGIST') return JSON.stringify({ strategies: [initial,
+          ...['Audit against a numbered manifest', 'Use separate destination checkpoints', 'Rotate operator assignments'].map((mechanism, i) =>
+            ({ ...initial, mechanism, costUsd: { low: i + 1, high: i + 1 } })),
+        ] });
+        if (role === 'REVISER') {
+          const transfer = initial.assumptions[1]!;
+          let assumptions: { statement: string; basis: string; source: string | null }[] = mode === 'contradictory' ? initial.assumptions : [mode === 'extended'
+            ? { ...transfer, statement: `${transfer.statement}. One staff member can transfer it alone.` } : transfer];
+          if (mode === 'derived') {
+            const card = prompt.split('\n').find((line) => line.endsWith(` | ${transfer.statement}.`));
+            const source = card?.split(' | ')[0]?.slice(2);
+            expect(source).toMatch(/^goal:.+:premise:\d+$/);
+            assumptions = [
+              { statement: `${transfer.statement}.`, basis: 'GIVEN', source: source! },
+              { statement: capacity, basis: 'ASSUMPTION', source: null },
+            ];
+          }
+          return JSON.stringify({ completion: { key: 'S1', summary: initial.summary, obligations: [safeguard], assumptions } });
+        }
+        if (!calls.includes('REVISER')) return JSON.stringify({
+          findings: [], deliverableReviews: { S1: { verdict: 'COMPLETE', detail: initial.mechanism, outputQuotes: [initial.mechanism] } },
+        });
+        expect(prompt).toContain('"statement":"Transfer can occur only after all canisters in that batch have passed a surface check.","basis":"GIVEN"');
+        if (mode === 'derived') expect(prompt).toContain(capacity);
+        return JSON.stringify({ findings: [], ...(mode === 'unattested' ? {} : {
+          deliverableReview: {
+            verdict: 'COMPLETE', detail: safeguard, outputQuotes: [safeguard, initial.mechanism],
+            safeguardChecks: [{
+              constraint: 'rule_owner_6',
+              actionQuote: 'account for A–H against the two batches',
+              checkQuote: 'withhold sealing if a label is missing or duplicated',
+              reason: 'Matching both batches against each expected label catches an incomplete or duplicate inventory before sealing.',
+            }],
+          },
+        }) });
+      };
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      expect(reading.verdict).toBe(accepted ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+      expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: accepted
+        ? 'ACCEPTED' : refusesCompletion ? 'REWRITE_NOT_ACCEPTED' : 'REVIEW_NOT_ACCEPTED' });
+      expect(calls.filter((role) => role === 'CRITIC')).toHaveLength(refusesCompletion ? 1 : 2);
+      expect(reading.strategies[0]).toMatchObject({ strategy: { steps: initial.steps,
+        ...(accepted ? { obligations: [safeguard] } : { assumptions: initial.assumptions }) },
+      });
+    },
+  );
+
   it.each(['already-grounded', 'needs-premises', 'rewrite', 'bad-premise'] as const)(
     'checks a completion-only reply for the observatory schedule (%s)',
     async (mode) => {
