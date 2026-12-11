@@ -1787,18 +1787,26 @@ export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedSt
  * planner's order within each group and the existing retry policy in sendNeeds.
  */
 async function objectiveResearchBatch(projectId: string, graphScope: string, needs: Need[]): Promise<Need[]> {
-  if (needs.length <= OBJECTIVE_ASKS_PER_READ) return needs;
-  const keyed = needs.map((need) => ({ need, key: needKeyOf(graphScope, need) }));
-  const keys = [...new Set(keyed.map(({ key }) => key))];
+  const keyed = new Map<string, Need>();
+  // sendNeeds has one owner per request key. Count the first such question
+  // once even if different long assumptions share its truncated subject.
+  for (const need of needs) {
+    const key = needKeyOf(graphScope, need);
+    if (!keyed.has(key)) keyed.set(key, need);
+  }
+  if (keyed.size <= OBJECTIVE_ASKS_PER_READ) return [...keyed.values()];
+  const keys = [...keyed.keys()];
   const rows = await getDb().all<{ request_key: string }>(
     `SELECT DISTINCT request_key FROM cash_needs
       WHERE project_id = ? AND candidate_id IS NOT NULL AND request_key IN (${keys.map(() => '?').join(', ')})`,
     [projectId, ...keys],
   );
   const asked = new Set(rows.map((row) => row.request_key));
-  return [...keyed.filter(({ key }) => !asked.has(key)), ...keyed.filter(({ key }) => asked.has(key))]
+  // A parked candidate is still a delivered question. Only sendNeeds may
+  // replace it, under its existing retry limit, when an old question is chosen.
+  return [...keys.filter((key) => !asked.has(key)), ...keys.filter((key) => asked.has(key))]
     .slice(0, OBJECTIVE_ASKS_PER_READ)
-    .map(({ need }) => need);
+    .map((key) => keyed.get(key)!);
 }
 
 /** The accepted, sourced answers to this goal's questions, as evidence a reading can cite. */
