@@ -227,10 +227,16 @@ describe('interpretation', () => {
     };
     const original = parseStrategy(raw, new Set(), 'S2')!;
     expect(codeFindings(original, reading)).toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', by: 'CODE' }));
-    const fractionalDays = parseStrategy({
+    const fullSlots = parseStrategy({
       ...raw,
       steps: raw.steps.map((step) => ({ ...step, days: 1 / 24 })),
       timeDays: { low: 6 / 24, high: 6 / 24 },
+    }, new Set(), 'S2')!;
+    expect(codeFindings(fullSlots, reading)).toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', by: 'CODE' }));
+    const fractionalDays = parseStrategy({
+      ...raw,
+      steps: raw.steps.map((step) => ({ ...step, days: 59 / 1440 })),
+      timeDays: { low: 6 * 59 / 1440, high: 6 * 59 / 1440 },
     }, new Set(), 'S2')!;
     expect(codeFindings(fractionalDays, reading)).not.toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING' }));
     expect(generatePrompt(reading, [], [], 4)).toContain('1 hour is 1/24 day');

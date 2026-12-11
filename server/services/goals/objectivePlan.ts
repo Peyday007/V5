@@ -108,6 +108,8 @@ export interface ObjectiveConstraint {
   /** BUDGET and SPEND_BEFORE_PAYMENT in dollars, DEADLINE in days or slots, QUANTITY a count, RATE a percentage. */
   value: number | null;
   unit: string | null;
+  /** A DEADLINE that excludes the stated completion instant. */
+  exclusive?: true;
   /** Inclusive numbered slot bound when a fixed slot length also gives this deadline in days. */
   slotCount?: number;
   /** EXCLUSION only: the class excluded, whose `matches` code checks a strategy against. */
@@ -203,8 +205,11 @@ function statedSlotDeadline(result: string | null, clauses: string[]): Objective
   const end = /\b(by|before)\s+(?:the\s+)?end\s+of\s+slot\s+([1-9]\d*)$/i.exec(result ?? '');
   const slots = Number(end?.[2]);
   if (!Number.isSafeInteger(slots)) return null;
+  const exclusive = end?.[1]?.toLowerCase() === 'before';
+  const statement = `done ${exclusive ? 'before' : 'by'} the end of slot ${slots}`;
   const ordinal: ObjectiveConstraint = {
-    id: 'deadline_ordinal_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots}`, value: slots, unit: 'slots',
+    id: 'deadline_ordinal_slots', kind: 'DEADLINE', statement, value: slots, unit: 'slots',
+    ...(exclusive ? { exclusive: true } : {}),
   };
   const lengths = new Set<number>();
   for (const clause of clauses) {
@@ -218,8 +223,8 @@ function statedSlotDeadline(result: string | null, clauses: string[]): Objective
   if (lengths.size !== 1) return ordinal;
   const value = slots * [...lengths][0]!;
   return Number.isFinite(value) && value > 0
-    ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots} (${value} days of stated slots)`, value, unit: 'days',
-        ...(end?.[1]?.toLowerCase() === 'by' ? { slotCount: slots } : {}) }
+    ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `${statement} (${value} days of stated slots)`, value, unit: 'days',
+        ...(exclusive ? { exclusive: true } : { slotCount: slots }) }
     : ordinal;
 }
 
@@ -706,6 +711,10 @@ function outsideExclusion(key: ExclusionClass, sentence: string): boolean {
   return NOT_BIDDING.test(sentence) || (BUYS_FROM_FREELANCER.test(sentence) && !/\bbid(?:s|ding)?\b|\bproposals?\b|\bapply\b/i.test(sentence.replace(NOT_BIDDING, ' ')));
 }
 
+function missesDeadline(finish: number, cutoff: number, exclusive?: true): boolean {
+  return exclusive ? finish >= cutoff : finish > cutoff;
+}
+
 /**
  * What code can check itself: the stated budget, spend-before-payment limit and
  * deadline, the order of the steps, and — on a commercial objective — that the
@@ -741,12 +750,12 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
       const slotCount = deadlineSlotCount(c);
       if (s.timeDays === null && slotCount !== null) {
         const finish = Math.max(...s.steps.map((step) => step.endSlot!));
-        if (finish > slotCount)
-          out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `it finishes in slot ${finish}, after the stated cutoff (${c.statement})`, constraint: c.id, by: 'CODE' });
+        if (missesDeadline(finish, slotCount, c.exclusive))
+          out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `it finishes in slot ${finish}, ${c.exclusive ? 'not before' : 'after'} the stated cutoff (${c.statement})`, constraint: c.id, by: 'CODE' });
       } else if (c.unit === 'slots') {
         out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'it does not provide a schedule in the stated ordinal slots', constraint: null, unknown: true, by: 'CODE' });
-      } else if (s.timeDays && s.timeDays.low > c.value) {
-        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+      } else if (s.timeDays && missesDeadline(s.timeDays.low, c.value, c.exclusive)) {
+        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, ${c.exclusive ? 'is at or past' : 'exceeds'} the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
       }
     }
     if (c.kind === 'EXCLUSION' && c.excludes) {
@@ -793,10 +802,15 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
   } else if (!interp.commercial && s.timeDays) {
     const reported = s.timeDays.low;
     const duration = Math.max(0, ...finishDays.values());
-    const deadline = interp.constraints.find((c) => c.kind === 'DEADLINE' && c.unit === 'days' && c.value !== null &&
-      reported <= c.value && duration - c.value > 1 / 86_400_000);
+    const deadline = interp.constraints.find((c) => {
+      if (c.kind !== 'DEADLINE' || c.unit !== 'days' || c.value === null || missesDeadline(reported, c.value, c.exclusive)) return false;
+      if (!c.exclusive) return duration - c.value > 1 / 86_400_000;
+      // Repeated fractional-day additions can round a chain at the cutoff a few bits below it.
+      const roundoff = Number.EPSILON * c.value * (s.steps.length - 1);
+      return duration >= c.value - roundoff;
+    });
     if (deadline) {
-      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its required dependency chain takes at least ${duration} days, beyond the stated deadline (${deadline.statement})`, constraint: deadline.id, by: 'CODE' });
+      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its required dependency chain takes at least ${duration} days, ${deadline.exclusive ? 'not verifiably before' : 'beyond'} the stated deadline (${deadline.statement})`, constraint: deadline.id, by: 'CODE' });
     }
   }
   // A commercial strategy with no buyer, price, volume, settlement or performer is model text, not a plan: one MAJOR finding per missing link.
@@ -1207,7 +1221,7 @@ function slotArithmeticAnswer(s: ObjectiveStrategy, interp: ObjectiveInterpretat
   if (code.some((f) => f.severity === 'CRITICAL' && (f.kind === 'INFEASIBLE_TIMING' || f.kind === 'MISSING_DEPENDENCY'))) return null;
   const cutoff = interp.constraints.find((c) => c.id === 'deadline_slots' && c.kind === 'DEADLINE');
   const days = cutoff?.value;
-  const slots = Number(/^done by the end of slot (\d+) \(/.exec(cutoff?.statement ?? '')?.[1]);
+  const slots = Number(/^done (?:by|before) the end of slot (\d+) \(/.exec(cutoff?.statement ?? '')?.[1]);
   if (!s.timeDays || !days || slots !== s.steps.length || slots === 0) return null;
   // Allow decimal representations of a fraction of a day, to within one millisecond.
   const equal = (a: number, b: number) => Math.abs(a - b) <= 1 / 86_400_000;
