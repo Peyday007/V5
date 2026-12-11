@@ -230,28 +230,40 @@ export const COUNTRIES: Readonly<Record<string, readonly string[]>> = Object.fre
 });
 
 /**
- * The one market a text names, as a code: `US-<fips>` for one state or metro,
- * `US` for the United States, an ISO alpha-2 code for another country — else
- * null, which means *no market stated*, never "the United States". Two
- * different markets named is null too: the text does not settle one. Pure.
+ * Recognized markets named in the text. A US state or metro supplies the
+ * more specific code when the text also names the United States.
  */
+export function marketCodesIn(text: string | null | undefined): string[] {
+  return text ? marketMatches(text, matchedStateCodes(text)) : [];
+}
+
+/** One recognized market, with the existing national fallback for an unsettled state. */
 export function marketCodeIn(text: string | null | undefined): string | null {
   if (!text) return null;
   const state = stateNamedIn(text);
+  const found = marketMatches(text, state ? [state] : []);
+  return found.length === 1 ? found[0]! : null;
+}
+
+function marketMatches(text: string, states: readonly string[]): string[] {
   // A state's own name is not a country ("New Mexico" is not Mexico).
   let lower = ` ${text.toLowerCase().replace(/[^a-z ]+/g, ' ')} `;
   for (const name of Object.values(US_STATES)) lower = lower.split(` ${name.toLowerCase()} `).join(' ');
-  const found = new Set<string>();
-  if (state) found.add(geoCode(state));
-  else if (/ (united states|usa|u s a|u s) /.test(lower)) found.add('US');
+  const found = new Set(states.map(geoCode));
+  if (states.length === 0 && / (united states|usa|u s a|u s) /.test(lower)) found.add('US');
   for (const [code, names] of Object.entries(COUNTRIES)) {
     if (names.some((name) => lower.includes(` ${name.toLowerCase()} `))) found.add(code);
   }
-  return found.size === 1 ? [...found][0]! : null;
+  return [...found];
 }
 
 /** The one state a text names (or a metro the operator's words used), else null: a count is national unless a market is stated. */
 export function stateNamedIn(text: string): string | null {
+  const found = matchedStateCodes(text);
+  return found.length === 1 ? found[0]! : null;
+}
+
+function matchedStateCodes(text: string): string[] {
   const lower = ` ${text.toLowerCase().replace(/[^a-z ]+/g, ' ')} `;
   const metros: Record<string, string> = { detroit: '26', philadelphia: '42', pittsburgh: '42', chicago: '17', houston: '48', dallas: '48', austin: '48', atlanta: '13', miami: '12', seattle: '53', boston: '25', phoenix: '04', denver: '08' };
   const found = new Set<string>();
@@ -260,7 +272,7 @@ export function stateNamedIn(text: string): string | null {
     if (lower.includes(` ${name.toLowerCase()} `)) found.add(fips);
   }
   for (const [word, fips] of Object.entries(metros)) if (lower.includes(` ${word} `)) found.add(fips);
-  return found.size === 1 ? [...found][0]! : null;
+  return [...found];
 }
 
 /* ---------------------------------------------------------------- matching */

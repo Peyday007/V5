@@ -36,7 +36,7 @@ import { goalExecutionPolicy } from '../../../domain/goalPolicy.ts';
 import type { Actor, ActorRole, Chokepoint, Fact, FactSource, FailureMode, Gate, IndustryEvidence, Segment, Adjacency, Flow } from '../../../domain/construction.ts';
 import { SEED_ROLES } from './roles.ts';
 import type { IndustryNode, OpportunityConstraint } from '../../../domain/types.ts';
-import { geoLabel, marketCodeIn } from '../../../domain/commercialKnowledge.ts';
+import { geoLabel, marketCodesIn } from '../../../domain/commercialKnowledge.ts';
 import type { Workstream } from '../../../domain/register.ts';
 import { constructIndustry, type Construction, type ConstructionGoal } from './construction.ts';
 import { interpretIntent, type IntentOverrides } from './intent.ts';
@@ -145,14 +145,24 @@ export function evidenceFromMap(nodes: IndustryNode[], constraints: OpportunityC
  * that names a different market must also be read without those inputs.
  */
 export function assembleEvidence(input: { text: string; industry: string | null; geography: string | null; map: ReturnType<typeof evidenceFromMap>; recorded: IndustryEvidence['facts']; operatorNamed?: boolean }): IndustryEvidence {
-  const reference = input.operatorNamed ? referenceFor(`${input.industry ?? ''} ${input.text}`)?.build() : null;
-  const market = reference && !input.geography ? marketCodeIn(input.text) : null;
-  const geography = input.geography ?? (market ? geoLabel(market) : null);
+  const pack = input.operatorNamed ? referenceFor(`${input.industry ?? ''} ${input.text}`) : null;
+  const reference = pack?.build();
+  const markets = reference ? marketCodesIn(input.text) : [];
+  // A directly named lower-case locality can be absent from the intent reader.
+  // Only consider the first "in" phrase and match it against this pack's names.
+  const place = input.geography ?? (reference ? /\bin\s+([^,.;!?]+)/i.exec(input.text)?.[1] : null);
+  const locality = place?.trim().toLowerCase();
+  const sameLocality = locality && (locality === reference?.geography?.toLowerCase() || pack?.marketAliases?.includes(locality));
+  const marketLabel = markets.length === 1 ? geoLabel(markets[0]!) : null;
+  const geography = input.geography ?? (sameLocality ? reference?.geography : marketLabel) ?? null;
   // A country or state match cannot establish the same local market. The pack
   // also carries buyers and legal gates, which have no comparable-evidence tier.
-  const otherMarket = reference?.geography && geography &&
-    reference.geography.trim().toLowerCase() !== geography.trim().toLowerCase();
-  const base: IndustryEvidence = reference && !otherMarket
+  // The objective reader cannot choose a primary market from comparisons.
+  const withholdReference = reference?.geography && (
+    markets.length > 1 ||
+    (geography && !sameLocality)
+  );
+  const base: IndustryEvidence = reference && !withholdReference
     ? reference
     : {
         industry: input.industry ?? 'unnamed industry',
@@ -173,8 +183,9 @@ export function assembleEvidence(input: { text: string; industry: string | null;
         facts: [],
         provenance: [],
       };
-  if (reference && otherMarket) {
-    base.provenance.push(`reference pack for ${reference.geography} excluded from the ${geography} reading`);
+  if (reference && withholdReference) {
+    const reason = markets.length > 1 ? 'the objective names multiple markets' : `the objective names ${geography}`;
+    base.provenance.push(`reference pack for ${reference.geography} excluded because ${reason}`);
   }
   const names = new Set(base.actors.map((a) => a.name.toLowerCase()));
   const m = input.map;
