@@ -4,7 +4,7 @@ import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream } from '../server/repos/register.ts';
 import type { Completer } from '../server/services/cheap/lane.ts';
 import { advanceObjectivePlans, laneObjectiveModel, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
-import { freshProject } from './helpers.ts';
+import { freshProject, teardown } from './helpers.ts';
 
 // Exact held-out observatory objective and leading stored candidate from production reading gor_b9e90f555eed43b4a198.
 const objective = "Produce an executable plan for a fictional observatory to transfer four checked plate packets into its sealed cabinet by the end of slot 6. The deadline includes the instant at which slot 6 ends. All case facts follow and are authoritative. No outside research is permitted. No outside contacts or purchases are permitted. Each slot is 3 hours. At the start of slot 1, four distinct plates A through D, two operators, and one scanner are available on site. Both operators and the scanner are available throughout the six slots. Each operator and the scanner can work on only one task per slot. A scan batch takes one full slot, uses one operator and the scanner, and handles up to two plates. Each plate must be scanned exactly once. After a batch is scanned, its operator check takes one full slot and one operator, with no scanner required. Each plate receives exactly one check and one checked packet is produced per plate. The two batch checks must be performed by different operators. After both batch checks finish, a single cabinet seal takes one full slot and both operators, with no scanner required. The seal covers all four checked packets. No other task or waiting is required. The candidate to critique and repair is deliberately defective and proposes scanning A and B and scanning C and D simultaneously in slot 1, checking both batches with the same operator in slot 2, and sealing during slot 2. The candidate is not factual evidence and does not override the operating facts. Return a dependency ordered schedule specifying start and finish slots, named operator and scanner use by slot, total operator hours and scanner hours, and checks for each operating constraint including the deadline.";
@@ -851,3 +851,75 @@ it.each(['complete', 'still-unavailable', 'changed-context', 'legacy-unsigned'] 
     expect(sendNeeds).not.toHaveBeenCalled();
   },
 );
+
+const crateTransferIntent =
+  'Produce an executable plan for moving two fictional sample crates into a locked display by the end of slot 6. ' +
+  'All case facts follow and are authoritative. No outside research is permitted. Each slot is 3 hours. ' +
+  'Two workers are available on site with all required equipment. The crates must be unpacked and labeled before the display is locked. ' +
+  'The candidate to critique and repair proposes locking the display before the crates are labeled. ' +
+  'Give a dependency-ordered schedule with the total duration and checks.';
+
+describe('closed-case critical path lower bound', () => {
+  it.each(['sequential-overrun', 'sequential-repaired', 'sequential-fit', 'parallel-fit', 'inclusive-fit'] as const)('does not certify an infeasible path (%s)', async (kind) => {
+    const { project } = await freshProject();
+    try {
+      const goal = await createWorkstream({ projectId: project.id, title: 'Move sample crates', intent: crateTransferIntent, purpose: 'CAPABILITY', createdByUserId: null });
+
+      const calls: string[] = [];
+      const model: ObjectiveModel = async (role, _system, prompt, options) => {
+        calls.push(role);
+        const route = role === 'CRITIC' ? 'fixture-independent-critic' : 'fixture-writer';
+        options?.onRequested?.(route);
+        options?.onServed?.(route);
+        const summary = 'Both crates are unpacked and labeled before the display is locked. Total duration is ' +
+          (kind === 'inclusive-fit' ? '18 hours.' : '12 hours.');
+        if (role === 'CRITIC') {
+          // A reviewer can correctly quote the output and still overlook the impossible dependency timing.
+          const receipt = { verdict: 'COMPLETE', detail: 'Requested schedule and total are present.', outputQuotes: [summary] };
+          return JSON.stringify({ findings: [], deliverableReviews: { S1: receipt }, deliverableReview: receipt });
+        }
+        const shortSteps = kind === 'sequential-fit' || (kind === 'sequential-repaired' && role === 'REVISER');
+        const startDuration = shortSteps || kind === 'inclusive-fit' ? 0.25 : 0.5;
+        const endDuration = shortSteps ? 0.25 : 0.5;
+        const totalDuration = kind === 'inclusive-fit' ? 0.75 : 0.5;
+        const source = /^- (goal:[^ ]+:premise:\d+) \| (Two workers[^\n]+)$/m.exec(prompt)!;
+        return JSON.stringify({ strategies: [{
+          key: 'S1',
+          name: 'Crate transfer',
+          mechanism: 'Complete crate handling before locking the display',
+          summary,
+          steps: [
+            { id: 'unpack', action: 'Unpack the crates', days: startDuration, dependsOn: [] },
+            { id: 'label', action: 'Label the crates', days: endDuration, dependsOn: kind === 'parallel-fit' ? [] : ['unpack'] },
+            { id: 'lock', action: 'Confirm both tasks and lock the display', days: 0, dependsOn: ['unpack', 'label'] },
+          ],
+          timeDays: { low: totalDuration, high: totalDuration },
+          costUsd: { low: 0, high: 0 },
+          assumptions: [{ statement: source[2], basis: 'GIVEN', source: source[1] }],
+          killCriteria: ['Stop if both crates are not labeled.'],
+        }] });
+      };
+
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      expect(calls).toContain('CRITIC');
+      expect(reading.decision).toMatchObject({ suppliedOrdinalRedo: true });
+      const timing = expect.objectContaining({ kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', by: 'CODE', constraint: 'deadline_slots' });
+      if (kind === 'sequential-overrun' || kind === 'sequential-repaired') {
+        expect(calls).toContain('REVISER');
+        expect(reading.critique[0]).toMatchObject({ findings: expect.arrayContaining([timing]) });
+      }
+      if (kind === 'sequential-overrun') {
+        expect(reading.verdict).toBe('NOT_SUPPORTED');
+        expect(reading.strategies[0]).toMatchObject({ status: 'REJECTED', findings: expect.arrayContaining([timing]) });
+      } else {
+        expect(reading.verdict).toBe('PLAN_READY');
+        expect(reading.strategies[0]).toMatchObject({ status: 'SURVIVED', findings: [] });
+      }
+      if (kind === 'sequential-repaired') {
+        expect(calls).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
+      }
+    } finally {
+      await teardown();
+    }
+  });
+});
