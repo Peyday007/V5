@@ -8,7 +8,6 @@ import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream, linkWorkstream, listWorkstreamEvents } from '../server/repos/register.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
-import { getCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
 import {
   advanceObjectivePlans,
   codeFindings,
@@ -23,6 +22,7 @@ import {
   type ObjectiveModel,
   type ObjectiveRole,
 } from '../server/services/goals/objectivePlan.ts';
+import { getCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
 
 let projectId = '';
 const now = new Date('2026-11-14T12:00:00.000Z');
