@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
@@ -625,6 +626,79 @@ describe('explicit supplied ordinal schedule redo', () => {
       expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ strategy: 'S1' })], introduced: [] }),
     ]);
   });
+
+  it.each(['distinct', 'critic ID missing', 'writer ID missing', 'overlap'] as const)(
+    'records the final checked candidate, rendered evidence and model identities (%s)',
+    async (identity) => {
+      const { project } = await freshProject();
+      const goal = await createWorkstream({
+        projectId: project.id, title: 'Supplied schedule redo', intent: base, purpose: 'CAPABILITY', createdByUserId: null,
+      });
+      const roles: ObjectiveRole[] = [];
+      const unpersisted = 'a caller cannot assert the identity basis';
+      let renderedEvidence = '';
+      const model: ObjectiveModel = async (role, system, prompt, options) => {
+        roles.push(role);
+        const route = role === 'CRITIC' ? (roles.includes('REVISER') ? 'critic-final' : 'critic-initial') : 'writer';
+        options?.onRequested?.(route);
+        options?.onServed?.(route);
+        if (route === 'critic-final' && identity !== 'critic ID missing') {
+          options?.onReportedModels?.([identity === 'overlap' ? 'fixture/writer' : 'fixture/critic-final']);
+        }
+        if (route === 'critic-initial' || (route === 'writer' && (identity !== 'writer ID missing' || role === 'STRATEGIST'))) {
+          options?.onReportedModels?.([`fixture/${route}`]);
+        }
+        if (role === 'CRITIC') {
+          expect(prompt).toContain('S1');
+          renderedEvidence = prompt.split('\n\nCheck that the returned strategy contains')[0]!;
+          return JSON.stringify({
+            findings: [],
+            deliverableReviews: { S1: { ...complete, basis: { modelIdentityDistinct: true, unpersisted } } },
+          });
+        }
+        const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+        const strategy = {
+          ...leading, key: 'S1', obligations: [totals],
+          assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+        };
+        if (role === 'STRATEGIST') {
+          expect(system).toContain('Propose one revised schedule');
+          expect(prompt).toContain('The candidate to critique and repair is deliberately defective');
+          expect(prompt).toContain('Reply with one strategy');
+          strategy.steps = strategy.steps.map((step) => step.id === '3' ? { ...step, dependsOn: ['missing'] } : step);
+        }
+        return JSON.stringify({ strategies: [strategy] });
+      };
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      expect(roles).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
+      expect(reading.decision.suppliedOrdinalRedo).toBe(true);
+      expect(reading.verdict).toBe('PLAN_READY');
+      expect(reading.chosenStrategy).toBe('S1');
+      expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED', servedModel: 'critic-initial' }),
+        expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED', servedModel: 'critic-final' }),
+      ]));
+      const chosen = reading.strategies[0] as { strategy: unknown; deliverableReview: unknown };
+      const digest = (part: unknown) => createHash('sha256').update(JSON.stringify([part])).digest('hex');
+      expect(chosen.deliverableReview).toMatchObject({
+        verdict: 'COMPLETE',
+        basis: {
+          candidateDigest: digest(chosen.strategy),
+          evidenceDigest: digest(renderedEvidence),
+          critic: { requestedModel: 'critic-final', servedModel: 'critic-final',
+            ...(identity === 'critic ID missing' ? {} : { reportedModels: [identity === 'overlap' ? 'fixture/writer' : 'fixture/critic-final'] }) },
+          writerRoutes: { labels: ['writer'], reportedModels: ['fixture/writer'], incomplete: false },
+          modelIdentityDistinct: identity === 'distinct' ? true : identity === 'overlap' ? false : null,
+        },
+      });
+      if (identity === 'critic ID missing') expect(chosen.deliverableReview).not.toHaveProperty('basis.critic.reportedModels');
+      expect(JSON.stringify(reading)).not.toContain(unpersisted);
+      expect(reading.decision.iterations).toEqual([
+        expect.objectContaining({ round: 1, found: [expect.objectContaining({ strategy: 'S1' })] }),
+        expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ strategy: 'S1' })], introduced: [] }),
+      ]);
+    },
+  );
 
   it.each([
     ['missing envelope', 'did not parse as a JSON object with a strategies array'],
