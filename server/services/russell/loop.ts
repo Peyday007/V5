@@ -203,7 +203,7 @@ import { advanceGoals, type GoalTickReport } from '../goals/tick.ts';
 import { activateGoalSprints } from './goalSprint.ts';
 import { advanceGoalPlans, GoalReadsFailedError } from '../goals/plan.ts';
 import { advanceObjectivePlans } from '../goals/objectivePlan.ts';
-import { goalPlanningRuntime } from '../planning/planningMeter.ts';
+import { goalPlanningRuntime, observeRussellPass, observeRussellTick } from '../planning/planningMeter.ts';
 import { advanceResearchGoals, type GoalContinuationReport } from '../research/goalContinuation.ts';
 import { scanIfStale } from '../selfmodel/refresh.ts';
 import { watchIdleOnTick } from '../engineering/watchdog.ts';
@@ -979,7 +979,9 @@ export async function runPass(
     return false;
   }
   try {
-    await boundedPass(name, (mayBegin) => withActivity(`russell:${name}`, () => fn(mayBegin)), limitMs);
+    await observeRussellPass(report, name, () =>
+      boundedPass(name, (mayBegin) => withActivity(`russell:${name}`, () => fn(mayBegin)), limitMs),
+    );
     return true;
   } catch (error) {
     const detail = error instanceof PassTimedOut && timeoutContext ? `${timeoutContext()}: ` : '';
@@ -1318,6 +1320,8 @@ async function tickOnce(owner: string): Promise<TickReport> {
     sharedPromoted: [],
   };
 
+  const generation = claim.generation;
+  const endTickReading = observeRussellTick(report, generation);
   try {
     // Only already-eligible relief beside a fenced TARGETED pass can use the
     // fresh cycle claim here. The ordinary admission stays after goal work.
@@ -3093,9 +3097,9 @@ async function tickOnce(owner: string): Promise<TickReport> {
       await reconcileWorkerOwnership();
     });
 
-    await completeCycle({
+    await observeRussellPass(report, 'complete-cycle', () => completeCycle({
       owner,
-      generation: claim.generation,
+      generation,
       cursorAt: cycleNow(),
       // Recorded on the row, so a pass that keeps failing is a reading
       // somebody can take rather than something only the process saw.
@@ -3107,15 +3111,17 @@ async function tickOnce(owner: string): Promise<TickReport> {
         report.passFailures.length > 0
           ? `${PASS_FAILURE_PREFIX}${report.passFailures.map((f) => `${f.pass}: ${f.error}`).join(' | ')}`.slice(0, 2000)
           : null,
-    });
+    }));
     return report;
   } catch (error) {
-    await completeCycle({
+    await observeRussellPass(report, 'complete-cycle', () => completeCycle({
       owner,
-      generation: claim.generation,
+      generation,
       error: error instanceof Error ? error.message : String(error),
-    });
+    }));
     throw error;
+  } finally {
+    endTickReading();
   }
 }
 
