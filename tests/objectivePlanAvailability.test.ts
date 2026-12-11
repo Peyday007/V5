@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
-import type { Completer } from '../server/services/cheap/lane.ts';
+import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 import {
   advanceObjectivePlans,
   laneObjectiveModel,
@@ -508,6 +508,61 @@ it('records why a critique was refused without storing the reply or approving un
   ]);
   expect(JSON.stringify(reading)).not.toContain(marker);
 });
+
+it.each([false, true])(
+  'keeps the critic route that recovered observed writer overlap, then checks fresh model identity on revision (writer returns=%s)',
+  async (recheckOverlaps) => {
+    const id = await goal('License our translation memory to German engineering firms within 60 days', 'Two signed annual licences');
+    const config: LaneConfig = {
+      url: 'http://unused', key: null, models: ['writer', 'auto/best-coding'], dailyBudget: 1,
+      timeoutMs: 100, alternateModel: 'groq/openai/gpt-oss-120b',
+    };
+    const primary = config.models[1]!;
+    const alternate = config.alternateModel!;
+    const writerModel = 'openai/gpt-oss-20b';
+    const draftCritic = 'openai/gpt-oss-120b';
+    let primaryCalls = 0;
+    let alternateCalls = 0;
+    const complete: Completer = async (_config, route, _system, prompt, options) => {
+      options?.onServed?.(route);
+      if (route === primary) {
+        const initial = ++primaryCalls === 1;
+        options?.onReportedModels?.([initial ? writerModel : 'gemini-3-flash-preview']);
+        return initial ? '{"findings":[]}' : 'unparseable critique';
+      }
+      if (route === alternate) {
+        const overlaps = ++alternateCalls === 2 && recheckOverlaps;
+        options?.onReportedModels?.([overlaps ? writerModel : draftCritic]);
+        return '{"findings":[]}';
+      }
+      options?.onReportedModels?.([writerModel]);
+      const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+      const keys = [...prompt.matchAll(/^- (S\d+) \|/gm)].map((match) => match[1]!);
+      return JSON.stringify({ strategies: keys.length
+        ? keys.map((key) => strategy({ ...LICENSING[Number(key.slice(1)) - 1]!, brokenDependency: false }, ref, key))
+        : LICENSING.map((spec) => strategy(spec, ref)) });
+    };
+    const model = laneObjectiveModel({ config, completer: complete })!;
+    const { reading } = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!;
+    type Attempt = { role: ObjectiveRole; requestedModel?: string; outcome: string; reportedModels?: string[] };
+    const attempts = (reading.calls.attempts as Attempt[]).filter(({ role }) => role === 'CRITIC');
+    expect(attempts.map(({ requestedModel, outcome, reportedModels }) => [requestedModel, outcome, reportedModels])).toEqual([
+      [primary, 'FAILED', [writerModel]],
+      [alternate, 'ANSWERED', [draftCritic]],
+      [alternate, recheckOverlaps ? 'FAILED' : 'ANSWERED', [recheckOverlaps ? writerModel : draftCritic]],
+      ...(recheckOverlaps ? [[primary, 'REFUSED', ['gemini-3-flash-preview']]] : []),
+    ]);
+    if (recheckOverlaps) {
+      expect(reading.verdict).toBe('DEGRADED');
+      expect(reading.chosenStrategy).toBeNull();
+      expect(reading.critique).toHaveLength(1);
+    } else {
+      expect(reading.verdict).not.toBe('DEGRADED');
+      expect(reading.critique).toHaveLength(2);
+      expect((reading.strategies as Judged[]).find(({ strategy }) => strategy.key === 'S1')?.status).toBe('SURVIVED');
+    }
+  },
+);
 
 it('uses the successful timeout retry for later re-critiques without carrying it into the next reading', async () => {
   const id = await goal('License our translation memory to German engineering firms within 60 days', 'Two signed annual licences');
