@@ -165,6 +165,26 @@ async function retire(): Promise<void> {
   console.log(`EVAL retire ${run}: ${done} goal(s) cancelled across ${projects.size} project(s)`);
 }
 
+/** Report measured fields only. Stored drafts, review text and findings stay out of this summary. */
+function groundingSummary(value: unknown) {
+  if (!value || typeof value !== 'object') return undefined;
+  const { outcome, round, elapsedMs, revisionMs, critiqueMs, review, rejectedDraft } = value as {
+    outcome?: unknown; round?: unknown; elapsedMs?: unknown; revisionMs?: unknown; critiqueMs?: unknown;
+    review?: { verdict?: unknown }; rejectedDraft?: { totalFindings?: unknown; totalRefuted?: unknown };
+  };
+  if (typeof outcome !== 'string' || ![
+    'REVISION_UNAVAILABLE', 'REWRITE_NOT_ACCEPTED', 'CRITIQUE_UNAVAILABLE', 'REVIEW_NOT_ACCEPTED', 'ACCEPTED', 'INPUT_OR_DRAFT_MISMATCH',
+  ].includes(outcome)) return undefined;
+  const measured = (field: unknown) => typeof field === 'number' && Number.isSafeInteger(field) && field >= 0 ? field : undefined;
+  const totalFindings = measured(rejectedDraft?.totalFindings);
+  const totalRefuted = measured(rejectedDraft?.totalRefuted);
+  return {
+    outcome, round: measured(round), elapsedMs: measured(elapsedMs), revisionMs: measured(revisionMs), critiqueMs: measured(critiqueMs),
+    reviewVerdict: review?.verdict === 'COMPLETE' || review?.verdict === 'INCOMPLETE' ? review.verdict : undefined,
+    rejectedDraft: totalFindings !== undefined || totalRefuted !== undefined ? { totalFindings, totalRefuted } : undefined,
+  };
+}
+
 /** A bounded view for exact structural evaluations with no research dependency. */
 async function readObjectives(run: string, only: string | undefined): Promise<void> {
   const prefix = `Planning evaluation ${run} `;
@@ -225,6 +245,8 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
       retryAt: status === 'SAME_INPUT_RETRY_WAITING' && retryAt !== null ? new Date(retryAt).toISOString() : null,
       id: reading?.id ?? null, verdict: reading?.verdict, chosenStrategy: reading?.chosenStrategy,
       createdAt: reading?.createdAt, elapsedMs: reading?.decision.elapsedMs, failedRound: reading?.decision.failedRound,
+      closedCaseGrounding: groundingSummary(reading?.decision.closedCaseGrounding),
+      closedCaseGroundingRetry: groundingSummary(reading?.decision.closedCaseGroundingRetry),
       schedulerTurn: reading?.decision.schedulerTurn,
       modelAttempts: reading?.calls.attempts, error: reading?.error, chosen,
     })}`);
@@ -368,7 +390,12 @@ async function read(): Promise<void> {
         console.log(`EVAL_OBJECTIVE ${kase} ${objectiveReading?.error ?? 'no stored reading'}`);
       } else {
         const { id, verdict, chosenStrategy, decision, createdAt } = objectiveReading;
-        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound, modelAttempts: objectiveReading.calls.attempts, error: objectiveReading.error })}`);
+        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({
+          id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound,
+          closedCaseGrounding: groundingSummary(decision.closedCaseGrounding),
+          closedCaseGroundingRetry: groundingSummary(decision.closedCaseGroundingRetry),
+          modelAttempts: objectiveReading.calls.attempts, error: objectiveReading.error,
+        })}`);
         const iterations = Array.isArray(decision.iterations) ? decision.iterations : [];
         for (const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped } of iterations) {
           console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
