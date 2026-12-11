@@ -126,6 +126,27 @@ describe('interpretation', () => {
     expect(cleaning.questions[0]).toMatch(/success measure|observable result/i);
   });
 
+  it('treats the uptime floor in the live cloud-cost objective as a guardrail', () => {
+    const intent = 'Within 45 days, cut the monthly cloud bill of a three-person SaaS company from $9,000 to under $5,000 without letting uptime fall below 99.9%.';
+    const reading = interpretObjective({ title: intent, intent, outcome: null, dueAt: null }, now);
+    expect(reading.constraints.filter((c) => c.kind === 'RATE')).toEqual([
+      expect.objectContaining({ statement: 'uptime at least 99.9%', value: 99.9, unit: '%' }),
+    ]);
+    expect(reading.successMeasure?.statement ?? '').not.toMatch(/uptime|99\.9%/i);
+    expect(reading.constraints.some((c) => c.kind === 'STATED_RULE' && c.statement.includes('without letting uptime fall below 99.9%'))).toBe(true);
+  });
+
+  it.each([
+    ['Cut the no-report rate below 20% without allowing the timeout rate to rise above 5%.', 'the measured rate is below 20%', 'the timeout rate at most 5%'],
+    ['Without letting uptime fall below 99.9%, cut the no-report rate below 20%.', 'the measured rate is below 20%', 'uptime at least 99.9%'],
+    ['Raise availability above 99.9%.', 'the measured rate is above 99.9%', null],
+  ])('keeps the positive percentage result and its comparator in %s', (intent, statement, guardrail) => {
+    const reading = interpretObjective({ title: 'Operational result', intent, outcome: null, dueAt: null }, now);
+    expect(reading.successMeasure).toEqual({ statement, from: 'STATED' });
+    const rates = reading.constraints.filter((c) => c.kind === 'RATE').map((c) => c.statement);
+    expect(rates).toEqual([statement.replace('the measured rate is ', ''), ...(guardrail ? [guardrail] : [])]);
+  });
+
   it.each([
     ['Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6.', 'a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6'],
     ['Produce an executable plan for relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5.', 'relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5'],
