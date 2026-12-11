@@ -163,6 +163,8 @@ it('serves ordinary work when the standing lookup settles after its deadline bef
   });
   expect(lookup.mock.calls.filter(([sql]) => sql.includes('SELECT m.orchestration_id AS id'))).toHaveLength(1);
   expect(turn.claimed?.workItemId).toBe(ordinary.id);
+  const { freeLaneSkips } = await import('../server/services/freeLane/worker.ts');
+  expect(freeLaneSkips()).toHaveProperty(['fixture-a: standing bootstrap lookup deadline; retries after lookup settles and cooldown'], 1);
   expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', leaseGeneration: 0, attemptCount: 0 });
 });
 
