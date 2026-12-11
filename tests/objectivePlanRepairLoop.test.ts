@@ -314,6 +314,61 @@ describe('the repair loop', () => {
     expect(s1(reading).status).toBe('SURVIVED');
   });
 
+  it('keeps cleared ledger checks visible through an unchanged completed round', async () => {
+    const id = await goal("Produce an executable plan for restoring a fictional community center checkout ledger by the end of slot 6. The deadline includes the instant at which slot 6 ends. All case facts follow and are authoritative. No outside research is permitted. No outside contacts or purchases are permitted. Each slot is one hour. Mara and Luis can each do one task per slot. Inez can do one task in slot 2 and one in slot 5. There is one ledger console, and it serves one task per slot. The previously verified export takes all of slot 1, uses Mara and the console, and produces the immutable recovery file LEDGER-A17. The previously verified checksum check takes all of slot 2, uses Inez and no console, and approves recovery file LEDGER-A17 with checksum CK-17 after the export. Those two independently checked portions are fixed, including their slots, people, equipment, artifact identity and dependency. The prior check covers only those two portions. A physical inventory tally takes one full slot and uses Luis without the console. The import takes one full slot after the checksum check, uses Mara and the console, and must import the approved LEDGER-A17 with checksum CK-17. The rehearsal takes one full slot after both the import and tally, uses Luis and the console, and checks that the imported records match the tally. The final internal audit takes all of slot 5, uses Inez without the console, and depends on the rehearsal. Publication takes one full slot after the audit, uses Mara and the console, and publishes the audited ledger. Do each task exactly once, and start every successor in a slot after its predecessors finish. The candidate to critique and repair proposes the verified export in slot 1, its verified checksum check in slot 2, and the tally, import and rehearsal all in slot 3, then the audit in slot 5 and publication in slot 6. Provide a dependency-ordered revised schedule with start and finish slots, named people and equipment, total hours by resource, checks of each operating constraint, and which previously verified portions remain unchanged.", 'The center can use the published, audited ledger.');
+    let assumptions: { statement: string; basis: string; source: string }[] = [];
+    const make = (key: string, mechanism: string, rehearsalSlot: number, auditSlot: number, publishSlot: number) => ({
+      key, name: mechanism, mechanism, summary: 'Restore the ledger and keep the verified export and checksum unchanged.',
+      timeDays: null, costUsd: { low: 0, high: 0 }, killCriteria: ['Stop if the verified checksum fails.'],
+      assumptions,
+      steps: [
+        ['1', 'Mara exports LEDGER-A17 using the console', [], 1],
+        ['2', 'Inez checks CK-17 after export without the console', ['1'], 2],
+        ['3', 'Luis tallies the inventory without the console', [], 2],
+        ['4', 'Mara imports approved LEDGER-A17 with CK-17 using the console', ['2'], 3],
+        ['5', 'Luis rehearses using the console after import and tally', ['3', '4'], rehearsalSlot],
+        ['6', 'Inez audits without the console after rehearsal', ['5'], auditSlot],
+        ['7', 'Mara publishes using the console after audit', ['6'], publishSlot],
+      ].map(([id, action, dependsOn, slot]) => ({ id, action, dependsOn, days: null, startSlot: slot, endSlot: slot })),
+    });
+    const mechanism = 'Restore the approved export via the internal tally';
+    const modelScopedFinding = 'The repair moves the fixed audit out of slot five.';
+    const prompts: string[] = [];
+    const roles: ObjectiveRole[] = [];
+    let critiques = 0;
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      roles.push(role);
+      if (role === 'CRITIC') return JSON.stringify({ findings: ++critiques === 2 ? [
+        { strategy: 'S1', kind: 'CONSTRAINT_CONFLICT', severity: 'CRITICAL', constraint: '', detail: modelScopedFinding },
+      ] : [] });
+      assumptions = [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(5, 10)
+        .map((match) => ({ statement: match[2]!, source: match[1]!, basis: 'GIVEN' }));
+      if (role === 'STRATEGIST') return JSON.stringify({ strategies: [
+        make('S1', mechanism, 5, 5, 6),
+        make('S2', 'Archive handoff verification route', 4, 5, 6),
+        make('S3', 'Operator custody record checkpoint', 4, 5, 6),
+        make('S4', 'Named importer and publication review', 4, 5, 6),
+      ] });
+      prompts.push(prompt);
+      const schedule = prompts.length === 1 ? [5, 6, 7] : prompts.length === 4 ? [4, 5, 6] : [5, 5, 6];
+      return JSON.stringify({ strategies: [make('S1', mechanism, schedule[0]!, schedule[1]!, schedule[2]!)] });
+    };
+    const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+    const rounds = iterationsOf(reading);
+    expect(rounds.slice(0, 4).map((round) => round.found.find((item) => item.strategy === 'S1' && item.by === 'CODE')?.kind)).toEqual([
+      'MISSING_DEPENDENCY', 'INFEASIBLE_TIMING', 'MISSING_DEPENDENCY', 'MISSING_DEPENDENCY',
+    ]);
+    expect(rounds[2]!.fixed).toContainEqual(expect.objectContaining({ by: 'MODEL', detail: modelScopedFinding }));
+    expect(rounds[3]!.fixed).toEqual([]);
+    expect(prompts[1]).toMatch(/Prior repair changed deterministic checks: no longer failed \[MISSING_DEPENDENCY\].*newly failed \[INFEASIBLE_TIMING\]/);
+    expect(prompts[3]).toContain('Earlier deterministic failures to avoid: [INFEASIBLE_TIMING] it finishes in slot 7');
+    const remembered = prompts[3]!.split('Earlier deterministic failures to avoid: ')[1]!.split('\n')[0];
+    expect(remembered).not.toContain('MISSING_DEPENDENCY');
+    expect(remembered).not.toContain(modelScopedFinding);
+    expect(roles).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC', 'REVISER', 'CRITIC', 'REVISER', 'CRITIC', 'REVISER', 'CRITIC']);
+    expect(rounds.at(-1)!.found).toEqual([]);
+  });
+
   it('revises an impossible dependency schedule even if the critic reports no findings', async () => {
     const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
     const slow = {
