@@ -1,42 +1,14 @@
 /**
- * Production planning evaluation (docs/COMPLETION-SPEC.md §114): a fresh request
- * goes in exactly as the owner would state it, and Brain's own goal machinery
- * does everything else. One request is one project and one goal, so no request's
- * openings, research or ledger leak into another's plan.
- *
- *   create --run R --case C --objective-b64 <base64 of the owner's words>
- *   create --run R --batch-b64 <base64 of a JSON list of {case, text}>
- *       Creates project "Planning evaluation R C" and the goal from the words,
- *       read by the one objective reader (`createGoal`). The goal is set by the
- *       Brain's enabled administrator — there must be exactly one — because a
- *       person-set cash goal is what starts its project's research sprint
- *       (`russell/goalSprint.ts`); the actor ref records that an evaluation run
- *       set it. Idempotent per (run, case): a second create prints the first.
- *   read --run R [--case C]
- *       Prints, per goal, a bounded JSON of what the owner would be handed: the
- *       plan reading (verdict, chosen strategy, steps, acceptance), the goal's
- *       openings with their card facts, and its research so far. Read-only.
- *   read --run R [--case C] --objective-only
- *   read --run R [--case C] --goal objective-only  (existing workflow input)
- *       Reads stored objective plans and same-input retry status for the named
- *       evaluation only, with a capped sample of raw scheduler order. Does not
- *       recompute current input keys or research queues.
- *   stall --run R
- *       Where each goal's research stops between a launched mission and an
- *       EVIDENCE fact: missions, packets, fragments, work items, claims, and the
- *       free lane's queue and leases Brain-wide. Read-only.
- *   retire --run R
- *       Cancels every goal of an evaluation run whose answers have already been
- *       used, through the ordinary cancel decision: research, attempts and
- *       results are all kept, `reinstate` continues them, and the run stops
- *       competing with fresh runs for the shared research queue.
- *   update --goal G --objective-b64 <words>
- *       A mid-course change in the owner's words, applied through the same
- *       writer the owner's own change uses.
- *
- * Nothing here approves, spends, contacts or sends. The request texts are not
- * in the repository: an evaluator holds them, so no implementing agent can fit
- * Brain to them.
+ * Production evaluation (docs/COMPLETION-SPEC.md §114). Evaluators hold the
+ * owner's requests outside the repository. Each request gets its own project
+ * and goal. `create` is idempotent per run/case and uses `createGoal` with the
+ * sole enabled admin so targeted goals enter the ordinary research sprint.
+ * `update` uses the owner's normal writer. `retire` cancels through the regular
+ * decision and keeps results for `reinstate`.
+ * `read` and `stall` inspect stored plans and research. For scoped objective
+ * results use `read --run R [--case C] --objective-only` (`--goal objective-only`
+ * in the workflow). This does not recompute input keys or research queues.
+ * The evaluator cannot approve, spend, contact or send.
  */
 import { readFileSync } from 'node:fs';
 import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
@@ -469,12 +441,7 @@ async function read(): Promise<void> {
   console.log(`EVAL_READ ${run} ${projects.length} case(s)`);
 }
 
-/**
- * stall --run R: where an evaluation goal's research stops between a launched
- * mission and an EVIDENCE fact — per goal, its missions, packets, fragments,
- * work items (by type and state, with owning bin) and claims; Brain-wide, who
- * holds the free lane and what it finished lately. Counts and timestamps only.
- */
+/** Locate each evaluation goal's research stall and show free-lane activity. */
 async function stall(): Promise<void> {
   const run = safeId(flag('run'), '--run');
   // `--run all` reads every evaluation run's goals together.
