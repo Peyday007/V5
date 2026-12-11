@@ -49,6 +49,7 @@ import { liveGoalWorkItemClause } from '../goals/goalWork.ts';
 import { laneFitFailure } from '../research/gate.ts';
 import { fragmentSearchRoom, isEncyclopediaPage, readWithoutAnswerFor, rememberReadWithoutAnswer, webSearch, webSearchRefusing } from '../sources/discover.ts';
 import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
+import { concreteReportedModel } from '../cheap/reportedModel.ts';
 import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPaused } from '../cheap/runpod.ts';
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
 import { readSourceSaved } from '../sources/snapshots.ts';
@@ -484,9 +485,8 @@ function workerFor(workers: FreeWorker[], item: Pick<WorkItemRow, 'work_type' | 
  * moving to the other slot did the same with the GPU answering.
  *
  * So independence is decided on models, not slots: the model that will answer
- * the checker (`servedRoute`) against the models recorded as having answered
- * the item that produced what it checks (`servedBy` on that item's
- * FREE_LANE_ITEM row). When they are the same, the check goes to the lane's
+ * the checker (`servedRoute`) against the routes and reported models on the
+ * producer's FREE_LANE_ITEM row. When they are the same, the check goes to the lane's
  * alternate free model if one is configured and not itself a producer, and
  * otherwise waits, named, for a model that is different. A producer recorded
  * before the lane said who answered is the slot or its fallback — unknown, and
@@ -509,19 +509,29 @@ function producedKey(workType: string, fragmentId: string | null, orchestrationI
 }
 
 /**
- * The models a producing item's FREE_LANE_ITEM row says answered it. Pure.
+ * The routes and reported models on a producing item's FREE_LANE_ITEM row. Pure.
  * A row from before `servedBy` was recorded names only its slot; on the GPU
  * slot that was the GPU or its fallback, and both are counted.
  */
 export function producersOfRow(reason: string | null, measures: unknown, fallbackModel: string | null): Set<string> | null {
-  const served = (measures && typeof measures === 'object' ? (measures as Record<string, unknown>)['servedBy'] : null) as unknown;
-  if (Array.isArray(served)) {
-    const models = served.filter((one): one is string => typeof one === 'string' && one.length > 0);
-    if (models.length > 0) return new Set(models);
+  const receipt = measures && typeof measures === 'object' ? measures as Record<string, unknown> : {};
+  const served = receipt['servedBy'];
+  const models = Array.isArray(served) ? served.filter((one): one is string => typeof one === 'string' && one.length > 0) : [];
+  if (models.length === 0) {
+    const slot = /^model ([^:]+)/.exec(reason ?? '')?.[1]?.trim();
+    if (slot) {
+      models.push(slot);
+      if (isRunpodSlot(slot) && fallbackModel) models.push(fallbackModel);
+    }
   }
-  const slot = /^model ([^:]+)/.exec(reason ?? '')?.[1]?.trim();
-  if (!slot) return null;
-  return isRunpodSlot(slot) && fallbackModel ? new Set([slot, fallbackModel]) : new Set([slot]);
+  const reported = receipt['reportedModels'];
+  if (Array.isArray(reported)) {
+    for (const name of reported) {
+      const concrete = concreteReportedModel(name);
+      if (concrete) models.push(concrete);
+    }
+  }
+  return models.length > 0 ? new Set(models) : null;
 }
 
 /** How far back producing items' rows are read; a check of something older reads no free-lane producer. */
@@ -1672,26 +1682,35 @@ export function meteredIo(
   usage: ItemUsage,
   io: { completer: Completer; fetchSource: (url: string) => Promise<SourceFetch>; search: (query: string) => Promise<string[]> },
   /**
-   * Told the model that actually answered each call — the route's own report, or
-   * the model asked when a completer does not report. It may throw, and the
-   * answer is then not the item's (`servedGuard`).
+   * Told the served route and adapter-reported concrete models after each
+   * call. The guard may discard an answer without changing its usage meter.
    */
-  onServed?: (model: string) => void,
+  onServed?: (route: string, reportedModels: readonly string[]) => void,
 ): { completer: Completer; fetchSource: (url: string) => Promise<SourceFetch>; search: (query: string) => Promise<string[]> } {
   return {
     completer: (async (config, model, system, prompt, options) => {
       usage.modelCalls += 1;
       usage.networkBytesOut += utf8Bytes(system) + utf8Bytes(prompt);
       let served: string | null = null;
+      const reported = new Set<string>();
       const text = await io.completer(config, model, system, prompt, {
         ...options,
         onServed: (one) => {
           served = one;
           options?.onServed?.(one);
         },
+        onReportedModels: (models) => {
+          for (const name of models) {
+            const concrete = concreteReportedModel(name);
+            if (concrete) reported.add(concrete);
+          }
+          options?.onReportedModels?.(models);
+        },
       });
       usage.networkBytesIn += utf8Bytes(text);
-      onServed?.(served ?? model);
+      // Reject outside the transport so an independence refusal cannot be
+      // mistaken for provider failure or trigger a transport fallback.
+      onServed?.(served ?? model, [...reported]);
       return text;
     }) as Completer,
     fetchSource: async (url) => {
@@ -3974,9 +3993,12 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   } : { completer: input.completer, fetchSource: input.fetchSource, search: input.search };
   // Who actually answered each call, for the item's row; a producer answering a check voids that answer.
   const servedBy = new Set<string>();
-  const io = meteredIo(usage, providerIo, (model) => {
-    servedBy.add(model);
-    if (producers?.has(model)) throw new Error(`independence lost: answered by ${model}, a model that produced what this checks`);
+  const reportedModels = new Set<string>();
+  const io = meteredIo(usage, providerIo, (served, reported) => {
+    servedBy.add(served);
+    for (const model of reported) reportedModels.add(model);
+    const match = producers && [served, ...reported].find((model) => producers.has(model));
+    if (match) throw new Error(`independence lost: answered by ${match}, a model that produced what this checks`);
   });
   const ctx: Ctx = {
     worker,
@@ -4095,7 +4117,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     transientStrikes.delete(one.workItemId);
     if (routeOpen) clearRouteCooldowns(route);
     const produced = lineage.get(one.workItemId);
-    if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, servedBy);
+    if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, [...servedBy, ...reportedModels]);
   } else if (refund) {
     /*
      * The model or its provider failed, not the work: hand the item back with
@@ -4143,11 +4165,16 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     sessionRef: session,
     workloadClass: one.workType,
     outcome: ok ? 'SUBMITTED' : refund ? 'RELEASED_TRANSIENT' : 'FAILED_RETRYABLE',
-    // The route asked, and in `servedBy` the models that actually answered (a GPU slot's fallback included).
+    // The route asked, with serving route labels and reported model IDs recorded separately.
     reason: ok ? `model ${route}` : `model ${route}: ${ctx.why}`.slice(0, 480),
     durationMs: ms,
     evidenceClass: 'MEASURED',
-    measures: { usage: used, ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}), ...(ctx.discovery ? { discovery: ctx.discovery } : {}) },
+    measures: {
+      usage: used,
+      ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}),
+      ...(reportedModels.size > 0 ? { reportedModels: [...reportedModels] } : {}),
+      ...(ctx.discovery ? { discovery: ctx.discovery } : {}),
+    },
   });
   return { claimed: one, ok, ms };
 }
