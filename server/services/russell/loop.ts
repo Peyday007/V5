@@ -1237,6 +1237,12 @@ async function tickOnce(owner: string): Promise<TickReport> {
     claimReturnedAt: new Date().toISOString(),
     previousCompletedTickAt: cycle.lastRanAt,
   };
+  const startupPending: typeof goalPlanningRuntime.startupPending = startupClaim && !goalPlanningRuntime.startupAdmission
+    ? { ...startupClaim, goals: null, gateCheckedAt: null, tickSettledAt: null }
+    : undefined;
+  if (startupPending && startupPending.generation > (goalPlanningRuntime.startupPending?.generation ?? -1)) {
+    goalPlanningRuntime.startupPending = startupPending;
+  }
   const report: TickReport = {
     ...EMPTY,
     ran: true,
@@ -1719,12 +1725,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
     });
 
     const goalsCheckedAt = startupClaim ? new Date().toISOString() : null;
+    if (startupPending && goalsCheckedAt) {
+      startupPending.goals = { checkedAt: goalsCheckedAt, guardReturnedAt: null, completedWithinGuard: null };
+    }
     const goalsCompleted = await runPass(report, 'goals', async () => {
       report.goals = await advanceGoals();
     });
     const startupGoals = goalsCheckedAt
       ? { checkedAt: goalsCheckedAt, guardReturnedAt: new Date().toISOString(), completedWithinGuard: goalsCompleted }
       : null;
+    if (startupPending) startupPending.goals = startupGoals;
 
     /*
      * Continuous research allocation (research-system §6, §10): each live goal's discoveries through the funnel at
@@ -1780,6 +1790,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
       recordGoalPlanningFailures(report);
     } else {
       const gateCheckedAt = Date.now();
+      if (startupPending) startupPending.gateCheckedAt = new Date(gateCheckedAt).toISOString();
       if (gateCheckedAt - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) {
         const priorPass = goalPlanningRuntime.pass;
         const previousPlannerCheck = goalPlanningRuntime.checkpoint;
@@ -1796,6 +1807,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
             gateCheckedAt: new Date(gateCheckedAt).toISOString(),
             admittedAt: admitted.startedAt,
           };
+          delete goalPlanningRuntime.startupPending;
         }
       } else {
         goalPlanningRuntime.checkpoint = { at: new Date().toISOString(), decision: 'BOOT_GRACE' };
@@ -3116,6 +3128,10 @@ async function tickOnce(owner: string): Promise<TickReport> {
       error: error instanceof Error ? error.message : String(error),
     });
     throw error;
+  } finally {
+    if (startupPending && startupPending === goalPlanningRuntime.startupPending) {
+      startupPending.tickSettledAt = new Date().toISOString();
+    }
   }
 }
 

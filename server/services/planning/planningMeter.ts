@@ -74,6 +74,12 @@ interface OrdinaryPlanningTurn {
 export const goalPlanningRuntime: {
   checkpoint: PlanningCheckpoint | null;
   startupAdmission?: ObjectiveStartupAdmission;
+  // The latest claimed tick before admission. Null boundaries have not been observed for it.
+  startupPending?: Pick<ObjectiveStartupAdmission, 'generation' | 'tickEnteredAt' | 'claimRecordedAt' | 'claimReturnedAt' | 'previousCompletedTickAt'> & {
+    goals: { checkedAt: string; guardReturnedAt: string | null; completedWithinGuard: boolean | null } | null;
+    gateCheckedAt: string | null;
+    tickSettledAt: string | null;
+  };
   pass: {
     startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
     guardEndedWithWorkInFlight: boolean | null;
