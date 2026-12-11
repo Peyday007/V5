@@ -13,11 +13,19 @@
  * The fixture reproduces that shape exactly: more than five hundred items in
  * one project, the packet's item sorted outside the old page.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { freshProject } from './helpers.ts';
+import { freshProject, testDatabaseKind } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { createFragments, createOrchestration } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, getOrchestration } from '../server/repos/research.ts';
+import { getCandidate } from '../server/repos/russellCandidates.ts';
+import { getReservation } from '../server/repos/russellAuthority.ts';
+import { runIndustryKernel } from '../server/services/industry/kernel.ts';
+import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
+import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
+import { judgeCandidate } from '../server/services/russell/planning.ts';
 import {
   cancelWork,
   enqueueWork,
@@ -202,4 +210,46 @@ describe('no packet-scoped reader filters a project-wide window', () => {
       'listWorkItemsForOrchestration(packet.id)',
     );
   });
+});
+
+it.skipIf(testDatabaseKind !== 'sqlite')('reports the exact standing packet hold even when it has expired', async () => {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  try {
+    const grant = (await provisionSystemCommercialDiscoveryAuthority())!;
+    const [round] = (await runIndustryKernel(grant.projectId)).opened;
+    expect(await judgeCandidate(round!.candidateId)).toMatchObject({ ok: true });
+    const candidate = (await getCandidate(round!.candidateId))!;
+    const spec = candidate.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>;
+    const launched = await launch({ ...spec, candidateId: candidate.id });
+    expect(launched).toMatchObject({ ok: true });
+    const mission = launched.mission!;
+    const packet = (await getOrchestration(mission.orchestrationId!))!;
+    const reservation = (await getReservation(mission.reservationId!))!;
+    const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((row) => row.file)!.file;
+    const report = (orchestrationId: string) => execFileSync(process.execPath,
+      ['--import', 'tsx', 'scripts/packet-report.ts', '--orchestration', orchestrationId],
+      { env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file, BRAIN_STORAGE_PROVIDER: 'local' }, encoding: 'utf8', timeout: 15_000 });
+
+    const live = report(packet.id);
+    expect(live).toContain(`updated     ${packet.updatedAt}`);
+    expect(live).toContain(`standing mission ${mission.id}`);
+    expect(live).toContain(`standing grant  ${grant.grantId}   active for mission yes`);
+    expect(live).toContain(`mission hold    ${reservation.id}   HELD   expires ${reservation.expiresAt}   held and unexpired yes`);
+
+    const expiredAt = '2000-01-01T00:00:00.000Z';
+    await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [expiredAt, reservation.id]);
+    const expired = report(packet.id);
+    expect(expired).toContain(`mission hold    ${reservation.id}   HELD   expires ${expiredAt}   held and unexpired no`);
+    expect(await getReservation(reservation.id)).toEqual({ ...reservation, expiresAt: expiredAt });
+    expect(await getOrchestration(packet.id)).toEqual(packet);
+
+    vi.stubEnv('BRAIN_GB2_STOP', '1');
+    expect(report(packet.id)).toContain(`standing grant  ${grant.grantId}   active for mission no`);
+
+    const ordinary = report((await researchingPacket()).id);
+    expect(ordinary).not.toContain(reservation.id);
+    expect(ordinary).not.toContain('mission hold');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

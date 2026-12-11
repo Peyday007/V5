@@ -20,7 +20,9 @@
  * where it is kept.
  */
 import { describeLane, laneIds } from '../server/domain/evidenceLanes.ts';
-import { closeDatabase, initDatabase } from '../server/db/database.ts';
+import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
+import type { ResearchOrchestration } from '../server/domain/types.ts';
 import { getDocument } from '../server/repos/documents.ts';
 import { listAuditsByProject } from '../server/repos/audits.ts';
 import {
@@ -42,6 +44,8 @@ import { objectExists, objectSize, readObject, storageKeyOf } from '../server/se
 import { getStorage, initStorage } from '../server/services/storage/index.ts';
 import { getCurrentExtractionRun } from '../server/repos/extraction.ts';
 import { listDocuments } from '../server/repos/documents.ts';
+import { authorityNow } from '../server/repos/russellAuthority.ts';
+import { getActiveSystemCommercialDiscoveryGrant } from '../server/services/industry/systemCommercialAuthority.ts';
 
 function flag(name: string): string | null {
   const argv = process.argv.slice(2);
@@ -74,6 +78,32 @@ function trim(value: string | null | undefined, width = 96): string {
 
 /** Bin states from which no assignment can ever be made again. */
 const TERMINAL_BIN = new Set(['COMPLETE', 'FAILED', 'CANCELLED']);
+
+/** Show the current authority rows for this packet, even when the hold no longer counts. */
+async function reportStandingAuthority(packet: ResearchOrchestration): Promise<void> {
+  if (packet.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return;
+  const link = await getDb().get<{
+    mission_id: string; goal_id: string | null; reservation_id: string | null; state: string | null; expires_at: string | null;
+  }>(
+    `SELECT m.id AS mission_id, m.goal_id, h.id AS reservation_id, h.state, h.expires_at
+       FROM russell_missions m
+       LEFT JOIN russell_budget_reservations h ON h.id = m.reservation_id AND h.goal_id = m.goal_id
+         AND h.kind = 'MISSION' AND h.idempotency_key = m.idempotency_key
+      WHERE m.orchestration_id = ? AND m.project_id = ? AND m.layer_id = ?
+      ORDER BY m.created_at, m.rowid LIMIT 1`,
+    [packet.id, packet.projectId, packet.layerId],
+  );
+  const checkedAt = authorityNow();
+  const grant = link?.goal_id ? await getActiveSystemCommercialDiscoveryGrant(packet.projectId) : null;
+  console.log(`  standing mission ${link?.mission_id ?? '—'}`);
+  console.log(`  standing grant  ${link?.goal_id ?? '—'}   active for mission ${link?.goal_id ? (grant?.id === link.goal_id ? 'yes' : 'no') : '—'}`);
+  if (!link?.reservation_id || !link.expires_at) {
+    console.log('  mission hold    —');
+    return;
+  }
+  const held = link.state === 'HELD' && link.expires_at > checkedAt;
+  console.log(`  mission hold    ${link.reservation_id}   ${link.state}   expires ${link.expires_at}   held and unexpired ${held ? 'yes' : 'no'}`);
+}
 
 async function main(): Promise<void> {
   if (!process.env['BRAIN_DATABASE_POOL_SIZE']) process.env['BRAIN_DATABASE_POOL_SIZE'] = '2';
@@ -129,7 +159,9 @@ async function main(): Promise<void> {
   );
   console.log(`  document    ${packet.documentId ?? '—'}`);
   console.log(`  audit       ${packet.auditId ?? '—'}   verdict ${packet.verdict ?? '—'}`);
+  console.log(`  updated     ${packet.updatedAt}`);
   console.log(`  completed   ${packet.completedAt ?? '—'}`);
+  await reportStandingAuthority(packet);
   /*
    * In full, wrapped, never trimmed.
    *
