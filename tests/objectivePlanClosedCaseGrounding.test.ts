@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream } from '../server/repos/register.ts';
@@ -702,3 +702,88 @@ describe('explicit supplied ordinal schedule redo', () => {
     expect(reading.error).toContain('4 are required');
   });
 });
+
+it.each(['complete', 'still-unavailable', 'changed-context', 'legacy-unsigned'] as const)(
+  'resumes an unavailable completion revision once through normal scheduling (%s)', async (outcome) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Observatory plate packets', intent: objective, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const now = new Date('2026-12-10T12:01:00.000Z');
+    const due = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+    const total = 'Uses 18 operator-hours and six scanner-hours, scans and checks each packet once and seals after both checks.';
+    const calls: ObjectiveRole[] = [];
+    let resuming = false;
+    let originalPrompt: string | undefined;
+    const model: ObjectiveModel = async (role, _system, prompt, options) => {
+      calls.push(role);
+      if (role === 'STRATEGIST') {
+        options?.onServed?.('writer');
+        return JSON.stringify({ strategies: [
+          leading, { ...leading, name: 'B', mechanism: 'Independent preparation' },
+          { ...leading, name: 'C', mechanism: 'Distinct staged dispatch' },
+          { ...leading, name: 'D', mechanism: 'Separate inventory tracking' },
+        ] });
+      }
+      if (role === 'REVISER') {
+        options?.onServed?.('reviser');
+        if (!resuming) originalPrompt = prompt;
+        if (!resuming || outcome === 'still-unavailable') return '{"obligations":[]}';
+        expect(prompt).toBe(originalPrompt);
+        const assumptions = [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8).map((match) => ({
+          statement: match[2], source: match[1], basis: 'GIVEN',
+        }));
+        return JSON.stringify({ strategies: [{ ...leading, key: 'S1', assumptions, obligations: [total] }] });
+      }
+      if (!resuming) return JSON.stringify({
+        findings: [], deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: 'Totals are missing.' } },
+      });
+      expect(options?.writerRoutes?.labels).toEqual(expect.arrayContaining(['writer', 'reviser']));
+      return JSON.stringify({ findings: [], deliverableReview: { verdict: 'COMPLETE', detail: total, outputQuotes: [total] } });
+    };
+    const sendNeeds = vi.fn(async () => []);
+    const params = { model, construction: false, sendNeeds };
+    expect(await advanceObjectivePlans(now, params)).toMatchObject({ read: 1, goalId: goal.id, verdict: 'NEEDS_EVIDENCE' });
+    const first = (await latestObjectiveReading(goal.id))!;
+    const grounding = first.decision.closedCaseGrounding as Record<string, unknown>;
+    expect(grounding).toMatchObject({ outcome: 'REVISION_UNAVAILABLE', round: 2, strategy: 'S1' });
+    expect(calls).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'REVISER']);
+    const initialCalls = calls.length;
+    const receipt = outcome === 'changed-context' ? { ...grounding, sourceGoverningSignature: 'different' }
+      : outcome === 'legacy-unsigned' ? { ...grounding, pendingRevision: undefined } : null;
+    if (receipt) await getDb().run(
+      'UPDATE goal_objective_readings SET decision = ? WHERE id = ?',
+      [JSON.stringify({ ...first.decision, closedCaseGrounding: receipt }), first.id],
+    );
+    expect((await planObjective(goal.id, { ...params, now: due }))!.created).toBe(false);
+    expect(await advanceObjectivePlans(new Date(due.getTime() - 1), params)).toMatchObject({ read: 0 });
+    expect(calls).toHaveLength(initialCalls);
+
+    resuming = true;
+    if (outcome === 'legacy-unsigned') {
+      expect(await advanceObjectivePlans(due, params)).toMatchObject({ read: 0, skipped: 'no goal due' });
+      expect((await latestObjectiveReading(goal.id))?.id).toBe(first.id);
+      expect(calls).toHaveLength(initialCalls);
+      expect(sendNeeds).not.toHaveBeenCalled();
+      return;
+    }
+    const accepted = outcome === 'complete';
+    expect(await advanceObjectivePlans(due, params)).toMatchObject({
+      read: 1, goalId: goal.id, verdict: accepted ? 'PLAN_READY' : 'NEEDS_EVIDENCE',
+    });
+    const read = (await latestObjectiveReading(goal.id))!;
+    expect(read.readingKey).toBe(`${first.readingKey}~1`);
+    expect(read.decision.closedCaseGroundingRetry).toMatchObject({
+      predecessor: first.id, outcome: accepted ? 'ACCEPTED' : outcome === 'changed-context' ? 'INPUT_OR_DRAFT_MISMATCH' : 'REVISION_UNAVAILABLE',
+      round: 2, strategy: 'S1',
+    });
+    expect(calls.slice(initialCalls)).toEqual(accepted ? ['REVISER', 'CRITIC'] :
+      outcome === 'changed-context' ? [] : ['REVISER', 'REVISER']);
+    if (accepted) expect(read.decision.iterations).toEqual(expect.arrayContaining([expect.objectContaining({ round: 2, revised: ['S1'] })]));
+    else expect(read.strategies).toEqual(first.strategies);
+    const after = calls.length;
+    expect(await advanceObjectivePlans(new Date(due.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), params)).toMatchObject({ read: 0 });
+    expect(calls).toHaveLength(after);
+    expect(sendNeeds).not.toHaveBeenCalled();
+  },
+);

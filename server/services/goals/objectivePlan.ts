@@ -2403,7 +2403,10 @@ async function groundClosedCase(
       ...(review ? { review } : {}),
     };
   };
-  if (!written.ok) return record('REVISION_UNAVAILABLE');
+  if (!written.ok) return {
+    ...record('REVISION_UNAVAILABLE'),
+    pendingRevision: { inputSignature: groundingSignature(interp, evidence), originalSignature: groundingSignature(original) },
+  };
 
   const revised = groundedDraft(original, written.value, unsupported);
   if (!revised) return record('REWRITE_NOT_ACCEPTED');
@@ -2475,9 +2478,11 @@ function pendingGroundingReview(reading: Pick<ObjectiveReadingRecord, 'decision'
     sourceReadingKey?: string;
     sourceGoverningSignature?: string;
     pending?: { revised: unknown; inputSignature: string; originalSignature: string };
+    pendingRevision?: { inputSignature: string; originalSignature: string };
   } | undefined;
   return reading.verdict === 'NEEDS_EVIDENCE' &&
-    grounding?.outcome === 'CRITIQUE_UNAVAILABLE' && grounding.pending ? grounding : null;
+    ((grounding?.outcome === 'CRITIQUE_UNAVAILABLE' && grounding.pending) ||
+      (grounding?.outcome === 'REVISION_UNAVAILABLE' && grounding.pendingRevision)) ? grounding : null;
 }
 
 
@@ -2622,19 +2627,19 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const predecessor = stored.latest;
   const grounding = predecessor && pendingGroundingReview(predecessor);
   if (predecessor && grounding && (!model || !schedulerTurn)) return { reading: predecessor, created: false };
-  const sameGroundingContext = grounding?.pending &&
-    grounding.pending.inputSignature === groundingSignature(interp, evidence) &&
-    grounding.sourceGoverningSignature === groundingSignature(readingContext.provenance.governingIntent);
-  if (stored.count === 1 && predecessor && grounding?.pending && sameGroundingContext) {
+  const pendingContext = grounding?.pending ?? grounding?.pendingRevision;
+  const sameGroundingContext = pendingContext && pendingContext.inputSignature === groundingSignature(interp, evidence) &&
+    grounding?.sourceGoverningSignature === groundingSignature(readingContext.provenance.governingIntent);
+  if (stored.count === 1 && predecessor && grounding && ((grounding.pending && sameGroundingContext) || grounding.pendingRevision)) {
     const started = performance.now();
     const judged = predecessor.strategies as JudgedStrategy[];
     const leading = leadingClosedCaseCandidate(interp, judged);
     const pending = grounding.pending;
-    const exactInput = grounding.sourceReadingKey === predecessor.readingKey && predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest &&
-      closedCase;
+    const exactInput = sameGroundingContext && grounding.sourceReadingKey === predecessor.readingKey &&
+      predecessor.readingKey === base.readingKey && predecessor.inputsDigest === inputs.digest && closedCase;
     const original = leading?.strategy;
     const exactLead = original && original.key === grounding.strategy && original.key === predecessor.chosenStrategy &&
-      pending.originalSignature === groundingSignature(original);
+      pendingContext?.originalSignature === groundingSignature(original);
     const round = grounding.round;
     const priorCritique = predecessor.critique[predecessor.critique.length - 1] as { round?: number } | undefined;
     const priorIterations = (predecessor.decision.iterations ?? []) as RepairIteration[];
@@ -2644,16 +2649,28 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       priorCritique?.round !== undefined && priorCritique.round > 0 && priorCritique.round < round && lastIteration !== undefined &&
       ((lastIteration.stopped === 'NO_CRITICAL' && lastIteration.round === round - 1) ||
         (lastIteration.stopped === 'MAX_ROUNDS' && lastIteration.round === round && round === OBJECTIVE_MAX_REPAIR_ROUNDS));
-    const parsed = exactInput && exactLead && exactRound ? parseStrategy(pending.revised, sources, original.key, allowOrdinal) : null;
+    const parsed = pending && exactInput && exactLead && exactRound ? parseStrategy(pending.revised, sources, original.key, allowOrdinal) : null;
     const draft = parsed && original ? groundedDraft(original, parsed, assumptionShare(original) > MAX_UNSUPPORTED_SHARE) : null;
-    const exactDraft = draft && groundingSignature(draft) === groundingSignature(pending.revised);
+    const exactDraft = pending && draft && groundingSignature(draft) === groundingSignature(pending.revised);
     log.carriedWriterRoutes = writerRoutesFrom(predecessor.calls.attempts, predecessor.calls.carriedWriterRoutes);
     const checked = model && leading && exactDraft
       ? await reviewGroundedDraft(model, log, deadline, interp, evidence, judged, leading, draft)
       : null;
-    const critiqueRounds = [...predecessor.critique];
-    const elapsedMs = Math.round(performance.now() - started);
+    const critiqueRounds = [...predecessor.critique] as Parameters<typeof groundClosedCase>[7];
     let iterations = priorIterations;
+    let revisionRetry: Awaited<ReturnType<typeof groundClosedCase>> = null;
+    if (model && grounding.pendingRevision && exactInput && exactLead && exactRound) {
+      // Reopen only the already allotted completion round, retaining the
+      // independently checked candidate and the original attempt's receipt.
+      const retryIterations = priorIterations.filter((item) => item.round < round).map((item) => ({ ...item }));
+      const previousIteration = retryIterations.at(-1);
+      if (previousIteration?.round === round - 1) {
+        previousIteration.stopped = lastIteration.stopped === 'MAX_ROUNDS' ? 'GROUNDING_RESERVED' : 'NO_CRITICAL';
+        revisionRetry = await groundClosedCase(model, log, deadline, interp, evidence, sources, judged, critiqueRounds, retryIterations);
+        if (revisionRetry?.outcome === 'ACCEPTED') iterations = retryIterations;
+      }
+    }
+    const elapsedMs = Math.round(performance.now() - started);
     if (leading && checked?.outcome === 'ACCEPTED' && round !== undefined) {
       Object.assign(leading, checked.proposal);
       critiqueRounds.push({ round, findings: checked.findings, refuted: checked.refuted });
@@ -2665,8 +2682,9 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
         unparsed: [], found: remaining, fixed: [], introduced: [],
         stopped: remaining.length ? 'MAX_ROUNDS' : 'NO_CRITICAL' });
     }
-    const decision = checked?.outcome === 'ACCEPTED' ? decideObjective(interp, judged, construction.questions) : null;
-    const outcome = checked?.outcome ?? 'INPUT_OR_DRAFT_MISMATCH';
+    const decision = checked?.outcome === 'ACCEPTED' || revisionRetry?.outcome === 'ACCEPTED'
+      ? decideObjective(interp, judged, construction.questions) : null;
+    const outcome = checked?.outcome ?? revisionRetry?.outcome ?? 'INPUT_OR_DRAFT_MISMATCH';
     return persist(inputs, now, {
       verdict: decision?.verdict ?? predecessor.verdict,
       chosen: decision?.chosen ?? predecessor.chosenStrategy,
@@ -2674,6 +2692,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       decision: { ...(decision ?? decideObjective(interp, judged, construction.questions)), ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), iterations,
         closedCaseGroundingRetry: { predecessor: predecessor.id, outcome, round,
           strategy: grounding.strategy, elapsedMs,
+          ...(revisionRetry ? { revisionMs: revisionRetry.revisionMs, critiqueMs: revisionRetry.critiqueMs, review: revisionRetry.review } : {}),
           ...(checked && 'review' in checked ? { review: checked.review } : {}) } },
       log, error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
     });
@@ -2742,6 +2761,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     : null;
   const closedCaseGrounding = groundingResult && {
     ...groundingResult, pending: stored.count === 0 && 'pending' in groundingResult ? groundingResult.pending : undefined,
+    pendingRevision: stored.count === 0 && 'pendingRevision' in groundingResult ? groundingResult.pendingRevision : undefined,
     sourceReadingKey: inputs.readingKey,
     sourceGoverningSignature: groundingSignature(readingContext.provenance.governingIntent),
   };
