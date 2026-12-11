@@ -6,7 +6,7 @@ import { createFragments, createOrchestration, listClaimsForFragment } from '../
 import { createRun } from '../server/repos/runs.ts';
 import { enqueueWork, getWorkItem, listWorkItemsForOrchestration } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
-import { ensureFreeWorkers, resetFreeLaneFitness, resetFreeLaneMemberships, takeOne } from '../server/services/freeLane/worker.ts';
+import { ensureFreeWorkers, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, takeOne } from '../server/services/freeLane/worker.ts';
 import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
@@ -223,6 +223,7 @@ function evidence(source: string, prompt: string, evidenceLane: string, finding:
 
 it.each([
   { waitForPreferred: true, researchRoute: 'fixture-a', verifyRoute: 'fixture-b' },
+  { waitForPreferred: false, researchRoute: 'fixture-b', verifyRoute: 'fixture-a' },
 ])('reserves one GB2 verifier with research on $researchRoute and verification on $verifyRoute', async ({ waitForPreferred, researchRoute, verifyRoute }) => {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
@@ -269,6 +270,19 @@ it.each([
   expect((await take(1, true)).claimed).toBeNull();
 
   refund = false;
+  if (!waitForPreferred) {
+    // A switched extraction still needs its original route for independent verification.
+    // Neither a held alternate nor a globally held prospective checker may take this retry.
+    for (const route of ['fixture-a', 'fixture-b']) {
+      for (let failure = 0; failure < ROUTE_FAILURE_LIMIT; failure += 1) {
+        recordRouteOutcome(route, { ok: false, why: 'model call failed [provider availability]: fixture hold' });
+      }
+      expect(routeHold(route)).not.toBeNull();
+      expect((await take(0)).claimed).toBeNull();
+      expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
+      resetRouteHealth();
+    }
+  }
   if (waitForPreferred) nowOffset = 6 * 60_000;
   expect(await take(0)).toMatchObject({ ok: true, claimed: { workItemId: reserved.bootstrap.id, leaseGeneration: 2 } });
   expect(new Set(extractionRoutes)).toEqual(new Set([researchRoute]));

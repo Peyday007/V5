@@ -3799,8 +3799,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * await, so concurrent claims cannot all pass one reading.
      */
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
-    const defaultRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
-    if (!defaultRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
+    const preferredRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
+    if (!preferredRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
     const standingFragment = systemCommercial && item.work_type === 'RESEARCH_FRAGMENT';
     if (standingFragment && !canResearchStanding) {
       return { ok: false, reason: 'standing research requires a reserved independent free verifier' };
@@ -3810,9 +3810,6 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       fragmentSlot.held = true;
       fragmentsInFlight += 1;
     }
-    if ((cooldown.get(cooldownKey(defaultRoute, item.id)) ?? 0) > Date.now()) return { ok: false, reason: 'cooling down after a provider failure' };
-    const held = routeHold(defaultRoute);
-    if (held) return { ok: false, reason: held };
     /*
      * Another model takes this item only if it could take it now: its route not
      * held AND the item not cooling down for it. Production, 2026-11-16 19:50–20:09Z:
@@ -3822,6 +3819,18 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      */
     const otherHold = (model: string): string | null =>
       routeHold(model) ?? ((cooldown.get(cooldownKey(model, item.id)) ?? 0) > Date.now() ? 'cooling down after a provider failure' : null);
+    let defaultRoute = preferredRoute;
+    if (standingFragment && standingVerifyRoute && !routeHold(preferredRoute) &&
+        !unfit.has(`${preferredRoute}|RESEARCH_VERIFY`) && !unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`) &&
+        !otherHold(standingVerifyRoute) &&
+        (otherHold(preferredRoute) || await failedHereBefore(item.id, preferredRoute)) &&
+        !(await failedHereBefore(item.id, standingVerifyRoute))) {
+      // Retry on the other free route without handing the lease to the verifier.
+      // That verifier can read the result on the original route of this item.
+      defaultRoute = standingVerifyRoute;
+    }
+    const held = otherHold(defaultRoute);
+    if (held) return { ok: false, reason: held };
     // The verifier cannot take this fragment, so there is no peer slot to defer to.
     const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
     const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleModels, unfit, otherHold);
