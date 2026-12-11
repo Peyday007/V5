@@ -95,6 +95,42 @@ function fakeModel(script: { generate: (intentRef: string) => string; critique?:
 }
 
 describe('interpretation', () => {
+  it('keeps the stated SaaS bill reduction out of the sales-plan frame', async () => {
+    // Production reading gor_74fa1bb849754e81b958 named an industry as context for the bill.
+    const owner = 'Within 45 days, cut the monthly cloud bill of a three-person SaaS company from $9,000 to under $5,000 without letting uptime fall below 99.9%.';
+    const interp = interpretObjective({ title: owner, intent: owner, outcome: null, dueAt: null }, now);
+    const candidate = parseStrategy({
+      name: 'Operating cost test',
+      mechanism: 'Compare recurring operating costs',
+      steps: [{ id: '1', action: 'Measure current operating costs', dependsOn: [], days: 1 }],
+      timeDays: { low: 1, high: 1 },
+      costUsd: { low: 0, high: 0 },
+      assumptions: [{ statement: 'Current operating costs can be measured', basis: 'ASSUMPTION' }],
+      killCriteria: ['Stop if cost measurement is unavailable'],
+    }, new Set(), 'S1')!;
+    expect(interp.industry).toBe('three-person saas');
+    expect(interp.commercial).toBe(false);
+    expect(interp.target).toBeNull();
+    expect(generatePrompt(interp, [], [], 4)).not.toContain('Give each strategy its economics');
+    const findings = codeFindings(candidate, interp);
+    expect(findings).not.toContainEqual(expect.objectContaining({ kind: 'MISSING_COMMERCIAL_LINK' }));
+    expect(findings).not.toContainEqual(expect.objectContaining({ kind: 'INCOMPLETE_ECONOMICS' }));
+
+    const workstream = await createWorkstream({ projectId, title: owner, intent: owner, purpose: 'CAPABILITY', createdByUserId: null });
+    const read = await planObjective(workstream.id, { now, model: async () => '{"strategies":[]}' });
+    expect(read?.reading.decision.constructionNote).toBeNull();
+  });
+
+  it.each([
+    'Build a SaaS company',
+    'Build a SaaS company. Do not cut the monthly cloud bill.',
+    'Sell a SaaS subscription to hospitals and reduce its monthly cloud bill',
+    'Win the first paying customer for a SaaS business and cut the monthly cloud bill',
+    'Earn $10,000 in monthly revenue from our SaaS company and trim the monthly cloud bill',
+  ])('retains the commercial frame for %s', (intent) => {
+    expect(interpretObjective({ title: intent, intent, outcome: null, dueAt: null }, now).commercial).toBe(true);
+  });
+
   it('distinguishes granting access from seeking grant funding', () => {
     const objective = { title: 'Archive migration', outcome: null, dueAt: null };
     const migration = interpretObjective({
