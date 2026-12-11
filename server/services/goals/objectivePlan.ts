@@ -1787,7 +1787,8 @@ async function objectiveAnswers(goal: Workstream, read: typeof claimsAnsweringSc
   if (!goal.projectId) return [];
   try {
     const rows = await read(goal.projectId, objectiveScope(goal.id));
-    return rows.slice(-OBJECTIVE_ANSWERS_MAX).map(({ claim, idea }) => ({
+    // Source-change propagation invalidates a claim without changing its acceptance record.
+    return rows.filter(({ claim }) => !claim.invalidationMetAt).slice(-OBJECTIVE_ANSWERS_MAX).map(({ claim, idea }) => ({
       ref: `claim:${claim.id}`,
       text: `answer to "${idea.title.replace(/^Causal unknown: /, '')}": ${claim.claim} (source: ${claim.sourceUrl})`,
     }));
