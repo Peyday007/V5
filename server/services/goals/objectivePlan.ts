@@ -1683,7 +1683,7 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
+export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[]; clearedChecks?: readonly DefectRef[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
   const codeChanges = (key: string, defects: readonly DefectRef[] = []) => defects
     .filter((defect) => defect.strategy === key && defect.by === 'CODE')
     .map(({ kind, detail }) => `[${kind}] ${detail}`)
@@ -1702,8 +1702,11 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
     ...items.map((i) => {
       const fixed = codeChanges(i.strategy.key, priorRepair?.fixed);
       const introduced = codeChanges(i.strategy.key, priorRepair?.introduced);
+      const justMentioned = new Set(fixed && introduced ? priorRepair?.fixed.map(defectKey) : []);
+      const cleared = codeChanges(i.strategy.key, i.clearedChecks?.filter((defect) => !justMentioned.has(defectKey(defect))));
       return `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
         (fixed && introduced ? `\n  Prior repair changed deterministic checks: no longer failed ${fixed}; newly failed ${introduced}. Preserve the correction while resolving the new failure.` : '') +
+        (cleared ? `\n  Earlier deterministic failures to avoid: ${cleared}. These details describe earlier failures. Keep these checks passing while repairing the current findings.` : '') +
         (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : '') +
         (previouslyUnparsed.includes(i.strategy.key) ? `\n  No parseable revision for key ${i.strategy.key} in the preceding round. Keep its key and include every required field at the top level of the strategy.` : '');
     }),
@@ -2203,6 +2206,23 @@ export function defectDiff(before: DefectRef[], after: DefectRef[]): { fixed: De
   return { fixed: before.filter((d) => !is.has(defectKey(d))), introduced: after.filter((d) => !was.has(defectKey(d))) };
 }
 
+/** Use the existing deterministic defect identity, never paraphrased critic findings. */
+function clearedCodeChecks(strategy: string, iterations: readonly RepairIteration[]): DefectRef[] {
+  const seen = new Set(iterations.at(-1)?.found.map(defectKey));
+  const cleared: DefectRef[] = [];
+  for (const { fixed } of [...iterations].reverse()) {
+    for (const defect of fixed) {
+      if (defect.strategy !== strategy || defect.by !== 'CODE') continue;
+      const key = defectKey(defect);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleared.push(defect);
+      if (cleared.length === OBJECTIVE_MAX_REPAIR_ROUNDS) return cleared;
+    }
+  }
+  return cleared;
+}
+
 type RepairOutcome =
   | { ok: true; iterations: RepairIteration[] }
   | { ok: false; stage: 'revision' | 're-critique'; unavailable: ModelUnavailable; pending: string[]; iterations: RepairIteration[]; failedRound: Pick<RepairIteration, 'round' | 'elapsedMs' | 'revisionMs' | 'critiqueMs'> };
@@ -2272,7 +2292,12 @@ async function repairLoop(
       revisePrompt(
         interp,
         evidence,
-        toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) })),
+        toRevise.map((j) => ({
+          strategy: j.strategy,
+          findings: critical(j.findings),
+          previously: previously.get(j.strategy.key),
+          clearedChecks: clearedCodeChecks(j.strategy.key, iterations),
+        })),
         priorRepair.unparsed,
         priorRepair,
       ),
