@@ -53,7 +53,8 @@ import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPa
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
 import { readSourceSaved } from '../sources/snapshots.ts';
 import { redactCredentials } from '../effects/failureDetail.ts';
-import { isSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
+import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
+import { systemCommercialDiscoveryEnabled } from '../industry/systemCommercialControl.ts';
 
 /** The research work types the free lane answers, and the tool that answers each. */
 export const FREE_LANE_WORK_TYPES = [
@@ -3208,6 +3209,7 @@ async function allocatedPackets(projectIds: string[], types: readonly string[], 
 }
 
 /** Memberships, read at most once a minute per worker rather than once per job. */
+const FREE_LANE_SCOPE_REFRESH_MS = 60_000;
 const membershipCache = new Map<string, { at: number; projects: string[] }>();
 
 /** Forget the memberships read, so the next job re-reads and re-grants them (the activation's recovery). */
@@ -3216,7 +3218,7 @@ export function resetFreeLaneMemberships(): void {
 }
 async function projectsFor(worker: FreeWorker): Promise<string[]> {
   const cached = membershipCache.get(worker.workerId);
-  if (cached && Date.now() - cached.at < 60_000) return cached.projects;
+  if (cached && Date.now() - cached.at < FREE_LANE_SCOPE_REFRESH_MS) return cached.projects;
   const projects = await ensureMemberships(worker);
   membershipCache.set(worker.workerId, { at: Date.now(), projects });
   return projects;
@@ -3671,6 +3673,68 @@ async function systemCommercialWorkGrant(orchestrationId: string | null): Promis
   return await isSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID, mission.goalId) ? mission.goalId : null;
 }
 
+const STANDING_BOOTSTRAP_LOOKUP_MS = 1_000;
+let standingBootstrapRead: Promise<string | null> | null = null;
+let ordinaryAfterBootstrap = false;
+let nextStandingBootstrapLookupAt = 0;
+
+/** The timed lookup never claims; only its caller can pass the packet to the normal claim path. */
+async function claimStandingBootstrap(askPacket: (packet: string) => Promise<ClaimedWork | undefined>): Promise<ClaimedWork | undefined> {
+  if (ordinaryAfterBootstrap) {
+    ordinaryAfterBootstrap = false;
+    return undefined;
+  }
+  if (standingBootstrapRead || Date.now() < nextStandingBootstrapLookupAt) return undefined;
+
+  const read = (async () => {
+    const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
+    if (!grant) return null;
+    const now = queueNow();
+    const packet = await getDb().get<{ id: string }>(
+      `SELECT m.orchestration_id AS id
+         FROM industry_rounds r
+         JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
+         JOIN russell_budget_reservations held ON held.id = m.reservation_id AND held.goal_id = m.goal_id
+        WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP'
+          AND r.node_id IS NULL AND r.bucket_id IS NULL AND r.opportunity_id IS NULL AND r.cash_mode_id IS NULL
+          AND m.goal_id = ? AND m.state IN ('PLANNED', 'LAUNCHING', 'RUNNING')
+          AND held.kind = 'MISSION' AND held.state = 'HELD' AND held.expires_at > ?
+          AND EXISTS (SELECT 1 FROM work_items
+             WHERE project_id = r.project_id AND orchestration_id = m.orchestration_id
+               AND work_type = 'RESEARCH_FRAGMENT' AND ${CLAIMABLE_SQL})
+        ORDER BY r.opened_at, r.id LIMIT 1`,
+      [SYSTEM_COMMERCIAL_PROJECT_ID, grant.id, now, now, now],
+    );
+    return packet?.id ?? null;
+  })().catch(() => null);
+
+  standingBootstrapRead = read;
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve(null);
+    }, STANDING_BOOTSTRAP_LOOKUP_MS);
+    timer.unref?.();
+  });
+  const packet = await Promise.race([read, deadline]);
+  clearTimeout(timer);
+  try {
+    if (packet === null) {
+      // Share the scope refresh cadence for misses only. No approval is carried to a later turn.
+      nextStandingBootstrapLookupAt = Date.now() + FREE_LANE_SCOPE_REFRESH_MS;
+      return undefined;
+    }
+    ordinaryAfterBootstrap = true;
+    return await askPacket(packet);
+  } finally {
+    // Other slots can work ordinary items, but do not overlap the scoped offer or its timed-out read.
+    if (expired) void read.then(() => { standingBootstrapRead = null; });
+    else standingBootstrapRead = null;
+  }
+}
+
 const SYSTEM_COMMERCIAL_WORK_STOPPED = 'System commercial discovery authority ended before the next provider action.';
 
 async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
@@ -3851,7 +3915,13 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
-  for (const types of asksByPriority(asks, waiting)) {
+  if (systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
+      waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT')) &&
+      systemCommercialFreeLaneRoute(config, worker.model) && fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
+    one = await claimStandingBootstrap((packet) => ask(['RESEARCH_FRAGMENT'], packet));
+  }
+
+  for (const types of one ? [] : asksByPriority(asks, waiting)) {
     if (shifts) {
       for (const id of await allocatedPackets(projectIds, types, shifts)) {
         one = await ask(types, id);
