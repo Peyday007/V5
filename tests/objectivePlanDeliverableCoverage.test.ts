@@ -126,6 +126,7 @@ const check = 'Do not seal if an ID is missing, unexpected, or repeated.';
 describe('closed-case independent deliverable coverage', () => {
   it.each([
     { receiptMode: 'complete', verdict: 'PLAN_READY' },
+    { receiptMode: 'recovered', verdict: 'PLAN_READY' },
     { receiptMode: 'missing', verdict: 'NEEDS_EVIDENCE' },
     { receiptMode: 'stale', verdict: 'NEEDS_EVIDENCE' },
     { receiptMode: 'wrong-rule', verdict: 'NEEDS_EVIDENCE' },
@@ -139,10 +140,12 @@ describe('closed-case independent deliverable coverage', () => {
     const calls: ObjectiveRole[] = [];
     const suppliedSafeguard = receiptMode === 'complete' || receiptMode === 'wrong-rule';
     const obligations = suppliedSafeguard ? [...captured.obligations, action, check] : captured.obligations;
+    const completedObligations = [...captured.obligations, action, check];
     const receipt = receiptMode === 'missing' || receiptMode === 'unrelated-objective' ? capturedReview : {
       ...capturedReview,
       detail: `${capturedReview.detail} The plan verifies every expected canister ID once before sealing.`,
-      outputQuotes: suppliedSafeguard ? [...capturedReview.outputQuotes, action, check] : capturedReview.outputQuotes,
+      outputQuotes: suppliedSafeguard || receiptMode === 'recovered'
+        ? [...capturedReview.outputQuotes, action, check] : capturedReview.outputQuotes,
       safeguardChecks: [{
         constraint: receiptMode === 'wrong-rule' ? 'rule_owner_4' : 'rule_owner_6',
         actionQuote: action,
@@ -166,12 +169,21 @@ describe('closed-case independent deliverable coverage', () => {
           { ...candidate, name: 'Batch checkpoint', mechanism: 'Use successive checkpoints for the inventory handover.', costUsd: { low: 30, high: 30 } },
         ] });
       }
-      if (role === 'REVISER') return '{}';
+      if (role === 'REVISER') {
+        if (receiptMode !== 'recovered') return '{}';
+        expect(prompt).toContain('Resolve these missing deliverables from the independent critique');
+        expect(prompt).toContain('The independent critique did not ground each requested safeguard action and check');
+        expect(prompt).toContain('how to avoid missing or duplicating canisters');
+        return JSON.stringify({
+          completion: { key: 'S1', summary: captured.summary, obligations: completedObligations },
+        });
+      }
       if (hasSafeguardRequest) {
         expect(prompt).toContain(`[rule_owner_6] the owner's words: "how to avoid missing or duplicating canisters"`);
         expect(prompt).toContain('"safeguardChecks"');
       } else expect(prompt).not.toContain('"safeguardChecks"');
-      return JSON.stringify({ findings: [], deliverableReviews: { S1: receipt }, deliverableReview: receipt });
+      const review = receiptMode === 'recovered' && !calls.includes('REVISER') ? capturedReview : receipt;
+      return JSON.stringify({ findings: [], deliverableReviews: { S1: review }, deliverableReview: review });
     };
 
     const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
@@ -181,9 +193,16 @@ describe('closed-case independent deliverable coverage', () => {
     expect(reading.strategies[0]).toMatchObject({
       deliverableReview: { verdict: verdict === 'PLAN_READY' ? 'COMPLETE' : 'INCOMPLETE' },
     });
-    if (receiptMode === 'complete') expect(reading.strategies[0]).toMatchObject({
+    if (receiptMode === 'complete' || receiptMode === 'recovered') expect(reading.strategies[0]).toMatchObject({
       deliverableReview: { safeguardChecks: [{ constraint: 'rule_owner_6', actionQuote: action, checkQuote: check }] },
     });
-    if (verdict === 'PLAN_READY') expect(calls).toEqual(['STRATEGIST', 'CRITIC']);
+    if (receiptMode === 'recovered') {
+      expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: 'ACCEPTED', strategy: 'S1' });
+      expect(reading.strategies[0]).toMatchObject({
+        strategy: { steps: captured.steps, obligations: completedObligations },
+        original: { steps: captured.steps, obligations: captured.obligations },
+      });
+      expect(calls).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
+    } else if (verdict === 'PLAN_READY') expect(calls).toEqual(['STRATEGIST', 'CRITIC']);
   });
 });
