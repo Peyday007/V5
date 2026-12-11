@@ -592,3 +592,57 @@ describe('decideObjective', () => {
     expect(decideObjective(interp, []).verdict).toBe('NEEDS_EVIDENCE');
   });
 });
+
+it('rechecks a ready plan when its accepted source answer is invalidated', async () => {
+  const { createCandidate } = await import('../server/repos/russellCandidates.ts');
+  const { launchMission, linkMission } = await import('../server/repos/russellMissions.ts');
+  const { createRun } = await import('../server/repos/runs.ts');
+  const { createOrchestration, getClaim, insertClaims } = await import('../server/repos/research.ts');
+  const { propagateSourceChange } = await import('../server/services/sources/changes.ts');
+  const id = await goal('Build a cleaning business in Harrisburg', 'Ten recurring contracts');
+  const layer = (await getDb().get<{ id: string }>('SELECT id FROM layers WHERE project_id = ? LIMIT 1', [projectId]))!;
+  const candidate = await createCandidate({ projectId, title: 'Causal unknown: local buyer terms', statement: `For causal graph goal:${id}:objective, establish buyer terms.` });
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', provider: 'WORKER' });
+  const packet = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 'Buyer terms', assignment: candidate.statement, provider: 'WORKER' });
+  const { mission } = await launchMission({ projectId, layerId: layer.id, visibility: 'SHARED', objective: candidate.statement, whyNow: 'Answer the objective question', candidateId: candidate.id, idempotencyKey: id });
+  await linkMission({ missionId: mission.id, orchestrationId: packet.id });
+
+  const sourceUrl = 'https://buyer.example.test/terms';
+  const obsolete = 'The buyer offers a 30-day contract.';
+  const current = 'The buyer accepts electronic invoices.';
+  const [retracted, retained] = await insertClaims([obsolete, current].map((claim) => ({
+    orchestrationId: packet.id, fragmentId: null, passId: null, passKey: 'BROAD_SCAN',
+    claim, sourceUrl, sourceTitle: null, sourcePublisher: null, sourceDate: null, evidenceExcerpt: claim,
+    evidenceLocator: null, evidenceLane: null, retrievedAt: now.toISOString(), confidence: 0.9,
+    validationState: 'SOURCED', validationDetail: null, sourced: true, accepted: true, contentHash: claim,
+  })));
+  const prompts: string[] = [];
+  const model: ObjectiveModel = async (role, _system, prompt) => {
+    if (role === 'CRITIC') return '{"findings":[]}';
+    if (role !== 'STRATEGIST') return '{"strategies":[]}';
+    prompts.push(prompt);
+    return JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy({ ...s, brokenDependency: false, evidence: 2, guesses: 0 }, `claim:${retained!.id}`)) });
+  };
+  const opts = { model, construction: false } as const;
+  expect(await advanceObjectivePlans(now, opts)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+  expect(prompts.at(-1)).toContain(obsolete);
+  expect(prompts.at(-1)).toContain(current);
+  const first = await latestObjectiveReading(id);
+
+  const later = new Date(now.getTime() + 1_000);
+  const impact = await propagateSourceChange({
+    urlKey: sourceUrl,
+    previous: { snapshotId: 'old', text: `${obsolete} ${current}` },
+    current: { snapshotId: 'new', text: `The buyer withdrew the contract offer. ${current}` },
+    diff: 'Contract offer withdrawn',
+  }, later);
+  expect(impact).toMatchObject({ invalidated: [retracted!.id], retained: [retained!.id] });
+  expect(await getClaim(retracted!.id)).toMatchObject({ accepted: true, invalidationMetAt: later.toISOString() });
+
+  expect(await advanceObjectivePlans(later, opts)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+  expect((await latestObjectiveReading(id))?.readingKey).not.toBe(first?.readingKey);
+  expect(prompts.at(-1)).not.toContain(obsolete);
+  expect(prompts.at(-1)).not.toContain(`claim:${retracted!.id}`);
+  expect(prompts.at(-1)).toContain(current);
+  expect(await advanceObjectivePlans(later, opts)).toMatchObject({ read: 0, skipped: 'no goal due' });
+});
