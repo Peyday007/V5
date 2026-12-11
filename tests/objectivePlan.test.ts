@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
-import { createWorkstream, linkWorkstream, listWorkstreamEvents } from '../server/repos/register.ts';
+import { createWorkstream, linkWorkstream, listWorkstreamEvents, supersedeLink } from '../server/repos/register.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import {
   advanceObjectivePlans,
@@ -553,6 +553,36 @@ describe('advanceObjectivePlans', () => {
 
     // No lane, no work.
     expect(await advanceObjectivePlans(later, { model: null })).toMatchObject({ read: 0, skipped: 'no model lane configured' });
+  });
+});
+
+describe('objective evidence freshness', () => {
+  it('rechecks a ready plan in the same window when linked evidence is corrected under the same reference', async () => {
+    const id = await goal('Build or expand a cleaning business in Harrisburg', 'Ten recurring commercial clients under contract');
+    const source = { workstreamId: id, kind: 'PASSAGE', ref: 'psg_corrected_rates', relation: 'EVIDENCE', recordedBy: 'BRAIN' } as const;
+    const original = await linkWorkstream({ ...source, label: 'The buyer offers a 30-day contract' });
+    const { model, calls } = fakeModel({ generate: (ref) => JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy(s, ref)) }) });
+    const run = (at: Date) => advanceObjectivePlans(at, { model, construction: false });
+
+    expect(await run(now)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+    const first = await latestObjectiveReading(id);
+    expect(calls[0]?.prompt).toContain('The buyer offers a 30-day contract');
+
+    const before = calls.length;
+    expect(await supersedeLink(original.id, 'Re-record the source')).toBe(true);
+    const same = await linkWorkstream({ ...source, label: 'The buyer offers a 30-day contract' });
+    expect(await run(new Date(now.getTime() + 1_000))).toMatchObject({ read: 0, skipped: 'no goal due' });
+    expect(calls).toHaveLength(before);
+
+    expect(await supersedeLink(same.id, 'Correct the recorded terms')).toBe(true);
+    await linkWorkstream({ ...source, label: 'The buyer withdrew its offer' });
+    const later = new Date(now.getTime() + 2_000);
+    expect(await run(later)).toMatchObject({ read: 1, goalId: id });
+    expect((await latestObjectiveReading(id))?.readingKey).not.toBe(first?.readingKey);
+    const corrected = calls.filter((call) => call.role === 'STRATEGIST').at(-1)?.prompt;
+    expect(corrected).toContain('The buyer withdrew its offer');
+    expect(corrected).not.toContain('The buyer offers a 30-day contract');
+    expect(await run(later)).toMatchObject({ read: 0, skipped: 'no goal due' });
   });
 });
 

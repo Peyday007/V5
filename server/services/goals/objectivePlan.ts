@@ -1815,7 +1815,11 @@ async function readInputs(
   const evidence: ObjectiveEvidence[] = [{ ref: `goal:${goal.id}:intent`, text: `the owner's stated intent: ${goal.intent}` }];
   if (goal.outcome) evidence.push({ ref: `goal:${goal.id}:outcome`, text: `the owner's stated outcome: ${goal.outcome}` });
   if (!interp.commercial) evidence.push(...casePremises(goal.id, goal.intent));
-  for (const l of links.slice(0, 20)) evidence.push({ ref: `link:${l.kind}:${l.ref}`, text: `${l.relation.toLowerCase()} ${l.kind.toLowerCase()}: ${l.label}` });
+  const linkedEvidence = links.slice(0, 20).map((link) => ({
+    ref: `link:${link.kind}:${link.ref}`,
+    text: `${link.relation.toLowerCase()} ${link.kind.toLowerCase()}: ${link.label}`,
+  }));
+  evidence.push(...linkedEvidence);
   const answers = await objectiveAnswers(goal, read);
   evidence.push(...answers);
   const digest = createHash('sha256')
@@ -1827,6 +1831,9 @@ async function readInputs(
         d: goal.dueAt,
         p: goal.projectId,
         l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort(),
+        // A link can be corrected in place under its original source reference.
+        // Re-read when the bounded evidence the writer sees changes.
+        ...(linkedEvidence.length ? { le: linkedEvidence.map(({ ref, text }) => JSON.stringify([ref, text])).sort() } : {}),
         // Only when answers exist, so a goal with none keeps the key it was read under.
         ...(answers.length ? { a: answers.map((a) => a.ref).sort() } : {}),
       }),
