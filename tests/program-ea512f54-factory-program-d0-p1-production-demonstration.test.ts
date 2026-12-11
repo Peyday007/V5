@@ -13,7 +13,10 @@
  * (§96); and the "latest" reads return the newest event.
  */
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getDb } from '../server/db/database.ts';
+import { createNeed, listNeeds } from '../server/repos/cashPortfolio.ts';
+import { createProject, listProjects } from '../server/repos/projects.ts';
 import type { ProgramRequirement, RequirementMap, RequirementReading } from '../server/domain/factoryProgram.ts';
 import type { CashNeed } from '../server/domain/types.ts';
 import { PROTECTED_VERIFICATION_PATHS } from '../server/domain/factoryProgram.ts';
@@ -205,6 +208,48 @@ describe('the pass records what it compared, on a change only', () => {
     expect(recorded[1]?.detail.demotionReview).toEqual([{ requirement: 'pay', needStillExists: false, demoted: true }]);
     const events = [{ kind: CAPABILITY_EVENT_KINDS.promoted, detail: { programId: 'fpg', requirement: 'pay', evidence: ['2 blocked transactions'] } }, ...recorded];
     expect(checkCapabilityComparison({ program: { id: 'fpg', map: live, mapVersion: 3 }, events }).ok).toBe(true);
+  });
+});
+
+describe('capability reconciliation reads open needs', () => {
+  it('reads the same open rows in project order without a round trip for each project', async () => {
+    const { project } = await freshProject();
+    const technical = await createProject({ name: 'Technical project', purpose: 'TECHNICAL' });
+    await createProject({ name: 'Project without needs' });
+    const db = getDb();
+    await db.run('UPDATE projects SET created_at = ? WHERE id = ?', ['2026-10-01T00:00:00.000Z', project.id]);
+    await db.run('UPDATE projects SET created_at = ? WHERE id = ?', ['2026-10-02T00:00:00.000Z', technical.id]);
+    const create = (projectId: string, requestKey: string) => createNeed({
+      projectId,
+      requestKey,
+      blockedAction: 'Complete a measured transaction',
+      whyItMatters: 'A real capability is missing',
+      recommendedPath: 'Compare projects and capabilities',
+      setupEffort: 'Review the existing source',
+      nextStep: 'Identify the blocking requirement',
+      completionCondition: 'The needed capability has been demonstrated',
+    });
+    const older = await create(project.id, 'capability:older');
+    const newer = await create(project.id, 'capability:newer');
+    const other = await create(technical.id, 'capability:technical');
+    const closed = await create(technical.id, 'capability:closed');
+    await db.run('UPDATE cash_needs SET created_at = ? WHERE id = ?', ['2026-10-03T00:00:00.000Z', older.id]);
+    await db.run('UPDATE cash_needs SET created_at = ? WHERE id = ?', ['2026-10-04T00:00:00.000Z', newer.id]);
+    await db.run('UPDATE cash_needs SET created_at = ? WHERE id = ?', ['2026-10-05T00:00:00.000Z', other.id]);
+    await db.run("UPDATE cash_needs SET state = 'WITHDRAWN' WHERE id = ?", [closed.id]);
+
+    const expected: CashNeed[] = [];
+    for (const { id } of await listProjects()) expected.push(...await listNeeds({ projectId: id, states: ['OPEN'] }));
+    expect(expected.map(({ id }) => id)).toEqual([newer.id, older.id, other.id]);
+
+    const ports = await productionCapabilityPorts();
+    const reads = vi.spyOn(db, 'all');
+    try {
+      expect(await ports.openNeeds()).toEqual(expected);
+      expect(reads).toHaveBeenCalledTimes(1);
+    } finally {
+      reads.mockRestore();
+    }
   });
 });
 
