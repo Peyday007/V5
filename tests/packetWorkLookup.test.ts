@@ -232,6 +232,7 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports the exact standing packet hold
 
     const live = report(packet.id);
     expect(live).toContain(`updated     ${packet.updatedAt}`);
+    expect(live).toContain(`standing mission ${mission.id}`);
     expect(live).toContain(`standing grant  ${grant.grantId}   active for mission yes`);
     expect(live).toContain(`mission hold    ${reservation.id}   HELD   expires ${reservation.expiresAt}   held and unexpired yes`);
 

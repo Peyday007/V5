@@ -83,9 +83,9 @@ const TERMINAL_BIN = new Set(['COMPLETE', 'FAILED', 'CANCELLED']);
 async function reportStandingAuthority(packet: ResearchOrchestration): Promise<void> {
   if (packet.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return;
   const link = await getDb().get<{
-    goal_id: string | null; reservation_id: string | null; state: string | null; expires_at: string | null;
+    mission_id: string; goal_id: string | null; reservation_id: string | null; state: string | null; expires_at: string | null;
   }>(
-    `SELECT m.goal_id, h.id AS reservation_id, h.state, h.expires_at
+    `SELECT m.id AS mission_id, m.goal_id, h.id AS reservation_id, h.state, h.expires_at
        FROM russell_missions m
        LEFT JOIN russell_budget_reservations h ON h.id = m.reservation_id AND h.goal_id = m.goal_id
          AND h.kind = 'MISSION' AND h.idempotency_key = m.idempotency_key
@@ -95,6 +95,7 @@ async function reportStandingAuthority(packet: ResearchOrchestration): Promise<v
   );
   const checkedAt = authorityNow();
   const grant = link?.goal_id ? await getActiveSystemCommercialDiscoveryGrant(packet.projectId) : null;
+  console.log(`  standing mission ${link?.mission_id ?? '—'}`);
   console.log(`  standing grant  ${link?.goal_id ?? '—'}   active for mission ${link?.goal_id ? (grant?.id === link.goal_id ? 'yes' : 'no') : '—'}`);
   if (!link?.reservation_id || !link.expires_at) {
     console.log('  mission hold    —');
