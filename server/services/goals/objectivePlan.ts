@@ -2009,10 +2009,45 @@ async function ask<T>(
 const unavailableText = (u: ModelUnavailable, stage: string): string =>
   `${u.role} unavailable on ${stage} after ${u.attempts} attempt${u.attempts === 1 ? '' : 's'} (${u.reason})`;
 
+interface DeliverableReviewBasis {
+  candidateDigest: string;
+  evidenceDigest: string;
+  critic: { ms: number; requestedModel?: string; servedModel?: string; reportedModels?: string[] };
+  writerRoutes: WriterRoutes;
+  /** Null when the records cannot establish distinct reported model identities. */
+  modelIdentityDistinct: boolean | null;
+}
+
 interface DeliverableReview {
   verdict: 'COMPLETE' | 'INCOMPLETE';
   detail: string;
   outputQuotes?: string[];
+  basis?: DeliverableReviewBasis;
+}
+
+/** Record the accepted critique call without retaining the prompt or response body. */
+function deliverableReviewBasis(
+  log: CallLog,
+  interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[],
+): Omit<DeliverableReviewBasis, 'candidateDigest'> | null {
+  const attempts = log.attempts ?? [];
+  const critic = attempts.at(-1);
+  if (critic?.role !== 'CRITIC' || critic.outcome !== 'ANSWERED') return null;
+  const { ms, requestedModel, servedModel, reportedModels } = critic;
+  const writerRoutes = writerRoutesFrom(attempts, log.carriedWriterRoutes);
+  const writers = attempts.filter(({ role, outcome }) => role !== 'CRITIC' && outcome === 'ANSWERED');
+  const sharedModel = reportedModels?.some((name) => writerRoutes.reportedModels?.includes(name));
+  // Carried records retain the union of reported identities, but cannot tell
+  // us whether each individual writer attempt reported a concrete model.
+  const identitiesKnown = !!servedModel && !writerRoutes.labels.includes(servedModel) && !writerRoutes.incomplete &&
+    !log.carriedWriterRoutes && !!reportedModels?.length && writers.length > 0 && writers.every((writer) => !!writer.reportedModels?.length);
+  return {
+    evidenceDigest: groundingSignature(briefLines(interp, evidence).join('\n')),
+    critic: { ms, requestedModel, servedModel, reportedModels },
+    writerRoutes,
+    modelIdentityDistinct: sharedModel ? false : identitiesKnown ? true : null,
+  };
 }
 
 /** Match the words in this candidate. Their correctness still belongs to the independent review and structural checks. */
@@ -2066,7 +2101,14 @@ async function critique(
   log.refused += answer.value.refused;
   const out = new Map<string, CritiqueFinding[]>();
   const refuted = new Map<string, RefutedFinding[]>();
+  const basis = [...answer.value.deliverableReviews.values()].some((review) => review.verdict === 'COMPLETE')
+    ? deliverableReviewBasis(log, interp, evidence)
+    : null;
   for (const s of strategies) {
+    const review = answer.value.deliverableReviews.get(s.key);
+    if (basis && review?.verdict === 'COMPLETE') {
+      review.basis = { ...basis, candidateDigest: groundingSignature(s) };
+    }
     const code = codeFindings(s, interp);
     const checked = verifyModelFindings(s, interp, answer.value.findings.filter((f) => f.strategy === s.key), code);
     out.set(s.key, [...code, ...checked.kept]);
