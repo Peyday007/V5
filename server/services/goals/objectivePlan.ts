@@ -1674,7 +1674,17 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
+export function revisePrompt(
+  interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[],
+  items: {
+    strategy: ObjectiveStrategy;
+    findings: CritiqueFinding[];
+    previously?: string[];
+    priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>;
+  }[],
+  previouslyUnparsed: readonly string[] = [],
+): string {
   const codeChanges = (key: string, defects: readonly DefectRef[] = []) => defects
     .filter((defect) => defect.strategy === key && defect.by === 'CODE')
     .map(({ kind, detail }) => `[${kind}] ${detail}`)
@@ -1691,8 +1701,8 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
       'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
       'Return one complete strategy object per requested key. Keep the strategy fields alongside the key, and retain the original key exactly. Each revision will be checked and critiqued again.',
     ...items.map((i) => {
-      const fixed = codeChanges(i.strategy.key, priorRepair?.fixed);
-      const introduced = codeChanges(i.strategy.key, priorRepair?.introduced);
+      const fixed = codeChanges(i.strategy.key, i.priorRepair?.fixed);
+      const introduced = codeChanges(i.strategy.key, i.priorRepair?.introduced);
       return `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
         (fixed && introduced ? `\n  Prior repair changed deterministic checks: no longer failed ${fixed}; newly failed ${introduced}. Preserve the correction while resolving the new failure.` : '') +
         (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : '') +
@@ -2242,7 +2252,7 @@ async function repairLoop(
     // Earlier replies can still be repaired in another round. Reserve the
     // remaining attempt for a reply that would otherwise end this reading.
     const lastRepairChance = round === OBJECTIVE_MAX_REPAIR_ROUNDS || stalled + 1 >= OBJECTIVE_REPAIR_STALL_ROUNDS;
-    const priorRepair = iterations[iterations.length - 1]!;
+    const priorIteration = iterations[iterations.length - 1]!;
     const answer = await ask(
       model,
       log,
@@ -2252,9 +2262,14 @@ async function repairLoop(
       revisePrompt(
         interp,
         evidence,
-        toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) })),
-        priorRepair.unparsed,
-        priorRepair,
+        toRevise.map((j) => ({
+          strategy: j.strategy,
+          findings: critical(j.findings),
+          previously: previously.get(j.strategy.key),
+          // An unparsed reply leaves this strategy and its last checked changes intact.
+          priorRepair: iterations.findLast((iteration) => iteration.revised.includes(j.strategy.key)),
+        })),
+        priorIteration.unparsed,
       ),
       (text) => {
         const body = jsonBody(text);
