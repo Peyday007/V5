@@ -281,8 +281,26 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     const n = count(quantity[1]!);
     if (n !== null) constraints.push({ id: 'quantity', kind: 'QUANTITY', statement: quantity[0], value: n, unit: quantity[2]!.toLowerCase() });
   }
-  const rate = /\b(below|under|above|over|at least|at most|less than|more than)\s+(\d+(?:\.\d+)?)\s?%/i.exec(text);
+  let rate: RegExpMatchArray | undefined;
+  const guardedRates = new Map<string, { statement: string; value: number }>();
+  for (const bound of text.matchAll(/\b(below|under|above|over|at least|at most|less than|more than)\s+(\d+(?:\.\d+)?)\s?%/gi)) {
+    // "Without letting uptime fall below 99.9%" preserves an inclusive floor
+    // during other work. The same bare comparator can also be the desired result.
+    const before = clauseBefore(text, bound.index);
+    const metric = /\bwithout\s+(?:letting|allowing)\s+([a-z][a-z-]*(?:\s+[a-z][a-z-]*){0,4}?)\s+(?:to\s+)?(?:fall|drop|rise|go)\s+$/i.exec(before)?.[1];
+    const direction = bound[1]!.toLowerCase();
+    if (!metric || !/^(?:below|under|above|over)$/.test(direction)) {
+      rate ??= bound;
+      continue;
+    }
+    const limit = direction === 'below' || direction === 'under' ? 'at least' : 'at most';
+    const statement = `${metric} ${limit} ${bound[2]}%`;
+    guardedRates.set(statement.toLowerCase(), { statement, value: Number(bound[2]) });
+  }
   if (rate) constraints.push({ id: 'rate', kind: 'RATE', statement: rate[0], value: Number(rate[2]), unit: '%' });
+  for (const [index, bound] of [...guardedRates.values()].entries()) {
+    constraints.push({ id: `rate_guardrail_${index + 1}`, kind: 'RATE', ...bound, unit: '%' });
+  }
   // §92's HARD requirements beyond the budget, which is read above — in the owner's words where they said it.
   for (const r of intent.requirements.filter((one) => one.from === 'OPERATOR' && one.kind === 'HARD' && one.id !== 'capital').slice(0, 4)) {
     const said = r.id === 'no_physical_work' ? clauseWith(/\bphysical|\bhandl|\bpersonally\b|\bmyself\b|\bdeliver/i) : null;
