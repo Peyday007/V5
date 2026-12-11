@@ -244,7 +244,7 @@ export interface ObjectiveReading {
   assisted?: { model: string; fields: string[]; rejected: string[] } | null;
 }
 
-type TokenRole = 'AMOUNT' | 'CAPITAL' | 'BEFORE_PROOF' | 'PER_WEEK' | 'RANGE' | 'DEADLINE' | 'MADE';
+type TokenRole = 'AMOUNT' | 'CAPITAL' | 'BEFORE_PROOF' | 'PER_WEEK' | 'RANGE' | 'DEADLINE' | 'MADE' | 'OPERATING_COST';
 
 interface MoneyToken {
   start: number;
@@ -441,10 +441,10 @@ interface ObjectiveDetail {
   reading: ObjectiveReading;
   amountSpan: { start: number; end: number } | null;
   /**
-   * Every other figure the words say is to be made: a second statement of the amount (a goal's title and
-   * intent both carry it) and a figure per period ("$5,000 a month in recurring revenue"). Never capital.
+   * Other figures with a known non-capital role: repeated income amounts,
+   * income per period, sale prices and operating cost comparisons.
    */
-  madeSpans: { start: number; end: number }[];
+  otherNonCapitalSpans: { start: number; end: number }[];
 }
 
 /** Words with which an owner states money of their own: what they have, put in, spend or budget. */
@@ -741,6 +741,16 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
     }
   }
 
+  // Both amounts in a reduction of ongoing bills describe the bill, not the money available to make the change.
+  const costReduction = new RegExp(String.raw`\b(?:cut(?:ting)?|reduc(?:e|ing)|lower(?:ing)?|bring(?:ing)? down)\s+[^.!?;$€£]{0,100}?\b(?:bills?|costs?|expenses?|spend(?:ing)?)\b[^.!?;$€£]{0,80}?\bfrom\s+${MP}(?:\s*${PER_MONTH_SRC})?\s+to\s+(?:${LIMIT}\s+)?${MP}(?:\s*${PER_MONTH_SRC})?`, 'gi');
+  for (const m of text.matchAll(costReduction)) {
+    const span = { start: m.index!, end: m.index! + m[0].length, text: m[0].trim() };
+    const figures = tokensIn(span).filter((t) => t.marked);
+    if (figures.length !== 2) continue;
+    for (const figure of figures) figure.role = 'OPERATING_COST';
+    constraintSpans.push(span);
+  }
+
   // 4. Money the plan may use: before proof, per week, then the overall ceiling.
   const spend = String.raw`(?:spend|spending|invest|investing|risk|risking|tie up|tying up|commit|committing|put in|putting in)`;
   const moneyPhrases: { role: TokenRole; re: RegExp }[] = [
@@ -954,7 +964,7 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
       unread,
     },
     amountSpan: amountToken ? { start: amountToken.start, end: amountToken.end } : null,
-    madeSpans: tokens.filter((t) => t.role === 'MADE').map((t) => ({ start: t.start, end: t.end })),
+    otherNonCapitalSpans: tokens.filter((t) => t.role === 'MADE' || t.role === 'OPERATING_COST').map((t) => ({ start: t.start, end: t.end })),
   };
 }
 
@@ -1043,9 +1053,9 @@ export function readObjective(text: string, now: Date = new Date()): ObjectiveRe
 function capitalFromWords(text: string, objective: ObjectiveDetail): { low: number; high: number } | null {
   const ceiling = objective.reading.capitalCeiling;
   if (ceiling !== null) return { low: ceiling, high: ceiling };
-  // The amount, a repeat of it, and any figure to bring in per period are money to make, never money to spend.
+  // Remove amounts already identified as income, sale prices, or operating costs before the fallback scans figures.
   let rest = text;
-  for (const span of [objective.amountSpan, ...objective.madeSpans]) {
+  for (const span of [objective.amountSpan, ...objective.otherNonCapitalSpans]) {
     if (span) rest = `${rest.slice(0, span.start)}${' '.repeat(span.end - span.start)}${rest.slice(span.end)}`;
   }
   return readCapital(rest);
