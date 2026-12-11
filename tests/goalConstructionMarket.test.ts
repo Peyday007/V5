@@ -26,6 +26,8 @@ describe('the market of a goal’s industry construction', () => {
     const text = 'Delivery options in Detroit and Houston in the United States';
     expect(marketCodesIn(text)).toEqual(['US-26', 'US-48']);
     expect(marketCodeIn(text)).toBe('US');
+    expect(marketCodesIn('Last-mile delivery in nairobi')).toEqual(['KE']);
+    expect(marketCodeIn('Last-mile delivery in nairobi')).toBeNull();
   });
 
   it.each([
@@ -48,6 +50,8 @@ describe('the market of a goal’s industry construction', () => {
   });
 
   it.each([
+    'Enter last-mile delivery in nairobi.',
+    'Use carrier quotes in Metro Detroit as comparables only. The delivery service will operate in nairobi.',
     'Enter last-mile delivery in Nairobi, Kenya. Compare published price bands in Metro Detroit.',
     'Enter last-mile delivery in Metro Detroit. Compare published price bands in Nairobi, Kenya.',
     'Use carrier quotes in Metro Detroit as comparables only. The delivery service will operate in Nairobi, Kenya.',

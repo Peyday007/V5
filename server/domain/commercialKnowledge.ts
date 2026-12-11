@@ -229,12 +229,17 @@ export const COUNTRIES: Readonly<Record<string, readonly string[]>> = Object.fre
   IL: ['Israel'],
 });
 
+/** Recognized localities inform market compatibility without resolving a singular national market. */
+const MARKET_LOCALITIES: Readonly<Record<string, readonly string[]>> = {
+  KE: ['nairobi'],
+};
+
 /**
  * Recognized markets named in the text. A US state or metro supplies the
  * more specific code when the text also names the United States.
  */
 export function marketCodesIn(text: string | null | undefined): string[] {
-  return text ? marketMatches(text, matchedStateCodes(text)) : [];
+  return text ? marketMatches(text, matchedStateCodes(text), MARKET_LOCALITIES) : [];
 }
 
 /** One recognized market, with the existing national fallback for an unsettled state. */
@@ -245,14 +250,15 @@ export function marketCodeIn(text: string | null | undefined): string | null {
   return found.length === 1 ? found[0]! : null;
 }
 
-function marketMatches(text: string, states: readonly string[]): string[] {
+function marketMatches(text: string, states: readonly string[], localities: Readonly<Record<string, readonly string[]>> = {}): string[] {
   // A state's own name is not a country ("New Mexico" is not Mexico).
   let lower = ` ${text.toLowerCase().replace(/[^a-z ]+/g, ' ')} `;
   for (const name of Object.values(US_STATES)) lower = lower.split(` ${name.toLowerCase()} `).join(' ');
   const found = new Set(states.map(geoCode));
   if (states.length === 0 && / (united states|usa|u s a|u s) /.test(lower)) found.add('US');
   for (const [code, names] of Object.entries(COUNTRIES)) {
-    if (names.some((name) => lower.includes(` ${name.toLowerCase()} `))) found.add(code);
+    if (names.some((name) => lower.includes(` ${name.toLowerCase()} `)) ||
+        localities[code]?.some((name) => lower.includes(` ${name} `))) found.add(code);
   }
   return [...found];
 }
