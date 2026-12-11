@@ -295,6 +295,27 @@ describe('the completion forecast (correction 2026-12-01)', () => {
     expect(f.calibration).toEqual(expect.arrayContaining([expect.stringMatching(/complete 2 more RESEARCH/), expect.stringMatching(/complete 3 more PLAN_REVIEW/)]));
   });
 
+  it('keeps repeated horizons for one drained goal below the three-goal calibration floor', () => {
+    const acts = [action('c', 'EVALUATE_OPENING')];
+    const unadjusted = fc({}, acts);
+    const sameDrain = [
+      { goalId: 'one-goal', predicts: 'KNOWN_WORK' as const, forecastMin: 150, actualMin: 300 },
+      { goalId: 'one-goal', predicts: 'KNOWN_WORK' as const, forecastMin: 96, actualMin: 240 },
+      { goalId: 'one-goal', predicts: 'KNOWN_WORK' as const, forecastMin: 45, actualMin: 180 },
+    ];
+    const repeated = fc({ history: sameDrain }, acts);
+    expect(repeated.biasCorrection).toMatchObject({ value: null, kind: 'UNKNOWN' });
+    expect(repeated.knownWork.at).toBe(unadjusted.knownWork.at);
+
+    const distinct = fc({ history: [
+      ...sameDrain,
+      { goalId: 'second-goal', predicts: 'KNOWN_WORK', forecastMin: 90, actualMin: 225 },
+      { goalId: 'third-goal', predicts: 'KNOWN_WORK', forecastMin: 90, actualMin: 225 },
+    ] }, acts);
+    expect(distinct.biasCorrection).toMatchObject({ value: 2.5, kind: 'MEASURED' });
+    expect(Date.parse(distinct.knownWork.at!)).toBeGreaterThan(Date.parse(unadjusted.knownWork.at!));
+  });
+
   it('calibrates only against what a forecast predicted', () => {
     const acts = [action('c', 'EVALUATE_OPENING')];
     const base = fc({}, acts);
@@ -400,6 +421,35 @@ afterAll(async () => {
 });
 
 describe('the planning cycle on real Brain services', () => {
+  it('does not treat three forecasts resolved by one stored drain as three finished goals', async () => {
+    const { createGoal } = await import('../server/services/goals/decide.ts');
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const { planningReport } = await import('../server/services/planning/planningMeter.ts');
+    const made = await createGoal({
+      projectId: world.projectId, objective: 'Draft a plan for an internal training day.',
+      actorRef: `person:${world.userId}`, userId: world.userId,
+    });
+    if (!made.ok) throw new Error(made.reason);
+    const workstreamId = made.goal.id;
+    const start = Date.parse('2026-12-10T10:00:00Z');
+    const time = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
+    for (const [index, forecastMin] of [150, 96, 45].entries()) {
+      await recordWorkstreamEvent({
+        workstreamId, kind: 'PLANNING_FORECAST', at: time(index * 60),
+        summary: 'Prior fixture known-work forecast', actorRef: 'brain:planning-meter',
+        detail: { predicts: 'KNOWN_WORK', forecastMin },
+      });
+    }
+    await recordWorkstreamEvent({
+      workstreamId, kind: 'PLANNING_CONTINUATION', at: time(300),
+      summary: 'Fixture work drained', actorRef: 'brain:planning-meter',
+      detail: { phase: 'STATE', unfinished: [] },
+    });
+    const report = await planningReport(workstreamId);
+    if ('error' in report.forecast) throw new Error(report.forecast.error);
+    expect(report.forecast.biasCorrection).toMatchObject({ value: null, kind: 'UNKNOWN' });
+  }, 120_000);
+
   it('a starter request with no revenue target is supported directly: no target is stored, invented or imported', async () => {
     const { createGoal } = await import('../server/services/goals/decide.ts');
     const svc = await import('../server/services/planning/sessionPlanning.ts');
