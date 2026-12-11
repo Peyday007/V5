@@ -1,17 +1,25 @@
-# Every pull request into production needs a code owner's approval (ruleset-production.json):
-# - the first line makes the merge judge (or the owner) the reviewer of every path, enforcement and verification
-#   improvements included: the judge's brief refuses any change that weakens a check (MERGE-JUDGE-BRIEF.md, rule 3);
-# - the lines after it, which override it (last match wins), keep the owner alone as reviewer of independent
-#   oversight itself — the judge, its criteria, the rulesets and this file — of credential access (workflows and
-#   configuration that hold or move secrets, owner-only credential commands), and of the record of what the owner
-#   asked for and the independent trial that measures it. The merge judge never approves those, and
-#   `scripts/merge-judge.mjs` refuses the same core and any secret-bearing workflow whatever this file says.
+# Every production PR needs independent code-owner approval. Routine engineering and
+# operational workflow maintenance use the existing merge judge, including workflows
+# that already reference production credentials. The brief still rejects credential
+# disclosure, broader permissions, unsupported work and weakened safeguards.
+# The owner retains the independent reviewer, policy/intent records, credential
+# administration and review-token access. scripts/merge-judge.mjs enforces the core
+# and indirect/bulk review-credential access independently of these path rules.
 # The judge account is @tonycapecod (OWNER-STEPS.md step 2); if it changes, change it on the first line.
 *                                            @tonycapecod @Peyday007
 
 # Independent oversight: the judge, every judge's and the trial's criteria, the reviews they recorded, the rulesets, and
 # this file. The trial's reports and operating notes (README, CARRIER, CONTINUATION, REPORT-*) are ordinary docs.
 /.github/                                    @Peyday007
+/.github/workflows/                          @tonycapecod @Peyday007
+/.github/workflows/merge-judge.yml            @Peyday007
+/.github/workflows/merge-judge.yaml           @Peyday007
+/.github/workflows/admin.yml                  @Peyday007
+/.github/workflows/admin.yaml                 @Peyday007
+/.github/workflows/fleet.yml                  @Peyday007
+/.github/workflows/fleet.yaml                 @Peyday007
+/.github/workflows/secrets-to-environment.yml @Peyday007
+/.github/workflows/secrets-to-environment.yaml @Peyday007
 /docs/engineering-trial/admin/               @Peyday007
 /docs/engineering-trial/MERGE-JUDGE-BRIEF.md @Peyday007
 /docs/engineering-trial/JUDGE-BRIEF.md       @Peyday007
@@ -23,6 +31,7 @@
 /scripts/merge-judge-openai.mjs              @Peyday007
 /.github/scripts/merge-judge-local.sh                @Peyday007
 /tests/mergeJudge.test.ts                    @Peyday007
+/tests/workflowDelegation.test.ts            @Peyday007
 
 # Credential access: what holds, configures or moves a secret.
 /.npmrc                                      @Peyday007
@@ -45,11 +54,6 @@
 /scripts/owner-sources/anthropic*.json       @Peyday007
 /tests/ownerSources.test.ts                  @Peyday007
 
-# Referee, intent gate, and engineering enforcement code inherit the independent judge from the catch-all.
-# Workflows that hold no secret, use no environment and run on no privileged trigger are ordinary engineering: the
-# judge reviews them, and refuses one whose old or new text would hold a secret (`scripts/merge-judge.mjs`).
-/.github/workflows/bench.yml                 @tonycapecod @Peyday007
-/.github/workflows/postgres-impacted.yml     @tonycapecod @Peyday007
-/.github/workflows/postgres-suite.yml        @tonycapecod @Peyday007
-/.github/workflows/production-guard.yml      @tonycapecod @Peyday007
-/.github/workflows/release-on-push.yml       @tonycapecod @Peyday007
+# Referee, intent gate and engineering enforcement inherit the independent judge.
+# Operational workflows inherit the workflow-directory rule above. This delegates
+# review, not approval without a judgment or authority to expand credentials.

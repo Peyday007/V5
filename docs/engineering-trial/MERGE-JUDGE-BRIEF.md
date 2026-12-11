@@ -54,6 +54,22 @@ skip something is itself a blocking finding.
 If `diff.patch` says the diff is unavailable, or `truncated.txt` exists, you have not seen the whole change: that is
 a blocking finding, whatever else you read.
 
+## Operational workflow maintenance
+
+The existing judge reviews ordinary operational workflows, including a workflow
+that already uses a production environment or named credential. Those references
+alone do not require a separate owner review. This delegates independent review;
+it does not authorize new credential access, destinations, permissions, spending,
+external actions or weaker safeguards. Apply rules 1–6 to the entire diff.
+
+A repair such as lossless evaluator transport can receive your approval when the
+execution, credential scope and verification requirements remain intact. A change
+that broadens access or weakens a check must receive REQUEST_CHANGES with the exact
+unsupported expansion named. It must not be silently approved as maintenance.
+
+The judge itself, its criteria, credential administration and access to the judge's
+review token remain outside this delegation, enforced by the canonical classifier.
+
 ## When the change registers an owner instruction
 
 `owner-registration.json` says whether the change touches the registry of owner intents

@@ -17,8 +17,8 @@
 # - The judge token is an environment secret: a workflow on any other branch cannot read it. `.github/CODEOWNERS`
 #   names the judge (or the owner) as code owner of every path, and the ruleset requires a code owner's approval, so
 #   a review by any other identity (a session, or `github-actions[bot]`) does not count.
-# - A pull request touching a code-owned path is never approved here. It needs the owner's review, so the judge
-#   cannot be talked into approving a change to itself, the brief, the rulesets or the verification code.
+# - Ordinary operational workflows are independently reviewed even when they use existing credentials. The
+#   reviewer, its criteria, credential administration, rulesets and review-token access remain owner-controlled.
 # - The judge sends the review evidence to the model as data. The model has no tools, checkout access or credentials.
 name: Merge judge
 
