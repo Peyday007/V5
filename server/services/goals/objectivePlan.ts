@@ -245,7 +245,13 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   // "≤$200 before the first customer pays" is a limit until the first payment, not on the whole plan.
   const beforePayment = reading.beforeProof;
   const industry = objectiveIndustry(text);
-  const commercial = reading.kind === 'CASH' || beforePayment !== null || industry !== null || SELLS.test(text) || GRANT_FUNDING.test(text);
+  // An industry can describe an existing operation whose bills the owner wants to reduce.
+  const reducingOperatingCosts = industry !== null && clauses.some((clause) => {
+    const at = clause.search(OPERATING_COST_REDUCTION);
+    return at >= 0 && !negated(clause, at);
+  });
+  const commercial = reading.kind === 'CASH' || beforePayment !== null || SELLS.test(text) || GRANT_FUNDING.test(text) ||
+    (industry !== null && !reducingOperatingCosts);
   const conditionalOnly = capital !== null && beforePayment !== null && reading.capitalCeiling === null && capital.high === beforePayment;
   if (capital && !conditionalOnly) constraints.push({ id: 'budget', kind: 'BUDGET', statement: `spend at most ${usd(capital.high)}`, value: capital.high, unit: 'USD' });
   if (beforePayment !== null) {
@@ -275,8 +281,26 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     const n = count(quantity[1]!);
     if (n !== null) constraints.push({ id: 'quantity', kind: 'QUANTITY', statement: quantity[0], value: n, unit: quantity[2]!.toLowerCase() });
   }
-  const rate = /\b(below|under|above|over|at least|at most|less than|more than)\s+(\d+(?:\.\d+)?)\s?%/i.exec(text);
+  let rate: RegExpMatchArray | undefined;
+  const guardedRates = new Map<string, { statement: string; value: number }>();
+  for (const bound of text.matchAll(/\b(below|under|above|over|at least|at most|less than|more than)\s+(\d+(?:\.\d+)?)\s?%/gi)) {
+    // "Without letting uptime fall below 99.9%" preserves an inclusive floor
+    // during other work. The same bare comparator can also be the desired result.
+    const before = clauseBefore(text, bound.index);
+    const metric = /\bwithout\s+(?:letting|allowing)\s+([a-z][a-z-]*(?:\s+[a-z][a-z-]*){0,4}?)\s+(?:to\s+)?(?:fall|drop|rise|go)\s+$/i.exec(before)?.[1];
+    const direction = bound[1]!.toLowerCase();
+    if (!metric || !/^(?:below|under|above|over)$/.test(direction)) {
+      rate ??= bound;
+      continue;
+    }
+    const limit = direction === 'below' || direction === 'under' ? 'at least' : 'at most';
+    const statement = `${metric} ${limit} ${bound[2]}%`;
+    guardedRates.set(statement.toLowerCase(), { statement, value: Number(bound[2]) });
+  }
   if (rate) constraints.push({ id: 'rate', kind: 'RATE', statement: rate[0], value: Number(rate[2]), unit: '%' });
+  for (const [index, bound] of [...guardedRates.values()].entries()) {
+    constraints.push({ id: `rate_guardrail_${index + 1}`, kind: 'RATE', ...bound, unit: '%' });
+  }
   // §92's HARD requirements beyond the budget, which is read above — in the owner's words where they said it.
   for (const r of intent.requirements.filter((one) => one.from === 'OPERATOR' && one.kind === 'HARD' && one.id !== 'capital').slice(0, 4)) {
     const said = r.id === 'no_physical_work' ? clauseWith(/\bphysical|\bhandl|\bpersonally\b|\bmyself\b|\bdeliver/i) : null;
@@ -343,6 +367,7 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
 
 /** Words that put a sale in the objective: someone is to pay for something. */
 const SELLS = /\b(?:sell\w*|resell\w*|resale|broker\w*|flip\w*|customers?|clients?|buyers?|revenue|profit\w*|earn\w*|income|paid|commission\w*)\b/i;
+const OPERATING_COST_REDUCTION = /\b(?:cut|reduce|lower|trim|decrease)\s+(?:(?:the|our|its|my|their)\s+)?(?:(?:monthly|annual|recurring)\s+)?(?:cloud|hosting|infrastructure|operating)\s+(?:bills?|costs?|spend(?:ing)?|expenses?)\b/i;
 // A bare "grant" can be a permission verb, as in "cannot grant a vendor access".
 const GRANT_FUNDING = /\b(?:grants?[- ](?:funding|funded|applications?|awards?)|(?:apply for|secure|obtain|receive|win|get|find)\s+(?:(?:a|an|the|some)\s+)?(?:[a-z-]+\s+){0,2}grants?)\b/i;
 
@@ -1889,7 +1914,7 @@ async function readInputs(
 
 /** §92's construction for a named industry: its decision and decisive research questions, as evidence and questions. */
 async function constructionFor(goalId: string, interp: ObjectiveInterpretation, now: Date): Promise<{ evidence: ObjectiveEvidence[]; questions: string[]; note: string | null }> {
-  if (!interp.industry) return { evidence: [], questions: [], note: null };
+  if (!interp.commercial || !interp.industry) return { evidence: [], questions: [], note: null };
   try {
     const read = await goalConstruction(goalId, { now, overrides: { industry: interp.industry, ...(interp.geography ? { geography: interp.geography } : {}) } });
     if (!read) return { evidence: [], questions: [], note: 'construction: goal not found' };
