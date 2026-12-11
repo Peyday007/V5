@@ -523,6 +523,64 @@ export function extractVerdict(result) {
 
 export const MARK = '<!-- merge-judge -->';
 
+const POLICY_FILES = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs',
+  'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
+const POLICY_MARK = /<!-- merge-judge-policy:([a-f0-9]{64}) -->/g;
+export const JUDGE_RETRY_COOLDOWN_MS = 60 * 60_000;
+
+/** Version the trusted policy/backend, not unrelated production changes. */
+export function reviewPolicyKey(root) {
+  return createHash('sha256').update(JSON.stringify(POLICY_FILES.map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]))).digest('hex');
+}
+
+export function withReviewPolicy(review, policyKey) {
+  if (!policyKey) return review;
+  if (!/^[a-f0-9]{64}$/.test(policyKey)) throw new Error('Invalid canonical review policy key.');
+  return { ...review, body: `${review.body}\n\n<!-- merge-judge-policy:${policyKey} -->` };
+}
+
+/** A comment is not a verdict. Reconsider old owner gates under changed policy, and outages after bounded backoff. */
+export function reviewSweepDecision(reviews, judge, head, policyKey, now = Date.now()) {
+  if (!Array.isArray(reviews) || !/^[a-f0-9]{64}$/.test(policyKey) || !Number.isFinite(now)) throw new Error('Invalid review sweep input.');
+  const scoped = reviews.filter((r) => r?.user?.login?.toLowerCase() === judge.toLowerCase() && r.commit_id === head);
+  if (scoped.some((r) => r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED')) return { needed: false, reason: 'JUDGED' };
+  const comments = scoped.filter((r) => r.state === 'COMMENTED' && typeof r.body === 'string' && r.body.includes(MARK));
+  const current = comments.filter((r) => [...r.body.matchAll(POLICY_MARK)].at(-1)?.[1] === policyKey);
+  if (current.some((r) => r.body.includes('**Owner review required.**'))) return { needed: false, reason: 'CURRENT_OWNER_GATE' };
+  const failed = current.filter((r) => r.body.includes('**Not judged**'));
+  if (failed.length < 3) return { needed: true, reason: comments.length && !current.length ? 'POLICY_CHANGED' : 'UNJUDGED' };
+  const last = Math.max(...failed.map((r) => Date.parse(r.submitted_at)));
+  if (!Number.isFinite(last)) return { needed: false, reason: 'UNKNOWN_FAILURE_TIME' };
+  const retryAt = last + JUDGE_RETRY_COOLDOWN_MS;
+  return { needed: now >= retryAt, reason: now >= retryAt ? 'RETRY_DUE' : 'RETRY_BACKOFF', retryAt };
+}
+
+const DIAGNOSTIC_BACKENDS = new Set(['github', 'local', 'openai', 'local-runtime']);
+const DIAGNOSTIC_KINDS = new Set(['HTTP', 'TIMEOUT', 'MALFORMED_JSON', 'INCOMPLETE_VERDICT', 'INVALID_VERDICT', 'INFERENCE_ERROR',
+  'NON_JSON', 'UNCONFIGURED', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
+
+/** Only fixed classes and bounded numbers are persisted; never exception text, prompts, credentials or model output. */
+export function recordJudgeDiagnostic(input, dir = 'case') {
+  if (!DIAGNOSTIC_BACKENDS.has(input.backend) || !DIAGNOSTIC_KINDS.has(input.kind)) throw new Error('Invalid judge diagnostic class.');
+  const number = (n) => Number.isFinite(n) && n >= 0 && n <= 1_000_000_000 ? Math.round(n) : null;
+  const entry = { backend: input.backend, kind: input.kind, elapsedMs: number(input.elapsedMs), inputBytes: number(input.inputBytes),
+    status: number(input.status), completionTokens: number(input.completionTokens),
+    finishReason: ['stop', 'length', 'content_filter', 'tool_calls', 'function_call', 'error'].includes(input.finishReason) ? input.finishReason : null };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, 'judge-diagnostics.jsonl'), `${JSON.stringify(entry)}\n`);
+  return entry;
+}
+
+export function judgeFailureKind(error) {
+  const status = /returned HTTP (\d{3})/.exec(String(error?.message ?? ''));
+  if (status) return { kind: /with a non-JSON response/.test(error.message) ? 'NON_JSON' : 'HTTP', status: Number(status[1]) };
+  if (['AbortError', 'TimeoutError'].includes(error?.name) || error?.code === 'ABORT_ERR' || error?.cause?.name === 'TimeoutError') return { kind: 'TIMEOUT' };
+  if (error instanceof SyntaxError) return { kind: 'MALFORMED_JSON' };
+  if (/no complete verdict/.test(String(error?.message ?? ''))) return { kind: 'INCOMPLETE_VERDICT' };
+  if (/malformed|credential/.test(String(error?.message ?? ''))) return { kind: 'INVALID_VERDICT' };
+  return { kind: 'INFERENCE_ERROR' };
+}
+
 /** True when the text carries any of these secret values (a review is public; Actions masking does not reach the API). */
 // A stored secret may carry a paste's line break that the credential in use does not (the judge step strips it), and
 // a serialized review spells a line break as `\n`: so each secret is looked for as stored and with whitespace removed.
@@ -551,6 +609,9 @@ export function reviewFor(v, protectedList, judgeOutcome) {
 
 function main(argv) {
   const [cmd, a, b, c, d, e] = argv;
+  if (cmd === 'policy-key') return reviewPolicyKey(a);
+  if (cmd === 'sweep') return JSON.stringify(reviewSweepDecision(JSON.parse(fs.readFileSync(a, 'utf8')), b, c, d, e ? Date.parse(e) : Date.now()));
+  if (cmd === 'diagnostic') { recordJudgeDiagnostic({ backend: a, kind: b, status: Number(c) }); return ''; }
   if (cmd === 'protected') {
     const files = fs.readFileSync(b, 'utf8').split('\n').map((s) => s.trim());
     // With both checkouts (production, then the head) a workflow is read on each side; without them every one is the owner's.
@@ -573,7 +634,7 @@ function main(argv) {
     let v;
     try { v = JSON.parse(fs.readFileSync(a, 'utf8')); } catch { v = { verdict: 'ERROR', summary: 'no verdict file', findings: [] }; }
     const prot = fs.existsSync(b) ? fs.readFileSync(b, 'utf8').split('\n').filter(Boolean) : [];
-    const review = reviewFor(v, prot, c);
+    const review = withReviewPolicy(reviewFor(v, prot, c), d);
     // Never post a credential: the judge read files a prompt could have pointed it at.
     if (carriesSecret(JSON.stringify(review), [process.env.CODEX_API_KEY, process.env.GITHUB_MODELS_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {
       return JSON.stringify({ event: 'COMMENT', body: `${MARK}\n**Not judged**: the judge's answer was withheld because it carried a credential. No approval.` });

@@ -99,6 +99,12 @@ jobs:
     outputs:
       prs: ${{ steps.plan.outputs.prs }}
     steps:
+      - name: Trusted review policy for the scheduled sweep
+        uses: actions/checkout@v4
+        with:
+          ref: production
+          path: trusted
+          persist-credentials: false
       - name: Plan
         id: plan
         env:
@@ -114,6 +120,8 @@ jobs:
           if [ -n "$EVENT_PR" ]; then numbers="$EVENT_PR"
           elif [ -n "$INPUT_PR" ]; then numbers="$INPUT_PR"
           else numbers=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&per_page=100" --jq '.[].number'); fi
+          policy=$(node trusted/scripts/merge-judge.mjs policy-key trusted)
+          mkdir -p sweep
           out='[]'
           for n in $numbers; do
             pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n")
@@ -123,12 +131,11 @@ jobs:
             [ "$ok" = true ] || continue
             sha=$(jq -r .head.sha <<<"$pr"); ref=$(jq -r .head.ref <<<"$pr")
             if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ -n "$judge" ]; then
-              # A "Not judged" comment (the model run failed) is not a judgment: the head is judged again, up to three
-              # tries. Counting it as done left 48 pull requests unjudgeable for good after the 16:03Z sweep of
-              # 2026-12-04 ran on a rejected token.
-              done=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n/reviews?per_page=100" \
-                --jq "[.[] | select(.user.login == \"$judge\" and .commit_id == \"$sha\")] | if ([.[] | select(.body | contains(\"**Not judged**\") | not)] | length) > 0 or length >= 3 then 1 else 0 end")
-              [ "$done" = 0 ] || continue
+              # Real exact-head verdicts remain final. Owner comments are versioned against the trusted
+              # policy; three failed attempts cool down rather than stranding the head permanently.
+              gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$n/reviews?per_page=100" | jq 'add' > sweep/reviews.json
+              decision=$(node trusted/scripts/merge-judge.mjs sweep sweep/reviews.json "$judge" "$sha" "$policy")
+              [ "$(jq -r .needed <<<"$decision")" = true ] || continue
             fi
             out=$(jq -c --argjson n "$n" --arg sha "$sha" --arg ref "$ref" '. + [{number: $n, sha: $sha, ref: $ref}]' <<<"$out")
           done
@@ -175,6 +182,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p case
+          node trusted/scripts/merge-judge.mjs policy-key trusted > case/policy-key.txt
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > case/pr.json
           # Everything below is read live; if the head moved since the plan, this run would judge a mixture. Stop.
           if [ "$(jq -r .head.sha case/pr.json)" != "$HEAD_SHA" ]; then echo "head moved; not judged" > case/stale; exit 0; fi
@@ -252,7 +260,7 @@ jobs:
           [ ! -f case/stale ] || { echo "the head moved before judging; the next run judges the new head"; exit 0; }
           [ -n "$GH_TOKEN" ] || { echo "::error::MERGE_JUDGE_TOKEN is not in the production environment (docs/engineering-trial/admin/OWNER-STEPS.md)."; exit 1; }
           [ -f case/verdict.json ] || echo '{"verdict":"ERROR","summary":"the judge did not finish","findings":[]}' > case/verdict.json
-          node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" > review.json
+          node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" "$(cat case/policy-key.txt)" > review.json
           # The review is for the head that was judged, and only while it is still the head.
           account=$(gh api user --jq .login)
           [ "$account" = tonycapecod ] || { echo "::error::Unexpected merge judge identity."; exit 1; }
@@ -271,3 +279,12 @@ jobs:
           if [ "$(jq -r .event review.json 2>/dev/null)" = APPROVE ]; then
             gh workflow run factory-release.yml --repo "$GITHUB_REPOSITORY" --ref production
           fi
+
+      - name: Preserve bounded judge failure diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: merge-judge-diagnostics-${{ matrix.pr.number }}-${{ matrix.pr.sha }}-${{ github.run_attempt }}
+          path: case/judge-diagnostics.jsonl
+          if-no-files-found: ignore
+          retention-days: 7

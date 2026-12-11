@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, reviewFor, STRICT_SCHEMA } from './merge-judge.mjs';
+import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, STRICT_SCHEMA } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -96,7 +96,10 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
   const result = token ? await infer(url, token, payload, provider) : await inferLocal(payload);
   const answer = result.choices?.[0];
   if (answer?.finish_reason !== 'stop' || answer.message?.refusal || typeof answer.message?.content !== 'string') {
-    throw new Error(`${provider} returned no complete verdict.`);
+    const failure = new Error(`${provider} returned no complete verdict.`);
+    failure.judgeFinishReason = answer?.finish_reason;
+    failure.judgeCompletionTokens = result.usage?.completion_tokens;
+    throw failure;
   }
   return verdictFrom(answer.message.content);
 }
@@ -152,40 +155,46 @@ async function judge() {
   const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
   const input = encodeEvidence(evidence);
   if (localOnly) {
+    const started = performance.now();
     try {
       const verdict = await localReview(instructions, input);
       console.error('Judge backend: local Qwen2.5-Coder-7B');
       return JSON.stringify(verdict);
     } catch (error) {
+      recordJudgeDiagnostic({ backend: 'local', ...judgeFailureKind(error), elapsedMs: performance.now() - started, inputBytes: Buffer.byteLength(input), finishReason: error.judgeFinishReason, completionTokens: error.judgeCompletionTokens });
       const diagnostic = /^Local model returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
       throw new Error(diagnostic ?? 'The local model did not return a usable verdict.');
     }
   }
   if (!openaiOnly && modelsToken) {
+    const started = performance.now();
     try {
       const verdict = await githubModels(instructions, input);
       console.error('Judge backend: GitHub Models');
       return verdict;
     } catch (error) {
+      recordJudgeDiagnostic({ backend: 'github', ...judgeFailureKind(error), elapsedMs: performance.now() - started, inputBytes: Buffer.byteLength(input), finishReason: error.judgeFinishReason, completionTokens: error.judgeCompletionTokens });
       // Provider responses and model text may include untrusted data. Log only the HTTP status if available.
       const diagnostic = /^GitHub Models returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
       console.error(diagnostic ?? 'GitHub Models did not return a usable verdict.');
     }
   }
   if (githubOnly) throw new Error('No verdict from GitHub Models.');
-  if (!apiKey) throw new Error('No optional OpenAI fallback key is configured.');
+  if (!apiKey) { recordJudgeDiagnostic({ backend: 'openai', kind: 'UNCONFIGURED' }); throw new Error('No optional OpenAI fallback key is configured.'); }
+  const started = performance.now();
   try {
     const verdict = await openai(instructions, input);
     console.error('Judge backend: OpenAI Responses API');
     return verdict;
   } catch (error) {
+    recordJudgeDiagnostic({ backend: 'openai', ...judgeFailureKind(error), elapsedMs: performance.now() - started, inputBytes: Buffer.byteLength(input), finishReason: error.judgeFinishReason, completionTokens: error.judgeCompletionTokens });
     const diagnostic = /^OpenAI returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
     throw new Error(diagnostic ?? 'OpenAI did not return a usable verdict.');
   }
 }
 
 if (process.argv.includes('--check-local-scope')) {
-  checkLocalScope();
+  try { checkLocalScope(); } catch (error) { recordJudgeDiagnostic({ backend: 'local', kind: 'SCOPE_REFUSED' }); throw error; }
 } else if (probe) {
   if (!modelsToken) throw new Error('The probe requires an Actions token with models: read.');
   const verdict = await githubModels('Return a REQUEST_CHANGES verdict with a blocking finding for an empty patch.', 'Synthetic fixture: empty patch.')
