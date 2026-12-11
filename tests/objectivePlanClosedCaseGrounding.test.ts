@@ -38,6 +38,70 @@ const leading = {
 };
 
 describe('closed-case grounding follow-up', () => {
+  it.each(['already-grounded', 'needs-premises', 'rewrite', 'bad-premise'] as const)(
+    'checks a completion-only reply for the observatory schedule (%s)',
+    async (mode) => {
+      const { project } = await freshProject();
+      const goal = await createWorkstream({ projectId: project.id, title: 'Observatory plate packets', intent: objective,
+        purpose: 'CAPABILITY', createdByUserId: null });
+      const obligations = [
+        'Operators work 9 hours each (18 total); the scanner works two three-hour slots (6 hours).',
+        'A–D are scanned and checked once, using different checking operators and one scanner batch per slot. Both checks precede the slot-5 seal, which covers all four packets and finishes before the slot-6 cutoff.',
+      ];
+      const summary = obligations.join(' ');
+      const refs = (prompt: string) => [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8)
+        .map((match) => ({ statement: match[2]!, source: match[1]!, basis: 'GIVEN' }));
+      const original: Omit<typeof leading, 'assumptions'> & {
+        assumptions: { statement: string; basis: string; source: string | null }[];
+      } = { ...leading };
+      const calls: ObjectiveRole[] = [];
+      const model: ObjectiveModel = async (role, _system, prompt) => {
+        calls.push(role);
+        if (role === 'STRATEGIST') {
+          if (mode === 'already-grounded') original.assumptions = refs(prompt);
+          return JSON.stringify({ strategies: [original,
+            { ...leading, mechanism: 'Use an interim transfer ledger', costUsd: { low: 1, high: 1 } },
+            { ...leading, mechanism: 'Set up separate queue checkpoints', costUsd: { low: 2, high: 2 } },
+            { ...leading, mechanism: 'Rotate operator responsibility', costUsd: { low: 3, high: 3 } },
+          ] });
+        }
+        if (role === 'REVISER') {
+          expect(prompt).toContain('Resolve these missing deliverables');
+          const shape = prompt.split('Reply exactly: ')[1];
+          expect(shape).toContain('{"completion"');
+          expect(shape).not.toContain('"steps"');
+          expect(shape?.includes('"assumptions"')).toBe(mode !== 'already-grounded');
+          const assumptions = refs(prompt);
+          return JSON.stringify({ completion: { key: 'S1', summary, obligations,
+            ...(mode === 'rewrite' ? { steps: [] } : {}),
+            ...(mode === 'already-grounded' ? {} : {
+              assumptions: mode === 'bad-premise' ? assumptions.map((item) => ({ ...item, statement: item.statement.slice(0, -1) })) : assumptions,
+            }),
+          } });
+        }
+        return JSON.stringify(calls.includes('REVISER') ? {
+          findings: [], deliverableReview: { verdict: 'COMPLETE', detail: obligations[0], outputQuotes: obligations },
+        } : { findings: [], deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: 'The requested totals and checks are missing.' } } });
+      };
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      const accepted = mode === 'already-grounded' || mode === 'needs-premises';
+      expect(reading.verdict).toBe(accepted ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+      expect(reading.decision.closedCaseGrounding).toMatchObject({
+        round: 2, strategy: 'S1', outcome: accepted ? 'ACCEPTED' : mode === 'rewrite' ? 'REVISION_UNAVAILABLE' : 'REWRITE_NOT_ACCEPTED',
+      });
+      expect(calls.filter((role) => role === 'CRITIC')).toHaveLength(accepted ? 2 : 1);
+      expect(calls.filter((role) => role === 'REVISER')).toHaveLength(mode === 'rewrite' ? 2 : 1);
+      expect(reading.strategies[0]).toMatchObject({
+        strategy: {
+          key: 'S1', steps: original.steps, mechanism: original.mechanism, resources: original.resources,
+          timeDays: original.timeDays, costUsd: original.costUsd,
+          ...(accepted ? { summary, obligations } : { summary: original.summary, obligations: original.obligations }),
+          ...(mode === 'needs-premises' ? {} : { assumptions: original.assumptions }),
+        },
+      });
+    },
+  );
+
   it.each(['complete', 'refused', 'unattested'] as const)('uses only the existing last round for a clean incomplete leader (%s)', async (outcome) => {
     const { project } = await freshProject();
     const goal = await createWorkstream({ projectId: project.id, title: 'Observatory plate packets', intent: objective,
