@@ -3773,6 +3773,15 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const producersOf = new Map<string, ReadonlySet<string>>();
   const workerModels = workers.map((w) => w.model);
   const freeModels = [...new Set(workerModels.flatMap((model) => systemCommercialFreeLaneRoute(config, model) ?? []))];
+  const [standingResearcher, standingVerifier] = workers;
+  const standingResearchRoute = standingResearcher && systemCommercialFreeLaneRoute(config, standingResearcher.model);
+  const standingVerifyRoute = standingVerifier && systemCommercialFreeLaneRoute(config, standingVerifier.model);
+  // A refunded lease still excludes its worker from verifying this fragment.
+  // Reserve the second principal even on spillover, and require its own free route.
+  const canResearchStanding = standingResearcher?.workerId === worker.workerId && Boolean(
+    standingVerifier && standingVerifier.workerId !== worker.workerId &&
+    standingResearchRoute && standingVerifyRoute && standingResearchRoute !== standingVerifyRoute,
+  );
   const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
   const admit = async (item: WorkItemRow) => {
@@ -3792,7 +3801,10 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const defaultRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
     if (!defaultRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
-    const eligibleModels = systemCommercial ? freeModels : workerModels;
+    const standingFragment = systemCommercial && item.work_type === 'RESEARCH_FRAGMENT';
+    if (standingFragment && !canResearchStanding) {
+      return { ok: false, reason: 'standing research requires a reserved independent free verifier' };
+    }
     if (item.work_type === 'RESEARCH_FRAGMENT' && !fragmentSlot.held) {
       if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) return { ok: false, reason: SEARCH_CANNOT_FEED };
       fragmentSlot.held = true;
@@ -3810,6 +3822,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      */
     const otherHold = (model: string): string | null =>
       routeHold(model) ?? ((cooldown.get(cooldownKey(model, item.id)) ?? 0) > Date.now() ? 'cooling down after a provider failure' : null);
+    // The verifier cannot take this fragment, so there is no peer slot to defer to.
+    const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
     const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleModels, unfit, otherHold);
     if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
       return { ok: false, reason: 'this model’s answers for this kind of work are rejected; another model takes it' };
@@ -3934,9 +3948,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
-  if (systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
+  if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
       waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT')) &&
-      systemCommercialFreeLaneRoute(config, worker.model) && fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
+      fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
     one = await claimStandingBootstrap((packet) => ask(['RESEARCH_FRAGMENT'], packet));
   }
 
