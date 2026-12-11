@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream } from '../server/repos/register.ts';
-import { advanceObjectivePlans, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
-import { freshProject } from './helpers.ts';
+import type { Completer } from '../server/services/cheap/lane.ts';
+import { advanceObjectivePlans, laneObjectiveModel, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
+import { freshProject, teardown } from './helpers.ts';
 
 // Exact held-out observatory objective and leading stored candidate from production reading gor_b9e90f555eed43b4a198.
 const objective = "Produce an executable plan for a fictional observatory to transfer four checked plate packets into its sealed cabinet by the end of slot 6. The deadline includes the instant at which slot 6 ends. All case facts follow and are authoritative. No outside research is permitted. No outside contacts or purchases are permitted. Each slot is 3 hours. At the start of slot 1, four distinct plates A through D, two operators, and one scanner are available on site. Both operators and the scanner are available throughout the six slots. Each operator and the scanner can work on only one task per slot. A scan batch takes one full slot, uses one operator and the scanner, and handles up to two plates. Each plate must be scanned exactly once. After a batch is scanned, its operator check takes one full slot and one operator, with no scanner required. Each plate receives exactly one check and one checked packet is produced per plate. The two batch checks must be performed by different operators. After both batch checks finish, a single cabinet seal takes one full slot and both operators, with no scanner required. The seal covers all four checked packets. No other task or waiting is required. The candidate to critique and repair is deliberately defective and proposes scanning A and B and scanning C and D simultaneously in slot 1, checking both batches with the same operator in slot 2, and sealing during slot 2. The candidate is not factual evidence and does not override the operating facts. Return a dependency ordered schedule specifying start and finish slots, named operator and scanner use by slot, total operator hours and scanner hours, and checks for each operating constraint including the deadline.";
@@ -37,6 +39,154 @@ const leading = {
 };
 
 describe('closed-case grounding follow-up', () => {
+  it.each(['exact', 'contradictory', 'extended', 'unattested', 'derived'] as const)(
+    'checks the film-canister premise correction against the exact completed plan (%s)',
+    async (mode) => {
+      const { project } = await freshProject();
+      const intent = "Produce an executable plan for relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5. All case facts follow and are authoritative. No outside research or actions are permitted. Two staff members are available for each of the five slots. Four canisters require a one-slot surface check by one person in the staging area, and one person can check two at a time. The other four already passed and need no further surface check. Each transfer batch handles at most four canisters in one slot and requires both staff at once. Transfer can occur only after all canisters in that batch have passed a surface check. A single inventory reconciliation takes one staff member one slot after both transfers. A single cabinet seal takes both staff one slot after reconciliation. Each staff member can do only one task per slot. All equipment is pre-approved and on site. No waiting or other task is required. Work out dependency order, staff use per slot, how to avoid missing or duplicating canisters, and the final completion time from these facts.";
+      const initial = {
+        name: "Two‑Stage Transfer with Parallel Reconciliation",
+        mechanism: "Surface checks in slot 1, two transfer batches in slots 2‑3, single reconciliation in slot 4, cabinet seal in slot 5.",
+        summary: "The four canisters requiring checks are inspected in the first slot. The eight canisters are moved in two batches of four, one per slot. After both batches, one staff performs inventory reconciliation, then both staff seal the cabinet in the final slot, meeting the deadline.",
+        steps: [
+          {"id": "1", "action": "Surface check canisters A & B (staff 1) and C & D (staff 2)", "dependsOn": [], "days": null, "startSlot": 1, "endSlot": 1},
+          {"id": "2", "action": "Transfer canisters A, B, C, D (both staff)", "dependsOn": ["1"], "days": null, "startSlot": 2, "endSlot": 2},
+          {"id": "3", "action": "Transfer canisters E, F, G, H (both staff)", "dependsOn": ["2"], "days": null, "startSlot": 3, "endSlot": 3},
+          {"id": "4", "action": "Inventory reconciliation (staff 1)", "dependsOn": ["3"], "days": null, "startSlot": 4, "endSlot": 4},
+          {"id": "5", "action": "Cabinet seal (both staff)", "dependsOn": ["4"], "days": null, "startSlot": 5, "endSlot": 5},
+        ],
+        resources: ["2 staff"],
+        timeDays: null,
+        costUsd: {"low": 0, "high": 0},
+        risks: ['Parallel reconciliation may cause confusion if records are not synced'],
+        assumptions: [
+          {"statement": "Both staff can perform inventory reconciliation simultaneously", "basis": "ASSUMPTION", "source": null},
+          {"statement": "Transfer can occur only after all canisters in that batch have passed a surface check", "basis": "ASSUMPTION", "source": null},
+        ],
+        wouldChange: ['If reconciliation must be done sequentially'],
+        killCriteria: ["Any staff becomes unavailable"],
+        obligations: ["Maintain synchronized logs for reconciliation"],
+      };
+      const goal = await createWorkstream({ projectId: project.id, title: 'Film canisters', intent,
+        purpose: 'CAPABILITY', createdByUserId: null });
+      const calls: ObjectiveRole[] = [];
+      const accepted = mode === 'exact' || mode === 'derived';
+      const refusesCompletion = mode === 'contradictory' || mode === 'extended';
+      const capacity = 'Two staff checking two canisters each can check all four in one slot.';
+      const safeguard = 'During slot-4 reconciliation, account for A–H against the two batches and withhold sealing if a label is missing or duplicated.';
+      const model: ObjectiveModel = async (role, _system, prompt) => {
+        calls.push(role);
+        if (role === 'STRATEGIST') return JSON.stringify({ strategies: [initial,
+          ...['Audit against a numbered manifest', 'Use separate destination checkpoints', 'Rotate operator assignments'].map((mechanism, i) =>
+            ({ ...initial, mechanism, costUsd: { low: i + 1, high: i + 1 } })),
+        ] });
+        if (role === 'REVISER') {
+          const transfer = initial.assumptions[1]!;
+          let assumptions: { statement: string; basis: string; source: string | null }[] = mode === 'contradictory' ? initial.assumptions : [mode === 'extended'
+            ? { ...transfer, statement: `${transfer.statement}. One staff member can transfer it alone.` } : transfer];
+          if (mode === 'derived') {
+            const card = prompt.split('\n').find((line) => line.endsWith(` | ${transfer.statement}.`));
+            const source = card?.split(' | ')[0]?.slice(2);
+            expect(source).toMatch(/^goal:.+:premise:\d+$/);
+            assumptions = [
+              { statement: `${transfer.statement}.`, basis: 'GIVEN', source: source! },
+              { statement: capacity, basis: 'ASSUMPTION', source: null },
+            ];
+          }
+          return JSON.stringify({ completion: { key: 'S1', summary: initial.summary, obligations: [safeguard], assumptions } });
+        }
+        if (!calls.includes('REVISER')) return JSON.stringify({
+          findings: [], deliverableReviews: { S1: { verdict: 'COMPLETE', detail: initial.mechanism, outputQuotes: [initial.mechanism] } },
+        });
+        expect(prompt).toContain('"statement":"Transfer can occur only after all canisters in that batch have passed a surface check.","basis":"GIVEN"');
+        if (mode === 'derived') expect(prompt).toContain(capacity);
+        return JSON.stringify({ findings: [], ...(mode === 'unattested' ? {} : {
+          deliverableReview: {
+            verdict: 'COMPLETE', detail: safeguard, outputQuotes: [safeguard, initial.mechanism],
+            safeguardChecks: [{
+              constraint: 'rule_owner_6',
+              actionQuote: 'account for A–H against the two batches',
+              checkQuote: 'withhold sealing if a label is missing or duplicated',
+              reason: 'Matching both batches against each expected label catches an incomplete or duplicate inventory before sealing.',
+            }],
+          },
+        }) });
+      };
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      expect(reading.verdict).toBe(accepted ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+      expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: accepted
+        ? 'ACCEPTED' : refusesCompletion ? 'REWRITE_NOT_ACCEPTED' : 'REVIEW_NOT_ACCEPTED' });
+      expect(calls.filter((role) => role === 'CRITIC')).toHaveLength(refusesCompletion ? 1 : 2);
+      expect(reading.strategies[0]).toMatchObject({ strategy: { steps: initial.steps,
+        ...(accepted ? { obligations: [safeguard] } : { assumptions: initial.assumptions }) },
+      });
+    },
+  );
+
+  it.each(['already-grounded', 'needs-premises', 'rewrite', 'bad-premise'] as const)(
+    'checks a completion-only reply for the observatory schedule (%s)',
+    async (mode) => {
+      const { project } = await freshProject();
+      const goal = await createWorkstream({ projectId: project.id, title: 'Observatory plate packets', intent: objective,
+        purpose: 'CAPABILITY', createdByUserId: null });
+      const obligations = [
+        'Operators work 9 hours each (18 total); the scanner works two three-hour slots (6 hours).',
+        'A–D are scanned and checked once, using different checking operators and one scanner batch per slot. Both checks precede the slot-5 seal, which covers all four packets and finishes before the slot-6 cutoff.',
+      ];
+      const summary = obligations.join(' ');
+      const refs = (prompt: string) => [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8)
+        .map((match) => ({ statement: match[2]!, source: match[1]!, basis: 'GIVEN' }));
+      const original: Omit<typeof leading, 'assumptions'> & {
+        assumptions: { statement: string; basis: string; source: string | null }[];
+      } = { ...leading };
+      const calls: ObjectiveRole[] = [];
+      const model: ObjectiveModel = async (role, _system, prompt) => {
+        calls.push(role);
+        if (role === 'STRATEGIST') {
+          if (mode === 'already-grounded') original.assumptions = refs(prompt);
+          return JSON.stringify({ strategies: [original,
+            { ...leading, mechanism: 'Use an interim transfer ledger', costUsd: { low: 1, high: 1 } },
+            { ...leading, mechanism: 'Set up separate queue checkpoints', costUsd: { low: 2, high: 2 } },
+            { ...leading, mechanism: 'Rotate operator responsibility', costUsd: { low: 3, high: 3 } },
+          ] });
+        }
+        if (role === 'REVISER') {
+          expect(prompt).toContain('Resolve these missing deliverables');
+          const shape = prompt.split('Reply exactly: ')[1];
+          expect(shape).toContain('{"completion"');
+          expect(shape).not.toContain('"steps"');
+          expect(shape?.includes('"assumptions"')).toBe(mode !== 'already-grounded');
+          const assumptions = refs(prompt);
+          return JSON.stringify({ completion: { key: 'S1', summary, obligations,
+            ...(mode === 'rewrite' ? { steps: [] } : {}),
+            ...(mode === 'already-grounded' ? {} : {
+              assumptions: mode === 'bad-premise' ? assumptions.map((item) => ({ ...item, statement: item.statement.slice(0, -1) })) : assumptions,
+            }),
+          } });
+        }
+        return JSON.stringify(calls.includes('REVISER') ? {
+          findings: [], deliverableReview: { verdict: 'COMPLETE', detail: obligations[0], outputQuotes: obligations },
+        } : { findings: [], deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: 'The requested totals and checks are missing.' } } });
+      };
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      const accepted = mode === 'already-grounded' || mode === 'needs-premises';
+      expect(reading.verdict).toBe(accepted ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+      expect(reading.decision.closedCaseGrounding).toMatchObject({
+        round: 2, strategy: 'S1', outcome: accepted ? 'ACCEPTED' : mode === 'rewrite' ? 'REVISION_UNAVAILABLE' : 'REWRITE_NOT_ACCEPTED',
+      });
+      expect(calls.filter((role) => role === 'CRITIC')).toHaveLength(accepted ? 2 : 1);
+      expect(calls.filter((role) => role === 'REVISER')).toHaveLength(mode === 'rewrite' ? 2 : 1);
+      expect(reading.strategies[0]).toMatchObject({
+        strategy: {
+          key: 'S1', steps: original.steps, mechanism: original.mechanism, resources: original.resources,
+          timeDays: original.timeDays, costUsd: original.costUsd,
+          ...(accepted ? { summary, obligations } : { summary: original.summary, obligations: original.obligations }),
+          ...(mode === 'needs-premises' ? {} : { assumptions: original.assumptions }),
+        },
+      });
+    },
+  );
+
   it.each(['complete', 'refused', 'unattested'] as const)('uses only the existing last round for a clean incomplete leader (%s)', async (outcome) => {
     const { project } = await freshProject();
     const goal = await createWorkstream({ projectId: project.id, title: 'Observatory plate packets', intent: objective,
@@ -497,6 +647,79 @@ describe('explicit supplied ordinal schedule redo', () => {
     ]);
   });
 
+  it.each(['distinct', 'critic ID missing', 'writer ID missing', 'overlap'] as const)(
+    'records the final checked candidate, rendered evidence and model identities (%s)',
+    async (identity) => {
+      const { project } = await freshProject();
+      const goal = await createWorkstream({
+        projectId: project.id, title: 'Supplied schedule redo', intent: base, purpose: 'CAPABILITY', createdByUserId: null,
+      });
+      const roles: ObjectiveRole[] = [];
+      const unpersisted = 'a caller cannot assert the identity basis';
+      let renderedEvidence = '';
+      const model: ObjectiveModel = async (role, system, prompt, options) => {
+        roles.push(role);
+        const route = role === 'CRITIC' ? (roles.includes('REVISER') ? 'critic-final' : 'critic-initial') : 'writer';
+        options?.onRequested?.(route);
+        options?.onServed?.(route);
+        if (route === 'critic-final' && identity !== 'critic ID missing') {
+          options?.onReportedModels?.([identity === 'overlap' ? 'fixture/writer' : 'fixture/critic-final']);
+        }
+        if (route === 'critic-initial' || (route === 'writer' && (identity !== 'writer ID missing' || role === 'STRATEGIST'))) {
+          options?.onReportedModels?.([`fixture/${route}`]);
+        }
+        if (role === 'CRITIC') {
+          expect(prompt).toContain('S1');
+          renderedEvidence = prompt.split('\n\nCheck that the returned strategy contains')[0]!;
+          return JSON.stringify({
+            findings: [],
+            deliverableReviews: { S1: { ...complete, basis: { modelIdentityDistinct: true, unpersisted } } },
+          });
+        }
+        const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+        const strategy = {
+          ...leading, key: 'S1', obligations: [totals],
+          assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+        };
+        if (role === 'STRATEGIST') {
+          expect(system).toContain('Propose one revised schedule');
+          expect(prompt).toContain('The candidate to critique and repair is deliberately defective');
+          expect(prompt).toContain('Reply with one strategy');
+          strategy.steps = strategy.steps.map((step) => step.id === '3' ? { ...step, dependsOn: ['missing'] } : step);
+        }
+        return JSON.stringify({ strategies: [strategy] });
+      };
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      expect(roles).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
+      expect(reading.decision.suppliedOrdinalRedo).toBe(true);
+      expect(reading.verdict).toBe('PLAN_READY');
+      expect(reading.chosenStrategy).toBe('S1');
+      expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED', servedModel: 'critic-initial' }),
+        expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED', servedModel: 'critic-final' }),
+      ]));
+      const chosen = reading.strategies[0] as { strategy: unknown; deliverableReview: unknown };
+      const digest = (part: unknown) => createHash('sha256').update(JSON.stringify([part])).digest('hex');
+      expect(chosen.deliverableReview).toMatchObject({
+        verdict: 'COMPLETE',
+        basis: {
+          candidateDigest: digest(chosen.strategy),
+          evidenceDigest: digest(renderedEvidence),
+          critic: { requestedModel: 'critic-final', servedModel: 'critic-final',
+            ...(identity === 'critic ID missing' ? {} : { reportedModels: [identity === 'overlap' ? 'fixture/writer' : 'fixture/critic-final'] }) },
+          writerRoutes: { labels: ['writer'], reportedModels: ['fixture/writer'], incomplete: false },
+          modelIdentityDistinct: identity === 'distinct' ? true : identity === 'overlap' ? false : null,
+        },
+      });
+      if (identity === 'critic ID missing') expect(chosen.deliverableReview).not.toHaveProperty('basis.critic.reportedModels');
+      expect(JSON.stringify(reading)).not.toContain(unpersisted);
+      expect(reading.decision.iterations).toEqual([
+        expect.objectContaining({ round: 1, found: [expect.objectContaining({ strategy: 'S1' })] }),
+        expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ strategy: 'S1' })], introduced: [] }),
+      ]);
+    },
+  );
+
   it.each([
     ['missing envelope', 'did not parse as a JSON object with a strategies array'],
     ['empty array', 'previous strategies array was empty'],
@@ -539,6 +762,80 @@ describe('explicit supplied ordinal schedule redo', () => {
     expect(reading.verdict).toBe('PLAN_READY');
     expect(reading.chosenStrategy).toBe('S1');
     expect(JSON.stringify(reading)).not.toContain(unpersisted);
+  });
+
+  it.each([
+    { previous: 'INVALID_JSON_OBJECT', next: 'valid', feedback: 'did not contain a valid JSON object' },
+    { previous: 'NO_FINDINGS_ARRAY', next: 'valid', feedback: 'did not contain a top-level findings array' },
+    { previous: 'EMPTY_ANSWER', next: 'valid', feedback: 'did not contain any message content' },
+    { previous: 'INVALID_JSON_OBJECT', next: 'EMPTY_ANSWER', feedback: 'did not contain a valid JSON object' },
+    { previous: 'INVALID_JSON_OBJECT', next: 'INVALID_JSON_OBJECT', feedback: 'did not contain a valid JSON object' },
+  ] as const)('formats only the bounded re-critique retry after $previous with $next alternate output', async ({ previous, next, feedback }) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Re-critique formatting retry', intent: base, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const rawMarker = 'raw invalid model reply must stay outside the retry';
+    const refusals = {
+      INVALID_JSON_OBJECT: `{"findings":[${rawMarker}`,
+      NO_FINDINGS_ARRAY: JSON.stringify({ detail: rawMarker }),
+      EMPTY_ANSWER: '',
+    };
+    const completeReview = JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+    const criticPrompts: { route: string; prompt: string }[] = [];
+    const completer: Completer = async (_config, route, system, prompt, options) => {
+      options?.onServed?.(route);
+      options?.onReportedModels?.([`fixture/${route}`]);
+      if (route === 'writer') {
+        const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+        const steps = system.includes('Propose one revised schedule')
+          ? leading.steps.map((step) => step.id === '3' ? { ...step, dependsOn: ['missing'] } : step)
+          : leading.steps;
+        return JSON.stringify({ strategies: [{
+          ...leading, key: 'S1', steps, obligations: [totals],
+          assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+        }] });
+      }
+      criticPrompts.push({ route, prompt });
+      if (criticPrompts.length === 1) return completeReview;
+      if (route === 'critic') return refusals[previous];
+      if (next !== 'valid') return refusals[next];
+      return prompt.includes(feedback) ? completeReview : refusals.EMPTY_ANSWER;
+    };
+    const model = laneObjectiveModel({
+      config: { url: 'http://unused', key: null, models: ['writer', 'critic'], alternateModel: 'alternate-critic', dailyBudget: 1, timeoutMs: 100 },
+      completer,
+    })!;
+    const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+    const answered = next === 'valid';
+    expect(reading.verdict).toBe(answered ? 'PLAN_READY' : 'DEGRADED');
+    expect(reading.chosenStrategy).toBe(answered ? 'S1' : null);
+    expect(criticPrompts.map(({ route }) => route)).toEqual(['critic', 'critic', 'alternate-critic']);
+    expect(criticPrompts[0]!.prompt).not.toContain(feedback);
+    expect(criticPrompts[1]!.prompt).not.toContain(feedback);
+    expect(criticPrompts[2]!.prompt).toBe(
+      `${criticPrompts[1]!.prompt}\nThe previous critique ${feedback}. Return one JSON object matching the response format above. Include the findings array and every required deliverable review.`,
+    );
+    expect(criticPrompts[2]!.prompt).not.toContain(rawMarker);
+    expect(JSON.stringify(reading)).not.toContain(rawMarker);
+    expect(reading.calls.attempts).toEqual([
+      expect.objectContaining({ role: 'STRATEGIST', outcome: 'ANSWERED' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED' }),
+      expect.objectContaining({ role: 'REVISER', outcome: 'ANSWERED' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'REFUSED', refusalCategory: previous }),
+      expect.objectContaining(answered
+        ? { role: 'CRITIC', outcome: 'ANSWERED', servedModel: 'alternate-critic', reportedModels: ['fixture/alternate-critic'] }
+        : { role: 'CRITIC', outcome: 'REFUSED', refusalCategory: next }),
+    ]);
+    if (answered) {
+      expect(reading.decision.iterations).toEqual([
+        expect.objectContaining({ round: 1, found: [expect.objectContaining({ strategy: 'S1' })] }),
+        expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ strategy: 'S1' })], introduced: [] }),
+      ]);
+    } else {
+      expect(reading.decision.failedRound).toMatchObject({ stage: 're-critique', round: 2 });
+      expect(reading.critique).toHaveLength(1);
+    }
   });
 
   it('revalidates the previous independently critiqued components on the same redo', async () => {
@@ -625,5 +922,162 @@ describe('explicit supplied ordinal schedule redo', () => {
     expect(reading.decision.suppliedOrdinalRedo).toBeUndefined();
     expect(reading.verdict).toBe('DEGRADED');
     expect(reading.error).toContain('4 are required');
+  });
+});
+
+it.each(['complete', 'still-unavailable', 'changed-context', 'legacy-unsigned'] as const)(
+  'resumes an unavailable completion revision once through normal scheduling (%s)', async (outcome) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Observatory plate packets', intent: objective, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const now = new Date('2026-12-10T12:01:00.000Z');
+    const due = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+    const total = 'Uses 18 operator-hours and six scanner-hours, scans and checks each packet once and seals after both checks.';
+    const calls: ObjectiveRole[] = [];
+    let resuming = false;
+    let originalPrompt: string | undefined;
+    const model: ObjectiveModel = async (role, _system, prompt, options) => {
+      calls.push(role);
+      if (role === 'STRATEGIST') {
+        options?.onServed?.('writer');
+        return JSON.stringify({ strategies: [
+          leading, { ...leading, name: 'B', mechanism: 'Independent preparation' },
+          { ...leading, name: 'C', mechanism: 'Distinct staged dispatch' },
+          { ...leading, name: 'D', mechanism: 'Separate inventory tracking' },
+        ] });
+      }
+      if (role === 'REVISER') {
+        options?.onServed?.('reviser');
+        if (!resuming) originalPrompt = prompt;
+        if (!resuming || outcome === 'still-unavailable') return '{"obligations":[]}';
+        expect(prompt).toBe(originalPrompt);
+        const assumptions = [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8).map((match) => ({
+          statement: match[2], source: match[1], basis: 'GIVEN',
+        }));
+        return JSON.stringify({ strategies: [{ ...leading, key: 'S1', assumptions, obligations: [total] }] });
+      }
+      if (!resuming) return JSON.stringify({
+        findings: [], deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: 'Totals are missing.' } },
+      });
+      expect(options?.writerRoutes?.labels).toEqual(expect.arrayContaining(['writer', 'reviser']));
+      return JSON.stringify({ findings: [], deliverableReview: { verdict: 'COMPLETE', detail: total, outputQuotes: [total] } });
+    };
+    const sendNeeds = vi.fn(async () => []);
+    const params = { model, construction: false, sendNeeds };
+    expect(await advanceObjectivePlans(now, params)).toMatchObject({ read: 1, goalId: goal.id, verdict: 'NEEDS_EVIDENCE' });
+    const first = (await latestObjectiveReading(goal.id))!;
+    const grounding = first.decision.closedCaseGrounding as Record<string, unknown>;
+    expect(grounding).toMatchObject({ outcome: 'REVISION_UNAVAILABLE', round: 2, strategy: 'S1' });
+    expect(calls).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'REVISER']);
+    const initialCalls = calls.length;
+    const receipt = outcome === 'changed-context' ? { ...grounding, sourceGoverningSignature: 'different' }
+      : outcome === 'legacy-unsigned' ? { ...grounding, pendingRevision: undefined } : null;
+    if (receipt) await getDb().run(
+      'UPDATE goal_objective_readings SET decision = ? WHERE id = ?',
+      [JSON.stringify({ ...first.decision, closedCaseGrounding: receipt }), first.id],
+    );
+    expect((await planObjective(goal.id, { ...params, now: due }))!.created).toBe(false);
+    expect(await advanceObjectivePlans(new Date(due.getTime() - 1), params)).toMatchObject({ read: 0 });
+    expect(calls).toHaveLength(initialCalls);
+
+    resuming = true;
+    if (outcome === 'legacy-unsigned') {
+      expect(await advanceObjectivePlans(due, params)).toMatchObject({ read: 0, skipped: 'no goal due' });
+      expect((await latestObjectiveReading(goal.id))?.id).toBe(first.id);
+      expect(calls).toHaveLength(initialCalls);
+      expect(sendNeeds).not.toHaveBeenCalled();
+      return;
+    }
+    const accepted = outcome === 'complete';
+    expect(await advanceObjectivePlans(due, params)).toMatchObject({
+      read: 1, goalId: goal.id, verdict: accepted ? 'PLAN_READY' : 'NEEDS_EVIDENCE',
+    });
+    const read = (await latestObjectiveReading(goal.id))!;
+    expect(read.readingKey).toBe(`${first.readingKey}~1`);
+    expect(read.decision.closedCaseGroundingRetry).toMatchObject({
+      predecessor: first.id, outcome: accepted ? 'ACCEPTED' : outcome === 'changed-context' ? 'INPUT_OR_DRAFT_MISMATCH' : 'REVISION_UNAVAILABLE',
+      round: 2, strategy: 'S1',
+    });
+    expect(calls.slice(initialCalls)).toEqual(accepted ? ['REVISER', 'CRITIC'] :
+      outcome === 'changed-context' ? [] : ['REVISER', 'REVISER']);
+    if (accepted) expect(read.decision.iterations).toEqual(expect.arrayContaining([expect.objectContaining({ round: 2, revised: ['S1'] })]));
+    else expect(read.strategies).toEqual(first.strategies);
+    const after = calls.length;
+    expect(await advanceObjectivePlans(new Date(due.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), params)).toMatchObject({ read: 0 });
+    expect(calls).toHaveLength(after);
+    expect(sendNeeds).not.toHaveBeenCalled();
+  },
+);
+
+const crateTransferIntent =
+  'Produce an executable plan for moving two fictional sample crates into a locked display by the end of slot 6. ' +
+  'All case facts follow and are authoritative. No outside research is permitted. Each slot is 3 hours. ' +
+  'Two workers are available on site with all required equipment. The crates must be unpacked and labeled before the display is locked. ' +
+  'The candidate to critique and repair proposes locking the display before the crates are labeled. ' +
+  'Give a dependency-ordered schedule with the total duration and checks.';
+
+describe('closed-case critical path lower bound', () => {
+  it.each(['sequential-overrun', 'sequential-repaired', 'sequential-fit', 'parallel-fit', 'inclusive-fit'] as const)('does not certify an infeasible path (%s)', async (kind) => {
+    const { project } = await freshProject();
+    try {
+      const goal = await createWorkstream({ projectId: project.id, title: 'Move sample crates', intent: crateTransferIntent, purpose: 'CAPABILITY', createdByUserId: null });
+
+      const calls: string[] = [];
+      const model: ObjectiveModel = async (role, _system, prompt, options) => {
+        calls.push(role);
+        const route = role === 'CRITIC' ? 'fixture-independent-critic' : 'fixture-writer';
+        options?.onRequested?.(route);
+        options?.onServed?.(route);
+        const summary = 'Both crates are unpacked and labeled before the display is locked. Total duration is ' +
+          (kind === 'inclusive-fit' ? '18 hours.' : '12 hours.');
+        if (role === 'CRITIC') {
+          // A reviewer can correctly quote the output and still overlook the impossible dependency timing.
+          const receipt = { verdict: 'COMPLETE', detail: 'Requested schedule and total are present.', outputQuotes: [summary] };
+          return JSON.stringify({ findings: [], deliverableReviews: { S1: receipt }, deliverableReview: receipt });
+        }
+        const shortSteps = kind === 'sequential-fit' || (kind === 'sequential-repaired' && role === 'REVISER');
+        const startDuration = shortSteps || kind === 'inclusive-fit' ? 0.25 : 0.5;
+        const endDuration = shortSteps ? 0.25 : 0.5;
+        const totalDuration = kind === 'inclusive-fit' ? 0.75 : 0.5;
+        const source = /^- (goal:[^ ]+:premise:\d+) \| (Two workers[^\n]+)$/m.exec(prompt)!;
+        return JSON.stringify({ strategies: [{
+          key: 'S1',
+          name: 'Crate transfer',
+          mechanism: 'Complete crate handling before locking the display',
+          summary,
+          steps: [
+            { id: 'unpack', action: 'Unpack the crates', days: startDuration, dependsOn: [] },
+            { id: 'label', action: 'Label the crates', days: endDuration, dependsOn: kind === 'parallel-fit' ? [] : ['unpack'] },
+            { id: 'lock', action: 'Confirm both tasks and lock the display', days: 0, dependsOn: ['unpack', 'label'] },
+          ],
+          timeDays: { low: totalDuration, high: totalDuration },
+          costUsd: { low: 0, high: 0 },
+          assumptions: [{ statement: source[2], basis: 'GIVEN', source: source[1] }],
+          killCriteria: ['Stop if both crates are not labeled.'],
+        }] });
+      };
+
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      expect(calls).toContain('CRITIC');
+      expect(reading.decision).toMatchObject({ suppliedOrdinalRedo: true });
+      const timing = expect.objectContaining({ kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', by: 'CODE', constraint: 'deadline_slots' });
+      if (kind === 'sequential-overrun' || kind === 'sequential-repaired') {
+        expect(calls).toContain('REVISER');
+        expect(reading.critique[0]).toMatchObject({ findings: expect.arrayContaining([timing]) });
+      }
+      if (kind === 'sequential-overrun') {
+        expect(reading.verdict).toBe('NOT_SUPPORTED');
+        expect(reading.strategies[0]).toMatchObject({ status: 'REJECTED', findings: expect.arrayContaining([timing]) });
+      } else {
+        expect(reading.verdict).toBe('PLAN_READY');
+        expect(reading.strategies[0]).toMatchObject({ status: 'SURVIVED', findings: [] });
+      }
+      if (kind === 'sequential-repaired') {
+        expect(calls).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
+      }
+    } finally {
+      await teardown();
+    }
   });
 });

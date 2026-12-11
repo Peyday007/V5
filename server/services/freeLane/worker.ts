@@ -49,6 +49,7 @@ import { liveGoalWorkItemClause } from '../goals/goalWork.ts';
 import { laneFitFailure } from '../research/gate.ts';
 import { fragmentSearchRoom, isEncyclopediaPage, readWithoutAnswerFor, rememberReadWithoutAnswer, webSearch, webSearchRefusing } from '../sources/discover.ts';
 import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
+import { concreteReportedModel } from '../cheap/reportedModel.ts';
 import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPaused } from '../cheap/runpod.ts';
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
 import { readSourceSaved } from '../sources/snapshots.ts';
@@ -484,9 +485,8 @@ function workerFor(workers: FreeWorker[], item: Pick<WorkItemRow, 'work_type' | 
  * moving to the other slot did the same with the GPU answering.
  *
  * So independence is decided on models, not slots: the model that will answer
- * the checker (`servedRoute`) against the models recorded as having answered
- * the item that produced what it checks (`servedBy` on that item's
- * FREE_LANE_ITEM row). When they are the same, the check goes to the lane's
+ * the checker (`servedRoute`) against the routes and reported models on the
+ * producer's FREE_LANE_ITEM row. When they are the same, the check goes to the lane's
  * alternate free model if one is configured and not itself a producer, and
  * otherwise waits, named, for a model that is different. A producer recorded
  * before the lane said who answered is the slot or its fallback — unknown, and
@@ -509,19 +509,29 @@ function producedKey(workType: string, fragmentId: string | null, orchestrationI
 }
 
 /**
- * The models a producing item's FREE_LANE_ITEM row says answered it. Pure.
+ * The routes and reported models on a producing item's FREE_LANE_ITEM row. Pure.
  * A row from before `servedBy` was recorded names only its slot; on the GPU
  * slot that was the GPU or its fallback, and both are counted.
  */
 export function producersOfRow(reason: string | null, measures: unknown, fallbackModel: string | null): Set<string> | null {
-  const served = (measures && typeof measures === 'object' ? (measures as Record<string, unknown>)['servedBy'] : null) as unknown;
-  if (Array.isArray(served)) {
-    const models = served.filter((one): one is string => typeof one === 'string' && one.length > 0);
-    if (models.length > 0) return new Set(models);
+  const receipt = measures && typeof measures === 'object' ? measures as Record<string, unknown> : {};
+  const served = receipt['servedBy'];
+  const models = Array.isArray(served) ? served.filter((one): one is string => typeof one === 'string' && one.length > 0) : [];
+  if (models.length === 0) {
+    const slot = /^model ([^:]+)/.exec(reason ?? '')?.[1]?.trim();
+    if (slot) {
+      models.push(slot);
+      if (isRunpodSlot(slot) && fallbackModel) models.push(fallbackModel);
+    }
   }
-  const slot = /^model ([^:]+)/.exec(reason ?? '')?.[1]?.trim();
-  if (!slot) return null;
-  return isRunpodSlot(slot) && fallbackModel ? new Set([slot, fallbackModel]) : new Set([slot]);
+  const reported = receipt['reportedModels'];
+  if (Array.isArray(reported)) {
+    for (const name of reported) {
+      const concrete = concreteReportedModel(name);
+      if (concrete) models.push(concrete);
+    }
+  }
+  return models.length > 0 ? new Set(models) : null;
 }
 
 /** How far back producing items' rows are read; a check of something older reads no free-lane producer. */
@@ -1672,26 +1682,35 @@ export function meteredIo(
   usage: ItemUsage,
   io: { completer: Completer; fetchSource: (url: string) => Promise<SourceFetch>; search: (query: string) => Promise<string[]> },
   /**
-   * Told the model that actually answered each call — the route's own report, or
-   * the model asked when a completer does not report. It may throw, and the
-   * answer is then not the item's (`servedGuard`).
+   * Told the served route and adapter-reported concrete models after each
+   * call. The guard may discard an answer without changing its usage meter.
    */
-  onServed?: (model: string) => void,
+  onServed?: (route: string, reportedModels: readonly string[]) => void,
 ): { completer: Completer; fetchSource: (url: string) => Promise<SourceFetch>; search: (query: string) => Promise<string[]> } {
   return {
     completer: (async (config, model, system, prompt, options) => {
       usage.modelCalls += 1;
       usage.networkBytesOut += utf8Bytes(system) + utf8Bytes(prompt);
       let served: string | null = null;
+      const reported = new Set<string>();
       const text = await io.completer(config, model, system, prompt, {
         ...options,
         onServed: (one) => {
           served = one;
           options?.onServed?.(one);
         },
+        onReportedModels: (models) => {
+          for (const name of models) {
+            const concrete = concreteReportedModel(name);
+            if (concrete) reported.add(concrete);
+          }
+          options?.onReportedModels?.(models);
+        },
       });
       usage.networkBytesIn += utf8Bytes(text);
-      onServed?.(served ?? model);
+      // Reject outside the transport so an independence refusal cannot be
+      // mistaken for provider failure or trigger a transport fallback.
+      onServed?.(served ?? model, [...reported]);
       return text;
     }) as Completer,
     fetchSource: async (url) => {
@@ -2913,6 +2932,9 @@ export function notTheAnswer(reason: string): boolean {
 }
 
 let fitness: { at: number; unfit: Set<string> } | null = null;
+function cachedModelFitness(at: number): Set<string> | null {
+  return fitness && at - fitness.at < 5 * 60_000 ? fitness.unfit : null;
+}
 /** Tests: forget the cached fitness reading. */
 export function resetFreeLaneFitness(): void {
   fitness = null;
@@ -2922,7 +2944,8 @@ export function resetFreeLaneFitness(): void {
   failedBy.clear();
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
-  if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
+  const cached = cachedModelFitness(now);
+  if (cached) return cached;
   const rows = await answerRows(now);
   // The RunPod slot is its own model only while the GPU is answering.
   const alias: Record<string, string> = {};
@@ -3216,9 +3239,14 @@ const membershipCache = new Map<string, { at: number; projects: string[] }>();
 export function resetFreeLaneMemberships(): void {
   membershipCache.clear();
 }
-async function projectsFor(worker: FreeWorker): Promise<string[]> {
+/** Use the same still-current worker scope read as the native claim path. */
+function cachedWorkerProjects(worker: FreeWorker, at: number): string[] | null {
   const cached = membershipCache.get(worker.workerId);
-  if (cached && Date.now() - cached.at < FREE_LANE_SCOPE_REFRESH_MS) return cached.projects;
+  return cached && at - cached.at < FREE_LANE_SCOPE_REFRESH_MS ? cached.projects : null;
+}
+async function projectsFor(worker: FreeWorker): Promise<string[]> {
+  const cached = cachedWorkerProjects(worker, Date.now());
+  if (cached) return cached;
   const projects = await ensureMemberships(worker);
   membershipCache.set(worker.workerId, { at: Date.now(), projects });
   return projects;
@@ -3665,6 +3693,41 @@ export function systemCommercialFreeLaneRoute(config: LaneConfig, model: string)
   return config.models.includes(route) || route === config.alternateModel || route === config.fallbackModel ? route : null;
 }
 
+function standingCommercialRoles(workers: readonly FreeWorker[], config: LaneConfig) {
+  const [researcher, verifier] = workers;
+  if (!researcher || !verifier || researcher.workerId === verifier.workerId) return null;
+  const researchRoute = systemCommercialFreeLaneRoute(config, researcher.model);
+  const verifyRoute = systemCommercialFreeLaneRoute(config, verifier.model);
+  if (!researchRoute || !verifyRoute || researchRoute === verifyRoute) return null;
+  return { researcher, verifier, researchRoute, verifyRoute };
+}
+
+/**
+ * Whether the actual native workers have a configured independent path for a
+ * fresh reserved fragment. Reuse current native scope and fitness observations.
+ * This reads no providers and never grants scope or spends a route probe.
+ */
+export function standingVerificationRoleWitness(
+  projectId: string,
+  workers: readonly FreeWorker[],
+  config: LaneConfig,
+  at = Date.now(),
+): { researcherWorkerId: string; verifierWorkerId: string } | null {
+  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || !systemCommercialDiscoveryEnabled()) return null;
+  const roles = standingCommercialRoles(workers, config);
+  const unfit = cachedModelFitness(at);
+  if (!roles || !unfit) return null;
+  const { researcher, verifier, researchRoute, verifyRoute } = roles;
+  if (!cachedWorkerProjects(researcher, at)?.includes(projectId) ||
+      !cachedWorkerProjects(verifier, at)?.includes(projectId)) return null;
+  const hold = (model: string) => routeHold(model, at);
+  if (hold(researchRoute) || hold(verifyRoute) || !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) return null;
+  const verifyType = 'RESEARCH_VERIFY';
+  if (heldBackFor(verifyRoute, verifyType, [researchRoute, verifyRoute], unfit, hold) &&
+      !pairProbeDue(verifyRoute, verifyType, at)) return null;
+  return { researcherWorkerId: researcher.workerId, verifierWorkerId: verifier.workerId };
+}
+
 async function systemCommercialWorkGrant(orchestrationId: string | null): Promise<string | null> {
   if (!orchestrationId) return null;
   const mission = await getMissionByOrchestration(orchestrationId);
@@ -3754,6 +3817,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const producersOf = new Map<string, ReadonlySet<string>>();
   const workerModels = workers.map((w) => w.model);
   const freeModels = [...new Set(workerModels.flatMap((model) => systemCommercialFreeLaneRoute(config, model) ?? []))];
+  // A refunded lease still excludes its worker from verifying this fragment.
+  const standingRoles = standingCommercialRoles(workers, config);
+  const canResearchStanding = standingRoles?.researcher.workerId === worker.workerId;
   const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
   const admit = async (item: WorkItemRow) => {
@@ -3771,17 +3837,17 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * await, so concurrent claims cannot all pass one reading.
      */
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
-    const defaultRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
-    if (!defaultRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
-    const eligibleModels = systemCommercial ? freeModels : workerModels;
+    const preferredRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
+    if (!preferredRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
+    const standingFragment = systemCommercial && item.work_type === 'RESEARCH_FRAGMENT';
+    if (standingFragment && !canResearchStanding) {
+      return { ok: false, reason: 'standing research requires a reserved independent free verifier' };
+    }
     if (item.work_type === 'RESEARCH_FRAGMENT' && !fragmentSlot.held) {
       if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) return { ok: false, reason: SEARCH_CANNOT_FEED };
       fragmentSlot.held = true;
       fragmentsInFlight += 1;
     }
-    if ((cooldown.get(cooldownKey(defaultRoute, item.id)) ?? 0) > Date.now()) return { ok: false, reason: 'cooling down after a provider failure' };
-    const held = routeHold(defaultRoute);
-    if (held) return { ok: false, reason: held };
     /*
      * Another model takes this item only if it could take it now: its route not
      * held AND the item not cooling down for it. Production, 2026-11-16 19:50–20:09Z:
@@ -3791,6 +3857,21 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      */
     const otherHold = (model: string): string | null =>
       routeHold(model) ?? ((cooldown.get(cooldownKey(model, item.id)) ?? 0) > Date.now() ? 'cooling down after a provider failure' : null);
+    let defaultRoute = preferredRoute;
+    const standingVerifyRoute = standingRoles?.verifyRoute;
+    if (standingFragment && standingVerifyRoute && !routeHold(preferredRoute) &&
+        !unfit.has(`${preferredRoute}|RESEARCH_VERIFY`) && !unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`) &&
+        !otherHold(standingVerifyRoute) &&
+        (otherHold(preferredRoute) || await failedHereBefore(item.id, preferredRoute)) &&
+        !(await failedHereBefore(item.id, standingVerifyRoute))) {
+      // Retry on the other free route without handing the lease to the verifier.
+      // That verifier can read the result on the original route of this item.
+      defaultRoute = standingVerifyRoute;
+    }
+    const held = otherHold(defaultRoute);
+    if (held) return { ok: false, reason: held };
+    // The verifier cannot take this fragment, so there is no peer slot to defer to.
+    const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
     const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleModels, unfit, otherHold);
     if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
       return { ok: false, reason: 'this model’s answers for this kind of work are rejected; another model takes it' };
@@ -3915,9 +3996,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
-  if (systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
+  if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
       waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT')) &&
-      systemCommercialFreeLaneRoute(config, worker.model) && fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
+      fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
     one = await claimStandingBootstrap((packet) => ask(['RESEARCH_FRAGMENT'], packet));
   }
 
@@ -3974,9 +4055,12 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   } : { completer: input.completer, fetchSource: input.fetchSource, search: input.search };
   // Who actually answered each call, for the item's row; a producer answering a check voids that answer.
   const servedBy = new Set<string>();
-  const io = meteredIo(usage, providerIo, (model) => {
-    servedBy.add(model);
-    if (producers?.has(model)) throw new Error(`independence lost: answered by ${model}, a model that produced what this checks`);
+  const reportedModels = new Set<string>();
+  const io = meteredIo(usage, providerIo, (served, reported) => {
+    servedBy.add(served);
+    for (const model of reported) reportedModels.add(model);
+    const match = producers && [served, ...reported].find((model) => producers.has(model));
+    if (match) throw new Error(`independence lost: answered by ${match}, a model that produced what this checks`);
   });
   const ctx: Ctx = {
     worker,
@@ -4095,7 +4179,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     transientStrikes.delete(one.workItemId);
     if (routeOpen) clearRouteCooldowns(route);
     const produced = lineage.get(one.workItemId);
-    if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, servedBy);
+    if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, [...servedBy, ...reportedModels]);
   } else if (refund) {
     /*
      * The model or its provider failed, not the work: hand the item back with
@@ -4143,11 +4227,16 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     sessionRef: session,
     workloadClass: one.workType,
     outcome: ok ? 'SUBMITTED' : refund ? 'RELEASED_TRANSIENT' : 'FAILED_RETRYABLE',
-    // The route asked, and in `servedBy` the models that actually answered (a GPU slot's fallback included).
+    // The route asked, with serving route labels and reported model IDs recorded separately.
     reason: ok ? `model ${route}` : `model ${route}: ${ctx.why}`.slice(0, 480),
     durationMs: ms,
     evidenceClass: 'MEASURED',
-    measures: { usage: used, ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}), ...(ctx.discovery ? { discovery: ctx.discovery } : {}) },
+    measures: {
+      usage: used,
+      ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}),
+      ...(reportedModels.size > 0 ? { reportedModels: [...reportedModels] } : {}),
+      ...(ctx.discovery ? { discovery: ctx.discovery } : {}),
+    },
   });
   return { claimed: one, ok, ms };
 }

@@ -1677,6 +1677,54 @@ describe('a check is answered by a different model than produced it, whatever th
     expect((await getWorkItem(taken.claimed!.workItemId))?.state).toBe('QUEUED');
   });
 
+  it.each([
+    { verifierReports: ['provider/shared-model'], expected: false },
+    { verifierReports: ['provider/different-model', 'provider/shared-model'], expected: false },
+    { verifierReports: ['provider/different-model'], expected: true },
+  ])('checks reported model overlap after producer provenance is reloaded: $verifierReports', async ({ verifierReports, expected }) => {
+    const { resetProvenance, takeOne } = await import('../server/services/freeLane/worker.ts');
+    const { orchestration, fragment } = await packet(play.project.id);
+    const producerId = await enqueue(play.project.id, 'RESEARCH_FRAGMENT', orchestration, fragment);
+    const config: LaneConfig = { ...CONFIG, models: ['auto/producer-alias', 'auto/verifier-alias'] };
+    const workers = await ensureFreeWorkers(config);
+    const inner = model().completer;
+    const complete: Completer = async (lane, route, system, prompt, options) => {
+      const reports = route === config.models[0] ? ['provider/shared-model', 'auto/not-an-identity'] : verifierReports;
+      options?.onReportedModels?.(reports);
+      options?.onServed?.(route);
+      return inner(lane, route, system, prompt, options);
+    };
+    const io = { workers, config, completer: complete, fetchSource, search: async () => [] };
+
+    const research = await takeOne({ ...io, worker: workers[0]!, index: 0, spillover: true });
+    expect(research.claimed?.workItemId).toBe(producerId);
+    expect(research.ok).toBe(true);
+    resetProvenance();
+
+    const check = await takeOne({ ...io, worker: workers[1]!, index: 1, spillover: true });
+    expect(check.claimed?.workType).toBe('RESEARCH_VERIFY');
+    expect(check.ok).toBe(expected);
+    expect((await getWorkItem(check.claimed!.workItemId))?.state).toBe(expected ? 'SUCCEEDED' : 'QUEUED');
+    expect((await listClaimsForFragment(fragment.id)).some((claim) => claim.accepted)).toBe(expected);
+
+    const producerEvent = await getDb().get<{ measures: string }>(
+      "SELECT measures FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND outcome = 'SUBMITTED' AND work_item_id = ?",
+      [producerId],
+    );
+    expect(JSON.parse(producerEvent!.measures)).toMatchObject({
+      servedBy: ['auto/producer-alias'],
+      reportedModels: ['provider/shared-model'],
+      usage: { modelCalls: expect.any(Number) },
+    });
+    if (!expected) {
+      const failure = await getDb().get<{ reason: string }>(
+        "SELECT reason FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND work_item_id = ?",
+        [check.claimed!.workItemId],
+      );
+      expect(failure?.reason).toContain('independence lost: answered by provider/shared-model');
+    }
+  });
+
   it('names the model that actually answers a slot in the lane reading', async () => {
     const { routeLabel, servedRoute } = await import('../server/services/cheap/lane.ts');
     expect(servedRoute(GPU_CONFIG, GPU)).toEqual({ model: FREE, why: 'pod paused' });

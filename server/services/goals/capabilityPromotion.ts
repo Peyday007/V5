@@ -545,8 +545,7 @@ export async function productionCapabilityPorts(): Promise<CapabilityPorts> {
   const { productionPorts } = await import('../factory/program/ports.ts');
   const { edgesOf } = await import('../factory/program/map.ts');
   const { listDiscoveredDependencies } = await import('../../repos/factoryProgram.ts');
-  const { listProjects } = await import('../../repos/projects.ts');
-  const { listNeeds, getOpportunity } = await import('../../repos/cashPortfolio.ts');
+  const { listOpenNeedsAcrossProjects, getOpportunity } = await import('../../repos/cashPortfolio.ts');
   const { recordFactoryEvent } = await import('../../repos/factoryFleet.ts');
   const { newestFactoryEvent, newestFactoryEvents } = await import('./newestEvents.ts');
   const ports = productionPorts();
@@ -563,11 +562,7 @@ export async function productionCapabilityPorts(): Promise<CapabilityPorts> {
       }
       return out;
     },
-    async openNeeds() {
-      const out: CashNeed[] = [];
-      for (const project of await listProjects()) out.push(...(await listNeeds({ projectId: project.id, states: ['OPEN'] })));
-      return out;
-    },
+    openNeeds: listOpenNeedsAcrossProjects,
     opportunity: getOpportunity,
     async promotedHere(programId) {
       // Newest first: the first event seen for a requirement is its current

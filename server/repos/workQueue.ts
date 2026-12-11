@@ -1053,7 +1053,7 @@ export async function releaseWork(
 
 export type CancelResult =
   | { ok: true; item: WorkItem }
-  | { ok: false; reason: 'NOT_FOUND' | 'ALREADY_TERMINAL' };
+  | { ok: false; reason: 'NOT_FOUND' | 'ALREADY_TERMINAL' | 'CLAIMED' };
 
 /**
  * Give one work item more attempts, because a fault outside the work spent
@@ -1130,11 +1130,14 @@ export async function regrantWorkAttempts(input: {
  * cannot keep it alive.
  *
  * It does not claim that an effect already in flight was undone. Nothing here
- * can promise that, and Step 6 is where that conversation belongs.
+ * can promise that, and Step 6 is where that conversation belongs. An automatic
+ * retirement may require that no worker ever leased the item. In that mode a
+ * concurrent claim wins if it changes the generation first.
  */
 export async function cancelWork(
   workItemId: string,
   reason: string,
+  options?: { onlyNeverLeased?: boolean },
 ): Promise<CancelResult> {
   const db = getDb();
   const now = queueNow();
@@ -1146,12 +1149,19 @@ export async function cancelWork(
             lease_id = NULL, worker_id = NULL, lease_expires_at = NULL,
             leased_at = NULL, heartbeat_at = NULL,
             completed_at = ?, updated_at = ?
-      WHERE id = ? AND state IN ('QUEUED', 'LEASED')`,
+      WHERE id = ? AND state IN ('QUEUED', 'LEASED')
+        ${options?.onlyNeverLeased ? `
+          AND state = 'QUEUED' AND attempt_count = 0 AND lease_generation = 0
+          AND NOT EXISTS (SELECT 1 FROM work_leases WHERE work_item_id = work_items.id)
+        ` : ''}`,
     [bounded(reason, MAX_SUMMARY_CHARS) ?? 'cancelled', now, now, workItemId],
   );
   if (updated.changes !== 1) {
-    const row = await db.get<WorkItemRow>('SELECT id FROM work_items WHERE id = ?', [workItemId]);
-    return { ok: false, reason: row ? 'ALREADY_TERMINAL' : 'NOT_FOUND' };
+    const row = await db.get<Pick<WorkItemRow, 'state'>>('SELECT state FROM work_items WHERE id = ?', [workItemId]);
+    if (!row) return { ok: false, reason: 'NOT_FOUND' };
+    return { ok: false, reason: options?.onlyNeverLeased && (row.state === 'QUEUED' || row.state === 'LEASED')
+      ? 'CLAIMED'
+      : 'ALREADY_TERMINAL' };
   }
   await db.run(
     `UPDATE work_leases SET ended_at = ?, outcome = 'CANCELLED', detail = ?

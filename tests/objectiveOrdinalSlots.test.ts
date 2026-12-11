@@ -104,4 +104,47 @@ describe('ordinal slot schedules', () => {
       strategy: legacy, original: null, status: 'REJECTED', findings, rejectedBecause: [],
     }]).verdict).toBe('NEEDS_EVIDENCE');
   });
+
+  it('does not infer durations or remove missing dependency findings when checking a calendar path', () => {
+    const objective = interpretObjective({
+      title: 'Move the collection',
+      intent: 'Produce a plan to relocate the collection within one day.',
+      outcome: null,
+      dueAt: null,
+    });
+    const calendar = (dependency: string) => parseStrategy({
+      ...base,
+      timeDays: { low: 0.5, high: 0.5 },
+      steps: [
+        { id: 'a', action: 'Prepare the collection', days: 0.5, dependsOn: [] },
+        { id: 'b', action: 'Move the collection', days: 'unknown', dependsOn: [dependency] },
+      ],
+    }, sources, 'S1')!;
+    expect(calendar('a').steps[1]?.days).toBeNull();
+    expect(codeFindings(calendar('a'), objective)).toEqual([]);
+    expect(codeFindings(calendar('missing'), objective)).toEqual([
+      expect.objectContaining({ kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', by: 'CODE' }),
+    ]);
+  });
+
+  it('allows the inclusive elapsed cutoff when accumulated fractional days round above it', () => {
+    const objective = interpretObjective({
+      title: 'Move the collection',
+      intent: 'Produce a plan for moving the collection by the end of slot 3. Each slot is 2.4 hours.',
+      outcome: null,
+      dueAt: null,
+    });
+    const duration = objective.constraints.find((c) => c.id === 'deadline_slots')!.value!;
+    expect(0.1 + 0.1 + 0.1).toBeGreaterThan(duration);
+    const calendar = parseStrategy({
+      ...base,
+      timeDays: { low: duration, high: duration },
+      steps: [
+        { id: 'a', action: 'Prepare the collection', days: 0.1, dependsOn: [] },
+        { id: 'b', action: 'Move the collection', days: 0.1, dependsOn: ['a'] },
+        { id: 'c', action: 'Lock the display', days: 0.1, dependsOn: ['b'] },
+      ],
+    }, sources, 'S1', true)!;
+    expect(codeFindings(calendar, objective)).toEqual([]);
+  });
 });
