@@ -387,6 +387,58 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     }
   });
 
+  it.each([false, true])('honors the owning fence before the trailing objective (expired: %s)', async (expired) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let finishTargeted!: () => void;
+    const targetedGate = new Promise<void>((resolve) => { finishTargeted = resolve; });
+    const turns: Array<'OBJECTIVE' | 'TARGETED' | 'TARGETED_SETTLED'> = [];
+    let targetedCalls = 0;
+    let targetGuard: (() => boolean) | undefined;
+    const run = createGoalPlanningPass(
+      async (_now, options) => {
+        turns.push('TARGETED');
+        if (++targetedCalls === 2) {
+          targetGuard = options?.mayBegin;
+          await targetedGate;
+        }
+        turns.push('TARGETED_SETTLED');
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => {
+        turns.push('OBJECTIVE');
+        return { read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE', skipped: null };
+      },
+    );
+    const report = { passFailures: [] as { pass: string; error: string }[] };
+    let original: Promise<void> | undefined;
+    try {
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      turns.length = 0;
+      startGoalPlans(report, (options, mayBegin) => (original = run(options, mayBegin)));
+      expect(goalPlanningRuntime.pass?.ordinaryTurn).toMatchObject({ firstLane: 'TARGETED', objective: 'PENDING' });
+      expect(targetGuard?.()).toBe(true);
+      await vi.advanceTimersByTimeAsync(GOAL_PLANS_PASS_LIMIT_MS - (expired ? 0 : 1));
+      expect(targetGuard?.()).toBe(!expired);
+      finishTargeted();
+      await original;
+      await settleGoalPlans();
+      expect(turns).toEqual(expired ? ['TARGETED', 'TARGETED_SETTLED'] : ['TARGETED', 'TARGETED_SETTLED', 'OBJECTIVE']);
+      expect(goalPlanningRuntime.pass?.ordinaryTurn).toMatchObject({ objective: expired ? 'GUARD_ENDED' : 'ATTEMPTED' });
+      expect(goalPlanningRuntime.pass?.workSettledAt).toEqual(expect.any(String));
+      expect(goalPlanningRuntime.pass?.objectiveRelief).toBeUndefined();
+      turns.length = 0;
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      expect(turns).toEqual(['OBJECTIVE', 'TARGETED', 'TARGETED_SETTLED']);
+    } finally {
+      finishTargeted();
+      await original;
+      await settleGoalPlans();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([true, false])('admits one healthy objective turn beside timed-out targeted work (relief settles first: %s)', async (reliefFirst) => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     let releaseTargeted!: () => void;

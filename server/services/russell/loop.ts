@@ -4486,6 +4486,9 @@ export function createGoalPlanningPass(
         turn.objective = 'CAPPED_TARGETED';
       } else if (pass?.objectiveRelief) {
         turn.objective = 'PRIOR_RELIEF';
+      } else if (mayBeginTargeted && !mayBeginTargeted()) {
+        // Targeted work can settle after its guard, but cannot start a new read then.
+        turn.objective = 'GUARD_ENDED';
       } else {
         turn.objective = 'ATTEMPTED';
         await goalPlanningLane('OBJECTIVE', readObjective);
