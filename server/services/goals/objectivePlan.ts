@@ -775,17 +775,30 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
     for (const dep of step.dependsOn)
       if (!ids.has(dep)) out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: `step ${step.id} depends on "${dep}", which no step provides`, constraint: null, by: 'CODE' });
   // A cycle: no order exists in which the steps can be done.
-  const done = new Set<string>();
+  const finishDays = new Map<string, number>();
   let moved = true;
   while (moved) {
     moved = false;
     for (const step of s.steps)
-      if (!done.has(step.id) && step.dependsOn.every((d) => done.has(d) || !ids.has(d))) {
-        done.add(step.id);
+      if (!finishDays.has(step.id) && step.dependsOn.every((d) => finishDays.has(d) || !ids.has(d))) {
+        const earliestStart = Math.max(0, ...step.dependsOn.map((d) => finishDays.get(d) ?? 0));
+        // Only declared dependencies require serial time. Unknown durations
+        // contribute no known time to this lower bound.
+        finishDays.set(step.id, earliestStart + (step.days ?? 0));
         moved = true;
       }
   }
-  if (done.size < s.steps.length) out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: 'its steps depend on each other in a cycle, so no order can do them', constraint: null, by: 'CODE' });
+  if (finishDays.size < s.steps.length) {
+    out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: 'its steps depend on each other in a cycle, so no order can do them', constraint: null, by: 'CODE' });
+  } else if (!interp.commercial && s.timeDays) {
+    const reported = s.timeDays.low;
+    const duration = Math.max(0, ...finishDays.values());
+    const deadline = interp.constraints.find((c) => c.kind === 'DEADLINE' && c.unit === 'days' && c.value !== null &&
+      reported <= c.value && duration - c.value > 1 / 86_400_000);
+    if (deadline) {
+      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its required dependency chain takes at least ${duration} days, beyond the stated deadline (${deadline.statement})`, constraint: deadline.id, by: 'CODE' });
+    }
+  }
   // A commercial strategy with no buyer, price, volume, settlement or performer is model text, not a plan: one MAJOR finding per missing link.
   if (interp.commercial)
     for (const link of missingLinks(s))

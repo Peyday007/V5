@@ -369,6 +369,38 @@ describe('the repair loop', () => {
     expect(rounds.at(-1)!.found).toEqual([]);
   });
 
+  it('revises an impossible dependency schedule even if the critic reports no findings', async () => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const slow = {
+      ...strategy(0, false),
+      steps: [
+        { id: 'review', action: 'Review edited chapters', dependsOn: ['edit'], days: 35 },
+        { id: 'edit', action: 'Edit the chapters', dependsOn: [], days: 35 },
+      ],
+    };
+    const parallel = {
+      ...strategy(1, false),
+      steps: slow.steps.map((step) => ({ ...step, dependsOn: [] })),
+    };
+    const calls: ObjectiveRole[] = [];
+    const model: ObjectiveModel = async (role) => {
+      calls.push(role);
+      if (role === 'STRATEGIST') {
+        return JSON.stringify({ strategies: [slow, parallel, strategy(2, false), strategy(3, false)] });
+      }
+      if (role === 'REVISER') return JSON.stringify({ strategies: [strategy(0, false, 'S1')] });
+      return '{"findings":[]}';
+    };
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const [initial, repaired] = iterationsOf(reading);
+    expect(initial?.found).toEqual([expect.objectContaining({ strategy: 'S1', kind: 'INFEASIBLE_TIMING', by: 'CODE', detail: expect.stringContaining('70 days') })]);
+    expect(repaired?.fixed).toContainEqual(expect.objectContaining({ strategy: 'S1', kind: 'INFEASIBLE_TIMING', by: 'CODE' }));
+    expect(repaired?.introduced).toEqual([]);
+    expect(repaired?.stopped).toBe('NO_CRITICAL');
+    expect(s1(reading).status).toBe('SURVIVED');
+    expect(calls).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
+  });
+
   it('stops after two rounds that fix nothing, and rejects on the confirmed defect', async () => {
     const id = await goal('Write the operations handbook for our team within 90 days', 'A handbook the team uses');
     const { model, calls } = lane({ revise: () => 'broken' });
