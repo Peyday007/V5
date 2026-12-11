@@ -7663,6 +7663,8 @@ export async function advanceGoalPlans(
   options: {
     maxReads?: number;
     onPhase?: (phase: TargetedPlanningPhase, goalId?: string) => void;
+    /** The owning Russell guard still admits new work. An entered read and its publication can settle. */
+    mayBegin?: () => boolean;
     /** Tests only: the plan read, in place of `readGoalPlan`. */
     readPlan?: typeof readGoalPlan;
   } = {},
@@ -7679,7 +7681,9 @@ export async function advanceGoalPlans(
    * Ordering by the last reading makes a pass that is cut short leave the
    * goals it just read, never the ones it has not.
    */
-  const { onPhase } = options;
+  const { onPhase, mayBegin = () => true } = options;
+  const empty = { read: 0, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+  if (!mayBegin()) return empty;
   onPhase?.('LOAD_TARGETS');
   const goals = (
     await getDb().all<{ id: string; target_project_id: string | null; paused_at: string | null; due_at: string | null; execution_window_days: number | null; execution_started_at: string | null; last_read_at: string; last_failed_at: string }>(
@@ -7699,8 +7703,10 @@ export async function advanceGoalPlans(
   // The planning judge sweep runs under pressure too: it only cancels moot and moves stranded review/verification
   // items, and the continuation that also runs it is skipped while the database sheds (sessionPlanning.ts).
   {
+    if (!mayBegin()) return empty;
     onPhase?.('SWEEP_JUDGES');
     const { sweepPlanningJudges } = await import('../planning/sessionPlanning.ts');
+    if (!mayBegin()) return empty;
     await sweepPlanningJudges(now).catch((e) => console.warn(`planning judge sweep failed: ${String((e as Error)?.message ?? e)}`));
   }
   // Starter goals (no numerical target) are not in the list above, which is the money planner's. One created from the
@@ -7717,7 +7723,7 @@ export async function advanceGoalPlans(
     if (POOL_WIDE.has(classifyInfraFailure(error) ?? '')) throw error;
     failed.push(`${goalId}: ${errorText(error).slice(0, 200)}`);
   };
-  if (options.maxReads === undefined) {
+  if (options.maxReads === undefined && mayBegin()) {
     onPhase?.('LOAD_STARTERS');
     const starters = await getDb().all<{ id: string }>(
       `SELECT w.id FROM workstreams w
@@ -7726,6 +7732,7 @@ export async function advanceGoalPlans(
         ORDER BY w.created_at, w.id`,
     );
     for (const one of starters) {
+      if (!mayBegin()) break;
       onPhase?.('CONTINUE_STARTER', one.id);
       await continueSessionPlanning(one.id, now).catch((error: unknown) => ownFailure(one.id, error));
     }
@@ -7740,6 +7747,7 @@ export async function advanceGoalPlans(
       if (row.paused_at) continue;
       const due = effectiveDueAtOfRow(row, now);
       if (due !== null && Date.parse(due) <= now.getTime()) continue;
+      if (!mayBegin()) break;
       onPhase?.('CONTINUE_TARGET', row.id);
       await continueSessionPlanning(row.id, now).catch((error: unknown) => ownFailure(row.id, error));
     }
@@ -7764,11 +7772,13 @@ export async function advanceGoalPlans(
     let continued = 0;
     for (const row of turn) {
       if (continued >= THROTTLED_CONTINUATIONS) break;
+      if (!mayBegin()) break;
       onPhase?.('CONTINUE_TARGET', row.id);
       if ((await continueSessionPlanning(row.id, now).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
     }
   }
   for (const row of goals) {
+    if (!mayBegin()) break;
     try {
       const { id, target_project_id: projectId, paused_at: pausedAt } = row;
       // Before commercial execution starts the deadline is a full window away, never past (§119).
@@ -7784,6 +7794,7 @@ export async function advanceGoalPlans(
       // re-read, no search round, no construction (an operator PAUSE must stop
       // the planning and discovery spend, not only the queue's priority).
       if (pausedAt) continue;
+      if (!mayBegin()) break;
       // The planning session's continuation, on its own clock: a held search resumes when its condition clears. Deferred
       // under database pressure like every other optional pass (§63), and never past the deadline (C-10).
       // (The planning session's continuation ran for every goal before this loop: see above.)
@@ -7835,10 +7846,13 @@ export async function advanceGoalPlans(
       if (due !== 'REPAIRED' && row.failedAt > (Date.parse(last?.at ?? '') || 0) && now.getTime() - row.failedAt < PLAN_REFRESH_MS) due = null;
       if (!due) {
         // A protected research floor nothing serves: widen once from the reading held, whatever the top-up cadence says.
+        if (!mayBegin()) break;
         if (floor !== undefined && held) {
-          floorRequests.delete(id);
+          const spare = await cashSpareSurfaces(held.target.projectId);
+          if (!mayBegin()) break;
+          if (floorRequests.get(id) === floor) floorRequests.delete(id);
           onPhase?.('WIDEN_SEARCH', id);
-          const more = await widenGoalSearch(id, held, now, Math.max(0, await cashSpareSurfaces(held.target.projectId)));
+          const more = await widenGoalSearch(id, held, now, Math.max(0, spare));
           asked += more.asked;
           constructed += more.constructed;
           researched += more.researched;
@@ -7849,10 +7863,11 @@ export async function advanceGoalPlans(
         const toppedUp = lastTopUp.get(id) ?? 0;
         const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
         if (held?.needsMoreOpenings && !pastDue && now.getTime() - toppedUp >= GOAL_TOP_UP_MS) {
-          lastTopUp.set(id, now.getTime());
-          onPhase?.('WIDEN_SEARCH', id);
           const spare = await cashSpareSurfaces(held.target.projectId);
+          if (!mayBegin()) break;
+          lastTopUp.set(id, now.getTime());
           if (spare > 0) {
+            onPhase?.('WIDEN_SEARCH', id);
             const more = await widenGoalSearch(id, held, now, spare);
             asked += more.asked;
             constructed += more.constructed;
@@ -7862,7 +7877,9 @@ export async function advanceGoalPlans(
         continue;
       }
       // What a new opening moves, as it stood when this read began (`inputsTakenOver`).
+      if (!mayBegin()) break;
       const before = inputs ?? (await fingerprint());
+      if (!mayBegin()) break;
       let reading: PlanReading | null;
       try {
         onPhase?.('READ_PLAN', id);
@@ -7903,6 +7920,7 @@ export async function advanceGoalPlans(
         if (projectId) await recordDegraded(id, projectId, [`plan read: ${errorText(error)}`]).catch(() => 0);
         continue;
       }
+      // Finish the admitted plan's publication and evidence handoff even if its guard returned.
       onPhase?.('PUBLISH_PLAN', id);
       if (reading) lastReadings.set(id, reading);
       else lastReadings.delete(id);
@@ -7943,16 +7961,18 @@ export async function advanceGoalPlans(
       // What Brain holds cannot reach the goal however it is combined: look for
       // more, through the same discovery every bucket uses, instead of reading
       // the same openings again in thirty minutes.
-      if (reading && (reading.needsMoreOpenings || floor !== undefined)) {
-        onPhase?.('WIDEN_SEARCH', id);
+      if (mayBegin() && reading && (reading.needsMoreOpenings || floor !== undefined)) {
         const spare = await cashSpareSurfaces(reading.target.projectId);
-        const more = await widenGoalSearch(id, reading, now, Math.max(0, spare));
-        asked += more.asked;
-        constructed += more.constructed;
-        researched += more.researched;
-        if (floor !== undefined) {
-          floorRequests.delete(id);
-          await recordFloorWidening(id, floor, more);
+        if (mayBegin()) {
+          onPhase?.('WIDEN_SEARCH', id);
+          const more = await widenGoalSearch(id, reading, now, Math.max(0, spare));
+          asked += more.asked;
+          constructed += more.constructed;
+          researched += more.researched;
+          if (floor !== undefined) {
+            floorRequests.delete(id);
+            await recordFloorWidening(id, floor, more);
+          }
         }
       }
       // Taken after this pass's own writes (the research it started on openings

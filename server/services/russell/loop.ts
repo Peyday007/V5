@@ -946,7 +946,7 @@ export async function releaseStartedJudgeRoundStalls(limit = 200): Promise<strin
 export async function runPass(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
   name: string,
-  fn: () => Promise<unknown>,
+  fn: (mayBegin: () => boolean) => Promise<unknown>,
   limitMs?: number,
   timeoutContext?: () => string,
 ): Promise<boolean> {
@@ -979,7 +979,7 @@ export async function runPass(
     return false;
   }
   try {
-    await boundedPass(name, () => withActivity(`russell:${name}`, fn), limitMs);
+    await boundedPass(name, (mayBegin) => withActivity(`russell:${name}`, () => fn(mayBegin)), limitMs);
     return true;
   } catch (error) {
     const detail = error instanceof PassTimedOut && timeoutContext ? `${timeoutContext()}: ` : '';
@@ -1010,12 +1010,17 @@ const hungPasses = new Map<string, string>();
 
 export class PassTimedOut extends Error {}
 
-async function boundedPass(name: string, run: () => Promise<unknown>, limitMs = passLimitMs()): Promise<void> {
+async function boundedPass(name: string, run: (mayBegin: () => boolean) => Promise<unknown>, limitMs = passLimitMs()): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const started = new Date().toISOString();
-  const work = run();
+  const deadline = performance.now() + limitMs;
+  let expired = false;
+  const work = run(() => !expired && performance.now() < deadline);
   const limit = new Promise<'TIMED_OUT'>((resolve) => {
-    timer = setTimeout(() => resolve('TIMED_OUT'), limitMs);
+    timer = setTimeout(() => {
+      expired = true;
+      resolve('TIMED_OUT');
+    }, limitMs);
     (timer as { unref?: () => void }).unref?.();
   });
   try {
@@ -4403,7 +4408,7 @@ type GoalPlanningOptions = { maxReads?: number; objectiveRelief?: true };
 export function createGoalPlanningPass(
   targeted: typeof advanceGoalPlans = (now, options) => advanceGoalPlans(now, options),
   objective = advanceObjectivePlans,
-): (options: GoalPlanningOptions) => Promise<void> {
+): (options: GoalPlanningOptions, mayBeginTargeted?: () => boolean) => Promise<void> {
   let objectiveTurn = true;
   const readObjective = async () => {
     try {
@@ -4420,7 +4425,7 @@ export function createGoalPlanningPass(
       throw error;
     }
   };
-  return async (options) => {
+  return async (options, mayBeginTargeted) => {
     if (options.objectiveRelief) {
       // Keep the original TARGETED lane visible until it actually settles.
       await readObjective();
@@ -4444,10 +4449,12 @@ export function createGoalPlanningPass(
     }
     // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
     // failure is still the pass's on the cycle row. Anything else ends the pass as before.
+    if (mayBeginTargeted && !mayBeginTargeted()) return;
     const failure = await goalPlanningLane('TARGETED', () => {
       const lane = goalPlanningRuntime.lane;
       return targeted(new Date(), {
         ...options,
+        mayBegin: mayBeginTargeted,
         onPhase: (phase, goalId) => {
           if (lane) lane.targeted = { phase, startedAt: new Date().toISOString(), goalId: goalId ?? null };
         },
@@ -4492,7 +4499,7 @@ function recordGoalPlanningFailures(report: Pick<TickReport, 'passFailures'>): v
 
 export function startGoalPlans(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
-  run: (options: GoalPlanningOptions) => Promise<unknown> = runGoalPlanningPass,
+  run: (options: GoalPlanningOptions, mayBeginTargeted?: () => boolean) => Promise<unknown> = runGoalPlanningPass,
   mode?: 'RELIEF_ONLY',
 ): boolean {
   const now = new Date();
@@ -4551,11 +4558,11 @@ export function startGoalPlans(
   goalPlansInFlight = runPass(
     own,
     'goal-plans',
-    async () => {
+    async (mayBegin) => {
       goalPlanningRuntime.checkpoint = { at, decision: 'STARTED' };
       goalPlanningRuntime.pass = pass;
       try {
-        await run(options);
+        await run(options, mayBegin);
       } finally {
         pass.workSettledAt = new Date().toISOString();
       }
