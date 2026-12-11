@@ -1866,7 +1866,7 @@ interface CallLog {
   errors: string[];
   /** Calls asked again after an availability failure. */
   retries?: number;
-  /** Within this reading, which critic route last recovered a timeout. */
+  /** Within this reading, which critic route last recovered a timeout or observed writer overlap. */
   preferAlternateCritic?: boolean;
   carriedWriterRoutes?: WriterRoutes;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
@@ -1922,7 +1922,7 @@ async function ask<T>(
   let reason = 'the reading spent its budget before the call';
   let attempts = 0;
   let noProgress: { value: T; retryHint: string } | null = null;
-  let timedOutCritic: string | undefined;
+  let firstCriticFailure: { route: string; overlappingWriterModels?: string[] } | undefined;
   const preferAlternateCritic = log.preferAlternateCritic ?? false;
   for (let attempt = 0; attempt < OBJECTIVE_CALL_ATTEMPTS; attempt++) {
     const left = deadline - Date.now();
@@ -1955,8 +1955,12 @@ async function ask<T>(
     } catch (error) {
       record('FAILED');
       reason = String((error as Error)?.message ?? error).slice(0, 160);
-      if (role === 'CRITIC' && attempt === 0 && ((error as Error)?.name === 'TimeoutError' || /\b(timed out|timeout)\b/i.test(reason))) {
-        timedOutCritic = requestedModel;
+      if (role === 'CRITIC' && attempt === 0 && requestedModel) {
+        const writerModels = writerRoutesFrom(log.attempts, log.carriedWriterRoutes).reportedModels;
+        const overlap = writerModels?.some((name) => reportedModels.includes(name));
+        if (overlap || (error as Error)?.name === 'TimeoutError' || /\b(timed out|timeout)\b/i.test(reason)) {
+          firstCriticFailure = { route: requestedModel, overlappingWriterModels: overlap ? writerModels : undefined };
+        }
       }
       log.errors.push(`${role}: ${reason}`);
       continue;
@@ -1971,7 +1975,11 @@ async function ask<T>(
         continue;
       }
       record('ANSWERED');
-      if (timedOutCritic && requestedModel && requestedModel !== timedOutCritic && servedModel === requestedModel) {
+      // A usable alternate after an observed identity overlap needs its own
+      // non-overlapping report to become the next round's first choice.
+      const writerModels = firstCriticFailure?.overlappingWriterModels;
+      if (firstCriticFailure && requestedModel && requestedModel !== firstCriticFailure.route && servedModel === requestedModel &&
+          (!writerModels || (reportedModels.length > 0 && !reportedModels.some((name) => writerModels.includes(name))))) {
         log.preferAlternateCritic = !preferAlternateCritic;
       }
       return { ok: true, value };
