@@ -223,8 +223,8 @@ export async function leaseHistory(items: readonly Pick<MeterItem, 'id'>[], now:
 export async function planningDurationSamples(now: Date): Promise<{ samples: DurationSample[]; queueSamples: { kind: string; minutes: number }[] }> {
   const from = new Date(now.getTime() - 30 * DAY).toISOString();
   const types = Object.values(KIND_TYPES).flat();
-  const rows = await getDb().all<{ work_type: string; state: string; created_at: string; leased_at: string | null; completed_at: string | null; attempt_count: number | string }>(
-    `SELECT work_type, state, created_at, leased_at, completed_at, attempt_count FROM work_items
+  const rows = await getDb().all<{ work_type: string; state: string; created_at: string; leased_at: string | null; completed_at: string | null; attempt_count: number | string; lease_generation: number | string }>(
+    `SELECT work_type, state, created_at, leased_at, completed_at, attempt_count, lease_generation FROM work_items
       WHERE work_type IN (${types.map(() => '?').join(',')}) AND state IN ('SUCCEEDED', 'FAILED') AND completed_at >= ? AND leased_at IS NOT NULL
       ORDER BY completed_at DESC LIMIT 2000`,
     [...types, from],
@@ -233,8 +233,10 @@ export async function planningDurationSamples(now: Date): Promise<{ samples: Dur
   const samples: DurationSample[] = rows
     .filter((r) => r.completed_at && r.leased_at)
     .map((r) => ({ kind: kindOf(r.work_type), minutes: Math.max(0, (Date.parse(r.completed_at!) - Date.parse(r.leased_at!)) / 60_000), failed: r.state === 'FAILED' || n(r.attempt_count) > 1, source: `work_items ${r.work_type} (last lease)` }));
+  // A handback refunds attempt_count but never lease_generation. Only the
+  // first generation's leased_at is the first claim of a completed item.
   const queueSamples = rows
-    .filter((r) => r.leased_at && n(r.attempt_count) <= 1)
+    .filter((r) => r.leased_at && n(r.attempt_count) <= 1 && n(r.lease_generation) === 1)
     .map((r) => ({ kind: kindOf(r.work_type), minutes: Math.max(0, (Date.parse(r.leased_at!) - Date.parse(r.created_at)) / 60_000) }));
   return { samples, queueSamples };
 }
