@@ -540,7 +540,7 @@ export async function researchGoalPaths(input: {
          * Another path's question that never became research — no candidate, its own request key — is not research
          * under way, and nothing here launches it, so it does not stand in for research: it is left as it is — its own
          * completion condition closes it when the card field lands — and this pass asks under its own key, within the
-         * same caps. (The 68 "Who does the work for …" openings were the same-key case below, not this one.)
+         * same caps.
          */
         const never = neverBecameResearch(a, key);
         if (never === 'ELSEWHERE') {
@@ -549,8 +549,9 @@ export async function researchGoalPaths(input: {
         }
         /*
          * The same question under this pass's own key — the shape production raises it in (operate.ts and every other
-         * FIELD:<field> raiser use `questionKey(opening, field)`, so the 68 "Who does the work for …" needs were all
-         * this case) — that never became research is not research under way either. Re-raising it would only
+         * FIELD:<field> raiser use `questionKey(opening, field)`) that never became research is not research under
+         * way either. (`startDependentWork` launches such a need on its own tick unless a launch gate holds it, so this
+         * case is a need that gate refused; the gate's reason is noted below.) Re-raising it would only
          * withdraw and re-raise the same key on every pass, so it is started here, through the one per-need launcher
          * (`startNeedWork`) with every launch gate it applies; a refusal is noted with its reason rather than read as
          * "being researched" for ever (tests/pathResearchFulfillmentPlaceholder.test.ts, tests/quant/knowledge.ts).
@@ -584,7 +585,7 @@ export async function researchGoalPaths(input: {
         }
         const alive = await researchAlive(a.candidateId);
         if (alive) actedHere = true;
-        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
+        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago; its finished research is with the application pass until then'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
         waiting = true;
         break;
       }
@@ -728,12 +729,21 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
 }
 
 /**
- * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
+ *
+ * A DONE mission's question is the application pass's (`applyResearchAnswers`) first — but only for the window it has
+ * to apply it. That pass runs every tick, and an answer it can write closes the question (its completion condition is
+ * the card field). A question still OPEN a full REASK_AFTER_MS after its mission finished is one whose findings the
+ * pass reported as unanswered (no claim it could write: NO_SUPPORT, a refusal the evidence carries), and nothing else
+ * ever re-asks it: `startDependentWork` skips a need that has an idea, and this pass read it as "with the application
+ * pass" for ever. That was the cause the "Who does the work for …" openings stayed blocked on
+ * (ORIGINATED:UNMET_NEED:field-fulfillment, reviewer finding repair-F3): their research finished, settled nothing, and
+ * was never asked another way. It is now an attempt that ended without an answer, re-asked by the next method on the
+ * same ladder (`nextApproach`), and exhausted after MAX_ASKINGS on unchanged evidence like every other.
  */
-async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
+export async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
+  if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
   return { reason: ending.reason };
 }

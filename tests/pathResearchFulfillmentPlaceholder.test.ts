@@ -21,7 +21,10 @@ import { questionKey } from '../server/services/cash/conditions.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { RESEARCH_ATTEMPT_EVENT, REASK_AFTER_MS, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { launchMission } from '../server/repos/russellMissions.ts';
+import { cashEventsOfKind } from '../server/repos/cashMode.ts';
+import { getDb } from '../server/db/database.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -99,5 +102,48 @@ describe('the card pass\'s FIELD:fulfillment need that never became research (OR
     expect(await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false })).toEqual([]);
     expect((await fulfillmentNeeds(id)).map((n) => n.id)).toEqual([need]);
     expect((await getNeed(need))!.candidateId).toBe(idea.id);
+  });
+});
+
+/**
+ * Reviewer finding repair-F3: `startDependentWork` already launches every candidate-less question need unless a gate
+ * holds it, so "never became research" was not why the 68 stayed open. What nothing re-asked was research that FINISHED
+ * and settled nothing: the application pass reports it unanswered (no claim it can write), the need stays OPEN with its
+ * idea, `startDependentWork` skips a need that has an idea, and this pass read a DONE mission as "with the application
+ * pass" for ever.
+ */
+describe('a fulfillment question whose research finished without settling it (repair-F3)', () => {
+  /** The need's research ran to DONE at `at`; its findings never reached the card (the field is still empty). */
+  async function finishedWithoutAnswer(needId: string, at: Date): Promise<void> {
+    const idea = await createCandidate({ projectId, title: 'who does the work', statement: 'For this specific opening — name the provider.' });
+    expect(await setNeedCandidate(needId, idea.id)).toBe(true);
+    const { mission } = await launchMission({ projectId, visibility: 'SHARED', objective: 'who does the work', whyNow: 'card field', idempotencyKey: `m:${idea.id}`, candidateId: idea.id });
+    await getDb().run(`UPDATE russell_missions SET state = 'DONE', completed_at = ?, updated_at = ? WHERE id = ?`, [at.toISOString(), at.toISOString(), mission.id]);
+  }
+
+  it('reproduces the stall inside the application window, then asks it another way once that window has passed', async () => {
+    const id = await opening('Commercial mechanical construction and service');
+    const need = await cardPassNeed(id);
+    await finishedWithoutAnswer(need, now);
+
+    // Inside the window the application pass may still write the answer: nothing is re-asked.
+    const early: string[] = [];
+    expect(await researchGoalPaths({ reading: reading(id), projectId, now: new Date(now.getTime() + REASK_AFTER_MS / 2), dryRun: false, trace: early })).toEqual([]);
+    expect(early.some((t) => t.includes('with the application pass until then'))).toBe(true);
+    expect((await fulfillmentNeeds(id)).map((n) => n.id)).toEqual([need]);
+
+    // A full window later the question is still open: the findings settled nothing. It is no longer read as in progress.
+    const later = new Date(now.getTime() + 2 * REASK_AFTER_MS);
+    const raised = await researchGoalPaths({ reading: reading(id), projectId, now: later, dryRun: false });
+    expect(raised).toHaveLength(1);
+    expect((await getNeed(need))!.state).toBe('WITHDRAWN');
+    const open = await fulfillmentNeeds(id);
+    expect(open.map((n) => n.id)).toEqual(raised);
+    expect(open[0]!.requestKey).toBe(`question:${id}:fulfillment`);
+    // Never the identical search twice: the direct approach finished without an answer, so other sources are read.
+    expect(open[0]!.nextStep).toMatch(/Do not repeat that approach/);
+    expect(open[0]!.nextStep).toMatch(/findings did not settle the question/);
+    const events = (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>);
+    expect(events[events.length - 1]).toMatchObject({ needId: raised[0], field: 'fulfillment', link: 'FULFILMENT', method: 'OTHER_SOURCES', tried: ['DIRECT'] });
   });
 });
