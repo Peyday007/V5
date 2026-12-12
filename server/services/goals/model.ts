@@ -711,6 +711,8 @@ export async function assembleGoals(options: {
    */
   onlyArchivedGoal?: string;
   now?: string;
+  /** Current assembly step for the durable Goals pass observer. */
+  onPhase?: (phase: string) => void;
 }): Promise<GoalsSnapshot> {
   const now = options.now ?? new Date().toISOString();
   let fleet: Promise<FleetSnapshot> | null = null;
@@ -723,6 +725,7 @@ export async function assembleGoals(options: {
     }
     return found;
   };
+  options.onPhase?.('assemble-goals:read-workstreams');
   const all = await listWorkstreams({ projectIds: null, includeArchived: true });
   const visible = new Set(
     (options.projectIds === null
@@ -731,6 +734,7 @@ export async function assembleGoals(options: {
     ).map((one) => one.id),
   );
 
+  options.onPhase?.('assemble-goals:read-links');
   const links = await listAllLiveLinks(all.map((one) => one.id));
   const linksBy = new Map<string, WorkstreamLink[]>();
   for (const link of links) {
@@ -742,6 +746,7 @@ export async function assembleGoals(options: {
   // First pass: what every goal's rows say, over the whole Brain, because a
   // dependency's lifecycle and a priority rank are both facts about goals the
   // caller may not be able to read.
+  options.onPhase?.('assemble-goals:linked-work');
   const targets = new Map<string, TargetReading | null>();
   const base = new Map<
     string,
@@ -791,6 +796,7 @@ export async function assembleGoals(options: {
   const dependsOn = (id: string) =>
     (linksBy.get(id) ?? []).filter((one) => one.kind === 'WORKSTREAM' && one.relation === 'DEPENDS_ON');
 
+  options.onPhase?.('assemble-goals:rank-snapshots');
   const facts: PriorityFacts[] = [];
   for (const { goal, lifecycle, resolved } of base.values()) {
     if (lifecycle === 'ARCHIVED') continue;
@@ -819,6 +825,7 @@ export async function assembleGoals(options: {
   const ranked = new Map(rankGoals(facts).map((one) => [one.id, one]));
   const snapshots = await latestSnapshots([...ranked.keys()]);
 
+  options.onPhase?.('assemble-goals:work-dispatch-view');
   const projectNames = new Map<string, string | null>();
   const authorityByProject = new Map<string, { research: string; commercial: string | null }>();
   const ownerNames = new Map<string, string | null>();

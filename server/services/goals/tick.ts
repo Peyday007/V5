@@ -352,7 +352,7 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
   // and there are more of them after every deploy. A hold one left behind is
   // released below, and its owner read directly (tests/goalTickCost.test.ts).
   options?.onPhase?.('assemble-goals');
-  const snapshot = await assembleGoals({ projectIds: null, includeArchived: false, now: options?.now });
+  const snapshot = await assembleGoals({ projectIds: null, includeArchived: false, now: options?.now, onPhase: options?.onPhase });
   const report: GoalTickReport = {
     goals: snapshot.goals.length,
     held: [],
