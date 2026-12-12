@@ -2834,6 +2834,20 @@ export function refundsFailure(input: {
   return strikes < 3 || searchOutage;
 }
 
+/**
+ * The item loop's refund decision for a failed item, exactly as `takeOneWith` makes it: the item's own refunded
+ * hand-backs read from its lease rows (`itemRefundsSoFar`), then `refundsFailure`. One function so the loop and
+ * tests/freeLaneAttemptAccounting.test.ts run the same code — a ceiling read any other way (the old
+ * `refundedReleasesSoFar`, which counted provider outages and shutdown hand-backs) fails that test
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:277b2c293c9a2745).
+ */
+export async function refundsFailedItem(
+  claimed: Pick<ClaimedWork, 'workItemId' | 'leaseGeneration' | 'attemptNumber'>,
+  failure: { transient: boolean; brainUnavailable: boolean; searchOutage: boolean; providerFailure: boolean; strikes: number },
+): Promise<boolean> {
+  return refundsFailure({ ...failure, releasesSoFar: await itemRefundsSoFar(claimed) });
+}
+
 /** Models whose recent free-lane items all failed, from the lane's own events. */
 async function failingModels(now = Date.now()): Promise<Set<string>> {
   const since = new Date(now - 30 * 60_000).toISOString();
@@ -4211,7 +4225,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * resumes with its work when search answers again.
    */
   const strikes = transient || brainUnavailable || searchOutage ? (transientStrikes.get(one.workItemId) ?? 0) + 1 : 0;
-  const refund = refundsFailure({ transient, brainUnavailable, searchOutage, providerFailure, strikes, releasesSoFar: await itemRefundsSoFar(one) });
+  const refund = await refundsFailedItem(one, { transient, brainUnavailable, searchOutage, providerFailure, strikes });
   // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
   // mostly failed is its re-probe, and does not reopen it to every cooled item (CAP-16-3).
   // A check voided because a producer answered it says nothing about the route's health.
