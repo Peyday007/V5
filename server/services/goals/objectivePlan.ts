@@ -1849,9 +1849,19 @@ export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedSt
   if (decision.verdict !== 'NEEDS_EVIDENCE') return [];
   if (forbidsExternalResearch(ownerIntent)) return [];
   const lead = judged.find((j) => j.strategy.key === decision.chosen);
-  const unknowns = lead
-    ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement)
-    : judged.flatMap((j) => j.findings.filter((f) => f.severity === 'CRITICAL' && f.kind === 'UNSUPPORTED_ASSUMPTION').map((f) => f.detail));
+  const unknowns = lead ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement) : [];
+  if (!lead) {
+    const afterConstraintRepair: string[] = [];
+    for (const strategy of judged) {
+      // An answer alone cannot resolve this strategy's code-confirmed breach.
+      // Keep its questions for repair, behind questions without that breach.
+      const target = constraintFindings(strategy).some((finding) => finding.by === 'CODE') ? afterConstraintRepair : unknowns;
+      for (const finding of strategy.findings) {
+        if (finding.severity === 'CRITICAL' && finding.kind === 'UNSUPPORTED_ASSUMPTION') target.push(finding.detail);
+      }
+    }
+    unknowns.push(...afterConstraintRepair);
+  }
   const objective = interp.objective.slice(0, 300);
   const seen = new Set<string>();
   const out: Need[] = [];
