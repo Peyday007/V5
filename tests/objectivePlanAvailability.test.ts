@@ -628,3 +628,55 @@ it('uses the successful timeout retry for later re-critiques without carrying it
   const next = (await read(nextId))!.reading;
   expect((next.calls.attempts as Attempt[]).find(({ role }) => role === 'CRITIC')?.requestedModel).toBe('critic');
 });
+
+it('records bounded completion metadata for an empty independent retry from the original response', async () => {
+  const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+  const writer = 'writer-coding';
+  const primary = 'auto/best-coding';
+  const alternate = 'alternate-coding';
+  const writerModel = 'openai/gpt-oss-20b';
+  const unpersisted = 'unpersisted reasoning and provider usage details';
+  const calls: { route: string; maxTokens: number }[] = [];
+  vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => {
+    const body = JSON.parse(String(request.body));
+    calls.push({ route: body.model, maxTokens: body.max_tokens });
+    const ref = /(goal:[a-z0-9_]+:intent)/i.exec(body.messages[1].content)?.[1] ?? 'none';
+    if (body.model === writer) {
+      return Response.json({
+        model: writerModel,
+        choices: [{ message: { content: JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) }) } }],
+      });
+    }
+    if (body.model === primary) {
+      return Response.json({ model: writerModel, choices: [{ message: { content: '{"findings":[]}' } }] });
+    }
+    return Response.json({
+      model: 'nvidia/nemotron',
+      choices: [{ finish_reason: 'length', message: { content: '', reasoning_content: unpersisted } }],
+      usage: { completion_tokens: body.max_tokens, provider_details: unpersisted },
+    });
+  });
+  try {
+    const model = laneObjectiveModel({ config: {
+      url: 'http://router.test/v1', key: null, models: [writer, primary],
+      dailyBudget: 10, timeoutMs: 1000, alternateModel: alternate,
+    } })!;
+    const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+    expect(reading.verdict).toBe('DEGRADED');
+    expect(reading.chosenStrategy).toBeNull();
+    expect(calls.map(({ route }) => route)).toEqual([writer, primary, alternate]);
+    const last = calls[2]!.maxTokens;
+    expect(last).toBeGreaterThan(0);
+    expect(reading.calls.attempts).toEqual([
+      expect.objectContaining({ role: 'STRATEGIST', outcome: 'ANSWERED' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'FAILED', requestedModel: primary }),
+      expect.objectContaining({
+        role: 'CRITIC', outcome: 'REFUSED', requestedModel: alternate, refusalCategory: 'EMPTY_ANSWER',
+        completion: { maxTokens: last, finishReason: 'length', completionTokens: last },
+      }),
+    ]);
+    expect(JSON.stringify(reading)).not.toContain(unpersisted);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
