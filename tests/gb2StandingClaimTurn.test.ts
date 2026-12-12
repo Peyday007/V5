@@ -220,6 +220,14 @@ it('reads the active reserved role pair without provisioning, dispatching, or ma
   await expect(exact).resolves.toEqual(expected);
   await expect(ordinary).resolves.toBeNull();
   expect(standingVerificationObservation()?.outcome).toBe('PAIR_READY');
+  resetFreeLaneMemberships();
+  await expect(standingVerificationRecoveryExecutors(reserved.projectId)).resolves.toBeNull();
+  await expect(standingVerificationRecoveryExecutors(reserved.projectId, { confirmStalledMemberships: true })).resolves.toEqual(expected);
+  await db.run('UPDATE project_memberships SET scopes = ? WHERE project_id = ? AND principal_id = ?',
+    [JSON.stringify(['project:read']), reserved.projectId, workers[1]!.workerId]);
+  resetFreeLaneMemberships();
+  await expect(standingVerificationRecoveryExecutors(reserved.projectId, { confirmStalledMemberships: true })).resolves.toBeNull();
+  expect(standingVerificationObservation()?.outcome).toBe('PROJECT_MEMBERSHIP_NOT_ACTIVE');
   expect(standingVerificationRoleWitness(reserved.projectId, workers, config, Date.now() + 61_000)).toBeNull();
   vi.stubEnv('BRAIN_GB2_STOP', '1');
   expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toBeNull();

@@ -26,6 +26,8 @@ import { availableParallelism } from 'node:os';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { getDb } from '../../db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { CONNECTOR_SCOPES } from '../../domain/types.ts';
+import { getMembership } from '../../repos/identity.ts';
 import { recordBinEvent } from '../../repos/bins.ts';
 import { databasePoolReadings } from '../../db/database.ts';
 import { longestCheckoutSince, recentInfraFailures } from '../../db/infra.ts';
@@ -985,7 +987,8 @@ export function adaptivePoolRunning(): boolean {
 /** The current adaptive pool's scoped structural verdict for a fresh attempt. */
 type StandingVerificationObservation = {
   at: string;
-  outcome: StandingVerificationRoleRefusal | 'POOL_UNAVAILABLE' | 'CONFIG_MISMATCH' | 'SLOTS_INACTIVE' | 'PAIR_READY';
+  outcome: StandingVerificationRoleRefusal | 'POOL_UNAVAILABLE' | 'CONFIG_MISMATCH' | 'SLOTS_INACTIVE' | 'PAIR_READY' |
+    'PROJECT_MEMBERSHIP_NOT_ACTIVE' | 'PROJECT_MEMBERSHIP_READ_FAILED';
 };
 
 let lastStandingVerificationObservation: StandingVerificationObservation | null = null;
@@ -996,24 +999,46 @@ export function standingVerificationObservation(): StandingVerificationObservati
 
 export async function standingVerificationRecoveryExecutors(
   projectId: string,
+  options: { confirmStalledMemberships?: boolean } = {},
 ): Promise<{ researcherWorkerId: string; verifierWorkerId: string } | null> {
-  const at = Date.now();
   const observe = (outcome: StandingVerificationObservation['outcome']) => {
     if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
-      lastStandingVerificationObservation = { at: new Date(at).toISOString(), outcome };
+      lastStandingVerificationObservation = { at: new Date().toISOString(), outcome };
     }
     return null;
   };
   if (stopped || !adaptivePoolRunning() || workersCache.length !== 2) return observe('POOL_UNAVAILABLE');
   const config = poolOptions.config ?? laneConfig();
   if (!config || config.models.length !== workersCache.length) return observe('CONFIG_MISMATCH');
-  const active = workersCache.every((worker, index) => {
-    const pool = pools.get(worker.model);
-    return config.models[index] === worker.model && pool?.worker.workerId === worker.workerId &&
-      pool.target > 0 && pool.running > 0;
+  const workers = workersCache;
+  const observedGeneration = generation;
+  const active = () => !stopped && adaptivePoolRunning() && generation === observedGeneration &&
+    workers === workersCache && workers.every((worker, index) => {
+      const pool = pools.get(worker.model);
+      return config.models[index] === worker.model && pool?.worker.workerId === worker.workerId &&
+        pool.target > 0 && pool.running > 0;
+    });
+  if (!active()) return observe('SLOTS_INACTIVE');
+  const roleReading: { refusal?: StandingVerificationRoleRefusal } = {};
+  let pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), (reason) => {
+    roleReading.refusal = reason;
+    observe(reason);
   });
-  if (!active) return observe('SLOTS_INACTIVE');
-  const pair = standingVerificationRoleWitness(projectId, workersCache, config, at, observe);
+  // A native worker may stay on one answer longer than the claim cache lives.
+  // For an already-selected stalled hold, read only the two exact memberships.
+  // This does not provision, warm the ordinary claim cache or call a provider.
+  if (!pair && options.confirmStalledMemberships && projectId === SYSTEM_COMMERCIAL_PROJECT_ID &&
+      roleReading.refusal === 'PROJECT_MEMBERSHIP_NOT_CACHED') {
+    const memberships = await Promise.all(workers.map((worker) => getMembership(projectId, 'WORKER', worker.workerId)))
+      .catch(() => null);
+    if (!memberships) return observe('PROJECT_MEMBERSHIP_READ_FAILED');
+    if (!memberships.every((membership) => membership?.active &&
+        CONNECTOR_SCOPES.every((scope) => membership.scopes.includes(scope)))) {
+      return observe('PROJECT_MEMBERSHIP_NOT_ACTIVE');
+    }
+    if (!active()) return observe('SLOTS_INACTIVE');
+    pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), observe, workers.map((worker) => worker.workerId));
+  }
   if (pair) observe('PAIR_READY');
   return pair;
 }
