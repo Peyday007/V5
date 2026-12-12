@@ -46,6 +46,7 @@ import { getCurrentExtractionRun } from '../server/repos/extraction.ts';
 import { listDocuments } from '../server/repos/documents.ts';
 import { authorityNow } from '../server/repos/russellAuthority.ts';
 import { getActiveSystemCommercialDiscoveryGrant } from '../server/services/industry/systemCommercialAuthority.ts';
+import { readStandingVerificationRecovery } from '../server/services/research/packetRunner.ts';
 
 function flag(name: string): string | null {
   const argv = process.argv.slice(2);
@@ -103,6 +104,15 @@ async function reportStandingAuthority(packet: ResearchOrchestration): Promise<v
   }
   const held = link.state === 'HELD' && link.expires_at > checkedAt;
   console.log(`  mission hold    ${link.reservation_id}   ${link.state}   expires ${link.expires_at}   held and unexpired ${held ? 'yes' : 'no'}`);
+  const recovery = await readStandingVerificationRecovery(packet.id);
+  if (!recovery) {
+    console.log('  standing recovery selector   exact packet does not match');
+    return;
+  }
+  console.log(`  standing recovery selector   verifier ${recovery.workId} fragment ${recovery.fragmentId}` +
+    `   selected next ${recovery.selectedNext ? 'yes' : 'no'}   stalled hold ${recovery.stalledHold ? 'yes' : 'no'}`);
+  const prior = recovery.priorResearchWorkerIds;
+  console.log(`  prior research lease workers   ${prior.length === 3 ? 'first 3: ' : ''}${prior.join(', ') || 'none'}`);
 }
 
 async function main(): Promise<void> {

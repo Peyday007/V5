@@ -3177,7 +3177,7 @@ interface StandingVerificationCandidate {
 
 class StandingVerificationReadmissionRefused extends Error {}
 
-async function standingVerificationCandidate(lock = false): Promise<StandingVerificationCandidate | undefined> {
+async function standingVerificationCandidate(lock = false, orchestrationId?: string): Promise<StandingVerificationCandidate | undefined> {
   const db = getDb();
   const now = authorityNow();
   const stalledBefore = new Date(Date.parse(now) - STALLED_HOLD_HOURS * 3_600_000).toISOString();
@@ -3207,10 +3207,32 @@ async function standingVerificationCandidate(lock = false): Promise<StandingVeri
                            AND other.id <> w.id AND other.state IN ('QUEUED', 'LEASED'))
         AND NOT EXISTS (SELECT 1 FROM research_passes pass WHERE pass.fragment_id = f.id AND pass.pass_key = 'VERIFICATION')
         AND NOT EXISTS (SELECT 1 FROM idempotency_operations effect WHERE effect.work_item_id = w.id)
+        ${orchestrationId === undefined ? '' : 'AND o.id = ?'}
       ORDER BY stalled_hold, r.opened_at, r.id, w.id LIMIT 1
       ${lock && db.dialect === 'postgres' ? 'FOR UPDATE OF r, m, g, h, o, f' : ''}`,
-    [now, stalledBefore, SYSTEM_COMMERCIAL_PROJECT_ID, now, stalledBefore, queueNow()],
+    [now, stalledBefore, SYSTEM_COMMERCIAL_PROJECT_ID, now, stalledBefore, queueNow(),
+      ...(orchestrationId === undefined ? [] : [orchestrationId])],
   );
+}
+
+/** Exact packet observation only. Live role eligibility belongs to the running recovery lane. */
+export async function readStandingVerificationRecovery(orchestrationId: string) {
+  const exact = await standingVerificationCandidate(false, orchestrationId);
+  if (!exact) return null;
+  const next = await standingVerificationCandidate();
+  const holders = await getDb().all<{ worker_id: string }>(
+    `SELECT DISTINCT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+      WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT'
+      ORDER BY l.worker_id LIMIT 3`,
+    [exact.fragment_id],
+  );
+  return {
+    workId: exact.work_id,
+    fragmentId: exact.fragment_id,
+    selectedNext: next?.work_id === exact.work_id,
+    stalledHold: exact.stalled_hold === 1,
+    priorResearchWorkerIds: holders.map((row) => row.worker_id),
+  };
 }
 
 /** Resume one dedicated bootstrap whose exact verifier is excluded by both native research leases. */
