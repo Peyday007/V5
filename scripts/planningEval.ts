@@ -22,6 +22,8 @@ import { EVALUATION_GOAL_ACTOR_PREFIX } from '../server/domain/binPurpose.ts';
 
 const argv = process.argv.slice(2);
 const command = argv[0] ?? '';
+// The workflow can run this script against an earlier serving revision.
+const defectDeltaBasis = 'Critical finding keys compared across rounds. A new key can be newly reported, escalated or reclassified. Revision attribution is unknown.';
 function flag(name: string): string | undefined {
   const i = argv.indexOf(`--${name}`);
   return i >= 0 ? argv[i + 1] : undefined;
@@ -233,7 +235,7 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
     if (Array.isArray(reading?.decision.iterations)) {
       for (const iteration of reading.decision.iterations) {
         const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped, revised, unparsed } = iteration;
-        console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
+        console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped, defectDeltaBasis })}`);
         console.log(`EVAL_ITERATION_DETAIL ${kase} ${JSON.stringify({ round, found, fixed, introduced, revised, unparsed })}`);
       }
     }
@@ -370,7 +372,7 @@ async function read(): Promise<void> {
         })}`);
         const iterations = Array.isArray(decision.iterations) ? decision.iterations : [];
         for (const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped } of iterations) {
-          console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
+          console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped, defectDeltaBasis })}`);
         }
       }
     }

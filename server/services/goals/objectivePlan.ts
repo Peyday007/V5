@@ -2276,8 +2276,9 @@ async function restructureRound(
  * findings (those `verifyModelFindings` and code's own checks stand behind): it goes on while a round fixes something,
  * stops after OBJECTIVE_REPAIR_STALL_ROUNDS consecutive rounds that fix nothing, after OBJECTIVE_MAX_REPAIR_ROUNDS, or
  * when the reading's budget (#1664) has no room for another call. A revision that does not parse is asked for again in
- * the next round, never a rejection. Each round records the defects found, fixed (present in the round before, gone in
- * this one) and introduced (new in this one). A new reading starts from what the last one rejected, with why, and
+ * the next round, never a rejection. Each round compares critical finding keys. The stored fields `fixed` and
+ * `introduced` describe keys that disappeared or appeared. New observations and severity changes can alter those counts.
+ * A new reading starts from what the last one rejected, with why, and
  * records the same diff across readings; a reading that ends with confirmed critical findings is due again after
  * OBJECTIVE_DEGRADED_RETRY_MS (`repairDue`), so Brain re-enters the loop itself.
  */
@@ -2322,7 +2323,7 @@ function leadingClosedCaseCandidate(interp: ObjectiveInterpretation, judged: Jud
   return decision.verdict === 'NEEDS_EVIDENCE' ? clean.find((item) => item.strategy.key === decision.chosen) : undefined;
 }
 
-/** Pure: what `after` fixed and introduced against `before`. */
+/** Pure: critical finding keys absent or newly observed in `after` relative to `before`. */
 export function defectDiff(before: DefectRef[], after: DefectRef[]): { fixed: DefectRef[]; introduced: DefectRef[] } {
   const was = new Set(before.map(defectKey));
   const is = new Set(after.map(defectKey));
