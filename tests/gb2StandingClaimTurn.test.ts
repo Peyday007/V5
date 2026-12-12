@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { getDb } from '../server/db/database.ts';
 import { binForOrchestration, createBin, recordBinEvent } from '../server/repos/bins.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
-import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, listPasses, updateFragment } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { claimWork, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
@@ -474,6 +474,30 @@ it.each([
       'SELECT id FROM bin_events WHERE bin_id = ? AND work_item_id = ? AND session_ref = ?',
       [bin!.id, verification!.id, 'fixture-other-session'],
     )).toMatchObject({ id: expect.any(String) });
+    const passes = await listPasses(reserved.orchestrationId);
+    const researchPass = passes.find((pass) => pass.fragmentId === reserved.bootstrap.fragmentId &&
+      pass.passKey === 'TARGETED' && pass.status === 'COMPLETE')!;
+    const verifierPass = passes.find((pass) => pass.fragmentId === reserved.bootstrap.fragmentId &&
+      pass.passKey === 'VERIFICATION' && pass.status === 'COMPLETE')!;
+    expect(researchPass.executorWorkerId).toBe(workers[0]!.workerId);
+    expect(verifierPass.executorWorkerId).toBe(workers[1]!.workerId);
+    expect(verifierPass.executorWorkerId).not.toBe(researchPass.executorWorkerId);
+    const nativeReceipts = await getDb().all<{ id: string; work_item_id: string }>(
+      "SELECT id, work_item_id FROM bin_events WHERE bin_id = ? AND event_type = 'FREE_LANE_ITEM' AND outcome = 'SUBMITTED' AND session_ref <> ?",
+      [bin!.id, 'fixture-other-session'],
+    );
+    const researchReceipt = nativeReceipts.find((receipt) => receipt.work_item_id === reserved.bootstrap.id)!;
+    const verifierReceipt = nativeReceipts.find((receipt) => receipt.work_item_id === verification!.id)!;
+    // Correct worker and item still cannot bind another session to this pass.
+    await recordBinEvent({
+      eventType: 'FREE_LANE_ITEM', binId: bin!.id, projectId: reserved.projectId, workItemId: verification!.id,
+      workerId: verifierPass.executorWorkerId, sessionRef: 'fixture-wrong-session', outcome: 'SUBMITTED',
+      reason: 'model wrong-session-receipt', measures: { servedBy: ['wrong-session-receipt'] },
+    });
+    expect(await getDb().get(
+      'SELECT id FROM bin_events WHERE bin_id = ? AND work_item_id = ? AND session_ref = ?',
+      [bin!.id, verification!.id, 'fixture-wrong-session'],
+    )).toMatchObject({ id: expect.any(String) });
     const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((row) => row.file)!.file;
     const report = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/packet-report.ts', '--orchestration', reserved.orchestrationId], {
       env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file, BRAIN_STORAGE_PROVIDER: 'local' },
@@ -487,6 +511,16 @@ it.each([
     expect(report.split('\n')).toContainEqual(expect.stringMatching(
       new RegExp(`RESEARCH_VERIFY .*worker=${workers[1]!.workerId} .*asked=fixture-b served=\\[fixture-b\\] reported=\\[reported-fixture-b\\]`),
     ));
+    expect(report).toContain('STANDING EVIDENCE ATTEMPTS (2)');
+    expect(report.split('\n')).toContain(
+      `    RESEARCH_FRAGMENT pass=${researchPass.id} item=${reserved.bootstrap.id} worker=${workers[0]!.workerId}` +
+      ` completed=${researchPass.completedAt} receipt=${researchReceipt.id} asked=fixture-a served=[fixture-a] reported=[reported-fixture-a]`,
+    );
+    expect(report.split('\n')).toContain(
+      `    RESEARCH_VERIFY pass=${verifierPass.id} item=${verification!.id} worker=${workers[1]!.workerId}` +
+      ` completed=${verifierPass.completedAt} receipt=${verifierReceipt.id} asked=fixture-b served=[fixture-b] reported=[reported-fixture-b]`,
+    );
+    expect(report).not.toContain('wrong-session-receipt');
     expect(report).not.toContain('unrelated-receipt');
     expect((await listClaimsForFragment(previousId)).map((claim) => claim.accepted)).toEqual([false]);
   }
