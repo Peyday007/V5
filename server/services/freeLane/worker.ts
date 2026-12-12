@@ -3665,6 +3665,57 @@ export function fragmentAdmissible(inFlight: number, room: number): boolean {
   return inFlight < room;
 }
 
+/** A stopped scheduler cannot keep ordinary fragment admission paused. */
+let standingFragmentOpportunity: { active: () => boolean; changed: () => void } | undefined;
+let ordinaryFragmentTurnUntil = 0;
+
+export function cancelStandingFragmentOpportunity(): void {
+  const previous = standingFragmentOpportunity;
+  standingFragmentOpportunity = undefined;
+  ordinaryFragmentTurnUntil = 0;
+  previous?.changed();
+}
+
+/** Offer free room once to an already-running exact recovery. No fragment is leased here. */
+export async function useStandingFragmentOpportunity<T>(
+  poolCurrent: () => boolean,
+  waitMs: number,
+  attempt: (mayBegin: () => boolean) => Promise<T>,
+): Promise<T | null> {
+  const now = performance.now();
+  if (standingFragmentOpportunity || now < ordinaryFragmentTurnUntil ||
+      !poolCurrent() || !systemCommercialDiscoveryEnabled()) return null;
+  const end = now + waitMs;
+  let wake!: () => void;
+  const ready = new Promise<void>((resolve) => { wake = resolve; });
+  const hold = {
+    active: () => standingFragmentOpportunity === hold && performance.now() < end &&
+      poolCurrent() && systemCommercialDiscoveryEnabled(),
+    changed: () => {
+      if (!hold.active() || fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) wake();
+    },
+  };
+  const finish = () => {
+    if (standingFragmentOpportunity !== hold) return;
+    standingFragmentOpportunity = undefined;
+    // Let ordinary fragments see at least one retry interval between offers.
+    ordinaryFragmentTurnUntil = performance.now() + waitMs;
+    hold.changed();
+  };
+  standingFragmentOpportunity = hold;
+  const timer = setTimeout(finish, waitMs);
+  timer.unref?.();
+  try {
+    hold.changed();
+    await ready;
+    if (!hold.active()) return null;
+    return await attempt(hold.active);
+  } finally {
+    clearTimeout(timer);
+    finish();
+  }
+}
+
 /** One claim's reservation of a fragment's place under `fragmentSearchRoom`. */
 interface FragmentSlot {
   held: boolean;
@@ -3674,6 +3725,7 @@ function releaseFragmentSlot(slot: FragmentSlot): void {
   if (!slot.held) return;
   slot.held = false;
   fragmentsInFlight = Math.max(0, fragmentsInFlight - 1);
+  standingFragmentOpportunity?.changed();
 }
 
 export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
@@ -3972,7 +4024,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       // Recheck after the awaited rules and reserve before the queue CAS so
       // concurrent claimants cannot all use the same remaining search room.
       if (isFragment) {
-        if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
+        if (standingFragmentOpportunity?.active() ||
+            !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
           return { ok: false, reason: SEARCH_CANNOT_FEED };
         }
         fragmentSlot.held = true;
@@ -4021,7 +4074,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   // the free lane's compute and not only bins (RES-07, review F1).
   const shifts = await researchShiftsInForce();
   // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
-  const fragmentsFed = fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
+  const fragmentsFed = !standingFragmentOpportunity?.active() && fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
   if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
     const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
     skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
