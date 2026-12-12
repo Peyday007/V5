@@ -538,11 +538,9 @@ export async function researchGoalPaths(input: {
       for (const a of openAttempts) {
         /*
          * Another path's question that never became research — no candidate, its own request key — is not research
-         * under way, and nothing here launches it. It was read as "waiting to be asked" (`researchAlive(null)`), so
-         * it stood in for research for ever: production held 68 openings on "Who does the work for …" with nobody
-         * ever asked (ORIGINATED:UNMET_NEED:field-fulfillment; tests/pathResearchFulfillmentPlaceholder.test.ts).
-         * It is left as it is — its own completion condition closes it when the card field lands — and this pass
-         * asks under its own key, within the same caps.
+         * under way, and nothing here launches it, so it does not stand in for research: it is left as it is — its own
+         * completion condition closes it when the card field lands — and this pass asks under its own key, within the
+         * same caps. (The 68 "Who does the work for …" openings were the same-key case below, not this one.)
          */
         const never = neverBecameResearch(a, key);
         if (never === 'ELSEWHERE') {
@@ -555,7 +553,7 @@ export async function researchGoalPaths(input: {
          * this case) — that never became research is not research under way either. Re-raising it would only
          * withdraw and re-raise the same key on every pass, so it is started here, through the one per-need launcher
          * (`startNeedWork`) with every launch gate it applies; a refusal is noted with its reason rather than read as
-         * "being researched" for ever (tests/quant/knowledge.ts).
+         * "being researched" for ever (tests/pathResearchFulfillmentPlaceholder.test.ts, tests/quant/knowledge.ts).
          */
         if (never === 'HERE') {
           waiting = true;
