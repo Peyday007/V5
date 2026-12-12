@@ -48,7 +48,7 @@ import { clauseBefore, NEGATORS } from '../russell/negation.ts';
 import { goalConstruction } from '../industry/construction/service.ts';
 import type { Workstream } from '../../domain/register.ts';
 import { daysLeftOf } from '../../domain/executionWindow.ts';
-import { sendNeeds, type Need } from '../quant/needs.ts';
+import { needKeyOf, sendNeeds, type Need } from '../quant/needs.ts';
 import { claimsAnsweringScope } from '../../repos/research.ts';
 import { BRAIN_REVISION } from '../../env.ts';
 import { currentVersion, headerOf } from '../../domain/instructionFidelity.ts';
@@ -1751,7 +1751,18 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[]; clearedChecks?: readonly DefectRef[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
+export function revisePrompt(
+  interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[],
+  items: {
+    strategy: ObjectiveStrategy;
+    findings: CritiqueFinding[];
+    previously?: string[];
+    clearedChecks?: readonly DefectRef[];
+    priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>;
+  }[],
+  previouslyUnparsed: readonly string[] = [],
+): string {
   const codeChanges = (key: string, defects: readonly DefectRef[] = []) => defects
     .filter((defect) => defect.strategy === key && defect.by === 'CODE')
     .map(({ kind, detail }) => `[${kind}] ${detail}`)
@@ -1768,9 +1779,9 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
       'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
       'Return one complete strategy object per requested key. Keep the strategy fields alongside the key, and retain the original key exactly. Each revision will be checked and critiqued again.',
     ...items.map((i) => {
-      const fixed = codeChanges(i.strategy.key, priorRepair?.fixed);
-      const introduced = codeChanges(i.strategy.key, priorRepair?.introduced);
-      const justMentioned = new Set(fixed && introduced ? priorRepair?.fixed.map(defectKey) : []);
+      const fixed = codeChanges(i.strategy.key, i.priorRepair?.fixed);
+      const introduced = codeChanges(i.strategy.key, i.priorRepair?.introduced);
+      const justMentioned = new Set(fixed && introduced ? i.priorRepair?.fixed.map(defectKey) : []);
       const cleared = codeChanges(i.strategy.key, i.clearedChecks?.filter((defect) => !justMentioned.has(defectKey(defect))));
       return `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
         (fixed && introduced ? `\n  Prior repair changed deterministic checks: no longer failed ${fixed}; newly failed ${introduced}. Preserve the correction while resolving the new failure.` : '') +
@@ -1838,9 +1849,19 @@ export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedSt
   if (decision.verdict !== 'NEEDS_EVIDENCE') return [];
   if (forbidsExternalResearch(ownerIntent)) return [];
   const lead = judged.find((j) => j.strategy.key === decision.chosen);
-  const unknowns = lead
-    ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement)
-    : judged.flatMap((j) => j.findings.filter((f) => f.severity === 'CRITICAL' && f.kind === 'UNSUPPORTED_ASSUMPTION').map((f) => f.detail));
+  const unknowns = lead ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement) : [];
+  if (!lead) {
+    const afterConstraintRepair: string[] = [];
+    for (const strategy of judged) {
+      // An answer alone cannot resolve this strategy's code-confirmed breach.
+      // Keep its questions for repair, behind questions without that breach.
+      const target = constraintFindings(strategy).some((finding) => finding.by === 'CODE') ? afterConstraintRepair : unknowns;
+      for (const finding of strategy.findings) {
+        if (finding.severity === 'CRITICAL' && finding.kind === 'UNSUPPORTED_ASSUMPTION') target.push(finding.detail);
+      }
+    }
+    unknowns.push(...afterConstraintRepair);
+  }
   const objective = interp.objective.slice(0, 300);
   const seen = new Set<string>();
   const out: Need[] = [];
@@ -1857,9 +1878,36 @@ export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedSt
       route: 'RESEARCH',
       permissions: [],
     });
-    if (out.length >= OBJECTIVE_ASKS_PER_READ) break;
   }
   return out;
+}
+
+/**
+ * Use each reading's research slots on unresolved questions that have yet to
+ * receive a candidate before revisiting questions already delivered. Keep the
+ * planner's order within each group and the existing retry policy in sendNeeds.
+ */
+async function objectiveResearchBatch(projectId: string, graphScope: string, needs: Need[]): Promise<Need[]> {
+  const keyed = new Map<string, Need>();
+  // sendNeeds has one owner per request key. Count the first such question
+  // once even if different long assumptions share its truncated subject.
+  for (const need of needs) {
+    const key = needKeyOf(graphScope, need);
+    if (!keyed.has(key)) keyed.set(key, need);
+  }
+  if (keyed.size <= OBJECTIVE_ASKS_PER_READ) return [...keyed.values()];
+  const keys = [...keyed.keys()];
+  const rows = await getDb().all<{ request_key: string }>(
+    `SELECT DISTINCT request_key FROM cash_needs
+      WHERE project_id = ? AND candidate_id IS NOT NULL AND request_key IN (${keys.map(() => '?').join(', ')})`,
+    [projectId, ...keys],
+  );
+  const asked = new Set(rows.map((row) => row.request_key));
+  // A parked candidate is still a delivered question. Only sendNeeds may
+  // replace it, under its existing retry limit, when an old question is chosen.
+  return [...keys.filter((key) => !asked.has(key)), ...keys.filter((key) => asked.has(key))]
+    .slice(0, OBJECTIVE_ASKS_PER_READ)
+    .map((key) => keyed.get(key)!);
 }
 
 /** The accepted, sourced answers to this goal's questions, as evidence a reading can cite. */
@@ -1903,13 +1951,18 @@ async function readInputs(
   evidence.push(...linkedEvidence);
   const answers = await objectiveAnswers(goal, read);
   evidence.push(...answers);
+  // The mapper projects an unstarted execution window onto the current clock.
+  // Its duration is the input until execution anchors a calendar deadline.
+  const relativeDeadlineDays = !goal.executionStartedAt && (goal.executionWindowDays ?? 0) > 0
+    ? goal.executionWindowDays
+    : null;
   const digest = createHash('sha256')
     .update(
       JSON.stringify({
         t: goal.title,
         i: goal.intent,
         o: goal.outcome,
-        d: goal.dueAt,
+        d: relativeDeadlineDays === null ? goal.dueAt : { daysFromExecutionStart: relativeDeadlineDays },
         p: goal.projectId,
         l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort(),
         // A link can be corrected in place under its original source reference.
@@ -2438,7 +2491,7 @@ async function repairLoop(
     // Earlier replies can still be repaired in another round. Reserve the
     // remaining attempt for a reply that would otherwise end this reading.
     const lastRepairChance = round === OBJECTIVE_MAX_REPAIR_ROUNDS || stalled + 1 >= OBJECTIVE_REPAIR_STALL_ROUNDS;
-    const priorRepair = iterations[iterations.length - 1]!;
+    const priorIteration = iterations[iterations.length - 1]!;
     const answer = await ask(
       model,
       log,
@@ -2453,9 +2506,10 @@ async function repairLoop(
           findings: critical(j.findings),
           previously: previously.get(j.strategy.key),
           clearedChecks: clearedCodeChecks(j.strategy.key, iterations),
+          // An unparsed reply leaves this strategy and its last checked changes intact.
+          priorRepair: iterations.findLast((iteration) => iteration.revised.includes(j.strategy.key)),
         })),
-        priorRepair.unparsed,
-        priorRepair,
+        priorIteration.unparsed,
       ),
       (text, onRefused) => {
         const body = jsonBody(text);
@@ -2730,10 +2784,16 @@ interface Seed {
   from: Map<string, { key: string; defects: DefectRef[] }>;
 }
 
-/** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. A DEGRADED reading seeds nothing. */
-function seedFromPrevious(prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean): Seed {
+/** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. */
+function seedFromPrevious(
+  prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean, checkedRepairContext: string | null,
+): Seed {
   const seed: Seed = { previous: null, strategies: [], previously: new Map(), from: new Map() };
-  if (!prev || prev.verdict === 'DEGRADED') return seed;
+  if (!prev) return seed;
+  // Only a supplied case interrupted after a completed critique carries a checked repair seed.
+  // The stored strategy is the last checked version; any uncritiqued revision is separate.
+  if (prev.verdict === 'DEGRADED' && (!checkedRepairContext ||
+      prev.decision.checkedRepairContext !== checkedRepairContext || !prev.critique.length)) return seed;
   const rows = (Array.isArray(prev.strategies) ? prev.strategies : []) as Partial<JudgedStrategy>[];
   for (const row of rows) {
     if (row?.status !== 'REJECTED' || !row.strategy || seed.strategies.length >= MAX_STRATEGIES) continue;
@@ -2934,8 +2994,13 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   if (!model) return degraded('no model lane configured');
 
+  // Bind interrupted repair to its exact evidence, interpreted constraints and governing intent.
+  const governingIntent = readingContext.provenance.governingIntent;
+  const checkedRepairContext = closedCase && governingIntent
+    ? groundingSignature(inputs.digest, interp, evidence, governingIntent, redo)
+    : null;
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
-  const seed = seedFromPrevious(previous, sources, allowOrdinal);
+  const seed = seedFromPrevious(previous, sources, allowOrdinal, checkedRepairContext);
   const carriedWriterRoutes = carried?.writerRoutes ?? seed.writerRoutes;
   if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
 
@@ -2987,7 +3052,10 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
     const what = repair.stage === 'revision' ? 'no revision was made' : `the revisions of ${repair.pending.join(', ')} were not critiqued`;
-    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
+    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, {
+      iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound },
+      ...(checkedRepairContext ? { checkedRepairContext } : {}),
+    });
   }
 
   const groundingResult = closedCase
@@ -3012,7 +3080,9 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const needs = redo ? [] : objectiveNeeds(interp, judged, decision, goal.intent);
   if (needs.length && goal.projectId) {
     try {
-      const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id), needs });
+      const graphScope = objectiveScope(goal.id);
+      const batch = await objectiveResearchBatch(goal.projectId, graphScope, needs);
+      const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope, needs: batch });
       for (const d of delivered) {
         if (d.sent) {
           research.asked += 1;
