@@ -52,6 +52,8 @@
  * capacity-aware routing is explicitly Step 11's.
  */
 import { withActivity } from '../../db/infra.ts';
+import { POOL_CHECKOUT_TIMEOUT_MS, throttleUnderPressure } from '../../db/pressure.ts';
+import { classifyFailure } from '../../domain/failureMemory.ts';
 import type { Bin } from '../../domain/types.ts';
 import { getDb } from '../../db/database.ts';
 import { reconcileConnectorBindings, recoverReauthorizedSurfaces } from '../fleet/connectorBinding.ts';
@@ -275,6 +277,17 @@ export function forgetUnansweredRead(): void {
 /** How often the brain-only pass runs inside the tick. */
 const BRAIN_ONLY_PASS_MS = 60_000;
 let lastBrainOnlyPass = 0;
+/**
+ * The name the tick's maintenance block is throttled under (§63, `db/pressure.ts`).
+ *
+ * That block — Brain-only enforcement, displaced-work and model-output watches, the improvement fallback, account
+ * scaling, program unblocking — derives every decision from rows, so a pass that waits loses nothing. Under database
+ * pressure it ran anyway, once a minute, beside the fires the tick exists for, and production's dispatch ticks threw
+ * "The database pool had no free connection within 10000ms: 8/8 … ceiling 8" (EXECUTION:dispatch_tick_failed, 21
+ * occurrences 2026-12-02 → 12-05). Under SHEDDING it now runs at most once per throttle interval; the fire path below
+ * it is never throttled.
+ */
+export const DISPATCH_MAINTENANCE_PASS = 'dispatch:maintenance';
 /** How often the free lane's model-output incidents are read (a day of answers per read). */
 const MODEL_OUTPUT_PASS_MS = 5 * 60_000;
 let lastModelOutputPass = 0;
@@ -313,11 +326,30 @@ export async function dispatchTick(
    * bin parked here has its pending fire retired in this same tick. At most
    * once a minute; it is idempotent by rows and never stops the tick.
    */
-  if (Date.now() - lastBrainOnlyPass >= BRAIN_ONLY_PASS_MS) {
+  if (Date.now() - lastBrainOnlyPass >= BRAIN_ONLY_PASS_MS && throttleUnderPressure(DISPATCH_MAINTENANCE_PASS) !== 'DEFERRED') {
     lastBrainOnlyPass = Date.now();
     try {
       const { enforceBrainOnly } = await import('../bins/brainOnly.ts');
       await enforceBrainOnly();
+      /*
+       * Planning judge work (PLAN_VERIFY, PLAN_REVIEW) that lands under a free-lane bin is counted as displaced by
+       * the watch below, whose replacement is a free-lane tick — and the free lane answers only RESEARCH_* kinds, so
+       * that tick can never drain it (EXECUTION:dispatch_idle_with_executable_work#2): a verification whose bin went
+       * terminal, or whose research was already judged, waited under an IDLE_WITH_EXECUTABLE_WORK record nothing
+       * could clear. Its owner is the planning judge sweep (cancel the moot, move the stranded to a fresh review bin
+       * with the same independence, at most MAX_JUDGE_REISSUES times); the goal tick runs it, and the dispatch tick
+       * now runs it too, before the watch measures, so the drain does not depend on the goal tick being alive. It is
+       * self-throttled to once per JUDGE_SWEEP_MS across both callers and removes work rather than adding it.
+       */
+      try {
+        const { sweepPlanningJudges } = await import('../planning/sessionPlanning.ts');
+        const swept = await sweepPlanningJudges();
+        if (swept.cancelled.length || swept.reissued.length) {
+          console.log(`[dispatch] planning judges: ${swept.cancelled.length} moot cancelled, ${swept.reissued.length} stranded moved`);
+        }
+      } catch (error) {
+        console.warn('[dispatch] planning judge sweep failed:', (error as Error).message);
+      }
       // §85: displaced research must be progressing on its replacement.
       const { watchDisplacedWork } = await import('../freeLane/coverage.ts');
       await watchDisplacedWork();
@@ -1209,6 +1241,30 @@ let current: Promise<unknown> | null = null;
 let currentSettled = true;
 
 /**
+ * How long the loop holds off after a tick threw on a transient database failure (§63, §129).
+ *
+ * A tick that threw "The database pool had no free connection" released the guard, and the next timer wake — ten
+ * seconds later — started a fresh tick that queued behind the same exhausted pool: four callers waiting on a ceiling of
+ * eight, every one of them the dispatcher or something it competes with. The failure is still recorded exactly as
+ * before (DISPATCH_TICK_FAILED and `dispatch_tick_failed` in failure memory); what changes is that the loop waits a
+ * bounded, growing interval before asking the database again, and a clean tick resets it and closes the finding.
+ */
+export const DISPATCH_BACKOFF_STEP_MS = 3 * POOL_CHECKOUT_TIMEOUT_MS;
+export const DISPATCH_BACKOFF_MAX_MS = 2 * 60_000;
+let transientFailures = 0;
+let resumeAfter = 0;
+
+/** The hold after the `consecutive`-th transient failure in a row. Pure. */
+export function dispatchBackoffMs(consecutive: number): number {
+  return Math.min(DISPATCH_BACKOFF_MAX_MS, DISPATCH_BACKOFF_STEP_MS * Math.max(1, consecutive));
+}
+
+/** Whether a tick's failure is the database or the network not answering, by failure memory's own classification. */
+export function isTransientTickFailure(message: string): boolean {
+  return classifyFailure({ message, failureCode: null, classification: null }) === 'TRANSIENT_INFRASTRUCTURE';
+}
+
+/**
  * How long one tick may hold the loop before its stall is recorded, and before the loop stops waiting for it (§129).
  *
  * The loop never overlaps itself (`tests/tickOverlap.test.ts`: on a slow database overlapping ticks fill the pool),
@@ -1308,6 +1364,7 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
   timer = setInterval(() => {
     noteStuckTick();
     if (running) return;
+    if (Date.now() < resumeAfter) return;
     running = true;
     runningSince = Date.now();
     currentSettled = false;
@@ -1316,13 +1373,26 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
       .catch(async (error: unknown) => {
         failed = true;
         const reason = error instanceof Error ? error.message : String(error);
+        let backoffMs = 0;
+        // Only the tick holding the loop speaks for it, in failure as in success: an abandoned tick that throws late
+        // describes a pool the loop has since asked again, so it is recorded but holds no later tick off.
+        if (tick === current && isTransientTickFailure(reason)) {
+          transientFailures += 1;
+          backoffMs = dispatchBackoffMs(transientFailures);
+          resumeAfter = Date.now() + backoffMs;
+        }
         reportTickDefect('dispatch_tick_failed', `A dispatch tick threw: ${reason.slice(0, 400)}`);
-        await recordBinEvent({ eventType: 'DISPATCH_TICK_FAILED', outcome: 'ERROR', reason });
+        // The pool that just refused the tick may refuse this write too; the failure is already in failure memory.
+        await recordBinEvent({ eventType: 'DISPATCH_TICK_FAILED', outcome: 'ERROR', reason, measures: { backoffMs } }).catch(() => undefined);
       })
       .finally(() => {
         running = false;
         // Only the tick holding the loop speaks for it: an abandoned tick that wakes late proves nothing.
-        if (!failed && tick === current) resolveTickDefects();
+        if (!failed && tick === current) {
+          transientFailures = 0;
+          resumeAfter = 0;
+          resolveTickDefects();
+        }
         settle(tick);
         // Supervision reads the database, so it runs when a tick settles, never beside a hung one (§129; 2026-12-02:
         // the coordinator's report-due check stacked statements behind a stuck tick and dispatchTickStuck saw them).
@@ -1358,7 +1428,7 @@ function superviseCoordinatorFromDispatch(nowMs = Date.now()): void {
  * marks itself running so the loop declines in turn.
  */
 export async function dispatchTickIfIdle(options: Parameters<typeof dispatchTick>[0]): Promise<boolean> {
-  if (running) return false;
+  if (running || Date.now() < resumeAfter) return false;
   running = true;
   runningSince = Date.now();
   currentSettled = false;
@@ -1373,6 +1443,8 @@ export async function dispatchTickIfIdle(options: Parameters<typeof dispatchTick
 }
 
 export function stopDispatcher(): void {
+  transientFailures = 0;
+  resumeAfter = 0;
   if (!timer) return;
   clearInterval(timer);
   timer = null;
