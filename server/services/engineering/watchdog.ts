@@ -9,8 +9,11 @@
  * recorded at most once per window, so a stuck fleet reads as one visible
  * intervention rather than a row every ten seconds.
  */
+import { createHash } from 'node:crypto';
 import { getDb } from '../../db/database.ts';
-import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, exhaustedIntentSql, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
+import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, exhaustedIntentSql, mapBin, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
+import type { BinRow } from '../../domain/types.ts';
+import { routableNow, routingSummary } from '../dispatch/routable.ts';
 import { recordIntervention } from '../../repos/engineering.ts';
 import { idleCheck } from '../../domain/engineering.ts';
 import { EXECUTION_OPERATIONS } from '../../domain/failureMemory.ts';
@@ -20,6 +23,14 @@ import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
 import { NO_SHOW_WINDOW_MS } from '../dispatch/candidates.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
+/**
+ * The rows `watchIdle` itself writes. The same kind is also written by the free-lane coverage monitor
+ * (`free-lane:coverage`), the improvement activation recovery (`improvement:activation`) and this file's per-pool
+ * `watchUtilization` — none of which carries an input fingerprint. Reading repeat detection or the record window over
+ * every writer made a foreign row the "last reading", so an unchanged input was reported to failure memory again as a
+ * fresh failure (repair F1). Each writer's window and history is its own.
+ */
+const OWN_IDLE_ROWS = "kind = 'IDLE_WITH_EXECUTABLE_WORK' AND actor_id = 'engineering:watchdog' AND task_ref IS NOT NULL";
 /** The failure-memory operation an idle-with-executable-work finding is investigated, resumed and verified under. */
 export const IDLE_OPERATION = 'dispatch_idle_with_executable_work';
 
@@ -49,6 +60,12 @@ export interface IdleReading {
   reason: string;
   intervened: boolean;
   fired: number;
+  /** Bins the dispatcher's router refuses now, by the refusal that names their limit: waiting, not idle. */
+  limited?: Record<string, number>;
+  /** The executable bins, sorted: the input the reading was taken over. */
+  executableBinIds?: string[];
+  /** The router's reading as text a row carries: routable bins by kind/purpose, refused bins by refusal. */
+  routing?: string;
 }
 
 /**
@@ -149,8 +166,8 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   const noShowSince = new Date(now.getTime() - NO_SHOW_WINDOW_MS).toISOString();
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
-  const executable = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+  const executableRows = await getDb().all<BinRow>(
+    `SELECT * FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
         AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
         AND ${notAdmissionRefusedSql('bins.')}
         AND (bins.pinned_routine_id IS NULL OR EXISTS (
@@ -189,12 +206,52 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   );
   const capacity = await capacityReading();
   const eligible = capacity.eligibleNow;
+  /*
+   * And, last, the dispatcher's own routing decision (EXECUTION:dispatch_idle_with_executable_work#3). Everything above
+   * is a time window over refusals the dispatcher already recorded; what it fires is decided per bin by `routeBin` over
+   * one fleet snapshot — per-account and per-Routine targets, project membership, family, pin, productivity. A bin whose
+   * only serving accounts sat at their target, beside free surfaces in projects that do not serve it, read as "9
+   * executable, 14 eligible, 2 active against a target of 12: unexplainedly idle" 53 times on unchanged input, and each
+   * continuation tick correctly fired nothing. A bin the router refuses now waits on the limit it names — counted under
+   * `limited`, never as idle — and only a bin it would route is executable work beside idle capacity. With no Routine
+   * registered the router is not consulted, as the dispatcher does not consult it then either.
+   */
+  const routing = await routableNow(executableRows.map(mapBin), undefined, now).catch(() => null);
+  const limited: Record<string, number> = {};
+  for (const one of routing?.refused ?? []) limited[one.refusal] = (limited[one.refusal] ?? 0) + 1;
+  const executableIds = routing ? routing.routable : executableRows.map((row) => row.id);
+  const labels = new Map(executableRows.map((row) => [row.id, `${row.kind}/${(row as BinRow & { purpose?: string | null }).purpose ?? '—'}`]));
+  const routingText = routingSummary(
+    routing ?? { consulted: false, routable: executableIds, refused: [], surfaces: 0 },
+    (binId) => labels.get(binId) ?? 'unknown',
+  );
   return {
-    executableWork: Number(executable?.n ?? 0),
+    executableWork: executableIds.length,
     eligibleCapacity: eligible,
     activeWork: Number(active?.n ?? 0) + Number(arriving?.n ?? 0),
     safeTarget: capacity.target ?? eligible,
+    limited,
+    executableBinIds: [...executableIds].sort(),
+    routing: routingText,
   };
+}
+
+/** The input an idle reading was taken over: which bins were executable and what limited the rest. */
+export function idleInputFingerprint(counts: { executableBinIds?: readonly string[]; limited?: Record<string, number> }): string {
+  const limited = Object.entries(counts.limited ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([kind, n]) => `${kind}=${n}`)
+    .join(',');
+  const text = `${(counts.executableBinIds ?? []).join(',')}|${limited}`;
+  return `idle-input:${createHash('sha256').update(text).digest('hex').slice(0, 24)}`;
+}
+
+/** The dominant stage at which the executable bins stopped, from `traceExecutableBins`: the dispatch state, then the last event. */
+async function firstBlockedTransition(now: Date): Promise<string> {
+  const trace = await traceExecutableBins(now);
+  const dispatch = trace.byDispatch[0];
+  const event = trace.byLastEvent[0];
+  return `dispatch ${dispatch ? `${dispatch[0]} (${dispatch[1]})` : 'none'}, last event ${event ? `${event[0]} (${event[1]})` : 'none'}`;
 }
 
 export async function watchIdle(options: { continueWork?: boolean; now?: Date } = {}): Promise<IdleReading> {
@@ -206,30 +263,67 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
   if (check.idle) {
     const since = new Date(now.getTime() - IDLE_RECORD_WINDOW_MS).toISOString();
     const recent = await getDb().get<{ n: number | string }>(
-      "SELECT COUNT(*) AS n FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' AND created_at > ?",
+      `SELECT COUNT(*) AS n FROM engineering_interventions WHERE ${OWN_IDLE_ROWS} AND created_at > ?`,
       [since],
     );
     if (Number(recent?.n ?? 0) === 0) {
+      /*
+       * The same input as the last reading is not a new occurrence (EXECUTION:dispatch_idle_with_executable_work#3:
+       * 53 recurrences on unchanged input, each asking for the tick that had already fired nothing). Every row carries
+       * the router's reading (`routing`), so which stranding path it is — refusals, or bins the router would route that
+       * nothing fires — is read from the row, never argued in a comment (repair F3).
+       *
+       * After `idleCounts`, a refused bin is `limited`, not executable; so an unchanged input that still reads idle is
+       * bins the router WOULD route that the continuation already ran against and did not fire: a stranding between
+       * routing and claiming (e.g. a purpose or work type no arriving worker takes), not a wait. That is reported to
+       * failure memory once per input, with the first blocked transition and the routing evidence, so it is repaired
+       * rather than recorded as a diagnosis. Later readings of the same input only record the row. The continuation
+       * below still runs for every reading, and a tick that sends the work on records RESUMED.
+       */
+      const fingerprint = idleInputFingerprint(counts);
+      const last = await getDb().get<{ task_ref: string | null }>(
+        `SELECT task_ref FROM engineering_interventions WHERE ${OWN_IDLE_ROWS} ORDER BY created_at DESC LIMIT 1`,
+      );
+      const repeated = last?.task_ref === fingerprint;
+      const blocked = repeated ? await firstBlockedTransition(now).catch(() => null) : null;
+      const priorDiagnoses = repeated
+        ? Number(
+            (
+              await getDb().get<{ n: number | string }>(
+                "SELECT COUNT(*) AS n FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' AND task_ref = ? AND attempted_action LIKE '%Unchanged input since the last reading%'",
+                [fingerprint],
+              )
+            )?.n ?? 0,
+          )
+        : 0;
+      const evidence = counts.routing ? ` ${counts.routing}` : '';
+      const diagnosis = `Unchanged input since the last reading: routed but not fired; first blocked transition: ${blocked ?? 'unreadable'}.`;
       await recordIntervention({
+        taskRef: fingerprint,
         kind: 'IDLE_WITH_EXECUTABLE_WORK',
         rule: 'RULE_9_KEEP_CAPACITY_FED',
-        attemptedAction: check.reason,
+        attemptedAction: repeated ? `${check.reason}${evidence} ${diagnosis}` : `${check.reason}${evidence}`,
         replacementAction: 'one dispatch tick through the existing continuation path',
         actorType: 'BRAIN',
         actorId: 'engineering:watchdog',
       });
       intervened = true;
       // And into the shared failure memory (§129, assignment section 5): an execution defect is investigated and
-      // routed like any other, not only recorded as an intervention. Coalesced per operation, never thrown.
-      const { reportFailure } = await import('../failureMemory/guard.ts');
-      await reportFailure({
-        cycle: 'ENGINEERING',
-        entryPoint: 'MONITORING',
-        goalId: null,
-        operation: IDLE_OPERATION,
-        message: `Executable work beside eligible capacity with nothing running: ${check.reason}`,
-        classification: null,
-      });
+      // routed like any other, not only recorded as an intervention. Coalesced per operation, never thrown. A new input
+      // is reported as idle work; the first repeat of an input as routable work nothing fired; later repeats not at all.
+      if (!repeated || priorDiagnoses === 0) {
+        const { reportFailure } = await import('../failureMemory/guard.ts');
+        await reportFailure({
+          cycle: 'ENGINEERING',
+          entryPoint: 'MONITORING',
+          goalId: null,
+          operation: IDLE_OPERATION,
+          message: repeated
+            ? `Routable work the continuation did not fire, on unchanged input: ${check.reason}${evidence} ${diagnosis}`
+            : `Executable work beside eligible capacity with nothing running: ${check.reason}${evidence}`,
+          classification: null,
+        });
+      }
     }
     if (options.continueWork !== false) {
       const tick = await dispatchTick();
