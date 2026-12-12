@@ -313,7 +313,8 @@ async function recoverIfStuck(now: Date): Promise<string | null> {
   const restarted = !adaptivePoolRunning();
   if (restarted) startAdaptivePool();
   const what = `${Number(waiting?.n)} improvement research item(s) claimable for ${IMPROVEMENT_RESEARCH_STUCK_MINUTES} min with no free-lane claim`;
-  const action = `memberships re-read${restarted ? ', the free-lane pool restarted' : ''}`;
+  const measured = await measureStuck(stuckSince).catch(() => null);
+  const action = `memberships re-read${restarted ? ', the free-lane pool restarted' : ''}${measured ? `; measured: ${measured}` : ''}`;
   const { recordIntervention } = await import('../../repos/engineering.ts');
   await recordIntervention({
     kind: 'IDLE_WITH_EXECUTABLE_WORK',
@@ -325,6 +326,34 @@ async function recoverIfStuck(now: Date): Promise<string | null> {
   });
   await recordImprovementEvent({ candidateId: null, kind: 'ACTIVATION_RECOVERY', detail: { what, action }, at: now.toISOString() });
   return `${what}; ${action}`;
+}
+
+/**
+ * Where the stuck improvement research sits, read from rows rather than
+ * assumed (repair-F3): its items by owning bin purpose, what the free lane is
+ * leasing instead, and how many dispatch hand-offs the window saw. The first
+ * remedy for this record named a cause (dispatch-page starvation) nothing had
+ * measured; the record now carries the measurement the next repair reads.
+ */
+async function measureStuck(stuckSince: string): Promise<string> {
+  const db = getDb();
+  const byPurpose = await db.all<{ purpose: string | null; n: number | string }>(
+    `SELECT b.purpose AS purpose, COUNT(DISTINCT w.id) AS n FROM work_items w
+       LEFT JOIN bins b ON (b.id = w.bin_id OR (b.orchestration_id IS NOT NULL AND b.orchestration_id = w.orchestration_id))
+      WHERE w.state = 'QUEUED' AND w.available_at <= ? AND w.attempt_count < w.max_attempts AND ${IMPROVEMENT_RESEARCH_ITEM}
+      GROUP BY b.purpose ORDER BY b.purpose`,
+    [stuckSince],
+  );
+  const busy = await db.get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM work_items w WHERE w.state = 'LEASED' AND w.worker_id IN ${FREE_WORKERS}`,
+    [],
+  );
+  const handed = await db.get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'DISPATCH_IMPROVEMENT_HANDOFF' AND at >= ?`,
+    [stuckSince],
+  );
+  const purposes = byPurpose.map((row) => `${Number(row.n)} under ${row.purpose ?? 'no bin'}`).join(', ') || 'none';
+  return `${purposes}; free lane leasing ${Number(busy?.n ?? 0)} other item(s); ${Number(handed?.n ?? 0)} dispatch hand-off(s) in the window`;
 }
 
 /**

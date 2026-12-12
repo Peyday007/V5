@@ -2160,6 +2160,51 @@ export async function assignNextBin(input: AssignBinInput): Promise<AssignedBin 
    * own deadline on admission.
    */
   const passedOver: string[] = [];
+
+  /*
+   * A session the improvement hand-off fired is handed the bin it was fired for.
+   *
+   * Production (ORIGINATED:IDLE_CAPACITY:improvement-activation): the dispatch
+   * pass (`handOffStuckImprovementResearch`) gave stranded BRAIN_IMPROVEMENT
+   * research its own intent precisely because a page of higher-priority bins
+   * kept it off the dispatch page, and lifted it to the head priority — but
+   * check-in carried no bin choice, so the session that fire started was handed
+   * one of *those* bins: the lift only tied with them, and they won on live
+   * goal, stage and age. The intent is keyed (bin, generation), so no second
+   * fire followed, and `recoverIfStuck` recorded "<n> improvement research
+   * item(s) claimable for 60 min with no free-lane claim" again every hour.
+   *
+   * So the arriving session is matched against Brain's own record of that
+   * fire — the `DISPATCH_SENT` event carrying the provider session it returned,
+   * at the bin's current generation, on a bin the hand-off acted on at that
+   * generation — and that bin is ordered ahead of everything else in this
+   * worker's scope. Ordering only: the bin must still be dispatchable, in the
+   * worker's projects and families, and pass every guard and admission check
+   * below, so nothing is offered to a session that was not already eligible for
+   * it. Any other arrival — no session, a session Brain did not fire, a fire for
+   * an ordinary bin — sees the unchanged order, so siblings absorbing a silent
+   * Routine's bins behave exactly as before. Read from `bin_events`, a table
+   * Brain writes itself, never from anything the caller said beyond the
+   * session it is.
+   */
+  const firedSpellings = recoveryOnly ? [] : sessionSpellings(input.sessionRef);
+  const firedFor =
+    firedSpellings.length === 0
+      ? []
+      : (
+          await db.all<{ bin_id: string }>(
+            `SELECT DISTINCT s.bin_id AS bin_id FROM bin_events s JOIN bins b ON b.id = s.bin_id
+              WHERE s.session_ref IN (${firedSpellings.map(() => '?').join(', ')})
+                AND s.event_type = 'DISPATCH_SENT' AND s.lease_generation = b.lease_generation
+                AND EXISTS (SELECT 1 FROM bin_events h
+                             WHERE h.bin_id = s.bin_id AND h.event_type = 'DISPATCH_IMPROVEMENT_HANDOFF'
+                               AND h.lease_generation = b.lease_generation)`,
+            firedSpellings,
+          )
+        ).map((row) => row.bin_id);
+  const firedFirstSql =
+    firedFor.length === 0 ? '' : `CASE WHEN id IN (${firedFor.map(() => '?').join(', ')}) THEN 0 ELSE 1 END, `;
+
   for (let round = 0; round < ASSIGN_ROUNDS; round += 1) {
     const now = binNow();
     const params: SqlParam[] = [now, ...input.projectIds, ...familyClause.params];
@@ -2177,9 +2222,9 @@ export async function assignNextBin(input: AssignBinInput): Promise<AssignedBin 
           ${familyClause.sql}
           ${recoveryOnly ? 'AND id = ?' : ''}
           ${passedOver.length > 0 ? `AND id NOT IN (${passedOver.map(() => '?').join(', ')})` : ''}
-        ORDER BY priority DESC, ${liveGoalBinFirstSql('')}, ${STAGE_RANK_SQL}, created_at, rowid
+        ORDER BY ${firedFirstSql}priority DESC, ${liveGoalBinFirstSql('')}, ${STAGE_RANK_SQL}, created_at, rowid
         LIMIT 25`,
-      [...(recoveryOnly ? [...params, recoveryOnly] : params), ...passedOver],
+      [...(recoveryOnly ? [...params, recoveryOnly] : params), ...passedOver, ...firedFor],
     );
 
     if (candidates.length === 0) return null;

@@ -20,7 +20,7 @@
 import { getDb } from '../../db/database.ts';
 import { recordIntervention } from '../../repos/engineering.ts';
 import { laneConfig } from '../cheap/lane.ts';
-import { recordBinEvent } from '../../repos/bins.ts';
+import { ownerDirectedGoalBinSql, recordBinEvent } from '../../repos/bins.ts';
 import { redactCredentials } from '../effects/failureDetail.ts';
 import { failureClass } from '../goals/researchYield.ts';
 import { FREE_LANE_WORK_TYPES, answerRows, answerTally, hostClass, isFailing, routeHold } from './worker.ts';
@@ -46,9 +46,25 @@ export interface LaneCoverage {
   reason: string;
 }
 
-const OWNED_BY_FREE_LANE_BIN = `EXISTS (SELECT 1 FROM bins b
+/**
+ * Work brain-only mode takes away from Claude routines: queued items under a
+ * PLAY_RESEARCH or GRUNT bin — except a bin an owner-directed goal reaches,
+ * which `purposeAdmitsSql` keeps admitting to routines under the mode (§118),
+ * so its work is not displaced and the free lane is not its only worker.
+ *
+ * ORIGINATED:IDLE_CAPACITY:improvement-activation, repair-F3: this read
+ * counted the owner-directed goals' PLAN_VERIFY and PLAN_REVIEW items as
+ * displaced although the routines could claim them, so the coverage watchdog
+ * recorded idle capacity beside work that had a worker. Asked as a function
+ * because the owner-directed set is read from rows each statement, never a
+ * cached copy. Independent of whether the switch is on: it is also the
+ * question `setBrainOnlyMode(true)` asks before switching.
+ */
+function ownedByFreeLaneBinSql(): string {
+  return `EXISTS (SELECT 1 FROM bins b
    WHERE (b.id = w.bin_id OR (b.orchestration_id IS NOT NULL AND b.orchestration_id = w.orchestration_id))
-     AND b.purpose IN ('PLAY_RESEARCH', 'GRUNT'))`;
+     AND b.purpose IN ('PLAY_RESEARCH', 'GRUNT') AND NOT ${ownerDirectedGoalBinSql('b.')})`;
+}
 
 export async function laneCoverage(
   now = new Date(),
@@ -58,7 +74,7 @@ export async function laneCoverage(
   const config = laneConfig();
   const displacedRows = await db.all<{ work_type: string; n: number | string }>(
     `SELECT w.work_type, COUNT(*) AS n FROM work_items w
-      WHERE w.state = 'QUEUED' AND ${OWNED_BY_FREE_LANE_BIN}
+      WHERE w.state = 'QUEUED' AND ${ownedByFreeLaneBinSql()}
       GROUP BY w.work_type`,
     [],
   );
@@ -136,18 +152,25 @@ export async function laneCoverage(
     reason: '',
   };
   const waiting = Object.values(displaced).reduce((a, b) => a + b, 0);
+  const verdict = supportedVerdict(coverage);
+  const gap = Object.keys(unsupported).length > 0 ? unroutedSentence(unsupported) : null;
+  /*
+   * repair-F3: an unsupported type used to end the reading — `ready` false for
+   * the whole lane and the reason only "does not answer X" — so the supported
+   * types' progress was never asked, and the watchdog reported every displaced
+   * item (3,476 on production) as not progressing although the lane was
+   * submitting. The two are now separate facts: the work no worker answers is
+   * a routing gap, named with its counts, and the supported work is judged on
+   * its own submissions. The gate is unchanged: either one keeps `ready` false.
+   */
   if (waiting === 0) {
     coverage.ready = true;
     coverage.reason = 'Nothing is displaced.';
   } else if (!coverage.configured) {
     coverage.reason = 'No free model is configured (BRAIN_CHEAP_LLM_URL), so displaced research has no worker.';
-  } else if (Object.keys(unsupported).length > 0) {
-    coverage.reason = `The free lane does not answer ${Object.keys(unsupported).join(', ')}.`;
-  } else if (waiting > 0 && coverage.failedLastHour > 0 && coverage.submittedLastHour === 0) {
-    coverage.reason = `${waiting} displaced item(s) are waiting and the free lane failed every item it took in the last hour.`;
   } else {
-    coverage.ready = true;
-    coverage.reason = `${waiting} displaced item(s); the free lane submitted ${coverage.submittedLastHour} in the last hour.`;
+    coverage.ready = gap === null && verdict.progressing;
+    coverage.reason = [gap, verdict.sentence].filter((one): one is string => !!one).join(' ');
   }
   if (!coverage.ready) {
     // CAP-16-3: the hourly stage-capacity reading names the failing route; a refusal carries it.
@@ -155,6 +178,33 @@ export async function laneCoverage(
     if (cause) coverage.reason = `${coverage.reason} ${cause}`;
   }
   return coverage;
+}
+
+/** Displaced items of the types the free lane answers. */
+function supportedWaiting(coverage: Pick<LaneCoverage, 'displaced' | 'unsupported'>): number {
+  return Object.entries(coverage.displaced).reduce((sum, [type, n]) => sum + (type in coverage.unsupported ? 0 : n), 0);
+}
+
+/** Whether the supported displaced work is progressing on the free lane, and the sentence that says so. Pure. */
+export function supportedVerdict(
+  coverage: Pick<LaneCoverage, 'displaced' | 'unsupported' | 'submittedLastHour' | 'failedLastHour'>,
+): { waiting: number; progressing: boolean; sentence: string | null } {
+  const waiting = supportedWaiting(coverage);
+  if (waiting === 0) return { waiting, progressing: true, sentence: null };
+  if (coverage.failedLastHour > 0 && coverage.submittedLastHour === 0) {
+    return { waiting, progressing: false, sentence: `${waiting} displaced item(s) are waiting and the free lane failed every item it took in the last hour.` };
+  }
+  return { waiting, progressing: true, sentence: `${waiting} displaced item(s); the free lane submitted ${coverage.submittedLastHour} in the last hour.` };
+}
+
+/**
+ * Displaced work no worker answers: brain-only mode refuses its bin to Claude
+ * routines by purpose and the free lane does not take its type, so no dispatch
+ * pass or free-lane tick can drain it. Pure.
+ */
+export function unroutedSentence(unsupported: Readonly<Record<string, number>>): string {
+  const parts = Object.entries(unsupported).sort(([a], [b]) => a.localeCompare(b)).map(([type, n]) => `${n} ${type}`);
+  return `The free lane does not answer ${Object.keys(unsupported).sort().join(', ')} (${parts.join(', ')} waiting): no worker can claim them under brain-only mode.`;
 }
 
 const RECORD_WINDOW_MS = 30 * 60_000;
@@ -167,8 +217,10 @@ const STALE_MS = 30 * 60_000;
 export async function watchDisplacedWork(now = new Date()): Promise<{ stranded: boolean; reason: string }> {
   const coverage = await laneCoverage(now);
   const waiting = Object.values(coverage.displaced).reduce((a, b) => a + b, 0);
+  const verdict = supportedVerdict(coverage);
+  const unrouted = Object.values(coverage.unsupported).reduce((a, b) => a + b, 0);
   const oldest = await getDb().get<{ at: string | null }>(
-    `SELECT MIN(w.available_at) AS at FROM work_items w WHERE w.state = 'QUEUED' AND ${OWNED_BY_FREE_LANE_BIN}`,
+    `SELECT MIN(w.available_at) AS at FROM work_items w WHERE w.state = 'QUEUED' AND ${ownedByFreeLaneBinSql()}`,
     [],
   );
   const staleSince = new Date(now.getTime() - STALE_MS).toISOString();
@@ -183,11 +235,28 @@ export async function watchDisplacedWork(now = new Date()): Promise<{ stranded: 
     [since],
   );
   if (Number(recent?.n ?? 0) === 0) {
+    /*
+     * repair-F3: the record says which condition holds, with its own counts.
+     * Supported work is "not progressing" only when the lane's own submissions
+     * say so; work of a type no worker answers is a routing gap, and its
+     * remedy is a route, never a free-lane tick that cannot take it.
+     */
+    const stalled = !verdict.progressing || coverage.lastSubmittedAt === null || coverage.lastSubmittedAt < staleSince;
+    const parts = [
+      verdict.waiting > 0 && stalled ? `Displaced research is not progressing: ${verdict.waiting} item(s) of free-lane types waiting.` : null,
+      verdict.waiting > 0 && !stalled ? `${verdict.waiting} displaced item(s) of free-lane types are progressing (${coverage.submittedLastHour} submitted in the last hour).` : null,
+      unrouted > 0 ? `${unrouted} displaced item(s) have no worker: ${unroutedSentence(coverage.unsupported)}` : null,
+      !coverage.configured ? coverage.reason : null,
+    ].filter((one): one is string => !!one);
+    const replacement = [
+      verdict.waiting > 0 && stalled ? 'free-lane tick; a failing model is skipped and its role routed to the other model' : null,
+      unrouted > 0 ? `route ${Object.keys(coverage.unsupported).sort().join(', ')}: no free-lane tick or dispatch pass can claim it while brain-only mode holds its bin` : null,
+    ].filter((one): one is string => !!one);
     await recordIntervention({
       kind: 'IDLE_WITH_EXECUTABLE_WORK',
       rule: 'RULE_9_KEEP_CAPACITY_FED',
-      attemptedAction: `Displaced research is not progressing: ${waiting} item(s) waiting. ${coverage.reason}`,
-      replacementAction: 'free-lane tick; a failing model is skipped and its role routed to the other model',
+      attemptedAction: parts.join(' '),
+      replacementAction: replacement.join('; ') || 'free-lane tick; a failing model is skipped and its role routed to the other model',
       actorType: 'BRAIN',
       actorId: 'free-lane:coverage',
     });
@@ -297,7 +366,7 @@ export async function readModelOutput(options: { now?: Date; models?: readonly s
   const rows = await answerRows(now.getTime());
   const queued = await getDb().all<{ work_type: string; n: number | string }>(
     `SELECT w.work_type, COUNT(*) AS n FROM work_items w
-      WHERE w.state = 'QUEUED' AND ${OWNED_BY_FREE_LANE_BIN}
+      WHERE w.state = 'QUEUED' AND ${ownedByFreeLaneBinSql()}
       GROUP BY w.work_type`,
     [],
   );
