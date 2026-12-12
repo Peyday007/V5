@@ -536,6 +536,18 @@ export async function researchGoalPaths(input: {
       let waiting = false;
       let lastReason: string | null = null;
       for (const a of openAttempts) {
+        /*
+         * Another path's question that never became research — no candidate, its own request key — is not research
+         * under way, and nothing here launches it. It was read as "waiting to be asked" (`researchAlive(null)`), so
+         * it stood in for research for ever: production held 68 openings on "Who does the work for …" with nobody
+         * ever asked (ORIGINATED:UNMET_NEED:field-fulfillment; tests/pathResearchFulfillmentPlaceholder.test.ts).
+         * It is left as it is — its own completion condition closes it when the card field lands — and this pass
+         * asks under its own key, within the same caps.
+         */
+        if (neverStartedElsewhere(a, key)) {
+          note(`${one.title.slice(0, 60)} ${field}: another path's question never became research (${a.requestKey ?? a.needId}); asked here`);
+          continue;
+        }
         // Asked again only when that research ended without an answer a while ago (production held 161 such questions
         // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again).
         const ended = await endedWithoutAnswer(a.candidateId, now);
@@ -638,6 +650,14 @@ export function differentMethod(ask: string, asking: number, previous: string): 
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
       : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
   return `${ask} An earlier attempt ended without an answer: ${why}. ${method}`;
+}
+
+/**
+ * Whether an open attempt is another path's question that never became research: no candidate, and a request key
+ * other than this pass's own. Pure. Exported for tests.
+ */
+export function neverStartedElsewhere(attempt: { candidateId: string | null; requestKey: string | null }, key: string): boolean {
+  return attempt.candidateId === null && attempt.requestKey !== key;
 }
 
 /** True while a question is waiting to be asked or its research is still under way. */
