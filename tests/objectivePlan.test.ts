@@ -23,6 +23,7 @@ import {
   type ObjectiveModel,
   type ObjectiveRole,
 } from '../server/services/goals/objectivePlan.ts';
+import { getCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
 
 let projectId = '';
 const now = new Date('2026-11-14T12:00:00.000Z');
@@ -542,6 +543,51 @@ describe('a NEEDS_EVIDENCE reading researches its unknowns (independent evaluati
     expect(second!.reading.verdict).toBe('PLAN_READY');
     expect(sent).toHaveLength(1);
   });
+});
+
+it.each([false, true])('opens deferred objective questions with subject collisions: %s', async (collision) => {
+  const id = await goal('Launch a product with three dependent workstreams', 'The product is live with its three workstreams delivered');
+  const questions = [
+    'customers will pay a market rate',
+    'two suppliers have capacity',
+    'the integration is available',
+    'the operating license permits deployment',
+    'a validator can sign off before launch',
+  ];
+  const shared = 'The equipment named by the supplier meets all documented capacity and integration requirements for production and remains eligible under the installation criteria of the product launch plan';
+  if (collision) questions[0] = `${shared} in the northern district`;
+  const proposed = collision ? [questions[0]!, `${shared} in the southern district`, ...questions.slice(1)] : questions;
+  const { model } = fakeModel({
+    generate: (ref) => JSON.stringify({
+      strategies: FIVE.slice(0, 4).map((spec) => ({
+        ...strategy({ ...spec, brokenDependency: false }, ref),
+        assumptions: proposed.map((statement) => ({ statement, basis: 'ASSUMPTION' })),
+      })),
+    }),
+  });
+  const opts = { model, construction: false, claimsAnsweringScope: async () => [] };
+  const opened = async () => (await getDb().all<{ title: string }>(
+    'SELECT title FROM russell_candidates WHERE project_id = ? ORDER BY title',
+    [projectId],
+  )).map((row) => row.title);
+  const titleOf = (question: string) => `Causal unknown: ${`whether ${question}`.slice(0, 180)}`;
+  const titles = (count: number) => questions.slice(0, count).map(titleOf).sort();
+  const candidateFor = (question: string) => getDb().get<{ id: string; statement: string }>(
+    'SELECT id, statement FROM russell_candidates WHERE project_id = ? AND title = ?', [projectId, titleOf(question)],
+  );
+
+  const first = await planObjective(id, { ...opts, now });
+  expect(first!.reading.verdict).toBe('NEEDS_EVIDENCE');
+  expect(await opened()).toEqual(titles(3));
+  if (collision) expect((await candidateFor(questions[0]!))?.statement).toContain('northern district');
+  const parkedId = (await candidateFor(questions[2]!))!.id;
+  expect(await transitionCandidate({ candidateId: parkedId, from: 'CAPTURED', to: 'PARKED' })).toBe(true);
+
+  const next = new Date(now.getTime() + OBJECTIVE_REFRESH_MS);
+  const second = await planObjective(id, { ...opts, now: next });
+  expect(second).toMatchObject({ created: true, reading: { verdict: 'NEEDS_EVIDENCE' } });
+  expect(await opened()).toEqual(titles(5));
+  expect((await getCandidate(parkedId))?.state).toBe('PARKED');
 });
 
 describe('the critic is asked for the owner\'s structural defects, one by one (INT-PLANNER-READINESS)', () => {

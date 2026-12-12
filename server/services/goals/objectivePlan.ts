@@ -48,7 +48,7 @@ import { clauseBefore, NEGATORS } from '../russell/negation.ts';
 import { goalConstruction } from '../industry/construction/service.ts';
 import type { Workstream } from '../../domain/register.ts';
 import { daysLeftOf } from '../../domain/executionWindow.ts';
-import { sendNeeds, type Need } from '../quant/needs.ts';
+import { needKeyOf, sendNeeds, type Need } from '../quant/needs.ts';
 import { claimsAnsweringScope } from '../../repos/research.ts';
 import { BRAIN_REVISION } from '../../env.ts';
 import { currentVersion, headerOf } from '../../domain/instructionFidelity.ts';
@@ -1857,9 +1857,36 @@ export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedSt
       route: 'RESEARCH',
       permissions: [],
     });
-    if (out.length >= OBJECTIVE_ASKS_PER_READ) break;
   }
   return out;
+}
+
+/**
+ * Use each reading's research slots on unresolved questions that have yet to
+ * receive a candidate before revisiting questions already delivered. Keep the
+ * planner's order within each group and the existing retry policy in sendNeeds.
+ */
+async function objectiveResearchBatch(projectId: string, graphScope: string, needs: Need[]): Promise<Need[]> {
+  const keyed = new Map<string, Need>();
+  // sendNeeds has one owner per request key. Count the first such question
+  // once even if different long assumptions share its truncated subject.
+  for (const need of needs) {
+    const key = needKeyOf(graphScope, need);
+    if (!keyed.has(key)) keyed.set(key, need);
+  }
+  if (keyed.size <= OBJECTIVE_ASKS_PER_READ) return [...keyed.values()];
+  const keys = [...keyed.keys()];
+  const rows = await getDb().all<{ request_key: string }>(
+    `SELECT DISTINCT request_key FROM cash_needs
+      WHERE project_id = ? AND candidate_id IS NOT NULL AND request_key IN (${keys.map(() => '?').join(', ')})`,
+    [projectId, ...keys],
+  );
+  const asked = new Set(rows.map((row) => row.request_key));
+  // A parked candidate is still a delivered question. Only sendNeeds may
+  // replace it, under its existing retry limit, when an old question is chosen.
+  return [...keys.filter((key) => !asked.has(key)), ...keys.filter((key) => asked.has(key))]
+    .slice(0, OBJECTIVE_ASKS_PER_READ)
+    .map((key) => keyed.get(key)!);
 }
 
 /** The accepted, sourced answers to this goal's questions, as evidence a reading can cite. */
@@ -3017,7 +3044,9 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const needs = redo ? [] : objectiveNeeds(interp, judged, decision, goal.intent);
   if (needs.length && goal.projectId) {
     try {
-      const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id), needs });
+      const graphScope = objectiveScope(goal.id);
+      const batch = await objectiveResearchBatch(goal.projectId, graphScope, needs);
+      const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope, needs: batch });
       for (const d of delivered) {
         if (d.sent) {
           research.asked += 1;
