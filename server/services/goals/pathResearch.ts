@@ -246,7 +246,9 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
       field: 'fulfillment',
       ask:
         'Name who would actually deliver this to the buyer — a provider, studio, contractor, platform or tool — with its published ' +
-        'terms or quote, how many orders it can take and how fast, and what it requires of the seller, each with its source and date.',
+        'terms or quote, how many orders it can take and how fast, and what it requires of the seller, each with its source and date. ' +
+        'Where the payer pays whoever performs the work itself (a job, a bounty, a submission or a commission), say so and quote its ' +
+        'published eligibility, skills and deliverable requirements with their source and date instead of naming a provider.',
     },
   ],
 };
@@ -537,12 +539,12 @@ export async function researchGoalPaths(input: {
       let lastReason: string | null = null;
       for (const a of openAttempts) {
         /*
-         * Another path's question that never became research — no candidate, its own request key — is not research
-         * under way, and nothing here launches it. It was read as "waiting to be asked" (`researchAlive(null)`), so
-         * it stood in for research for ever: production held 68 openings on "Who does the work for …" with nobody
-         * ever asked (ORIGINATED:UNMET_NEED:field-fulfillment; tests/pathResearchFulfillmentPlaceholder.test.ts).
-         * It is left as it is — its own completion condition closes it when the card field lands — and this pass
-         * asks under its own key, within the same caps.
+         * Another path's question that never became research — no candidate, its own request key (a `goal-plan-…`
+         * need, say) — is not research under way, and nothing launches it: `startDependentWork` launches only
+         * `question:` keys. It is left as it is (its own completion condition closes it when the card field lands) and
+         * this pass asks under its own key, within the same caps. This is not what held the 68 "Who does the work"
+         * openings: theirs carry this pass's own key (`reconcileDiscoverableGaps` raises `question:<id>:fulfillment`)
+         * and were launched; see `endedWithoutAnswer` for what kept them open.
          */
         if (neverStartedElsewhere(a, key)) {
           note(`${one.title.slice(0, 60)} ${field}: another path's question never became research (${a.requestKey ?? a.needId}); asked here`);
@@ -557,7 +559,7 @@ export async function researchGoalPaths(input: {
         }
         const alive = await researchAlive(a.candidateId);
         if (alive) actedHere = true;
-        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
+        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago; any findings are with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
         waiting = true;
         break;
       }
@@ -695,12 +697,23 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
 }
 
 /**
- * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
+ *
+ * A DONE mission's open question belongs to the application pass (`applyResearchAnswers`) only while that pass can
+ * still settle it. It runs every tick and closes the need the moment one gated claim lands on the card, so a question
+ * still OPEN a full REASK_AFTER_MS after its mission finished is research that ended without an answer, like a failed
+ * one, and the next method is tried on it.
+ *
+ * Production (ORIGINATED:UNMET_NEED:field-fulfillment): 68 openings held "Who does the work for …" OPEN for ever. Each
+ * need was raised under `question:<id>:fulfillment`, `startDependentWork` launched it, and the research finished
+ * without a claim the pass could apply (NO_SUPPORT — a job, a bug bounty or a magazine submission names no third-party
+ * provider). From then on nothing could ask it again: `startDependentWork` skips a need that already has a candidate,
+ * and this pass read every DONE mission as "with the application pass" and waited on it, so the question was never
+ * asked another way and never reached MAX_ASKINGS. tests/pathResearchFulfillmentPlaceholder.test.ts reproduces it.
  */
 async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
+  if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
-  return { reason: ending.reason };
+  return { reason: ending.missionDone ? `${ending.reason}, and nothing it found could be applied to the card in the day since` : ending.reason };
 }
