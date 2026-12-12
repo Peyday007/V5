@@ -466,6 +466,64 @@ describe('planObjective', () => {
     expect((reading.strategies as { status: string }[]).every((j) => j.status === 'REJECTED')).toBe(true);
   });
 
+  it.each([true, false])('prioritizes research only around a code-confirmed budget breach: %s', async (hardBreach) => {
+    const id = await goal('Migrate seven archival manuscripts to a searchable repository with a budget of $1,000', 'The seven manuscripts are searchable');
+    const blockedByEvidence = 'An independent conservator is available before migration';
+    const vendorQuestions = [
+      'The scanning vendor supports color profiles',
+      'The rented scanner supports handwritten marginalia',
+      'Transport insurance covers the original manuscripts',
+    ];
+    const findings = (strategy: string, detail: string) => ({ strategy, kind: 'UNSUPPORTED_ASSUMPTION', severity: 'CRITICAL', detail, constraint: '' });
+    const vendorCost: [number, number] = hardBreach ? [1200, 1500] : [800, 1500];
+    const answer = {
+      claim: { id: 'clm_color_profile', claim: 'The scanning vendor accepts the archive’s ICC color profile', sourceUrl: 'https://example.org/scanning-spec' },
+      idea: { candidateId: 'rc_color_profile', title: `Causal unknown: whether ${vendorQuestions[0]}`, statement: `For causal graph goal:${id}:objective, establish from sourced evidence: …` },
+    };
+    let vendorAnswered = false;
+    const claimsAnsweringScope = async () => (vendorAnswered ? [answer] : []) as never;
+    const { model, calls } = fakeModel({
+      generate: (ref) => JSON.stringify({
+        strategies: ['Vendor scanning', 'Library scanner', 'Digital photography', 'Borrowed scanner'].map((name, i) => ({
+          ...strategy({ name, mechanism: name, cost: i === 0 ? vendorCost : [200, 300] }, ref),
+          steps: [
+            { id: '1', action: 'scan the seven archival manuscripts', dependsOn: [], days: 3 },
+            { id: '2', action: 'index the seven scans in the repository', dependsOn: ['1'], days: 5 },
+          ],
+        })),
+      }),
+      critique: () => JSON.stringify({
+        findings: [
+          ...(vendorAnswered ? vendorQuestions.slice(1) : vendorQuestions).map((detail) => findings('S1', detail)),
+          findings('S2', blockedByEvidence),
+          { strategy: 'S3', kind: 'OTHER', severity: 'CRITICAL', detail: 'The plan uses an exposure that damages the originals', constraint: '' },
+          { strategy: 'S4', kind: 'OTHER', severity: 'CRITICAL', detail: 'The proposed workflow discards page order', constraint: '' },
+        ],
+      }),
+    });
+
+    const { reading } = (await planObjective(id, { now, model, construction: false, claimsAnsweringScope }))!;
+    expect(reading).toMatchObject({ verdict: 'NEEDS_EVIDENCE', chosenStrategy: null });
+    const judged = reading.strategies as { status: string; findings: { constraint: string | null; by: string; severity: string }[] }[];
+    expect(judged[0]?.findings).toEqual(expect.arrayContaining([expect.objectContaining({ constraint: 'budget', by: 'CODE', severity: hardBreach ? 'CRITICAL' : 'MAJOR' })]));
+    expect(judged.every((one) => one.status === 'REJECTED')).toBe(true);
+    expect(judged.some((one) => one.findings.some((f) => f.constraint !== null && f.by === 'CODE' && f.severity === 'CRITICAL'))).toBe(hardBreach);
+    expect(judged[1]?.findings.filter((f) => f.severity === 'CRITICAL')).toEqual([
+      expect.objectContaining({ constraint: null, by: 'MODEL' }),
+    ]);
+    const opened = async () => (await getDb().all<{ title: string }>(
+      'SELECT title FROM russell_candidates WHERE project_id = ? ORDER BY title', [projectId],
+    )).map((row) => row.title);
+    const titles = (questions: string[]) => questions.map((question) => `Causal unknown: whether ${question}`).sort();
+    const initialQuestions = hardBreach ? [blockedByEvidence, ...vendorQuestions.slice(0, 2)] : vendorQuestions;
+    expect(await opened()).toEqual(titles(initialQuestions));
+
+    vendorAnswered = true;
+    expect(await planObjective(id, { now, model, construction: false, claimsAnsweringScope })).toMatchObject({ created: true, reading: { verdict: 'NEEDS_EVIDENCE' } });
+    expect(calls.filter((call) => call.role === 'CRITIC').at(-1)?.prompt).toContain('claim:clm_color_profile');
+    expect(await opened()).toEqual(titles([blockedByEvidence, ...vendorQuestions]));
+  });
+
   it('refuses a malformed answer: the reading is DEGRADED, not a crash and not a plan', async () => {
     const id = await goal('Cut our research rounds no-report rate below 20%');
     const { model } = fakeModel({ generate: () => 'Sure! Here are some ideas: work harder, hire more.' });
