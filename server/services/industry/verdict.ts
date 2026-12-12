@@ -83,6 +83,8 @@ export const BARREN_WATCH_MS = 90 * 24 * 60 * 60 * 1000;
 export interface WatchContext {
   /** The time the reading is about. Without it, age reopens nothing. */
   now?: string;
+  /** Standing commercial research reopens only on time or commercial evidence. */
+  goalIndependent?: boolean;
   /** The newest live goal that reaches this subject: when it was set. */
   goalReachedAt?: string | null;
   /** The newest opening filed on a neighbouring subject (parent, sibling or child). */
@@ -97,23 +99,27 @@ export function barrenWatch(
   context: WatchContext = {},
 ): { conditions: string[]; reopenedBy: string | null } {
   const settled = coverage.lastSettledAt;
+  const aged = `${Math.round(BARREN_WATCH_MS / 86_400_000)} days pass since its last round settled`;
+  const reached = 'a live goal that reaches it is set after its last round';
+  const adjacent = 'a neighbouring subject produces an opening after its last round';
+  const unasked = 'a mechanism that produced openings elsewhere has never been asked of it';
   const conditions = [
-    `${Math.round(BARREN_WATCH_MS / 86_400_000)} days pass since its last round settled`,
-    'a live goal that reaches it is set after its last round',
-    'a neighbouring subject produces an opening after its last round',
-    'a mechanism that produced openings elsewhere has never been asked of it',
+    aged,
+    ...(context.goalIndependent ? [] : [reached]),
+    adjacent,
+    unasked,
   ];
   let reopenedBy: string | null = null;
   const after = (at: string | null | undefined) =>
     !!at && (settled === null || at > settled);
   if (context.now && settled && Date.parse(context.now) - Date.parse(settled) >= BARREN_WATCH_MS) {
-    reopenedBy = conditions[0]!;
-  } else if (after(context.goalReachedAt)) {
-    reopenedBy = conditions[1]!;
+    reopenedBy = aged;
+  } else if (!context.goalIndependent && after(context.goalReachedAt)) {
+    reopenedBy = reached;
   } else if (after(context.adjacentOpeningAt)) {
-    reopenedBy = conditions[2]!;
+    reopenedBy = adjacent;
   } else if ((context.productiveUnasked ?? []).length > 0) {
-    reopenedBy = `${conditions[3]!} (${context.productiveUnasked!.join(', ')})`;
+    reopenedBy = `${unasked} (${context.productiveUnasked!.join(', ')})`;
   }
   return { conditions, reopenedBy };
 }

@@ -366,6 +366,13 @@ describe('scored, adaptive selection (W-2)', () => {
     expect(plan.declined.some((one) => one.subject === 'Unexplored sector')).toBe(true);
   });
 
+  it('keeps standing research selection independent of which subject a goal reaches', () => {
+    const input = { snapshot: world(2), slots: 1, capitalDecomposed: new Set<string>(), standing: true };
+    const baseline = allocate(input);
+    expect(baseline.asks[0]).toMatchObject({ nodeId: 'ind_u', score: { pick: 'EXPLOIT' } });
+    expect(allocate({ ...input, signals: signals({ goals: { ind_h: 2 } }) })).toEqual(baseline);
+  });
+
   it(`reserves one pick in ${EXPLORE_EVERY} for the least-explored subject`, () => {
     // 3 rounds so far: the next pick is the reserved exploration pick.
     const plan = allocate({ snapshot: world(1), slots: 1, capitalDecomposed: new Set(), signals: strong });
@@ -424,6 +431,20 @@ describe('a barren subject is a watch (W-4)', () => {
       signals: signals({ goals: { ind_b: 1 }, reached: { ind_b: at(DAY) } }),
     });
     expect(plan.asks.some((one) => one.nodeId === 'ind_b')).toBe(true);
+  });
+
+  it('keeps a standing watch closed when only a new goal reaches its subject', () => {
+    const plan = allocate({
+      snapshot: barren(at(2 * DAY)),
+      slots: 4,
+      capitalDecomposed: new Set(),
+      standing: true,
+      signals: signals({ goals: { ind_b: 1 }, reached: { ind_b: at(DAY) } }),
+    });
+    expect(plan.asks.some((one) => one.nodeId === 'ind_b')).toBe(false);
+    const declined = plan.declined.find((one) => one.subject === 'A barren sector');
+    expect(declined?.why).toContain('a neighbouring subject produces an opening');
+    expect(declined?.why).not.toContain('a live goal');
   });
 
   it('reopens when a mechanism that produced openings elsewhere was never asked of it', () => {
