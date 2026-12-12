@@ -895,6 +895,13 @@ async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
    * and only then reached a person. The decision is the same; it is reached at
    * once, naming the item that needs it. The bar is unchanged: only SUCCEEDED
    * or CANCELLED items satisfy the bin.
+   *
+   * The reason still opens with the class sentence the RETRY carries — "The
+   * <type> item is not complete" — so a count of this failure class by its
+   * recorded reason text (how the failure pattern was measured) includes these
+   * early decisions beside the exhausted-bin ones rather than reading them as a
+   * different class and overstating the improvement. What makes it stuck
+   * (FAILED, or its own attempts spent) follows that sentence.
    */
   const stuck = open.filter(
     (item) => item.state === 'FAILED' || (item.state === 'QUEUED' && item.attemptCount >= item.maxAttempts),
@@ -905,8 +912,8 @@ async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
       'HUMAN',
       stuck.map((item) =>
         item.state === 'FAILED'
-          ? `The ${item.workType} item ${item.id} FAILED, so no worker can complete it and retrying the bin cannot satisfy it.`
-          : `The ${item.workType} item ${item.id} used all ${item.maxAttempts} of its attempts and the queue will not hand it out again, so retrying the bin cannot satisfy it.`,
+          ? `The ${item.workType} item is not complete and cannot be: item ${item.id} FAILED, so no worker can complete it and retrying the bin cannot satisfy it.`
+          : `The ${item.workType} item is not complete and cannot be: item ${item.id} used all ${item.maxAttempts} of its attempts and the queue will not hand it out again, so retrying the bin cannot satisfy it.`,
       ),
       observed,
     );
