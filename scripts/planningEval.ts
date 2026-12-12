@@ -8,6 +8,8 @@
  * `read` and `stall` inspect stored plans and research. For scoped objective
  * results use `read --run R [--case C] --objective-only` (`--goal objective-only`
  * in the workflow). This does not recompute input keys or research queues.
+ * `read --goal wst_...` reports public-safe receipts and counts for that
+ * workstream's latest native reading and exact-scope open evidence requests.
  * The evaluator cannot approve, spend, contact or send.
  */
 import { readFileSync } from 'node:fs';
@@ -19,6 +21,7 @@ import { listUsers } from '../server/repos/identity.ts';
 import { createGoal } from '../server/services/goals/decide.ts';
 import { listWorkstreams, recordWorkstreamEvent } from '../server/repos/register.ts';
 import { EVALUATION_GOAL_ACTOR_PREFIX } from '../server/domain/binPurpose.ts';
+import { CANDIDATE_PRIORITIES, CANDIDATE_STATES } from '../server/domain/types.ts';
 
 const argv = process.argv.slice(2);
 const command = argv[0] ?? '';
@@ -246,10 +249,122 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
   console.log(`EVAL_READ ${run} ${projects.length} case(s)`);
 }
 
+const publicEnum = (value: unknown, allowed: readonly string[]) =>
+  typeof value === 'string' && allowed.includes(value) ? value : null;
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const count = (value: unknown) => Array.isArray(value) ? value.length : null;
+const measured = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+const publicId = (value: unknown, pattern: RegExp) => typeof value === 'string' && pattern.test(value) ? value : null;
+const publicTime = (value: unknown) => publicId(value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+const PUBLIC_FINDINGS = [
+  'UNSUPPORTED_ASSUMPTION', 'MISSING_DEPENDENCY', 'INFEASIBLE_TIMING', 'CONSTRAINT_CONFLICT', 'MISSING_COMMERCIAL_LINK',
+  'LOSS_MAKING', 'INCOMPLETE_ECONOMICS', 'INCONSISTENT_CALCULATION', 'BROKEN_TRANSACTION_CHAIN', 'UNHANDLED_OBLIGATION', 'OTHER',
+] as const;
+
+function publicCritique(rounds: unknown) {
+  if (!Array.isArray(rounds)) return null;
+  return rounds.map((value) => {
+    const round = record(value);
+    const grouped = new Map<string, { kind: string; severity: string | null; by: string | null; count: number }>();
+    for (const item of Array.isArray(round['findings']) ? round['findings'] : []) {
+      const finding = record(item);
+      const kind = publicEnum(finding['kind'], PUBLIC_FINDINGS) ?? 'OTHER';
+      const severity = publicEnum(finding['severity'], ['CRITICAL', 'MAJOR', 'MINOR']);
+      const by = publicEnum(finding['by'], ['CODE', 'MODEL']);
+      const key = `${kind}:${severity}:${by}`;
+      const existing = grouped.get(key);
+      if (existing) existing.count += 1;
+      else grouped.set(key, { kind, severity, by, count: 1 });
+    }
+    return { round: measured(round['round']), findings: [...grouped.values()], refutedCount: count(round['refuted']) };
+  });
+}
+
+async function readStoredObjective(goalId: string): Promise<void> {
+  if (!/^wst_[a-f0-9]{20}$/.test(goalId)) fail('--goal must be an exact workstream ID');
+  const goal = await getDb().get<{ id: string; project_id: string | null; target_metric: string | null }>(
+    'SELECT id, project_id, target_metric FROM workstreams WHERE id = ?', [goalId],
+  );
+  if (!goal || goal.target_metric !== null) fail(`no untargeted workstream ${goalId}`);
+
+  const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+  const reading = await latestObjectiveReading(goalId);
+  const prefix = `Every answer in causal graph goal:${goalId}:objective `;
+  const limit = 20;
+  // The open-needs index starts with project and state. Match the complete
+  // scope as text, so SQL wildcards in an ID cannot select a sibling goal.
+  const needs = goal.project_id ? await getDb().all<{
+    id: string; created_at: string; candidate_id: string | null; state: string | null; priority: string | null; judgment: string | null;
+  }>(
+    `SELECT n.id, n.created_at, c.id AS candidate_id, c.state, c.priority, c.judgment
+       FROM cash_needs n
+       LEFT JOIN russell_candidates c ON c.id = n.candidate_id AND c.project_id = n.project_id
+      WHERE n.project_id = ? AND n.state = 'OPEN' AND SUBSTR(n.blocked_action, 1, LENGTH(?)) = ?
+      ORDER BY n.created_at DESC, n.id DESC LIMIT ?`,
+    [goal.project_id, prefix, prefix, limit + 1],
+  ) : [];
+  const research = record(reading?.decision.research);
+  const failed = record(reading?.decision.failedRound);
+  // Actions logs for this repository are public. Do not emit any free-text
+  // fields, model routes/errors, or the input digest embedded in readingKey.
+  console.log(`EVAL_STORED_OBJECTIVE ${goalId} ${JSON.stringify({
+    goal: goalId, project: publicId(goal.project_id, /^prj_[a-f0-9]{20}$/),
+    reading: reading ? {
+      id: publicId(reading.id, /^gor_[a-f0-9]{20}$/),
+      createdAt: publicTime(reading.createdAt),
+      verdict: publicEnum(reading.verdict, ['PLAN_READY', 'NEEDS_EVIDENCE', 'NOT_SUPPORTED', 'DEGRADED']),
+      hasChosenStrategy: Boolean(reading.chosenStrategy),
+      critique: publicCritique(reading.critique),
+      questionCount: count(reading.decision.questions),
+      iterations: Array.isArray(reading.decision.iterations) ? reading.decision.iterations.map((item) => {
+        const lap = record(item);
+        return { round: measured(lap['round']), elapsedMs: measured(lap['elapsedMs']),
+          revisionMs: measured(lap['revisionMs']), critiqueMs: measured(lap['critiqueMs']),
+          found: count(lap['found']), fixed: count(lap['fixed']), introduced: count(lap['introduced']) };
+      }) : null,
+      failedRound: { stage: publicEnum(failed['stage'], ['initial-critique', 'revision', 're-critique']),
+        round: measured(failed['round']) },
+      research: {
+        asked: measured(research['asked']), opened: measured(research['opened']),
+        answers: measured(research['answers']), refusedCount: count(research['refused']),
+      },
+      schedulerTurn: publicEnum(reading.decision.schedulerTurn, ['REGULAR', 'PREFERRED_REPAIR']),
+      codeRevision: publicId(record(reading.decision.provenance)['codeRevision'], /^[a-f0-9]{40}$/),
+      hasError: Boolean(reading.error),
+    } : null,
+    openNeeds: needs.slice(0, limit).map((need) => {
+      const candidateState = publicEnum(need.state, CANDIDATE_STATES);
+      const judgment = record(parseJson<unknown>(need.judgment, {}));
+      const disposition = candidateState !== 'PARKED' ? null
+        : judgment['decidedBy'] === 'ARCHIVE' ? 'ARCHIVE_ANSWERED'
+        : judgment['refusal'] ? 'COMPILER_REFUSAL'
+        : judgment['blockedBy'] ? 'AUTHORITY_OR_PREREQUISITE' : 'OTHER';
+      return {
+        id: publicId(need.id, /^cnd_[a-f0-9]{20}$/), createdAt: publicTime(need.created_at),
+        candidateId: publicId(need.candidate_id, /^rcn_[a-f0-9]{20}$/), candidateState,
+        candidatePriority: publicEnum(need.priority, CANDIDATE_PRIORITIES), disposition,
+      };
+    }),
+    moreOpenNeeds: needs.length > limit,
+  })}`);
+}
+
 async function read(): Promise<void> {
-  const run = safeId(flag('run'), '--run');
   const only = flag('case');
-  if (argv.includes('--objective-only') || flag('goal') === 'objective-only') {
+  const goal = flag('goal');
+  if (goal !== undefined && goal !== 'objective-only') {
+    if (flag('run') !== undefined || only !== undefined || argv.includes('--objective-only')) {
+      fail('an exact --goal read cannot be combined with --run, --case or --objective-only');
+    }
+    try {
+      return await readStoredObjective(goal);
+    } catch {
+      fail('the exact stored objective could not be read');
+    }
+  }
+  const run = safeId(flag('run'), '--run');
+  if (argv.includes('--objective-only') || goal === 'objective-only') {
     return readObjectives(run, only === undefined ? undefined : safeId(only, '--case'));
   }
   const prefix = `Planning evaluation ${run} `;
