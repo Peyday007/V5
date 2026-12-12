@@ -4,7 +4,7 @@
  * nothing. Now revise → re-critique repeats while rounds fix something, a bad revision is asked for again, each round
  * records what it found, fixed and introduced, and a later reading starts from what the last one rejected.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { freshProject, restartDatabase } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
@@ -508,6 +508,84 @@ describe('the repair loop', () => {
     expect(s1(reading).status).toBe(usable ? 'SURVIVED' : 'REJECTED');
     expect(reading.verdict).not.toBe('DEGRADED');
   });
+
+  it.each(['unchanged', 'outcome', 'governing intent'] as const)(
+    'carries a checked rejected draft across a degraded retry only in the same context (%s)',
+    async (change) => {
+      const id = await goal(
+        'Write the operations handbook for our team within 45 days. All case facts follow and are authoritative. No outside research is permitted. The team has two staff members available.',
+        'A handbook the team uses',
+      );
+      const gate = await import('../server/services/intent/gate.ts');
+      await gate.seedOwnerIntents();
+      onTestFinished(gate.forgetIntentCache);
+      const governing = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
+      const options = { construction: false, sendNeeds: (async () => []) as never };
+      const checked = lane({ revise: () => 'broken' });
+      const firstModel: ObjectiveModel = (...args) => {
+        if (args[0] !== 'CRITIC') args[3]?.onServed?.('first-writer');
+        return checked.model(...args);
+      };
+      const first = (await planObjective(id, { ...options, now, model: firstModel }))!.reading;
+      expect(s1(first).status).toBe('REJECTED');
+      expect(s1(first).rejectedBecause.join(' ')).toContain('MISSING_DEPENDENCY');
+
+      const attempt = lane({ revise: () => 'fixed' });
+      let criticPasses = 0;
+      const interrupted: ObjectiveModel = async (...args) => {
+        if (args[0] === 'CRITIC' && ++criticPasses > 1) return '';
+        if (args[0] !== 'CRITIC') args[3]?.onServed?.('interrupted-writer');
+        return await attempt.model(...args);
+      };
+      const retryAt = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+      const degraded = (await planObjective(id, { ...options, now: retryAt, model: interrupted }))!.reading;
+      expect(degraded.verdict).toBe('DEGRADED');
+      expect(degraded.decision.provenance).toMatchObject({ governingIntent: headerOf(governing) });
+      expect(degraded.decision.failedRound).toMatchObject({ stage: 're-critique' });
+      expect(s1(degraded)).toMatchObject({
+        status: 'REJECTED',
+        strategy: { steps: [{}, { dependsOn: ['9'] }] },
+        uncritiquedRevision: { steps: [{}, { dependsOn: ['1'] }] },
+      });
+
+      if (change === 'outcome') {
+        await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', ['A handbook with a new coverage appendix', id]);
+      } else if (change === 'governing intent') {
+        const correction = nextIntentVersion({
+          ...governing, verbatim: `${governing.verbatim}\nInclude a fixture checklist in each plan.`,
+          sourceLocator: 'local test fixture', createdAt: new Date().toISOString(),
+        }, governing);
+        await insertIntent(correction);
+        gate.forgetIntentCache();
+      }
+      const healthy = lane({ revise: () => 'fixed' });
+      const at = new Date(retryAt.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+      const critiqueRoutes: unknown[] = [];
+      const fresh: ObjectiveModel = (...args) => {
+        if (args[0] === 'CRITIC') critiqueRoutes.push(args[3]?.writerRoutes);
+        else args[3]?.onServed?.('fresh-writer');
+        return healthy.model(...args);
+      };
+      const restored = (await planObjective(id, { ...options, now: at, model: fresh }))!.reading;
+      const reviserPrompt = healthy.calls.find((call) => call.role === 'REVISER')?.prompt;
+      expect(critiqueRoutes).toHaveLength(2);
+      expect(s1(restored).status).toBe('SURVIVED');
+      if (change !== 'unchanged') {
+        if (change === 'outcome') expect(restored.inputsDigest).not.toBe(first.inputsDigest);
+        if (change === 'governing intent') expect(restored.inputsDigest).toBe(first.inputsDigest);
+        expect(reviserPrompt).not.toContain('a previous reading rejected it because:');
+        expect(restored.decision.acrossReadings).toBeUndefined();
+      } else {
+        expect(restored.inputsDigest).toBe(first.inputsDigest);
+        expect(reviserPrompt).toMatch(/a previous reading rejected it because: \[MISSING_DEPENDENCY\]/);
+        expect(restored.decision.acrossReadings).toMatchObject({ previousReadingId: degraded.id });
+        expect(critiqueRoutes).toEqual(Array.from({ length: 2 }, () => ({
+          labels: ['first-writer', 'interrupted-writer', 'fresh-writer'],
+          incomplete: false,
+        })));
+      }
+    },
+  );
 
   it('a reading left with confirmed critical findings is due again after the retry interval, and the next one repairs what it rejected', async () => {
     const id = await goal('Write the operations handbook for our team within 45 days', 'A handbook the team uses');

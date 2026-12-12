@@ -2742,10 +2742,16 @@ interface Seed {
   from: Map<string, { key: string; defects: DefectRef[] }>;
 }
 
-/** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. A DEGRADED reading seeds nothing. */
-function seedFromPrevious(prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean): Seed {
+/** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. */
+function seedFromPrevious(
+  prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean, checkedRepairContext: string | null,
+): Seed {
   const seed: Seed = { previous: null, strategies: [], previously: new Map(), from: new Map() };
-  if (!prev || prev.verdict === 'DEGRADED') return seed;
+  if (!prev) return seed;
+  // Only a supplied case interrupted after a completed critique carries a checked repair seed.
+  // The stored strategy is the last checked version; any uncritiqued revision is separate.
+  if (prev.verdict === 'DEGRADED' && (!checkedRepairContext ||
+      prev.decision.checkedRepairContext !== checkedRepairContext || !prev.critique.length)) return seed;
   const rows = (Array.isArray(prev.strategies) ? prev.strategies : []) as Partial<JudgedStrategy>[];
   for (const row of rows) {
     if (row?.status !== 'REJECTED' || !row.strategy || seed.strategies.length >= MAX_STRATEGIES) continue;
@@ -2946,8 +2952,13 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   if (!model) return degraded('no model lane configured');
 
+  // Bind interrupted repair to its exact evidence, interpreted constraints and governing intent.
+  const governingIntent = readingContext.provenance.governingIntent;
+  const checkedRepairContext = closedCase && governingIntent
+    ? groundingSignature(inputs.digest, interp, evidence, governingIntent, redo)
+    : null;
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
-  const seed = seedFromPrevious(previous, sources, allowOrdinal);
+  const seed = seedFromPrevious(previous, sources, allowOrdinal, checkedRepairContext);
   const carriedWriterRoutes = carried?.writerRoutes ?? seed.writerRoutes;
   if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
 
@@ -2999,7 +3010,10 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
     const what = repair.stage === 'revision' ? 'no revision was made' : `the revisions of ${repair.pending.join(', ')} were not critiqued`;
-    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
+    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, {
+      iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound },
+      ...(checkedRepairContext ? { checkedRepairContext } : {}),
+    });
   }
 
   const groundingResult = closedCase
