@@ -355,6 +355,10 @@ async function main(): Promise<void> {
           ` · heartbeat ${latest.last_heartbeat_at ?? '—'} count ${latest.heartbeat_count} expires ${latest.expires_at}` +
           ` · ended ${latest.ended_at ?? '—'} outcome ${latest.outcome ?? '—'}`
         : '        no recorded lease');
+      console.log(
+        `      verifier admission ${item.id} priority ${item.priority} available ${item.availableAt}` +
+          ` · target worker ${item.targetWorkerId ?? '—'} required scopes ${item.requiredScopes.join(', ') || '—'}`,
+      );
     }
   }
 
