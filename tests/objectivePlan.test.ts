@@ -3,11 +3,12 @@
  * strategies that differ in mechanism, critiqued independently, revised once,
  * and decided by code. The model is a deterministic fake injected per test.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream, linkWorkstream, listWorkstreamEvents, supersedeLink } from '../server/repos/register.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
+import { setGoalTerms, startGoalExecution } from '../server/repos/goals.ts';
 import {
   advanceObjectivePlans,
   codeFindings,
@@ -22,6 +23,7 @@ import {
   type ObjectiveModel,
   type ObjectiveRole,
 } from '../server/services/goals/objectivePlan.ts';
+import { getCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
 
 let projectId = '';
 const now = new Date('2026-11-14T12:00:00.000Z');
@@ -464,6 +466,64 @@ describe('planObjective', () => {
     expect((reading.strategies as { status: string }[]).every((j) => j.status === 'REJECTED')).toBe(true);
   });
 
+  it.each([true, false])('prioritizes research only around a code-confirmed budget breach: %s', async (hardBreach) => {
+    const id = await goal('Migrate seven archival manuscripts to a searchable repository with a budget of $1,000', 'The seven manuscripts are searchable');
+    const blockedByEvidence = 'An independent conservator is available before migration';
+    const vendorQuestions = [
+      'The scanning vendor supports color profiles',
+      'The rented scanner supports handwritten marginalia',
+      'Transport insurance covers the original manuscripts',
+    ];
+    const findings = (strategy: string, detail: string) => ({ strategy, kind: 'UNSUPPORTED_ASSUMPTION', severity: 'CRITICAL', detail, constraint: '' });
+    const vendorCost: [number, number] = hardBreach ? [1200, 1500] : [800, 1500];
+    const answer = {
+      claim: { id: 'clm_color_profile', claim: 'The scanning vendor accepts the archive’s ICC color profile', sourceUrl: 'https://example.org/scanning-spec' },
+      idea: { candidateId: 'rc_color_profile', title: `Causal unknown: whether ${vendorQuestions[0]}`, statement: `For causal graph goal:${id}:objective, establish from sourced evidence: …` },
+    };
+    let vendorAnswered = false;
+    const claimsAnsweringScope = async () => (vendorAnswered ? [answer] : []) as never;
+    const { model, calls } = fakeModel({
+      generate: (ref) => JSON.stringify({
+        strategies: ['Vendor scanning', 'Library scanner', 'Digital photography', 'Borrowed scanner'].map((name, i) => ({
+          ...strategy({ name, mechanism: name, cost: i === 0 ? vendorCost : [200, 300] }, ref),
+          steps: [
+            { id: '1', action: 'scan the seven archival manuscripts', dependsOn: [], days: 3 },
+            { id: '2', action: 'index the seven scans in the repository', dependsOn: ['1'], days: 5 },
+          ],
+        })),
+      }),
+      critique: () => JSON.stringify({
+        findings: [
+          ...(vendorAnswered ? vendorQuestions.slice(1) : vendorQuestions).map((detail) => findings('S1', detail)),
+          findings('S2', blockedByEvidence),
+          { strategy: 'S3', kind: 'OTHER', severity: 'CRITICAL', detail: 'The plan uses an exposure that damages the originals', constraint: '' },
+          { strategy: 'S4', kind: 'OTHER', severity: 'CRITICAL', detail: 'The proposed workflow discards page order', constraint: '' },
+        ],
+      }),
+    });
+
+    const { reading } = (await planObjective(id, { now, model, construction: false, claimsAnsweringScope }))!;
+    expect(reading).toMatchObject({ verdict: 'NEEDS_EVIDENCE', chosenStrategy: null });
+    const judged = reading.strategies as { status: string; findings: { constraint: string | null; by: string; severity: string }[] }[];
+    expect(judged[0]?.findings).toEqual(expect.arrayContaining([expect.objectContaining({ constraint: 'budget', by: 'CODE', severity: hardBreach ? 'CRITICAL' : 'MAJOR' })]));
+    expect(judged.every((one) => one.status === 'REJECTED')).toBe(true);
+    expect(judged.some((one) => one.findings.some((f) => f.constraint !== null && f.by === 'CODE' && f.severity === 'CRITICAL'))).toBe(hardBreach);
+    expect(judged[1]?.findings.filter((f) => f.severity === 'CRITICAL')).toEqual([
+      expect.objectContaining({ constraint: null, by: 'MODEL' }),
+    ]);
+    const opened = async () => (await getDb().all<{ title: string }>(
+      'SELECT title FROM russell_candidates WHERE project_id = ? ORDER BY title', [projectId],
+    )).map((row) => row.title);
+    const titles = (questions: string[]) => questions.map((question) => `Causal unknown: whether ${question}`).sort();
+    const initialQuestions = hardBreach ? [blockedByEvidence, ...vendorQuestions.slice(0, 2)] : vendorQuestions;
+    expect(await opened()).toEqual(titles(initialQuestions));
+
+    vendorAnswered = true;
+    expect(await planObjective(id, { now, model, construction: false, claimsAnsweringScope })).toMatchObject({ created: true, reading: { verdict: 'NEEDS_EVIDENCE' } });
+    expect(calls.filter((call) => call.role === 'CRITIC').at(-1)?.prompt).toContain('claim:clm_color_profile');
+    expect(await opened()).toEqual(titles([blockedByEvidence, ...vendorQuestions]));
+  });
+
   it('refuses a malformed answer: the reading is DEGRADED, not a crash and not a plan', async () => {
     const id = await goal('Cut our research rounds no-report rate below 20%');
     const { model } = fakeModel({ generate: () => 'Sure! Here are some ideas: work harder, hire more.' });
@@ -543,6 +603,51 @@ describe('a NEEDS_EVIDENCE reading researches its unknowns (independent evaluati
   });
 });
 
+it.each([false, true])('opens deferred objective questions with subject collisions: %s', async (collision) => {
+  const id = await goal('Launch a product with three dependent workstreams', 'The product is live with its three workstreams delivered');
+  const questions = [
+    'customers will pay a market rate',
+    'two suppliers have capacity',
+    'the integration is available',
+    'the operating license permits deployment',
+    'a validator can sign off before launch',
+  ];
+  const shared = 'The equipment named by the supplier meets all documented capacity and integration requirements for production and remains eligible under the installation criteria of the product launch plan';
+  if (collision) questions[0] = `${shared} in the northern district`;
+  const proposed = collision ? [questions[0]!, `${shared} in the southern district`, ...questions.slice(1)] : questions;
+  const { model } = fakeModel({
+    generate: (ref) => JSON.stringify({
+      strategies: FIVE.slice(0, 4).map((spec) => ({
+        ...strategy({ ...spec, brokenDependency: false }, ref),
+        assumptions: proposed.map((statement) => ({ statement, basis: 'ASSUMPTION' })),
+      })),
+    }),
+  });
+  const opts = { model, construction: false, claimsAnsweringScope: async () => [] };
+  const opened = async () => (await getDb().all<{ title: string }>(
+    'SELECT title FROM russell_candidates WHERE project_id = ? ORDER BY title',
+    [projectId],
+  )).map((row) => row.title);
+  const titleOf = (question: string) => `Causal unknown: ${`whether ${question}`.slice(0, 180)}`;
+  const titles = (count: number) => questions.slice(0, count).map(titleOf).sort();
+  const candidateFor = (question: string) => getDb().get<{ id: string; statement: string }>(
+    'SELECT id, statement FROM russell_candidates WHERE project_id = ? AND title = ?', [projectId, titleOf(question)],
+  );
+
+  const first = await planObjective(id, { ...opts, now });
+  expect(first!.reading.verdict).toBe('NEEDS_EVIDENCE');
+  expect(await opened()).toEqual(titles(3));
+  if (collision) expect((await candidateFor(questions[0]!))?.statement).toContain('northern district');
+  const parkedId = (await candidateFor(questions[2]!))!.id;
+  expect(await transitionCandidate({ candidateId: parkedId, from: 'CAPTURED', to: 'PARKED' })).toBe(true);
+
+  const next = new Date(now.getTime() + OBJECTIVE_REFRESH_MS);
+  const second = await planObjective(id, { ...opts, now: next });
+  expect(second).toMatchObject({ created: true, reading: { verdict: 'NEEDS_EVIDENCE' } });
+  expect(await opened()).toEqual(titles(5));
+  expect((await getCandidate(parkedId))?.state).toBe('PARKED');
+});
+
 describe('the critic is asked for the owner\'s structural defects, one by one (INT-PLANNER-READINESS)', () => {
   it('names economics per sale, transaction links, ownership, handoffs, obligations, and consistent severity', async () => {
     const id = await goal('Win the first paying client for a bookkeeping clean-up service');
@@ -581,6 +686,52 @@ describe('a release re-reads a no-target goal', () => {
 });
 
 describe('advanceObjectivePlans', () => {
+  it('holds a relative execution deadline until execution starts, then rechecks the anchored deadline', async () => {
+    const id = await goal('Build or expand a cleaning business in Harrisburg', 'Ten recurring commercial clients under contract');
+    await linkWorkstream({ workstreamId: id, kind: 'PASSAGE', ref: 'psg_execution_terms', relation: 'EVIDENCE', label: 'facility managers quote recurring cleaning rates', recordedBy: 'BRAIN' });
+    await setGoalTerms(id, { executionWindowDays: 90 });
+    const { model, calls } = fakeModel({ generate: (ref) => JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy(s, ref)) }) });
+    const later = new Date(now.getTime() + 1_000);
+    const run = (at: Date) => advanceObjectivePlans(at, { model, construction: false });
+    vi.setSystemTime(now);
+    try {
+      expect(await run(now)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+      const first = await latestObjectiveReading(id);
+      expect(first?.interpretation).toMatchObject({ constraints: expect.arrayContaining([
+        expect.objectContaining({ id: 'deadline', value: 90, statement: 'done within 90 days of the start of commercial execution' }),
+      ]) });
+      const before = calls.length;
+      vi.setSystemTime(later);
+      expect(await run(later)).toMatchObject({ read: 0, skipped: 'no goal due' });
+      expect(calls).toHaveLength(before);
+
+      // Same absolute date the previous mapper computed. Transitioning from
+      // an unstarted execution window to an anchored deadline still changes the constraint.
+      const anchored = new Date(now.getTime() + 90 * 86_400_000).toISOString();
+      expect(await startGoalExecution(id, now.toISOString(), anchored)).toBe(true);
+      expect(await run(later)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+      const second = await latestObjectiveReading(id);
+      expect(second?.readingKey).not.toBe(first?.readingKey);
+      expect(second?.interpretation).toMatchObject({ constraints: expect.arrayContaining([
+        expect.objectContaining({ id: 'deadline', value: 90, statement: 'done by 2027-02-12 (90 days)' }),
+      ]) });
+      expect(await run(later)).toMatchObject({ read: 0, skipped: 'no goal due' });
+
+      // A later amendment that makes the previous plan physically too slow
+      // must replace the ready verdict in this window.
+      expect(await setGoalTerms(id, { executionWindowDays: 5 })).toBe(true);
+      const amendedAt = new Date(later.getTime() + 1_000);
+      vi.setSystemTime(amendedAt);
+      expect(await run(amendedAt)).toMatchObject({ read: 1, goalId: id, verdict: 'NOT_SUPPORTED' });
+      expect(await latestObjectiveReading(id)).toMatchObject({
+        chosenStrategy: null,
+        decision: { failedConstraint: { id: 'deadline' } },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('plans one due goal per call, and a restart on the same inputs writes no duplicate and calls no model', async () => {
     const a = await goal('Launch a product with three dependent workstreams', 'Live product');
     const b = await goal('Build or expand a cleaning business in Harrisburg', 'Ten clients');
