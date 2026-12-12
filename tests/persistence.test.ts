@@ -217,6 +217,13 @@ describe('translating one dialect into the other', () => {
     );
   });
 
+  it('preserves every untouched span between adjacent dialect edits', () => {
+    expect(toPostgresSql("/* rowid ? */ SELECT t.ROWID, [row?id], `note?` FROM t WHERE a=? AND b='it''s ?' AND c=? -- rowid ?")).toEqual({
+      sql: '/* rowid ? */ SELECT t.seq, "row?id", "note?" FROM t WHERE a=$1 AND b=\'it\'\'s ?\' AND c=$2 -- rowid ?',
+      placeholders: 2,
+    });
+  });
+
   it('splits a migration script into statements without breaking on a semicolon in a string', () => {
     const statements = splitStatements(
       "CREATE TABLE a (x text DEFAULT 'a;b'); -- note;\nCREATE INDEX i ON a (x);",
