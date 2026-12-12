@@ -34,6 +34,7 @@
  *     changed and why.
  */
 import { minimumModelClassOf } from '../../domain/engineeringDirector.ts';
+import type { CycleReading } from '../../domain/engineeringCycle.ts';
 import type {
   FactoryChangeRequest,
   FactoryModelClass,
@@ -78,6 +79,13 @@ export interface UnitSpec {
   dependsOn: string[];
   /** Which acceptance conditions this unit serves. */
   serves: string[];
+  /**
+   * What `shapeSchedule` changed about this unit (a critical-path mark the model
+   * did not set). Factory-derived — never read from a
+   * proposal — and recorded by installPlan on the PLAN_REWRITTEN ledger beside the
+   * ownership rewrites. Absent when the schedule changed nothing about the unit.
+   */
+  scheduleRewrites?: ScheduleRewrite[];
 }
 
 const ALLOWED_UNIT_FIELDS = new Set([
@@ -114,9 +122,30 @@ export interface PlanValidation {
   uncoveredConditions: string[];
   /** The graph verdict, typed, after any rewrite. `errors` carries the same in words. */
   issues: OwnershipIssue[];
-  /** What the factory changed about the proposed graph to make it completable, in order. */
+  /**
+   * What the factory changed about the proposed graph's ownership to make it completable, in order.
+   * The schedule's own changes ride on each unit's `scheduleRewrites`, and installPlan records both.
+   */
   rewrites: PlanRewrite[];
 }
+
+/**
+ * A change `shapeSchedule` made to the proposal. It is a rewrite like the
+ * ownership ones and reaches the same PLAN_REWRITTEN ledger at install, so what
+ * the factory changed about a plan is read from one place, not partly from a
+ * warning string. `from`/`to` are the unit itself (both sides); `paths` is always
+ * empty.
+ */
+export interface ScheduleRewrite {
+  action: 'MARK_CRITICAL_PATH';
+  reason: 'LONGEST_CHAIN';
+  from: string;
+  to: string;
+  paths: string[];
+  detail: string;
+}
+
+export type FactoryPlanRewrite = PlanRewrite | ScheduleRewrite;
 
 export const MAX_PLAN_UNITS = 24;
 
@@ -269,6 +298,12 @@ export function validatePlan(
         'what another needs; restructure the units so no unit owns a file a unit it waits for must change.',
     );
   }
+  // Only over a graph that is about to install: a refused plan has nothing to schedule.
+  if (errors.length === 0) {
+    const shaped = shapeSchedule(finalUnits);
+    for (const rewrite of shaped.rewrites) warnings.push(`Rewritten: ${rewrite.detail}`);
+    if (shaped.warning) warnings.push(shaped.warning);
+  }
   for (const rewrite of rewrites) warnings.push(`Rewritten: ${rewrite.detail}`);
 
   const served = new Set(finalUnits.flatMap((unit) => unit.serves));
@@ -284,6 +319,210 @@ export function validatePlan(
     uncoveredConditions,
     issues: verdict.issues,
     rewrites,
+  };
+}
+
+/**
+ * The schedule a validated graph actually implies, rather than the one the model said.
+ *
+ * Each round of a dependency chain is one implement-and-integrate round, and the
+ * claim order (`orderCandidates`) puts `criticalPath` units first. That flag used
+ * to be taken from the proposal verbatim, so lanes went to whatever side units the
+ * model guessed were critical while the head of the longest chain waited. Here, in
+ * place:
+ *
+ *   * every unit on a longest dependency chain is marked `criticalPath`, OR-ed
+ *     with the model's flag (a flag the model set is never cleared);
+ *   * the serial depth (rounds) is returned as a warning.
+ *
+ * The proposal's edges are installed exactly as given. An edge already implied by
+ * the unit's other dependencies changes nothing the scheduler reads — promotion
+ * waits on those same units anyway, `downstream_count` is a transitive set, and
+ * the longest chain is a function of reachability — so removing one would be a
+ * rewrite of the model's plan with no effect on cycle time.
+ *
+ * Assumes an acyclic graph with known keys, which `validatePlan` has established
+ * before this runs. Exported for the test.
+ */
+export function shapeSchedule(units: UnitSpec[]): {
+  serialDepth: number;
+  rewrites: ScheduleRewrite[];
+  warning: string | null;
+} {
+  const byKey = new Map(units.map((unit) => [unit.key, unit]));
+  const depsOf = (unit: UnitSpec): string[] => [...new Set(unit.dependsOn)].filter((key) => byKey.has(key));
+
+  const depth = new Map<string, number>();
+  const depthOf = (key: string, trail: Set<string> = new Set()): number => {
+    const known = depth.get(key);
+    if (known !== undefined) return known;
+    const unit = byKey.get(key);
+    let rounds = 1;
+    if (unit && !trail.has(key)) {
+      trail.add(key);
+      for (const dep of depsOf(unit)) rounds = Math.max(rounds, depthOf(dep, trail) + 1);
+      trail.delete(key);
+    }
+    depth.set(key, rounds);
+    return rounds;
+  };
+  const serialDepth = units.reduce((max, unit) => Math.max(max, depthOf(unit.key)), 0);
+
+  // Walk back from every chain end at full depth through dependencies exactly one round shallower.
+  const onLongest = new Set<string>();
+  const stack = units.filter((unit) => depthOf(unit.key) === serialDepth).map((unit) => unit.key);
+  while (stack.length > 0) {
+    const key = stack.pop()!;
+    if (onLongest.has(key)) continue;
+    onLongest.add(key);
+    const unit = byKey.get(key)!;
+    for (const dep of depsOf(unit)) if (depthOf(dep) === depthOf(key) - 1) stack.push(dep);
+  }
+  const rewrites: ScheduleRewrite[] = [];
+  // A single-round plan has no chain to prioritise; every unit starts at once.
+  if (serialDepth > 1) {
+    for (const unit of units) {
+      if (!onLongest.has(unit.key) || unit.criticalPath) continue;
+      unit.criticalPath = true;
+      rewrites.push({
+        action: 'MARK_CRITICAL_PATH',
+        reason: 'LONGEST_CHAIN',
+        from: unit.key,
+        to: unit.key,
+        paths: [],
+        detail: `${unit.key} marked critical path: it lies on the longest chain of ${serialDepth} serial round(s).`,
+      });
+    }
+  }
+
+  for (const unit of units) {
+    const own = rewrites.filter((rewrite) => rewrite.from === unit.key);
+    if (own.length > 0) unit.scheduleRewrites = own;
+  }
+
+  if (serialDepth <= 1) return { serialDepth, rewrites, warning: null };
+  const warning =
+    `The plan runs in ${serialDepth} serial implement-and-integrate round(s); critical path: ` +
+    `${units.filter((unit) => onLongest.has(unit.key)).map((unit) => unit.key).join(', ')}.`;
+  return { serialDepth, rewrites, warning };
+}
+
+/**
+ * What the planner's schedule is judged on, measured rather than asserted.
+ *
+ * `shapeSchedule` can only shorten a Factory campaign's DEVELOPMENT stage (first
+ * commit → pull request opened, §115), and only when ready units outnumber free
+ * lanes. The forge-wide DEVELOPMENT median mixes every merged pull request, most
+ * of which no Factory planner touched, so it cannot say whether a planner change
+ * moved anything. This reads the Factory campaigns' own share from a stored cycle
+ * reading (`developmentByOrigin`, domain/engineeringCycle.ts) and compares it with
+ * a target in minutes.
+ *
+ *   * MEASURED — at least one Factory campaign's cycle is in the reading;
+ *     `withinTarget` is its median against the target.
+ *   * NOT_MEASURED — none is (no Factory pull request shipped in the window, or
+ *     the reading predates origins, or its pull requests carry no head branch).
+ *     `withinTarget` is null: an absent measurement is never read as a pass or a
+ *     fail (invariant 39), and the forge-wide figure is not substituted for it.
+ */
+export interface PlannerCycleReading {
+  state: 'MEASURED' | 'NOT_MEASURED';
+  targetMinutes: number;
+  /** Factory campaign cycles whose DEVELOPMENT stage was measured. */
+  samples: number;
+  medianMinutes: number | null;
+  p90Minutes: number | null;
+  withinTarget: boolean | null;
+  /** Cycles whose origin the reading could not tell; they are counted for no one. */
+  unattributed: number;
+  /** The forge-wide DEVELOPMENT median, shown beside — never instead of — the Factory share. */
+  allOriginsMedianMinutes: number | null;
+  /**
+   * Whether this reading can speak to a planner change's effect at all, given
+   * when that change landed (`changeLandedAt`):
+   *
+   *   * AFTER_CHANGE — the whole window starts at or after it: the only kind of
+   *     reading that can show the change moved DEVELOPMENT.
+   *   * BASELINE — the whole window ends before it: what the line did without
+   *     the change. A baseline within target says the target was already met,
+   *     never that the change met it.
+   *   * SPANS_CHANGE — the window straddles it: mixed, attributable to neither.
+   *   * NOT_ASSESSED — no landing time was given, so nothing is attributed.
+   *
+   * `withinTarget` is the measurement; this is what it may be cited as.
+   */
+  attribution: PlannerChangeAttribution;
+  detail: string;
+}
+
+export type PlannerChangeAttribution = 'AFTER_CHANGE' | 'BASELINE' | 'SPANS_CHANGE' | 'NOT_ASSESSED';
+
+/** Where a reading's window sits against a change's landing time (ISO-8601 UTC strings compare in order). */
+export function plannerChangeAttribution(window: { from: string; to: string }, changeLandedAt?: string | null): PlannerChangeAttribution {
+  if (!changeLandedAt) return 'NOT_ASSESSED';
+  const landed = Date.parse(changeLandedAt);
+  const from = Date.parse(window.from);
+  const to = Date.parse(window.to);
+  if (![landed, from, to].every(Number.isFinite)) return 'NOT_ASSESSED';
+  if (from >= landed) return 'AFTER_CHANGE';
+  if (to <= landed) return 'BASELINE';
+  return 'SPANS_CHANGE';
+}
+
+const ATTRIBUTION_NOTE: Record<PlannerChangeAttribution, string> = {
+  AFTER_CHANGE: '',
+  BASELINE: ' This reading predates the change and is its baseline: it cannot show the change\'s effect.',
+  SPANS_CHANGE: ' This reading spans the change and cannot be attributed to it or to the line without it.',
+  NOT_ASSESSED: '',
+};
+
+export function plannerCycleReading(
+  reading: Pick<CycleReading, 'from' | 'to' | 'stages' | 'cycles' | 'developmentByOrigin'>,
+  targetMinutes: number,
+  options: { changeLandedAt?: string | null } = {},
+): PlannerCycleReading {
+  const toMinutes = (h: number | null | undefined): number | null =>
+    h === null || h === undefined ? null : Math.round(h * 600) / 10;
+  const byOrigin = reading.developmentByOrigin;
+  const factory = byOrigin?.FACTORY ?? { samples: 0, medianHours: null, p90Hours: null };
+  const unattributed = byOrigin ? byOrigin.UNKNOWN.samples : reading.cycles.length;
+  const allOriginsMedianMinutes = toMinutes(reading.stages.DEVELOPMENT?.medianHours ?? null);
+  const window = `${reading.from}..${reading.to}`;
+  const attribution = plannerChangeAttribution(reading, options.changeLandedAt);
+  if (factory.samples === 0 || factory.medianHours === null) {
+    return {
+      state: 'NOT_MEASURED',
+      targetMinutes,
+      samples: 0,
+      medianMinutes: null,
+      p90Minutes: null,
+      withinTarget: null,
+      unattributed,
+      allOriginsMedianMinutes,
+      attribution,
+      detail:
+        `No Factory campaign cycle was measured in ${window}` +
+        (unattributed > 0 ? ` (${unattributed} cycle(s) carried no head branch to attribute)` : '') +
+        `; the planner's effect on DEVELOPMENT against ${targetMinutes} min is not established by this reading.`,
+    };
+  }
+  const medianMinutes = toMinutes(factory.medianHours)!;
+  const withinTarget = medianMinutes <= targetMinutes;
+  return {
+    state: 'MEASURED',
+    targetMinutes,
+    samples: factory.samples,
+    medianMinutes,
+    p90Minutes: toMinutes(factory.p90Hours),
+    withinTarget,
+    unattributed,
+    allOriginsMedianMinutes,
+    attribution,
+    detail:
+      `Factory campaign DEVELOPMENT median ${medianMinutes} min over ${factory.samples} cycle(s) in ${window}, ` +
+      `${withinTarget ? 'within' : 'over'} the ${targetMinutes} min target` +
+      (allOriginsMedianMinutes === null ? '.' : ` (all origins: ${allOriginsMedianMinutes} min).`) +
+      ATTRIBUTION_NOTE[attribution],
   };
 }
 
@@ -314,7 +553,7 @@ export interface InstallResult {
 export async function installPlan(
   campaignId: string,
   units: UnitSpec[],
-  options: { priorityBase?: number; rewrites?: PlanRewrite[] } = {},
+  options: { priorityBase?: number; rewrites?: FactoryPlanRewrite[] } = {},
 ): Promise<InstallResult> {
   let created = 0;
   let existing = 0;
@@ -399,8 +638,12 @@ export async function installPlan(
    * idempotent by the ledger itself rather than by whether units existed — a
    * crash between the units and these rows is finished by the next call.
    */
+  const allRewrites: FactoryPlanRewrite[] = [
+    ...(options.rewrites ?? []),
+    ...units.flatMap((spec) => spec.scheduleRewrites ?? []),
+  ];
   const recorded = new Set(
-    (options.rewrites ?? []).length === 0
+    allRewrites.length === 0
       ? []
       : (await listFactoryEvents(campaignId, { kinds: [FACTORY_EVENT_KINDS.planRewritten] })).map(
           (event) =>
@@ -409,7 +652,7 @@ export async function installPlan(
         ),
   );
   {
-    for (const rewrite of (options.rewrites ?? []).filter(
+    for (const rewrite of allRewrites.filter(
       (r) => !recorded.has(`${r.action}:${r.from}:${r.to}:${[...r.paths].sort().join(',')}`),
     )) {
       await recordFactoryEvent({

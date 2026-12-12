@@ -48,14 +48,30 @@ import {
   listWorkflowRunsPage,
   type ForgeRepository,
 } from '../factory/forge.ts';
+import { plannerCycleReading, type PlannerCycleReading } from '../factory/planner.ts';
 
 export const CYCLE_PROPERTY = 'ENGINEERING_CYCLE';
+
+/**
+ * The DEVELOPMENT-stage target the Factory planner is judged against, in minutes:
+ * the 185 min the operator's RECURRING_OPERATIONAL_FAILURE deficiency
+ * (b0a030f31d243bc1) set when it measured 335 min. Every reading — taken now or
+ * read back — is compared with it through `plannerCycleReading`, so the
+ * comparison is made where the reading is, never left to whoever looks.
+ */
+export const PLANNER_DEVELOPMENT_TARGET_MINUTES = 185;
 
 export interface StoredCycle {
   id: string;
   createdAt: string;
   reading: CycleReading;
   change: BottleneckChange;
+  /**
+   * The Factory campaigns' DEVELOPMENT share against PLANNER_DEVELOPMENT_TARGET_MINUTES,
+   * derived from `reading` on every read (a reading stored before origins were read is
+   * NOT_MEASURED, never a pass or a fail).
+   */
+  planner: PlannerCycleReading;
 }
 
 /** The newest stored readings, newest first. */
@@ -68,6 +84,7 @@ export async function storedCycles(options: { repository?: string; limit?: numbe
       createdAt: row.createdAt,
       reading: row.metadata['reading'] as CycleReading,
       change: row.metadata['change'] as BottleneckChange,
+      planner: plannerCycleReading(row.metadata['reading'] as CycleReading, PLANNER_DEVELOPMENT_TARGET_MINUTES),
     }));
 }
 
@@ -204,8 +221,17 @@ export async function measureAndRecord(
   sources: CycleSources,
   window: { from: string; to: string },
   options: { record: boolean; recordedById?: string; recordedByType?: 'OPERATOR' | 'BRAIN' },
-): Promise<{ reading: CycleReading; change: BottleneckChange; recorded: string | null; failuresReported: number; failuresCleared: number }> {
+): Promise<{
+  reading: CycleReading;
+  change: BottleneckChange;
+  planner: PlannerCycleReading;
+  recorded: string | null;
+  failuresReported: number;
+  failuresCleared: number;
+}> {
   const reading = measureThroughput(sources, window, await verifiedImprovements());
+  // The planner's share of DEVELOPMENT against its target, made here so every reading carries the verdict.
+  const planner = plannerCycleReading(reading, PLANNER_DEVELOPMENT_TARGET_MINUTES);
   const previous = (await storedCycles({ repository: sources.repository, limit: 1 }))[0]?.reading ?? null;
   const change = bottleneckChange(previous, reading);
   let recorded: string | null = null;
@@ -217,10 +243,13 @@ export async function measureAndRecord(
       propertyKey: CYCLE_PROPERTY,
       status: 'PROVEN',
       source: 'CI',
-      evidenceRef: `forge workflow runs ${window.from}..${window.to}: ${reading.verified} verified cycle(s), ${reading.releases.dispatched} Deploy run(s)`,
+      evidenceRef:
+        `forge workflow runs ${window.from}..${window.to}: ${reading.verified} verified cycle(s), ${reading.releases.dispatched} Deploy run(s)` +
+        // The Factory campaigns' share of DEVELOPMENT, which the planner is judged on, against its target.
+        `; planner ${planner.state}${planner.withinTarget === null ? '' : planner.withinTarget ? ' within target' : ' over target'}: ${planner.detail}`,
       recordedByType: options.recordedByType ?? 'OPERATOR',
       recordedById: options.recordedById ?? 'shell',
-      metadata: { reading, change },
+      metadata: { reading, change, planner },
     });
     // Each failed release this reading fetched enters the failure memory through its one reactive door, so a repeated
     // engineering failure is seen as a repeat (`priorSameInput`) and routed like any other (Release 03). Each run is
@@ -288,5 +317,5 @@ export async function measureAndRecord(
       failuresCleared += 1;
     }
   }
-  return { reading, change, recorded, failuresReported, failuresCleared };
+  return { reading, change, planner, recorded, failuresReported, failuresCleared };
 }

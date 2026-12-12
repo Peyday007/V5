@@ -113,6 +113,25 @@ export interface ForgePull {
   base: { ref: string };
   /** Read for a revert ("Revert …"); older readings did not collect it. */
   title?: string;
+  /**
+   * The branch the pull request was opened from, which says who developed it: a
+   * Factory campaign opens its pull request from its integration branch
+   * (`integrationBranchFor`, `factory/campaign/<id>`). Older readings did not
+   * collect it, and a cycle without it is UNKNOWN, never guessed.
+   */
+  head?: { ref?: string | null } | null;
+}
+
+/** Who developed a cycle's change, read from the pull request's head branch. */
+export const CYCLE_ORIGINS = ['FACTORY', 'OTHER', 'UNKNOWN'] as const;
+export type CycleOrigin = (typeof CYCLE_ORIGINS)[number];
+/** The prefix of every Factory campaign's integration branch (`integrationBranchFor` in repos/factory.ts). */
+export const FACTORY_CAMPAIGN_HEAD_PREFIX = 'factory/campaign/';
+
+export function cycleOrigin(pr: Pick<ForgePull, 'head'>): CycleOrigin {
+  const ref = pr.head?.ref;
+  if (typeof ref !== 'string' || ref.length === 0) return 'UNKNOWN';
+  return ref.startsWith(FACTORY_CAMPAIGN_HEAD_PREFIX) ? 'FACTORY' : 'OTHER';
 }
 export interface ForgeCommit {
   commit: { author?: { date?: string } | null; committer?: { date?: string } | null };
@@ -176,6 +195,15 @@ export interface CycleRecord {
   stages: Record<CycleStage, number>;
   testSetupHours: number;
   postgresWaitHours: number;
+  /** Who developed it (absent on readings stored before origins were read). */
+  origin?: CycleOrigin;
+}
+
+/** One origin's DEVELOPMENT stage: the part of the cycle a Factory campaign's planner and scheduler own. */
+export interface OriginDevelopment {
+  samples: number;
+  medianHours: number | null;
+  p90Hours: number | null;
 }
 
 export interface CorrectionEstimate {
@@ -211,6 +239,13 @@ export interface CycleReading {
   improvements: { count: number; perHour: number; refs: string[] };
   /** Competing corrections, best estimate first. */
   corrections: CorrectionEstimate[];
+  /**
+   * The DEVELOPMENT stage split by who developed the change. STAGE_OWNERS names
+   * the Factory planner and scheduler as DEVELOPMENT's owners, but they own only
+   * the Factory campaigns' share of it; this is where that share is measured.
+   * Absent on readings stored before it was.
+   */
+  developmentByOrigin?: Record<CycleOrigin, OriginDevelopment>;
   cycles: CycleRecord[];
 }
 
@@ -333,6 +368,7 @@ export function measureCycles(
       stages,
       testSetupHours: round(ship.testSetupHours),
       postgresWaitHours: round(ship.postgresWaitHours),
+      origin: cycleOrigin(pr),
     });
   }
   return { cycles, merged: merged.length };
@@ -540,8 +576,21 @@ export function measureThroughput(
       refs: counted.map((m) => `${m.kind}:${m.ref}`),
     },
     corrections: rankCorrections(stages, cycles),
+    developmentByOrigin: developmentByOrigin(cycles),
     cycles,
   };
+}
+
+/** The DEVELOPMENT stage of each origin's cycles. A cycle stored without an origin is UNKNOWN. */
+export function developmentByOrigin(cycles: Pick<CycleRecord, 'stages' | 'origin'>[]): Record<CycleOrigin, OriginDevelopment> {
+  return Object.fromEntries(
+    CYCLE_ORIGINS.map((origin) => {
+      const values = cycles.filter((c) => (c.origin ?? 'UNKNOWN') === origin).map((c) => c.stages.DEVELOPMENT);
+      const median = quantile(values, 0.5);
+      const p90 = quantile(values, 0.9);
+      return [origin, { samples: values.length, medianHours: median === null ? null : round(median), p90Hours: p90 === null ? null : round(p90) }];
+    }),
+  ) as Record<CycleOrigin, OriginDevelopment>;
 }
 
 export interface BottleneckChange {
