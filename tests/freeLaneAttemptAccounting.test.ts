@@ -30,6 +30,7 @@ import {
   chargedFailureDetail,
   classifyItemFailure,
   itemRefundsSoFar,
+  itemStrikes,
   modelCallFailure,
   refundedReleasesSoFar,
   refundsFailedItem,
@@ -141,5 +142,45 @@ describe('free-lane attempt accounting (RECURRING_OPERATIONAL_FAILURE:277b2c293c
     expect(loop.length).toBeGreaterThan(0);
     expect(loop).toMatch(/const refund = await refundsFailedItem\(one, \{/);
     expect(loop).not.toMatch(/refundsFailure\(|refundedReleasesSoFar\(|itemRefundsSoFar\(/);
+  });
+
+  it("does not count a provider outage toward the three-strike limit on the item's own misses (repair F2)", async () => {
+    // The loop's in-process strikes, as takeOneWith keeps them: two provider outages, then the item's own misses.
+    const { item, claim, proofOf } = await setup();
+    let prev = { all: 0, own: 0 };
+    const settle = async (why: string) => {
+      const c = await claim();
+      const k = classifyItemFailure({ ok: false, why, workType: WORK_TYPE, touched: true, webSearchRefusing: false, searchStarved: false });
+      const next = itemStrikes(prev, k);
+      const refund = await refundsFailedItem(c, { ...k, strikes: next.own });
+      if (refund) {
+        prev = next;
+        expect((await releaseWork(proofOf(c), `free lane: ${why}`.slice(0, 300))).ok).toBe(true);
+      } else {
+        prev = { all: 0, own: 0 };
+        expect((await failWork(proofOf(c), { category: 'WORKER_ERROR', retryable: true, detail: chargedFailureDetail('m', WORK_TYPE, why) })).ok).toBe(true);
+      }
+      return refund;
+    };
+    expect(await settle(providerOutage)).toBe(true);
+    expect(await settle(providerOutage)).toBe(true);
+    expect(prev).toEqual({ all: 2, own: 0 }); // the cooldown still grows through the outage
+    // Own misses 1 and 2 of the three the limit allows: refunded, not charged as strikes 3 and 4.
+    expect(await settle(noJson)).toBe(true);
+    expect(await settle(noJson)).toBe(true);
+    let row = await getWorkItem(item.id);
+    expect(row?.state).toBe('QUEUED');
+    expect(row?.attemptCount).toBe(0);
+    // The limit itself is unchanged: the third own miss is charged.
+    expect(await settle(noJson)).toBe(false);
+    row = await getWorkItem(item.id);
+    expect(row?.attemptCount).toBe(1);
+  });
+
+  it('keeps the item loop on the own-strike count for its refund decision', () => {
+    const source = readFileSync(new URL('../server/services/freeLane/worker.ts', import.meta.url), 'utf8');
+    const loop = source.slice(source.indexOf('async function takeOneWith('), source.indexOf('export async function freeLaneTick('));
+    expect(loop).toMatch(/const struck = itemStrikes\(/);
+    expect(loop).toMatch(/refundsFailedItem\(one, \{[^}]*strikes: struck\.own \}\)/);
   });
 });
