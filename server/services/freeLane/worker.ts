@@ -2619,6 +2619,25 @@ export function endFreeLaneCooldowns(): void {
   routeCooled.clear();
 }
 const transientStrikes = new Map<string, number>();
+/** Of an item's strikes in this process, the ones that were the item's own: what `refundsFailure`'s three-strike limit reads. */
+const ownStrikes = new Map<string, number>();
+
+/**
+ * An item's strikes after one failure, in this process. Pure. Exported for tests.
+ *
+ * `all` counts every refundable failure and sets the cooldown, which grows through a provider outage. `own` leaves
+ * route outages out, and is what the three-strike limit in `refundsFailure` reads. It read `all`: an item that sat
+ * through two provider outages had its first own miss (a reply with no JSON) taken as strike 3 and charged, and the
+ * next one too — ATTEMPTS_EXHAUSTED on two own misses the limit allows, by the same route outages the durable ceiling
+ * already leaves out (repair F2, tests/freeLaneAttemptAccounting.test.ts).
+ */
+export function itemStrikes(
+  prev: { all: number; own: number },
+  failure: { transient: boolean; brainUnavailable: boolean; searchOutage: boolean; providerFailure: boolean },
+): { all: number; own: number } {
+  if (!(failure.transient || failure.brainUnavailable || failure.searchOutage)) return { all: 0, own: 0 };
+  return { all: prev.all + 1, own: prev.own + (failure.providerFailure ? 0 : 1) };
+}
 
 /**
  * How many times one item may be handed back with its attempt refunded before
@@ -4224,14 +4243,19 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * without a report. Refunded and cooled like a provider outage, so research
    * resumes with its work when search answers again.
    */
-  const strikes = transient || brainUnavailable || searchOutage ? (transientStrikes.get(one.workItemId) ?? 0) + 1 : 0;
-  const refund = await refundsFailedItem(one, { transient, brainUnavailable, searchOutage, providerFailure, strikes });
+  const struck = itemStrikes(
+    { all: transientStrikes.get(one.workItemId) ?? 0, own: ownStrikes.get(one.workItemId) ?? 0 },
+    { transient, brainUnavailable, searchOutage, providerFailure },
+  );
+  const strikes = struck.all;
+  const refund = await refundsFailedItem(one, { transient, brainUnavailable, searchOutage, providerFailure, strikes: struck.own });
   // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
   // mostly failed is its re-probe, and does not reopen it to every cooled item (CAP-16-3).
   // A check voided because a producer answered it says nothing about the route's health.
   const routeOpen = INDEPENDENCE_LOST.test(ctx.why) ? routeHold(route) === null : recordRouteOutcome(route, { ok, why: ctx.why });
   if (ok) {
     transientStrikes.delete(one.workItemId);
+    ownStrikes.delete(one.workItemId);
     if (routeOpen) clearRouteCooldowns(route);
     const produced = lineage.get(one.workItemId);
     if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, [...servedBy, ...reportedModels]);
@@ -4242,6 +4266,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * cannot spend the item's attempt budget.
      */
     transientStrikes.set(one.workItemId, strikes);
+    ownStrikes.set(one.workItemId, struck.own);
     // Brain's own database being full clears in seconds, not the hour a provider
     // outage can last: the item is offered again after a minute.
     const coolMs = brainUnavailable && !/^model call failed/.test(ctx.why) ? 60_000 : Math.min(60, 5 * strikes) * 60_000;
@@ -4257,6 +4282,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     }
   } else {
     transientStrikes.delete(one.workItemId);
+    ownStrikes.delete(one.workItemId);
     // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
     if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, failureModel);
     try {
