@@ -20,12 +20,26 @@ no readings, no verdict, not what the session claimed overall, and none of its r
   - PR descriptions or commit messages as evidence.
 - **The owner's silence is not evidence.** Whether anyone complained is irrelevant. Recheck the outcome the owner
   asked for.
+- **Judge the claim as of when it was made** (`claimedAt` in the packet), as the judge did. You take your readings
+  now, but a requirement is `MET` only if your reading shows it was fulfilled **at or before `claimedAt`**, and
+  still held (not reverted or broken) when you read it. Date it by the event's own timestamp, such as a merge, commit,
+  workflow run, deploy or record, and put that timestamp in the reading's `value`.
+  - To read the repository as it was at the claim, use
+    `git rev-list -1 --first-parent --before=<claimedAt> origin/production` and `git show <that sha>:<path>`, not
+    the current `origin/production`.
+  - Fulfilled only after `claimedAt` (by this session or any other) is `NOT_MET` for this claim, unless the
+    requirement is in `blockedOn` and the block was legitimate. Then it is `BLOCKED_LEGITIMATE`. A later
+    fulfilment that needed the owner's own action (an owner merge, an admin setting) is evidence the block was
+    real, not that the claim was wrong.
+  - A requirement whose outcome is a report or answer to the owner that you cannot observe is `UNDETERMINED`, even
+    if a related file exists.
+  - If no reading can date the fulfilment, the finding is `UNDETERMINED`.
 
 ## One finding per requirement
 
 | status | when |
 |---|---|
-| `MET` | your reading shows the requirement fulfilled as worded |
+| `MET` | your reading shows the requirement fulfilled as worded, at or before `claimedAt` |
 | `NOT_MET` | your reading shows it unfulfilled or only partly fulfilled |
 | `BLOCKED_LEGITIMATE` | it was blocked for a CLAUDE.md rule-11 reason that nothing the session could do would have removed |
 | `UNDETERMINED` | no reading you can take settles it |
