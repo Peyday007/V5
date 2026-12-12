@@ -20,10 +20,11 @@ import { createOpportunity, getNeed, listNeeds, setNeedCandidate } from '../serv
 import { estimateQuestionKey, questionKey } from '../server/services/cash/conditions.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import type { ChainLink } from '../server/services/goals/plan.ts';
-import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { createCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
+import { startDependentWork } from '../server/services/cash/operate.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { neverBecameResearch, neverStartedElsewhere, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { neverBecameResearch, neverStartedElsewhere, REASK_AFTER_MS, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -158,5 +159,79 @@ describe('an estimate-keyed pass beside the standard question nothing has starte
     // A second pass raises nothing further on the link.
     await researchGoalPaths({ reading: empty, projectId, now, dryRun: false, planOpenings: plan(id) });
     expect((await openOnField(id)).length).toBe(1);
+  });
+});
+
+/*
+ * Reviewer finding repair-F3: the cause of the 68 is not "nothing launches it". `startDependentWork` launches every
+ * candidate-less `question:` need its gates admit — and then never again: a need that names an idea is skipped, and
+ * every idea it creates names its opening, so once that research failed the FIELD:fulfillment question stayed OPEN on
+ * a dead idea for ever. Path research re-asked only openings a goal plan weighs; bug bounties, magazine submissions
+ * and job postings were in none.
+ */
+describe('a card question whose research ended, on an opening no goal plan weighs (repair-F3)', () => {
+  const none: PathResearchReading = { considered: [], target: { remainingCents: 1_000_000 }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
+  const later = () => new Date(Date.now() + REASK_AFTER_MS + 60_000);
+
+  it('reproduces the strand: the launcher starts it once and never again after its research ends', async () => {
+    const id = await opening('Bug bounty program pays researchers');
+    const need = await cardPassNeed(id);
+    const launched = await startDependentWork(projectId);
+    expect(launched.map((w) => w.needId)).toContain(need);
+    const idea = (await getNeed(need))!.candidateId!;
+    expect(await transitionCandidate({ candidateId: idea, from: 'CAPTURED', to: 'PARKED' })).toBe(true);
+    // The launcher does not touch it again: this is the stranded state production held 68 of.
+    expect((await startDependentWork(projectId)).map((w) => w.needId)).not.toContain(need);
+    expect((await getNeed(need))!.candidateId).toBe(idea);
+  });
+
+  it('is asked again by a different method, and the launcher starts the new question', async () => {
+    const id = await opening('Magazine pays for puzzle submissions');
+    const need = await cardPassNeed(id);
+    await startDependentWork(projectId);
+    const idea = (await getNeed(need))!.candidateId!;
+    expect(await transitionCandidate({ candidateId: idea, from: 'CAPTURED', to: 'PARKED' })).toBe(true);
+
+    // Not before its research has been over for a while.
+    expect(await researchGoalPaths({ reading: none, projectId, now: new Date(), dryRun: false })).toEqual([]);
+    expect((await getNeed(need))!.state).toBe('OPEN');
+
+    const trace: string[] = [];
+    const raised = await researchGoalPaths({ reading: none, projectId, now: later(), dryRun: false, trace });
+    expect(raised).toHaveLength(1);
+    expect(trace.some((t) => t.includes('asked again (OTHER_SOURCES)'))).toBe(true);
+    expect((await getNeed(need))!.state).toBe('WITHDRAWN');
+    const again = (await getNeed(raised[0]!))!;
+    expect(again.requestKey).toBe(questionKey(id, 'fulfillment'));
+    expect(again.blockerKey).toBe('FIELD:fulfillment');
+    expect(again.candidateId).toBeNull();
+    expect(again.nextStep).toContain('Do not repeat that approach');
+    expect((await fulfillmentNeeds(id)).map((n) => n.id)).toEqual([again.id]);
+
+    // The ordinary launcher, every gate intact, turns it into research.
+    expect((await startDependentWork(projectId)).map((w) => w.needId)).toContain(again.id);
+    // And a further pass while it runs asks nothing more.
+    expect(await researchGoalPaths({ reading: none, projectId, now: later(), dryRun: false })).toEqual([]);
+  });
+
+  it('stops once every method has ended without an answer on unchanged evidence', async () => {
+    const id = await opening('Animation studio hiring hand-drawn animators');
+    let current = await cardPassNeed(id);
+    const methods: string[] = [];
+    for (let round = 0; round < 4; round += 1) {
+      await startDependentWork(projectId);
+      const idea = (await getNeed(current))!.candidateId!;
+      expect(await transitionCandidate({ candidateId: idea, from: 'CAPTURED', to: 'PARKED' })).toBe(true);
+      const trace: string[] = [];
+      const raised = await researchGoalPaths({ reading: none, projectId, now: later(), dryRun: false, trace });
+      if (raised.length === 0) {
+        expect(trace.some((t) => t.includes('exhausted'))).toBe(true);
+        break;
+      }
+      methods.push(trace.find((t) => t.includes('asked again'))!.replace(/.*\((\w+)\)$/, '$1'));
+      current = raised[0]!;
+    }
+    expect(methods).toEqual(['OTHER_SOURCES', 'COMPARABLES']);
+    expect((await getNeed(current))!.state).toBe('OPEN');
   });
 });
