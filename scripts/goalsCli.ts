@@ -59,6 +59,8 @@ import { listProjects } from '../server/repos/projects.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { WORKSTREAM_PURPOSES, type LinkKind, type WorkstreamPurpose } from '../server/domain/register.ts';
 import { GOAL_COMMITMENTS, type GoalCommitment } from '../server/domain/goals.ts';
+import { epistemicStatusOf } from '../server/domain/researchIntegrity.ts';
+import type { ResearchClaim } from '../server/domain/types.ts';
 import { assembleGoals, type GoalView } from '../server/services/goals/model.ts';
 import { briefFrom } from '../server/services/goals/briefing.ts';
 import { unfiledWork } from '../server/services/register/unfiled.ts';
@@ -1169,6 +1171,29 @@ const top = (counts: Map<string, number>, n = 6) =>
   [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
 const bump = (counts: Map<string, number>, key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
 
+/** The card's EVIDENCE label records provenance at filing. X4 reads the source's standing today. */
+function hasCurrentObservedEvidence(claim: ResearchClaim | undefined, now: string): boolean {
+  if (!claim?.accepted || !claim.sourced || claim.validationState !== 'SOURCED' || claim.derived || !claim.sourceUrl?.trim() || !claim.evidenceExcerpt?.trim()) return false;
+  if (claim.contradictionState === 'CONTESTED' || (claim.reconciliation === 'CONTRADICTS' && claim.contradictionKind === 'DIRECT_FACTUAL_CONFLICT')) return false;
+  const status = epistemicStatusOf({
+    id: claim.id,
+    claim_type: claim.claimType,
+    accepted: Number(claim.accepted),
+    contradiction_state: claim.contradictionState,
+    retrieval_state: claim.retrievalState,
+    valid_until: claim.validUntil,
+    invalidation_met_at: claim.invalidationMetAt,
+    derived: Number(claim.derived),
+    source_url: claim.sourceUrl,
+    evidence_excerpt: claim.evidenceExcerpt,
+    source_date: claim.sourceDate,
+    retrieved_at: claim.retrievedAt,
+    primary_source: Number(claim.primarySource),
+    source_group: claim.sourceGroup,
+  }, claim.validUntil?.length === 10 ? now.slice(0, 10) : now);
+  return status === 'OBSERVED' || status === 'VERIFIED';
+}
+
 /**
  * GB2's measures over a window, Brain-wide and goal-independent: every project
  * read through its repositories, nothing filtered on a goal, nothing written.
@@ -1193,8 +1218,9 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
 
   const days = Math.max(1, Math.trunc(input.days ?? 7));
   const now = input.now ?? new Date();
+  const readAt = now.toISOString();
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
-  const inWindow = (at: string | null | undefined) => !!at && at >= since && at <= now.toISOString();
+  const inWindow = (at: string | null | undefined) => !!at && at >= since && at <= readAt;
 
   const standing = { rounds: new Map<string, number>(), openings: 0, sourcedScanOpenings: 0, evidencedScanOpenings: 0, followupsHarvested: 0, followupsWithOpenings: 0 };
   const sectors = new Map<string, number>();
@@ -1204,6 +1230,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const gapSubjects: { candidateId: string; nextCandidateId: string | null }[] = [];
   let openings = 0;
   let verified = 0;
+  const verifiedFields = new Map<string, number>();
   const dup = { created: 0, caught: 0, marked: 0 };
   const priced = { totals: 0, costOverPrice: 0 };
   const yieldPairs: [number, number][] = [];
@@ -1273,22 +1300,12 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     subjects.asked += askedSubjects.size;
     subjects.deepened += [...askedSubjects.values()].filter(Boolean).length;
 
-    // X4 and X6: what each fresh opening's card rests on.
+    // Read the cards once for standing provenance and the evidence and pricing checks.
     const facts = new Map<string, Awaited<ReturnType<typeof cardFactsForProject>>>();
     for (const fact of await cardFactsForProject(projectId)) facts.set(fact.opportunityId, [...(facts.get(fact.opportunityId) ?? []), fact]);
-    for (const one of fresh) {
-      if (one.duplicateOfId) continue;
-      openings += 1;
-      const card = facts.get(one.id) ?? [];
-      if (VERIFIED_FIELDS.every((field) => card.some((fact) => fact.field === field && fact.kind === 'EVIDENCE'))) verified += 1;
-      const price = card.filter((fact) => fact.field === 'price');
-      if (price.some((fact) => PRICED_FROM_TOTALS.test(`${fact.value} ${fact.basis ?? ''}`))) priced.totals += 1;
-      const cost = card.filter((fact) => fact.field === 'costs').map((fact) => dollars(fact.value)).find((v) => v !== null) ?? null;
-      const priceDollars = one.priceCents !== null ? one.priceCents / 100 : (price.map((fact) => dollars(fact.value)).find((v) => v !== null) ?? null);
-      if (cost !== null && priceDollars !== null && cost >= priceDollars) priced.costOverPrice += 1;
-    }
+    const freshDistinct = fresh.filter((one) => !one.duplicateOfId);
 
-    // X5: a fresh opening whose source an earlier opening already holds is a duplicate; caught when it is linked.
+    // X1, X4 and X5 share one batched read of source and verification claims.
     const sourceClaimIds = opportunities.map((one) => one.sourceClaimId).filter((id): id is string => !!id);
     const standingScans = kernelRounds.filter((round) => round.cashModeId === null && round.purpose === 'SCAN');
     const potentialStandingOpenings = fresh.filter((one) => one.cashModeId === null && !one.duplicateOfId && one.sourceClaimId);
@@ -1303,10 +1320,25 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
       ));
     }
     const fromStandingScans = potentialStandingOpenings.filter((one) => scanOpenings.has(one.id));
-    const standingFactIds = fromStandingScans.flatMap((one) => (facts.get(one.id) ?? []).flatMap((fact) =>
+    const verificationClaimIds = freshDistinct.flatMap((one) => (facts.get(one.id) ?? []).flatMap((fact) =>
       fact.kind === 'EVIDENCE' && fact.claimId && VERIFIED_FIELDS.some((field) => field === fact.field) ? [fact.claimId] : [],
     ));
-    const claims = new Map((await claimsByIds([...new Set([...sourceClaimIds, ...standingFactIds])])).map((one) => [one.id, one]));
+    const claims = new Map((await claimsByIds([...new Set([...sourceClaimIds, ...verificationClaimIds])])).map((one) => [one.id, one]));
+    // X4 and X6: what each fresh opening's card rests on.
+    for (const one of freshDistinct) {
+      openings += 1;
+      const card = facts.get(one.id) ?? [];
+      const evidenced = VERIFIED_FIELDS.filter((field) => card.some((fact) =>
+        fact.field === field && fact.kind === 'EVIDENCE' && fact.claimId && hasCurrentObservedEvidence(claims.get(fact.claimId), readAt),
+      ));
+      for (const field of evidenced) bump(verifiedFields, field);
+      if (evidenced.length === VERIFIED_FIELDS.length) verified += 1;
+      const price = card.filter((fact) => fact.field === 'price');
+      if (price.some((fact) => PRICED_FROM_TOTALS.test(`${fact.value} ${fact.basis ?? ''}`))) priced.totals += 1;
+      const cost = card.filter((fact) => fact.field === 'costs').map((fact) => dollars(fact.value)).find((v) => v !== null) ?? null;
+      const priceDollars = one.priceCents !== null ? one.priceCents / 100 : (price.map((fact) => dollars(fact.value)).find((v) => v !== null) ?? null);
+      if (cost !== null && priceDollars !== null && cost >= priceDollars) priced.costOverPrice += 1;
+    }
     const sourced = (claimId: string | null): boolean => {
       const claim = claimId ? claims.get(claimId) : undefined;
       return !!(claim?.accepted && claim.sourced && claim.sourceUrl);
@@ -1318,6 +1350,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
         fact.field === field && fact.kind === 'EVIDENCE' && sourced(fact.claimId),
       ))) standing.evidencedScanOpenings += 1;
     }
+    // X5: a fresh opening whose source an earlier opening already holds is a duplicate; caught when it is linked.
     const firstAt = new Map<string, string>();
     for (const one of [...opportunities].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
       const key = openingSourceKey(one.sourceClaimId ? claims.get(one.sourceClaimId)?.sourceUrl : null);
@@ -1356,7 +1389,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     }
 
     // X9: a live standing grant over a map that opened nothing in the window is a silent clock.
-    const grant = standingWorldGrant(await listGoals(projectId), now.toISOString());
+    const grant = standingWorldGrant(await listGoals(projectId), readAt);
     if (grant && nodes.length > 0 && !kernelRounds.some((one) => inWindow(one.openedAt))) silent.push(`standing discovery in ${projectId}: grant ${grant.id} live, no round opened`);
 
     // X10: who created each fresh opening, by its first recorded event.
@@ -1396,11 +1429,11 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const rho = spearman(yieldPairs);
   const standingTotal = [...standing.rounds.values()].reduce((s, v) => s + v, 0);
   return [
-    `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${now.toISOString()}`,
+    `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${readAt}`,
     `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint; ${standing.sourcedScanOpenings} distinct sourced opening(s) from autonomous standing scans, ${standing.evidencedScanOpenings} with sourced payer, price and fulfiller`,
     `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}]`,
     `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
-    `X4 verification: ${verified} of ${openings} opening(s) have payer, price and fulfiller resting on evidence (${pct(verified, openings)}); contradictions opened ${opened}, resolved ${resolved}`,
+    `X4 verification: ${verified} of ${openings} opening(s) have current direct sourced evidence for payer, price and fulfiller (${pct(verified, openings)}); evidence by field [${VERIFIED_FIELDS.map((field) => `${field} ${verifiedFields.get(field) ?? 0}/${openings}`).join(', ')}]; contradictions opened ${opened}, resolved ${resolved}`,
     `X5 duplicates: ${dup.created} created, ${dup.caught} caught (${pct(dup.caught, dup.created)}); ${dup.marked} marked as duplicates in the window`,
     `X6 pricing: ${priced.totals} opening(s) priced from a total or census figure; ${priced.costOverPrice} with cost at or above price`,
     `X7 yield steering: rank correlation between a subject's yield and its next asks ${rho === null ? 'n/a' : rho.toFixed(3)} over ${yieldPairs.length} subject(s)`,

@@ -13,8 +13,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
-import { listConstructionFacts, listProjectConstructionFacts, recordClaimFact } from '../server/repos/construction.ts';
+import { createFragments, createOrchestration, insertClaims, markContradiction } from '../server/repos/research.ts';
+import { listConstructionFacts, listCurrentClaimFacts, listOtherProjectsClaimFacts, listProjectConstructionFacts, recordClaimFact } from '../server/repos/construction.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { backfillClaimFacts, rederivedAmount } from '../server/services/industry/expand.ts';
 import { constructionObservations } from '../server/services/cash/construct.ts';
@@ -73,6 +73,28 @@ async function filedUnderOldRule(claimId: string, amount: number) {
 }
 
 describe('B1h: a claim fact filed under an older figure rule is superseded, never rewritten', () => {
+  it('withdraws contested and refuted facts from evidence reads while preserving their lineage', async () => {
+    const disputedClaim = await claim(OPPIZI, 0);
+    const disputed = await filedUnderOldRule(disputedClaim, 4675);
+    const supportedClaim = await claim('A printer charges $500 per delivery.', 1);
+    const supported = await filedUnderOldRule(supportedClaim, 500);
+    const datasetFact = await filedUnderOldRule('ckf_independent_dataset', 350);
+    await markContradiction(supportedClaim, 'SUPPORTED', 'The source confirms this measurement.');
+    const retained = [supported.id, datasetFact.id].sort();
+
+    for (const state of ['CONTESTED', 'REFUTED'] as const) {
+      await markContradiction(disputedClaim, state, 'A later review challenged the claim.');
+
+      expect((await listProjectConstructionFacts(projectId)).map((fact) => fact.id).sort()).toEqual(retained);
+      expect((await listConstructionFacts('wst_none', projectId)).map((fact) => fact.id).sort()).toEqual(retained);
+      expect((await listOtherProjectsClaimFacts('prj_other', ['price_per_unit'])).map((fact) => fact.id).sort()).toEqual(retained);
+      expect(await listCurrentClaimFacts(disputedClaim)).toEqual([disputed]);
+    }
+
+    await markContradiction(disputedClaim, 'SUPPORTED', 'The claim was substantiated by a correction.');
+    expect((await listProjectConstructionFacts(projectId)).map((fact) => fact.id).sort()).toEqual([...retained, disputed.id].sort());
+  });
+
   it('supersedes the 0.47 Oppizi fact with a 4675 fact, and constructionObservations reads 4675', async () => {
     const claimId = await claim(OPPIZI, 0);
     const old = await filedUnderOldRule(claimId, 0.47);
