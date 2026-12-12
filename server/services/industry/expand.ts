@@ -56,6 +56,7 @@ import { createCandidate } from '../../repos/russellCandidates.ts';
 import { byClaimTime, everyPage, missionsForRounds } from '../russell/roundMissions.ts';
 import { claimsByIds, constructedRoundBuckets, goalPriceIdeasOfClaims, structuralClaims, undeclaredGoalPriceClaims, unfiledConstructedRoundClaims, unfiledUnitEconomicClaims } from '../../repos/research.ts';
 import { closeNeed } from '../cash/needs.ts';
+import { ROUND_COOL_OFF_MS } from '../cash/discovery.ts';
 import { goalPriceQuestionOf } from '../goals/goalWork.ts';
 import { arrangementForLegacyKey } from '../../repos/monetization.ts';
 import { ARRANGEMENT_BUCKET_MARK, arrangementKeyOfBucket } from '../cash/arrangementLibrary.ts';
@@ -195,36 +196,70 @@ export function unrepresentedRoleAsks(input: {
 }
 
 /**
- * The role asks Brain has not opened yet, read from the snapshot it already holds.
+ * The unanswered role asks Brain can open, read from the snapshot it already holds.
  *
  * One pass per subject on the map (a root node): its recorded subtree and
  * constraints become evidence exactly as the r01.com-13-1 probe reads them
  * (`evidenceFromMap` → `assembleEvidence` → `commercialRoles`), and
- * `unrepresentedRoleAsks` names the roles no record represents. A subject and
- * role that already have a round of any state are skipped: the round key is
- * the subject and the bucket, so it is asked once and its answer is absorbed
- * like any other. Ordered by when Brain came to know the subject, then by
- * role order. At most `limit`. Reads nothing beyond the snapshot.
+ * `unrepresentedRoleAsks` names the roles no record represents. An open role
+ * round or a completed answer excludes another ask. Under standing authority,
+ * a failed mission with no findings can return after the discovery cooldown.
+ * Prefer roles with no attempt so failures cannot crowd out fresh coverage.
  */
-export async function roleAsksFromSnapshot(snapshot: GraphSnapshot, limit: number): Promise<Ask[]> {
+export async function roleAsksFromSnapshot(snapshot: GraphSnapshot, limit: number, standing = false): Promise<Ask[]> {
   const room = Math.max(0, Math.trunc(limit));
   if (room === 0) return [];
   const { assembleEvidence, evidenceFromMap, subtreeFor } = await import('./construction/service.ts');
-  const asked = new Set(snapshot.rounds.filter((one) => one.nodeId && one.bucketId).map((one) => `${one.nodeId}|${one.bucketId}`));
+  const history = new Map<string, IndustryRound[]>();
+  for (const round of snapshot.rounds) {
+    if (!round.nodeId || roleIdOfBucket(round.bucketId) === null) continue;
+    const key = `${round.nodeId}|${round.bucketId}`;
+    const attempts = history.get(key);
+    if (attempts) attempts.push(round);
+    else history.set(key, [round]);
+  }
   const roots = snapshot.nodes
     .filter((one) => one.parentId === null && one.retiredAt === null)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const out: Ask[] = [];
+  const retries: { ask: Ask; candidateId: string }[] = [];
   for (const root of roots) {
     const map = evidenceFromMap(subtreeFor(snapshot.nodes, root.name), snapshot.constraints);
     if (map.flows.length === 0) continue;
     const evidence = assembleEvidence({ text: root.name, industry: root.name, geography: null, map, recorded: [] });
     const asks = unrepresentedRoleAsks({ nodeId: root.id, subject: root.name, since: root.createdAt, sets: commercialRoles(evidence) });
     for (const ask of asks) {
-      if (asked.has(`${ask.nodeId}|${ask.bucketId}`)) continue;
-      out.push(ask);
-      if (out.length >= room) return out;
+      const attempts = history.get(`${ask.nodeId}|${ask.bucketId}`);
+      if (!attempts) {
+        out.push(ask);
+        if (out.length >= room) return out;
+        continue;
+      }
+      if (!standing) continue;
+      if (attempts.some((one) => one.state !== 'ABANDONED' || (one.found ?? 0) > 0)) continue;
+      const last = attempts.reduce((latest, one) => one.round > latest.round ? one : latest);
+      if (last.cashModeId !== null) continue;
+      const elapsed = Date.parse(snapshot.at) - Date.parse(last.harvestedAt ?? last.openedAt);
+      if (!Number.isFinite(elapsed) || elapsed < ROUND_COOL_OFF_MS) continue;
+      retries.push({
+        ask: { ...ask, round: last.round + 1, why: `${ask.why} The previous standing mission failed without findings and its retry cooldown has passed.` },
+        candidateId: last.candidateId,
+      });
     }
+  }
+  if (retries.length === 0) return out;
+  // An ABANDONED round also represents cancellation or a rejected idea with
+  // no mission. Only positive failed-mission lineage justifies another ask.
+  const missions = await missionsForRounds(retries.map((retry) => retry.candidateId)).catch(() => {
+    console.warn('[brain] failed to read mission lineage for standing role retries');
+    return null;
+  });
+  if (!missions) return out;
+  for (const retry of retries) {
+    const latest = missions.get(retry.candidateId)?.latest;
+    if (latest?.state !== 'FAILED' || latest.projectId !== snapshot.projectId) continue;
+    out.push(retry.ask);
+    if (out.length >= room) break;
   }
   return out;
 }
@@ -325,7 +360,8 @@ export async function openAsks(input: {
   const roleOpen = open.some((one) => roleIdOfBucket(one.bucketId) !== null);
   const reserve = !roleOpen && free <= 0 && input.asks.length >= 2 && open.length + 1 <= cap;
   const given = new Set(input.asks.map((one) => `${one.nodeId}|${one.bucketId}`));
-  const roleAsks = (await roleAsksFromSnapshot(input.snapshot, reserve ? 1 : free)).filter((one) => !given.has(`${one.nodeId}|${one.bucketId}`));
+  const roleAsks = (await roleAsksFromSnapshot(input.snapshot, reserve ? 1 : free, filing.cashModeId === null))
+    .filter((one) => !given.has(`${one.nodeId}|${one.bucketId}`));
   const allocated = reserve && roleAsks.length > 0 ? input.asks.slice(0, Math.max(0, cap - open.length - 1)) : input.asks;
   const asks = [...allocated, ...roleAsks];
   // Which map buyers an observed unit economic already prices (F3): read once, only when a MAP ask needs it.
@@ -615,13 +651,15 @@ export async function absorb(input: {
    * already there; one that arrives later is counted on the pass that closes
    * the round, because the round stays OPEN until its mission is done.
    */
-  const openingsPerOrchestration = new Map<string, number>();
+  const openingsPerOrchestration = new Map<string, { all: number; distinctStanding: number }>();
   for (const opportunity of await listOpportunities({ projectId: input.projectId })) {
     if (!opportunity.orchestrationId) continue;
-    openingsPerOrchestration.set(
-      opportunity.orchestrationId,
-      (openingsPerOrchestration.get(opportunity.orchestrationId) ?? 0) + 1,
-    );
+    const counts = openingsPerOrchestration.get(opportunity.orchestrationId) ?? { all: 0, distinctStanding: 0 };
+    counts.all += 1;
+    // Linked duplicate rows preserve research evidence. Only a distinct
+    // standing opening signals progress to the standing allocator.
+    if (opportunity.cashModeId === null && !opportunity.duplicateOfId) counts.distinctStanding += 1;
+    openingsPerOrchestration.set(opportunity.orchestrationId, counts);
   }
 
   /*
@@ -669,9 +707,11 @@ export async function absorb(input: {
      */
     let found = 0;
     for (const orchestrationId of entry.orchestrationIds) {
-      found +=
-        (await countFiledFromOrchestration(orchestrationId)) +
-        (round.purpose === 'SCAN' ? (openingsPerOrchestration.get(orchestrationId) ?? 0) : 0);
+      found += await countFiledFromOrchestration(orchestrationId);
+      const openings = openingsPerOrchestration.get(orchestrationId);
+      if (round.purpose === 'SCAN' && openings) {
+        found += round.cashModeId === null ? openings.distinctStanding : openings.all;
+      }
     }
     if (await closeIndustryRound({ id: round.id, to: entry.outcome!, found })) {
       out.settled.push({ roundId: round.id, found });
@@ -720,6 +760,13 @@ async function file(input: {
   const finding = claim.structuralFinding;
   const subject = claim.structuralSubject;
   if (!finding || !subject) return false;
+  if (claim.contradictionState === 'CONTESTED' || claim.contradictionState === 'REFUTED') {
+    out.refused.push({
+      claimId: claim.id,
+      why: `The source claim is ${claim.contradictionState.toLowerCase()}; the map requires current support for this finding.`,
+    });
+    return false;
+  }
 
   const kind = nodeKindForFinding(finding);
   if (kind === 'BUYER_TYPE' && !(round.purpose === 'BOOTSTRAP' && !round.nodeId) && !namesABuyerPopulation(subject)) {

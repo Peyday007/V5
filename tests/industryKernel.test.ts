@@ -50,6 +50,8 @@ import {
   currentFragments,
   decideClaim,
   insertClaims,
+  listClaims,
+  markContradiction,
   updateFragment,
 } from '../server/repos/research.ts';
 import {
@@ -548,6 +550,37 @@ describe('recursive expansion', () => {
     const view = await industryView(projectId);
     const finishing = view.subjects.find((one) => one.name === 'Finishing')!;
     expect(finishing.path).toEqual(['Animation and anime production', 'Finishing']);
+  });
+
+  it('holds contested and refuted structural claims out of the map until supported', async () => {
+    await activated();
+    const seed = await seedSubject({ projectId, name: 'Animation and anime production', actorRef: userId });
+    await runIndustryKernel(projectId);
+    const round = (await listIndustryRounds(projectId)).find((one) => one.nodeId === seed.node.id && one.state === 'OPEN')!;
+    const orchestrationId = await finishedRound({
+      candidateId: round.candidateId,
+      leaveRunning: true,
+      claims: [
+        { claim: 'The trade register lists Production studios.', finding: 'BUYER_TYPE', subject: 'Production studios' },
+        { claim: 'The supplier register lists Animation subcontract studios.', finding: 'FULFILMENT_SOURCE', subject: 'Animation subcontract studios' },
+        { claim: 'A trade body describes Finishing as a distinct stage.', finding: 'VALUE_CHAIN_LAYER', subject: 'Finishing' },
+      ],
+    });
+    const claims = await listClaims(orchestrationId);
+    const buyer = claims.find((one) => one.structuralSubject === 'Production studios')!;
+    const supplier = claims.find((one) => one.structuralSubject === 'Animation subcontract studios')!;
+    await markContradiction(buyer.id, 'CONTESTED', 'The classification is under review.');
+    await markContradiction(supplier.id, 'REFUTED', 'A later register refuted this entry.');
+
+    const first = await runIndustryKernel(projectId);
+    expect(first.absorbed.nodes.map((one) => one.name)).toEqual(['Finishing']);
+    expect(first.absorbed.refused.map((one) => one.claimId).sort()).toEqual([buyer.id, supplier.id].sort());
+    expect((await listClaims(orchestrationId)).every((one) => one.accepted)).toBe(true);
+
+    await markContradiction(buyer.id, 'SUPPORTED', 'The register confirmed the classification.');
+    const second = await runIndustryKernel(projectId);
+    expect(second.absorbed.nodes.map((one) => [one.name, one.sourceClaimId])).toEqual([['Production studios', buyer.id]]);
+    expect((await listNodes(projectId)).some((one) => one.sourceClaimId === supplier.id)).toBe(false);
   });
 
   /**

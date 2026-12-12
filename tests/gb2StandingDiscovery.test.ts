@@ -289,6 +289,39 @@ describe('standing discovery with no goal and no sprint', () => {
     expect(settled).toMatchObject({ state: 'HARVESTED', found: 1 });
   });
 
+  it('keeps duplicate opening evidence without counting it as new standing scan progress', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id)!;
+    const original = {
+      claim: 'Hotels pay 900 EUR a month for outsourced laundry.',
+      url: 'https://buyer.example.test/laundry-agreement',
+      population: seed.node.name,
+    };
+    await answer(scan.candidateId, { openings: [original] });
+
+    const followup = await runIndustryKernel(projectId);
+    const retry = followup.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id)!;
+    const duplicatePacket = await answer(retry.candidateId, {
+      openings: [{ ...original, claim: 'The laundry agreement documents a monthly payment of 900 EUR by hotels.' }],
+    });
+    const next = await runIndustryKernel(projectId);
+
+    expect(next.failures ?? []).toEqual([]);
+    const openings = await listOpportunities({ projectId });
+    expect(openings).toHaveLength(2);
+    const initial = openings.find((opening) => !opening.duplicateOfId)!;
+    expect(openings.find((opening) => opening.orchestrationId === duplicatePacket)).toMatchObject({
+      duplicateOfId: initial.id,
+      industryNodeId: seed.node.id,
+    });
+    const rounds = await listIndustryRounds(projectId);
+    expect(rounds.find((round) => round.candidateId === scan.candidateId)).toMatchObject({ state: 'HARVESTED', found: 1 });
+    expect(rounds.find((round) => round.candidateId === retry.candidateId)).toMatchObject({ state: 'HARVESTED', found: 0 });
+    expect(next.opened.some((round) => round.why.includes('deepened before new ground'))).toBe(false);
+  });
+
   it('files nothing with neither a sprint row nor a live standing grant', async () => {
     const { harvest } = await import('../server/services/cash/discovery.ts');
     expect(await harvest({ projectId })).toEqual([]);

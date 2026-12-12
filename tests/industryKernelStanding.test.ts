@@ -407,6 +407,25 @@ describe('a barren subject is a watch (W-4)', () => {
     expect(plan.declined.find((one) => one.subject === 'A barren sector')!.why).toMatch(/reopens when/);
   });
 
+  it('carries an eligible standing gap through the watch without reopening a broad scan', () => {
+    const snapshot = barren(at(DAY));
+    const gap = 'Which party pays for insurance at handoff?';
+    const input = {
+      snapshot,
+      slots: 1,
+      capitalDecomposed: new Set<string>(),
+      signals: {
+        ...NO_SIGNALS,
+        deepen: new Map([['ind_b', { bucketId: 'broad-referrals', gaps: [gap] }]]),
+      },
+    };
+
+    expect(allocate({ ...input, standing: true }).asks).toMatchObject([
+      { nodeId: 'ind_b', purpose: 'SCAN', bucketId: 'broad-referrals', round: 3, gaps: [gap] },
+    ]);
+    expect(allocate({ ...input, standing: false }).asks).toHaveLength(0);
+  });
+
   it('reopens once its watch has aged', () => {
     const snapshot = barren(at(BARREN_WATCH_MS + DAY));
     const plan = allocate({ snapshot, slots: 4, capitalDecomposed: new Set() });
