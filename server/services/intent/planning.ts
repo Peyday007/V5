@@ -8,6 +8,7 @@
  */
 import type { ChainLink, Claim, EvidenceKind, LinkStatus, PlanReading } from '../../domain/instructionFidelity.ts';
 import type { GoalContract, PlanRevision } from '../../domain/sessionPlanning.ts';
+import { stepIsPhysicalWork } from '../../domain/sessionPlanning.ts';
 
 /** Brain's chain links → the owner's transaction chain. */
 const LINK_MAP: Record<string, ChainLink[]> = {
@@ -61,7 +62,7 @@ export function readingOfRevision(rev: PlanRevision, contract: GoalContract | nu
     economicsReconciled: rev.stance === 'NO_PLAN' ? true : opts.checkProblems === null ? null : opts.checkProblems === 0,
     // Each unknown names its own test or research (`needs`); one proof string does not carry every unknown.
     unknowns: rev.quantities.filter((q) => q.status !== 'EVIDENCED').map((q) => ({ name: q.name, carriedInto: q.needs ?? null })),
-    requiresPhysicalWork: contract?.terms.ownerPhysicalWork === 'FORBIDDEN' ? rev.steps.some((s) => (s.performer ?? '').toUpperCase() === 'OWNER' && s.kind === 'DELIVER') : false,
+    requiresPhysicalWork: contract?.terms.ownerPhysicalWork === 'FORBIDDEN' ? rev.steps.some((s) => (s.performer ?? '').toUpperCase() === 'OWNER' && stepIsPhysicalWork(s.label, s.kind)) : false,
     constructionNeeds,
     decisiveBlocker: rev.noPlan?.decisiveGap ?? null,
     smallestChangingAction: rev.noPlan?.resolution ?? rev.validation?.proof ?? null,
