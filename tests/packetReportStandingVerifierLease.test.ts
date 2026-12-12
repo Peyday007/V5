@@ -36,6 +36,8 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   // Exercise the queue ledger without starting an adaptive pool that can claim the fixture concurrently.
   const queued = await enqueueWork({
     projectId, orchestrationId, fragmentId: bootstrap!.fragmentId, workType: 'RESEARCH_VERIFY', createdByType: 'SYSTEM',
+    priority: 7, availableAt: '2000-01-01T00:00:00.000Z', targetWorkerId: workerId,
+    requiredScopes: [...workType('RESEARCH_VERIFY').requiredScopes],
   });
   const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((row) => row.file)!.file;
   const read = () => execFileSync(process.execPath, ['--import', 'tsx', 'scripts/packet-report.ts', '--orchestration', orchestrationId], {
@@ -46,6 +48,10 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   const neverLeased = read();
   expect(neverLeased).toContain(`verifier lease ${queued!.id} item generation 0 · item heartbeat — expires —
         no recorded lease`);
+  expect(neverLeased).toContain(
+    `verifier admission ${queued.id} priority 7 available 2000-01-01T00:00:00.000Z` +
+    ` · target worker ${workerId} required scopes ${workType('RESEARCH_VERIFY').requiredScopes.join(', ')}`,
+  );
 
   const [lease] = await claimWork({
     workerId, systemCommercialFreeLane: true, orchestrationId,
