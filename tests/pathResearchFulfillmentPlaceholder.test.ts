@@ -18,10 +18,13 @@ import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { estimateQuestionKey, questionKey } from '../server/services/cash/conditions.ts';
+import type { ChainLink } from '../server/services/goals/plan.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { neverStartedElsewhere, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -96,5 +99,36 @@ describe('a foreign FIELD:fulfillment need that never became research (ORIGINATE
 
     expect(await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false })).toEqual([]);
     expect((await fulfillmentNeeds(id)).map((n) => n.id)).toEqual([placeholder]);
+  });
+
+  it('an estimate-keyed pass still waits on the plain question that startDependentWork is about to launch (review F4)', async () => {
+    const id = await opening('Commercial mechanical service');
+    // A broader fact on the card, while the plan estimates its own operator: this pass asks under the estimate key.
+    await recordCardFact({ projectId, opportunityId: id, field: 'fulfillment', kind: 'EVIDENCE', value: 'A regional mechanical contractor', claimId: 'clm_ful', decidedBy: 'BRAIN' });
+    // The plain question on the same link, raised by another path and not yet launched (no candidate).
+    const plainKey = questionKey(id, 'fulfillment');
+    const plain = await raiseNeed({
+      projectId,
+      opportunityId: id,
+      actorRef: 'BRAIN',
+      blockedAction: `Who does the work for "Opening ${id}"`,
+      whyItMatters: 'This card cannot be tested without it.',
+      recommendedPath: 'Name the operator, contractor or tool that fulfils this.',
+      setupEffort: 'One bounded look.',
+      nextStep: 'Name the operator, contractor or tool that fulfils this.',
+      completionCondition: 'The who does the work is recorded on this card.',
+      blocksState: 'EXECUTING',
+      requestKey: plainKey,
+      blockerKey: parseBlockerKey('FIELD:fulfillment'),
+    });
+    if (!plain.ok) throw new Error(plain.reason);
+    const estimateKey = estimateQuestionKey(id, 'fulfillment', 'operator');
+    expect(neverStartedElsewhere({ candidateId: null, requestKey: plainKey }, estimateKey)).toBe(false);
+
+    const plan = [{ opportunityId: id, title: 'Commercial mechanical service', links: ['FULFILMENT'] as ChainLink[], estimates: [{ name: 'operator', link: 'FULFILMENT' as ChainLink }] }];
+    expect(await researchGoalPaths({ reading: { ...reading(id), considered: [] }, projectId, now, planOpenings: plan })).toEqual([]);
+    const open = await fulfillmentNeeds(id);
+    expect(open.map((n) => n.id)).toEqual([plain.value.id]);
+    expect(open.some((n) => n.requestKey === estimateKey)).toBe(false);
   });
 });

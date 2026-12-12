@@ -653,11 +653,17 @@ export function differentMethod(ask: string, asking: number, previous: string): 
 }
 
 /**
- * Whether an open attempt is another path's question that never became research: no candidate, and a request key
- * other than this pass's own. Pure. Exported for tests.
+ * Whether an open attempt is another path's question that never became research: no candidate, a request key
+ * other than this pass's own, and not a `question:` key. Pure. Exported for tests.
+ *
+ * Every OPEN `question:` need is turned into research by `startDependentWork` (cash/operate.ts), so one with no
+ * candidate yet is about to be researched, not abandoned: it still counts as the attempt on this link. Read as
+ * never-started, an estimate-keyed pass (`estimateQuestionKey`) raised a second question beside the plain
+ * `question:<id>:<field>` and both were launched — the same link researched twice (release 04, F-13; review F4).
  */
 export function neverStartedElsewhere(attempt: { candidateId: string | null; requestKey: string | null }, key: string): boolean {
-  return attempt.candidateId === null && attempt.requestKey !== key;
+  if (attempt.candidateId !== null || attempt.requestKey === key) return false;
+  return !(attempt.requestKey ?? '').startsWith('question:');
 }
 
 /** True while a question is waiting to be asked or its research is still under way. */
