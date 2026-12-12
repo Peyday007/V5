@@ -90,6 +90,57 @@ describe('ordinal slot schedules', () => {
     }));
   });
 
+  it('keeps strict slot deadlines exclusive in both elapsed and ordinal schedules', () => {
+    const deadline = (cutoff: 'by' | 'before', slotLength = '') => interpretObjective({
+      title: 'Move the collection',
+      intent: `Produce a plan for moving the collection ${cutoff} the end of slot 6. ${slotLength}`,
+      outcome: null,
+      dueAt: null,
+    });
+    const strict = deadline('before', 'Each slot is one hour.');
+    const inclusive = deadline('by', 'Each slot is one hour.');
+    const window = 6 / 24;
+    const timing = expect.objectContaining({ kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL' });
+    expect(strict.constraints).toContainEqual(expect.objectContaining({
+      id: 'deadline_slots', statement: 'done before the end of slot 6 (0.25 days of stated slots)',
+      value: window, unit: 'days', exclusive: true,
+    }));
+    expect(strict.constraints.find((item) => item.id === 'deadline_slots')).not.toHaveProperty('slotCount');
+    const calendar = (days: number) => parseStrategy({
+      ...base, timeDays: { low: days, high: days }, steps: [{ id: 'a', action: 'Move the collection', dependsOn: [], days }],
+    }, sources, 'S1')!;
+    expect(codeFindings(calendar(window - 1 / 86_400), strict)).not.toContainEqual(timing);
+    expect(codeFindings(calendar(window), strict)).toContainEqual(timing);
+    expect(codeFindings(calendar(window + 1 / 86_400), strict)).toContainEqual(timing);
+    expect(codeFindings(calendar(window), inclusive)).not.toContainEqual(timing);
+
+    const claimed = window - 1 / 86_400;
+    const chain = parseStrategy({
+      ...base, timeDays: { low: claimed, high: claimed },
+      steps: Array.from({ length: 6 }, (_, index) => ({
+        id: String(index + 1), action: 'Do the next full-slot operation', dependsOn: index ? [String(index)] : [], days: 1 / 24,
+      })),
+    }, sources, 'S1')!;
+    expect(codeFindings(chain, strict)).toContainEqual(expect.objectContaining({
+      kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: expect.stringContaining('required dependency chain'),
+    }));
+    expect(codeFindings(chain, inclusive)).not.toContainEqual(timing);
+
+    const ordinal = (finish: number) => parseStrategy({
+      ...base, timeDays: null, steps: [at('a', 1, finish)],
+    }, sources, 'S1', true)!;
+    for (const slotLength of ['', 'Each slot is one hour. Each slot is 30 minutes.']) {
+      const ordinalStrict = deadline('before', slotLength);
+      expect(ordinalStrict.constraints).toContainEqual(expect.objectContaining({
+        id: 'deadline_ordinal_slots', statement: 'done before the end of slot 6', value: 6, unit: 'slots', exclusive: true,
+      }));
+      expect(codeFindings(ordinal(5), ordinalStrict)).not.toContainEqual(timing);
+      expect(codeFindings(ordinal(6), ordinalStrict)).toContainEqual(timing);
+      expect(codeFindings(ordinal(7), ordinalStrict)).toContainEqual(timing);
+      expect(codeFindings(ordinal(6), deadline('by', slotLength))).not.toContainEqual(timing);
+    }
+  });
+
   it('reads a historical day strategy without certifying it against an ordinal cutoff', () => {
     const legacy = parseStrategy({
       ...base, timeDays: { low: 5, high: 5 },
