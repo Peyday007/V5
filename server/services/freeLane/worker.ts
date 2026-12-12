@@ -2785,10 +2785,37 @@ export function refundedReleasesSoFar(claimed: Pick<ClaimedWork, 'leaseGeneratio
  */
 export function releaseChargedToItem(detail: string | null): boolean {
   const why = (detail ?? '').replace(/^free lane: /, '');
+  if (why.startsWith(ROUTE_OUTAGE_MARK)) return false;
   if (/^(?:Brain shut down before this item was answered|claimed as Brain shut down)/.test(why)) return false;
   if (why === SYSTEM_COMMERCIAL_WORK_STOPPED) return false;
   const k = classifyItemFailure({ ok: false, why, workType: '', touched: false, webSearchRefusing: false, searchStarved: false });
   return !k.providerFailure;
+}
+
+/** The longest detail a refunded hand-back writes to its lease row. */
+export const RELEASE_DETAIL_MAX = 300;
+
+/**
+ * The live verdict, written where the re-read can see it, for a route outage whose words do not fit: the
+ * cause marker (`PROVIDER_BUSY`, `BRAIN_UNAVAILABLE`, a long refusal ending in the pool's message) can sit
+ * past `RELEASE_DETAIL_MAX`. It grants nothing a release's own words could not already: any writer could put
+ * "model call failed: HTTP 503" in a detail.
+ */
+const ROUTE_OUTAGE_MARK = '[route outage] ';
+
+/**
+ * The detail a refunded hand-back writes to its lease row, bounded, read back by `releaseChargedToItem` exactly
+ * as the item loop classified it live. Pure. Exported for tests.
+ *
+ * It was `free lane: ${why}` cut at 300 characters, and `releaseChargedToItem` re-classifies that text: a route
+ * outage whose marker fell past the cut was re-read as the item's own failure and spent its refund ceiling
+ * (repair F3, tests/freeLaneAttemptAccounting.test.ts). The words are unchanged whenever they still read the
+ * same; only a route outage whose cut text no longer says so carries the verdict in front.
+ */
+export function releaseDetail(why: string, providerFailure: boolean): string {
+  const plain = `free lane: ${why}`.slice(0, RELEASE_DETAIL_MAX);
+  if (!providerFailure || !releaseChargedToItem(plain)) return plain;
+  return `free lane: ${ROUTE_OUTAGE_MARK}${why}`.slice(0, RELEASE_DETAIL_MAX);
 }
 
 /**
@@ -4237,7 +4264,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     if (providerFailure) routeCooled.add(key);
     else routeCooled.delete(key);
     try {
-      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) });
+      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: releaseDetail(ctx.why, providerFailure) });
     } catch {
       // Lease already gone: the queue's expiry returns it.
     }

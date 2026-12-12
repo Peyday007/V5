@@ -30,8 +30,11 @@ import {
   classifyItemFailure,
   itemRefundsSoFar,
   modelCallFailure,
+  RELEASE_DETAIL_MAX,
   refundedReleasesSoFar,
   refundsFailure,
+  releaseChargedToItem,
+  releaseDetail,
 } from '../server/services/freeLane/worker.ts';
 
 const WORK_TYPE = 'RESEARCH_FRAGMENT';
@@ -66,7 +69,7 @@ async function setup() {
   const settleFailure = async (c: Awaited<ReturnType<typeof claim>>, why: string, strikes: number, opts: { webSearchRefusing?: boolean } = {}) => {
     const k = classifyItemFailure({ ok: false, why, workType: WORK_TYPE, touched: true, webSearchRefusing: opts.webSearchRefusing ?? false, searchStarved: false });
     const refund = refundsFailure({ ...k, strikes, releasesSoFar: await itemRefundsSoFar(c) });
-    if (refund) expect((await releaseWork(proofOf(c), `free lane: ${why}`.slice(0, 300))).ok).toBe(true);
+    if (refund) expect((await releaseWork(proofOf(c), releaseDetail(why, k.providerFailure))).ok).toBe(true);
     else expect((await failWork(proofOf(c), { category: 'WORKER_ERROR', retryable: true, detail: chargedFailureDetail('m', WORK_TYPE, why) })).ok).toBe(true);
     return refund;
   };
@@ -129,5 +132,34 @@ describe('free-lane attempt accounting (RECURRING_OPERATIONAL_FAILURE:277b2c293c
     const charged = (await leases()).filter((l) => l.outcome === 'FAILED');
     expect(charged.map((l) => l.attempt_number)).toEqual([1, 2]);
     expect(charged.length).toBeLessThanOrEqual(2);
+  });
+
+  it('re-reads a refunded route outage as the live loop classified it, even when its marker falls past the stored cut', async () => {
+    // A tool refusal whose cause — Brain's own pool — is named only after a long message (repair F3).
+    const longOutage = `brain_submit_claims refused: ${'x'.repeat(RELEASE_DETAIL_MAX)} The database pool had no free connection`;
+    const live = classifyItemFailure({ ok: false, why: longOutage, workType: WORK_TYPE, touched: true, webSearchRefusing: false, searchStarved: false });
+    expect(live.providerFailure).toBe(true);
+    // The old stored text lost the marker and was re-read as the item's own failure.
+    expect(releaseChargedToItem(`free lane: ${longOutage}`.slice(0, 300))).toBe(true);
+    const stored = releaseDetail(longOutage, live.providerFailure);
+    expect(stored.length).toBeLessThanOrEqual(RELEASE_DETAIL_MAX);
+    expect(releaseChargedToItem(stored)).toBe(false);
+    // Words that already read the same are stored exactly as before, and an item's own miss stays charged.
+    expect(releaseDetail(providerOutage, true)).toBe(`free lane: ${providerOutage}`);
+    expect(releaseChargedToItem(releaseDetail(noJson, false))).toBe(true);
+    const longOwn = `no JSON in the reply ${'y'.repeat(RELEASE_DETAIL_MAX)}`;
+    expect(releaseChargedToItem(releaseDetail(longOwn, false))).toBe(true);
+
+    // Against real queue rows: those outages do not spend the item's ceiling.
+    const { item, claim, settleFailure } = await setup();
+    for (let i = 0; i < MAX_REFUNDED_RELEASES; i += 1) {
+      expect(await settleFailure(await claim(), longOutage, i + 1)).toBe(true);
+    }
+    const first = await claim();
+    expect(await itemRefundsSoFar(first)).toBe(0);
+    expect(await settleFailure(first, noJson, 1)).toBe(true);
+    const row = await getWorkItem(item.id);
+    expect(row?.state).toBe('QUEUED');
+    expect(row?.attemptCount).toBe(0);
   });
 });
