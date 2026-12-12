@@ -543,8 +543,10 @@ export async function researchGoalPaths(input: {
          * need, say) — is not research under way, and nothing launches it: `startDependentWork` launches only
          * `question:` keys. It is left as it is (its own completion condition closes it when the card field lands) and
          * this pass asks under its own key, within the same caps. This is not what held the 68 "Who does the work"
-         * openings: theirs carry this pass's own key (`reconcileDiscoverableGaps` raises `question:<id>:fulfillment`)
-         * and were launched; see `endedWithoutAnswer` for what kept them open.
+         * openings: theirs carry this pass's own key (`reconcileDiscoverableGaps` raises `question:<id>:fulfillment`).
+         * Two states kept those open, and each is handled below: a question one of `startDependentWork`'s gates kept
+         * from ever launching (`HERE`), and one whose research finished without an applicable answer
+         * (`endedWithoutAnswer`).
          */
         const never = neverBecameResearch(a, key);
         if (never === 'ELSEWHERE') {
@@ -739,8 +741,8 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
  * still OPEN a full REASK_AFTER_MS after its mission finished is research that ended without an answer, like a failed
  * one, and the next method is tried on it.
  *
- * Production (ORIGINATED:UNMET_NEED:field-fulfillment): 68 openings held "Who does the work for …" OPEN for ever. Each
- * need was raised under `question:<id>:fulfillment`, `startDependentWork` launched it, and the research finished
+ * Production (ORIGINATED:UNMET_NEED:field-fulfillment): 68 openings held "Who does the work for …" OPEN for ever. Those
+ * whose need was raised under `question:<id>:fulfillment` and launched by `startDependentWork` had research that finished
  * without a claim the pass could apply (NO_SUPPORT — a job, a bug bounty or a magazine submission names no third-party
  * provider). From then on nothing could ask it again: `startDependentWork` skips a need that already has a candidate,
  * and this pass read every DONE mission as "with the application pass" and waited on it, so the question was never
