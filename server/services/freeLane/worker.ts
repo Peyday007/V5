@@ -64,6 +64,22 @@ export const FREE_LANE_WORK_TYPES = [
   'RESEARCH_VERIFY',
   'RESEARCH_SYNTHESIZE',
   'RESEARCH_AUDIT',
+  /*
+   * An independent verification of research a planning session submitted (`sessionPlanning.requestVerification`).
+   * `planningCycle` routes it to the free lane (VERIFY_RESEARCH → pool FREE_LANE), and under brain-only mode
+   * `purposeAdmitsSql` keeps every Claude routine off a bin that is not BRAIN_IMPROVEMENT or an owner-directed goal's,
+   * so while this lane did not claim it a PLAN_VERIFY of any other goal was claimable by no worker at all: it sat
+   * QUEUED beside idle capacity ("B-1: ROUTINES pool idle with 42 waiting items, 0 running, capacity 12"). It is
+   * answered through `brain_planning_verify_research`, whose own checks (a live lease on this item, a verifier that
+   * is not the researcher, one verdict per current claim, the evidence gate) are unchanged.
+   *
+   * Why here and not in `services/factory/planner.ts`, which the objective named as the owner: that module validates
+   * and installs a campaign's units and never touches which worker may claim queued work, so no change to it can make
+   * a stranded PLAN_VERIFY claimable. The gap is between the router (`planningCycle` → FREE_LANE), the admission
+   * (`purposeAdmitsSql`, unchanged: no permission is widened) and the claimer — this list — so the claimer is the
+   * owner that is extended. `tests/freeLanePlanVerify.test.ts` reproduces the stranded item and fails without it.
+   */
+  'PLAN_VERIFY',
 ] as const;
 export type FreeLaneWorkType = (typeof FREE_LANE_WORK_TYPES)[number];
 
@@ -465,7 +481,7 @@ function auditRole(item: Pick<WorkItemRow, 'payload'>): string {
 /** Which worker takes which role, so verification is not done by the model that found the claim. */
 function workerFor(workers: FreeWorker[], item: Pick<WorkItemRow, 'work_type' | 'payload'>): number {
   if (workers.length < 2) return 0;
-  if (item.work_type === 'RESEARCH_VERIFY') return 1;
+  if (item.work_type === 'RESEARCH_VERIFY' || item.work_type === 'PLAN_VERIFY') return 1;
   if (item.work_type === 'RESEARCH_AUDIT') return auditRole(item) === 'ADVERSARIAL' ? 0 : 1;
   return 0;
 }
@@ -2255,9 +2271,12 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
   return ok;
 }
 
-async function verify(ctx: Ctx, assignment: Record<string, unknown>): Promise<boolean> {
-  const claims = (assignment['claimsToVerify'] as Record<string, unknown>[] | null) ?? [];
-  if (claims.length === 0) return false;
+/**
+ * The pages a check's claims cite, as Brain fetched them now: the sentences that bear on the claims citing each page,
+ * verbatim, in the claims' own order; an unreadable page says so. Shared by a fragment's verification and a planning
+ * question's (`planVerify`), so both judge against the same reading.
+ */
+async function citedPages(ctx: Ctx, claims: Record<string, unknown>[]): Promise<Map<string, string>> {
   const pages = new Map<string, string>();
   // Every cited page is needed, so all are opened at once, one per host per wave.
   const queue = [...new Set(claims.map((claim) => (typeof claim['sourceUrl'] === 'string' ? claim['sourceUrl'] : null)).filter((url): url is string => !!url))];
@@ -2282,8 +2301,13 @@ async function verify(ctx: Ctx, assignment: Record<string, unknown>): Promise<bo
     const url = typeof claim['sourceUrl'] === 'string' ? claim['sourceUrl'] : null;
     if (url && pages.has(url) && !ordered.has(url)) ordered.set(url, pages.get(url)!);
   }
-  pages.clear();
-  for (const [url, text] of ordered) pages.set(url, text);
+  return ordered;
+}
+
+async function verify(ctx: Ctx, assignment: Record<string, unknown>): Promise<boolean> {
+  const claims = (assignment['claimsToVerify'] as Record<string, unknown>[] | null) ?? [];
+  if (claims.length === 0) return false;
+  const pages = await citedPages(ctx, claims);
   const frag = (assignment['fragment'] ?? {}) as Record<string, unknown>;
   const schema = schemaForModel('brain_submit_verification');
   const prompt =
@@ -2331,6 +2355,128 @@ async function verify(ctx: Ctx, assignment: Record<string, unknown>): Promise<bo
   );
   if (ok) await complete(ctx, `free lane: ${claims.length} claim(s) verified against pages Brain fetched`);
   return ok;
+}
+
+/* ------------------------------------------------------------------------- */
+/* A planning question's research, verified independently (PLAN_VERIFY)      */
+/* ------------------------------------------------------------------------- */
+
+const SCOPE_KEYS = ['geography', 'timeframe', 'population', 'definitions'] as const;
+const SCOPE_READINGS = new Set(['MATCH', 'MISMATCH', 'UNKNOWN', 'NOT_APPLICABLE', 'UNSTATED']);
+
+/**
+ * A model's verification of a planning question, in the shape `brain_planning_verify_research` reads, or why it
+ * cannot be. Exactly one verdict per current claim, each with a boolean `supportsClaim`, a note, and a scope reading
+ * per dimension (an absent or unrecognised reading is UNSTATED — the model did not state it — never MATCH). A
+ * verdict on a claim not asked about is dropped; a claim left without one makes the whole answer unusable, because
+ * the tool refuses a partial verification. Nothing here judges the evidence: the tool and its gate do. Pure.
+ */
+export function planVerifyArgs(
+  raw: Record<string, unknown>,
+  claimIds: readonly string[],
+): { verdicts: { claimId: string; supportsClaim: boolean; scopeMatch: Record<(typeof SCOPE_KEYS)[number], string>; note: string }[]; sufficiency: 'SUFFICIENT' | 'INSUFFICIENT' } | { why: string } {
+  const known = new Set(claimIds);
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const v of verdictsOf(raw)) {
+    const id = String(v['claim_id']);
+    if (known.has(id) && !byId.has(id)) byId.set(id, v);
+  }
+  const missing = claimIds.filter((id) => !byId.has(id));
+  if (byId.size === 0) return { why: verdictMissReason(raw, [...claimIds]) };
+  if (missing.length > 0) return { why: `the answer did not survive Brain's own checks: no verdict on ${missing.join(', ')}` };
+  const flag = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : v === 'true' ? true : v === 'false' ? false : null);
+  const verdicts = [];
+  for (const id of claimIds) {
+    const v = byId.get(id)!;
+    const supports = flag(v['supportsClaim'] ?? v['supports_claim'] ?? v['supported'] ?? v['supports']);
+    if (supports === null) return { why: `the answer did not survive Brain's own checks: verdict on ${id} says neither true nor false for supportsClaim` };
+    const scopeRaw = (v['scopeMatch'] ?? v['scope_match'] ?? v['scope'] ?? {}) as Record<string, unknown>;
+    const scopeMatch = Object.fromEntries(
+      SCOPE_KEYS.map((key) => {
+        const reading = String((scopeRaw && typeof scopeRaw === 'object' ? scopeRaw[key] : '') ?? '').trim().toUpperCase();
+        return [key, SCOPE_READINGS.has(reading) ? reading : 'UNSTATED'];
+      }),
+    ) as Record<(typeof SCOPE_KEYS)[number], string>;
+    const note = String(v['note'] ?? v['basis'] ?? v['reason'] ?? v['rationale'] ?? '').trim();
+    // The basis is the model's own words or nothing: a note Brain wrote for it would be a reading nobody made.
+    if (!note) return { why: `the answer did not survive Brain's own checks: verdict on ${id} gives no note saying what the page states` };
+    verdicts.push({ claimId: id, supportsClaim: supports, scopeMatch, note });
+  }
+  const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+  const holder = 'sufficiency' in raw ? raw : Object.values(raw).find((x): x is Record<string, unknown> => isObject(x) && 'sufficiency' in x) ?? raw;
+  // Sufficiency is never assumed: only an explicit SUFFICIENT is one.
+  const sufficiency = String(holder['sufficiency'] ?? '').trim().toUpperCase() === 'SUFFICIENT' ? 'SUFFICIENT' : 'INSUFFICIENT';
+  return { verdicts, sufficiency };
+}
+
+/**
+ * Verify one planning question's submitted research: read the question and every claim submitted for it, uncut
+ * (`brain_planning_context` with `need_id`), open each cited source through Brain, ask the model for one verdict per
+ * claim, and record it through `brain_planning_verify_research` — the same door and the same checks a routine uses.
+ * A refusal is shown to the model once, then the item fails and the queue's own backoff and attempt budget apply.
+ */
+async function planVerify(ctx: Ctx): Promise<boolean> {
+  const goalId = String(ctx.claimed.payload['goalId'] ?? '');
+  const needId = String(ctx.claimed.payload['needId'] ?? '');
+  if (!goalId || !needId) {
+    ctx.why = 'this verification names no goal or question';
+    return false;
+  }
+  const view = await call(ctx, 'brain_planning_context', { goal_id: goalId, need_id: needId });
+  const question = (view['question'] ?? null) as Record<string, unknown> | null;
+  const claims = ((question?.['submitted'] as Record<string, unknown>[] | undefined) ?? []).filter((c) => typeof c['claimId'] === 'string');
+  if (!question || claims.length === 0) {
+    ctx.why = `the question ${needId} is no longer open or carries no submitted claim to verify`;
+    return false;
+  }
+  const claimIds = claims.map((c) => String(c['claimId']));
+  const pages = await citedPages(ctx, claims);
+  const shown = claims.map((c) => ({ claim_id: c['claimId'], claim: c['claim'], sourceUrl: c['sourceUrl'], sourceTitle: c['sourceTitle'], sourcePublisher: c['sourcePublisher'], sourceDate: c['sourceDate'], evidenceExcerpt: c['evidenceExcerpt'], evidenceLocator: c['evidenceLocator'] }));
+  const shape = {
+    verdicts: [{ claim_id: claimIds[0], supportsClaim: true, scopeMatch: { geography: 'MATCH', timeframe: 'MATCH', population: 'MATCH', definitions: 'MATCH' }, note: 'what the page says, in your words' }],
+    sufficiency: 'SUFFICIENT or INSUFFICIENT',
+  };
+  const prompt =
+    `Planning question: ${String(question['ask'] ?? '')}\nField: ${String(question['field'] ?? '')}\nSettled when: ${String(question['settledWhen'] ?? '')}\n\n` +
+    `Claims to verify:\n${JSON.stringify(shown, null, 1)}\n\n` +
+    `Source pages as Brain fetched them now:\n${[...pages].map(([u, t]) => `URL ${u}\n${t}`).join('\n\n---\n\n')}\n\n` +
+    'For each claim decide from the page text alone whether the page supports it, and whether its geography, timeframe, ' +
+    'population and definitions match the question (MATCH, MISMATCH, UNKNOWN, NOT_APPLICABLE or UNSTATED). An unreadable ' +
+    'page supports nothing. Then judge whether the research is SUFFICIENT to settle the question. Reply with ONE JSON object ' +
+    `like ${JSON.stringify(shape)}, one verdict per claim, naming each by "claim_id" exactly as given: ${JSON.stringify(claimIds)}.`;
+  let answer = await askFor(ctx, prompt, { json: true });
+  let repairedDrop = false;
+  for (let attempt = 0; attempt < 2 && answer; attempt += 1) {
+    const args = planVerifyArgs(answer, claimIds);
+    if ('why' in args) {
+      ctx.why = args.why;
+      if (repairedDrop) return false;
+      repairedDrop = true;
+      answer = await askFor(ctx, `${prompt}\n\nBrain could not use your previous answer: ${args.why}.\nPrevious: ${JSON.stringify(answer).slice(0, 3000)}`, { json: true });
+      attempt -= 1; // never submitted, so it does not spend the refusal repair
+      continue;
+    }
+    try {
+      const recorded = await call(ctx, 'brain_planning_verify_research', {
+        goal_id: goalId,
+        need_id: needId,
+        verdicts: args.verdicts,
+        sufficiency: args.sufficiency,
+        session_id: ctx.principal.credentialId ?? ctx.claimed.workItemId,
+        model: servedRoute(ctx.config, ctx.route ?? ctx.worker.model).model,
+      });
+      // The planning tools answer a refusal as a value (`guarded`), not a throw.
+      if (recorded['refused'] === true) throw new Error(String(recorded['reason'] ?? 'refused'));
+      await complete(ctx, `free lane: ${claimIds.length} planning claim(s) verified against pages Brain fetched`);
+      await closeAnsweredReviewBins(ctx.claimed.workItemId).catch(() => 0);
+      return true;
+    } catch (error) {
+      ctx.why = `brain_planning_verify_research refused: ${String((error as Error).message ?? error).slice(0, 300)}`;
+      if (attempt === 1 || BRAIN_UNAVAILABLE.test(ctx.why)) return false;
+      answer = await askFor(ctx, `${prompt}\n\nBrain refused your previous answer: ${String((error as Error).message ?? error).slice(0, 1500)}\nPrevious: ${JSON.stringify(answer).slice(0, 3000)}\nCorrect it.`, { json: true });
+    }
+  }
+  return false;
 }
 
 /**
@@ -2533,6 +2679,7 @@ async function answerItem(ctx: Ctx): Promise<boolean> {
     const role = String(ctx.claimed.payload['role'] ?? '');
     return audit(ctx, role);
   }
+  if (type === 'PLAN_VERIFY') return planVerify(ctx);
   const view = await call(ctx, 'brain_get_assignment', { work_item_id: ctx.claimed.workItemId });
   const assignment = (view['assignment'] ?? {}) as Record<string, unknown>;
   if (type === 'RESEARCH_PLAN') return plan(ctx, assignment);
@@ -3076,6 +3223,18 @@ export function claimAsks(
     }
   }
   return asks;
+}
+
+/**
+ * The planning asks a slot makes beside the research pipeline's (`claimAsks`): a planning question's independent
+ * verification (PLAN_VERIFY), one type per ask, from the verifying slot only — `workerFor` gives it to the second
+ * worker, as a fragment's verification — unless the lane has one worker or the slot is spilling over. Kept apart from
+ * `CLAIM_ORDER` because it is not a stage of a research packet; `asksByPriority` still orders it by the priority
+ * actually waiting. Pure.
+ */
+export function planningAsks(workers: readonly { model: string }[], index: number, spillover = false): FreeLaneWorkType[][] {
+  if (!spillover && workers.length >= 2 && index !== 1) return [];
+  return [['PLAN_VERIFY']];
 }
 
 /** Rows one claim reads in all (8 + 16 + 32): a claim that declined this many saw no more. */
@@ -4006,7 +4165,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
     skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
   }
-  const asks = claimAsks(workers, index, input.spillover)
+  const asks = [...claimAsks(workers, index, input.spillover), ...planningAsks(workers, index, input.spillover)]
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
   if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
@@ -4289,7 +4448,7 @@ export async function freeLaneTick(options: FreeLaneOptions = {}): Promise<FreeL
         }
       }),
     );
-    tick.closed = await closeFiledFreeLaneBins();
+    tick.closed = (await closeFiledFreeLaneBins()) + (await closeAnsweredReviewBins());
   } finally {
     running = false;
   }
@@ -4319,6 +4478,36 @@ export async function closeFiledFreeLaneBins(): Promise<number> {
     if (await completeUnleasedBin(bin.id, bin.leaseGeneration, 'Packet filed by the free research lane; contract satisfied (§85).')) {
       closed += 1;
     }
+  }
+  return closed;
+}
+
+/**
+ * Close the planning review bins (`PLAN_REVIEW_V1`) this lane answered, once their contract holds on Brain's own rows.
+ *
+ * The lane leases a PLAN_VERIFY item from the queue, never its bin, so when the item succeeds there is no session to
+ * call `brain_bin_complete` and the bin stays READY. A READY review bin is what the dispatcher and the watchdog count
+ * as the ROUTINES pool's waiting work, so every verification the lane drained left one bin behind that read as
+ * executable beside idle capacity ("B-1: ROUTINES pool idle with 42 waiting items, 0 running, capacity 12",
+ * OPERATOR:RECURRING_OPERATIONAL_FAILURE:cb2275f23a4f3ba9) — and a Routine fired for it found nothing to claim.
+ * `evaluatePlanReview` decides (every item SUCCEEDED or CANCELLED); this is only the guarded write on the generation
+ * read, so a bin a session holds, or one with an item still open, is untouched. With `workItemId` only that item's
+ * bin is considered; without it, a bounded sweep of review bins holding a PLAN_VERIFY item. Returns how many closed.
+ */
+export async function closeAnsweredReviewBins(workItemId?: string): Promise<number> {
+  const rows = await getDb().all<{ id: string }>(
+    `SELECT DISTINCT b.id FROM bins b JOIN work_items w ON w.bin_id = b.id
+      WHERE b.completion_contract = 'PLAN_REVIEW_V1' AND b.state IN ('READY', 'NEEDS_HUMAN')
+        AND w.work_type = 'PLAN_VERIFY' AND w.state = 'SUCCEEDED'${workItemId ? ' AND w.id = ?' : ''}
+      LIMIT 50`,
+    workItemId ? [workItemId] : [],
+  );
+  let closed = 0;
+  for (const row of rows) {
+    const bin = await getBin(row.id);
+    if (!bin) continue;
+    if (!(await evaluateContract(bin)).satisfied) continue;
+    if (await completeUnleasedBin(bin.id, bin.leaseGeneration, 'Planning verification answered by the free lane; contract satisfied (§85).')) closed += 1;
   }
   return closed;
 }

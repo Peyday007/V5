@@ -1818,10 +1818,23 @@ export async function admissionRefusedBinIds(ids: readonly string[], now: Date =
  * packet's question) creates the intent and fires.
  *
  * Fail-open in exactly two shapes, both deliberately: a bin of any other
- * contract, and a research bin whose scope holds no work items at all (nothing
- * is known about it, so it routes as it always did). And one positive case
- * besides claimable work: a packet that has filed with nothing left open needs
- * one session to close its bin, so that still fires.
+ * contract, and a research or review bin whose scope holds no work items at
+ * all (nothing is known about it, so it routes as it always did). And one
+ * positive case besides claimable work: a packet that has filed with nothing
+ * left open needs one session to close its bin, so that still fires.
+ *
+ * A planning review bin (`PLAN_REVIEW_V1`) is the same container — its one
+ * PLAN_VERIFY or review item is the work — and asks the same question. The free
+ * lane leases that item from the queue, never the bin, so when it completes it
+ * there is nobody holding the bin and it stays READY with nothing open in it.
+ * Read as fail-open, that empty bin was ROUTINES executable work: the watchdog
+ * counted it beside idle capacity ("B-1: ROUTINES pool idle with 42 waiting
+ * items, 0 running, capacity 12", OPERATOR:RECURRING_OPERATIONAL_FAILURE:
+ * cb2275f23a4f3ba9) and the dispatcher spent a Routine fire that found nothing
+ * to claim. A review bin is ready only while an item in it is claimable; its
+ * close is the free lane's `closeAnsweredReviewBins` (or a holder's
+ * `brain_bin_complete`), never a fired session's empty hand-back. Nothing is
+ * harder to take: the assigner does not read this.
  *
  * Two `?`, both bound to now: the queued branch and the lapsed-lease branch.
  */
@@ -1830,12 +1843,14 @@ export function workReadySql(prefix: string): string {
     `(w.bin_id = ${prefix}id OR (w.bin_id IS NULL AND ${prefix}orchestration_id IS NOT NULL` +
     ` AND w.orchestration_id = ${prefix}orchestration_id))`;
   return (
-    `(${prefix}completion_contract <> 'RESEARCH_PACKET_V1' OR ${prefix}orchestration_id IS NULL` +
+    `(${prefix}completion_contract NOT IN ('RESEARCH_PACKET_V1', 'PLAN_REVIEW_V1')` +
+    ` OR (${prefix}completion_contract = 'RESEARCH_PACKET_V1' AND ${prefix}orchestration_id IS NULL)` +
     ` OR NOT EXISTS (SELECT 1 FROM work_items w WHERE ${scope})` +
     ` OR EXISTS (SELECT 1 FROM work_items w WHERE ${scope}` +
     ` AND ((w.state = 'QUEUED' AND w.available_at <= ?) OR (w.state = 'LEASED' AND w.lease_expires_at <= ?))` +
     ` AND w.attempt_count < w.max_attempts)` +
-    ` OR (NOT EXISTS (SELECT 1 FROM work_items w WHERE ${scope} AND w.state IN ('QUEUED', 'LEASED'))` +
+    ` OR (${prefix}completion_contract = 'RESEARCH_PACKET_V1'` +
+    ` AND NOT EXISTS (SELECT 1 FROM work_items w WHERE ${scope} AND w.state IN ('QUEUED', 'LEASED'))` +
     ` AND EXISTS (SELECT 1 FROM research_orchestrations o WHERE o.id = ${prefix}orchestration_id` +
     ` AND o.status IN ('COMPLETE', 'COMPLETE_WITH_GAPS'))))`
   );
@@ -2022,9 +2037,12 @@ export async function listDispatchableBinHeads(
    * research, grunt work) never earned an intent, were never routed and never fired, while the ROUTINES pool read
    * "58 executable, 9 eligible, 0 active: capacity is unexplainedly idle". The order among the bins without an intent
    * is unchanged; `idx_bin_dispatch_intent` (bin_id, lease_generation) answers the exclusion.
+   *
+   * A SUPERSEDED intent is not one: `ensureDispatchIntent` puts it back when its bin is dispatchable again at the same
+   * generation, so such a bin stays on the page rather than reading as executable work nothing will ever fire.
    */
   const withoutIntent = options.onlyWithoutIntent
-    ? ' AND NOT EXISTS (SELECT 1 FROM bin_dispatch held WHERE held.bin_id = bins.id AND held.lease_generation = bins.lease_generation)'
+    ? " AND NOT EXISTS (SELECT 1 FROM bin_dispatch held WHERE held.bin_id = bins.id AND held.lease_generation = bins.lease_generation AND held.state <> 'SUPERSEDED')"
     : '';
   const rows = await getDb().all<BinRow>(
     `SELECT ${BIN_HEAD_COLUMNS} FROM bins
@@ -3253,7 +3271,27 @@ export async function listBinUnitResults(binId: string): Promise<BinUnitResult[]
  * lease expires the generation advances and the bin legitimately earns a fresh
  * intent — recovery expressed by the same key rather than by a special path.
  *
- * Returns true when this call created the intent.
+ * **A superseded intent is not an intent, and the key must not say it is.**
+ * `supersedeStaleIntents` retires a PENDING intent the moment its bin stops
+ * being dispatchable — but several things make a bin undispatchable *without
+ * advancing its generation*: brain-only mode admitting only BRAIN_IMPROVEMENT
+ * (`purposeAdmitsSql`), an owner-directed goal not yet reaching the bin, the
+ * attempt budget running out before `regrantBinAttempts` or
+ * `creditBinAttempt` gives some back, a goal hold. When that passes the bin is
+ * READY, admitted and fireable at the same generation, and the insert above
+ * collided with the SUPERSEDED row and wrote nothing, for ever: the assigner
+ * would hand the bin out, the watchdog counted it as ROUTINES executable work,
+ * and the tick had nothing to fire — "B-1: ROUTINES pool idle with 42 waiting
+ * items, 0 running, capacity 12"; "bin assignment and dispatch tick missing"
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:cb2275f23a4f3ba9). `releaseGoalHold`
+ * answered one of those causes by hand; this answers all of them at the one
+ * place every intent is made. The supersede is put back to PENDING, due now,
+ * guarded in the statement on the bin being dispatchable at that generation,
+ * its attempt history untouched — so a bin that flaps is bounded by the
+ * intent's own ceiling, and an ABANDONED intent (which gave up for its own
+ * reason, owned by `rearmStrandedIntents`) is never touched here.
+ *
+ * Returns true when this call created the intent or put a superseded one back.
  */
 export async function ensureDispatchIntent(
   bin: Pick<Bin, 'id' | 'projectId' | 'leaseGeneration'>,
@@ -3266,16 +3304,30 @@ export async function ensureDispatchIntent(
      ON CONFLICT (bin_id, lease_generation) DO NOTHING`,
     [newId('bdp'), bin.id, bin.leaseGeneration, 5, at, at, at],
   );
-  if (result.changes === 1) {
+  let revived = false;
+  if (result.changes !== 1) {
+    const put = await getDb().run(
+      `UPDATE bin_dispatch SET state = 'PENDING', next_attempt_at = ?, updated_at = ?
+        WHERE bin_id = ? AND lease_generation = ? AND state = 'SUPERSEDED'
+          AND EXISTS (SELECT 1 FROM bins WHERE bins.id = bin_dispatch.bin_id
+                        AND bins.lease_generation = bin_dispatch.lease_generation AND ${DISPATCHABLE_SQL})`,
+      [at, at, bin.id, bin.leaseGeneration, at],
+    );
+    revived = put.changes === 1;
+  }
+  if (result.changes === 1 || revived) {
     await recordBinEvent({
       eventType: 'DISPATCH_INTENT',
       binId: bin.id,
       projectId: bin.projectId,
       leaseGeneration: bin.leaseGeneration,
       outcome: 'PENDING',
+      ...(revived
+        ? { reason: 'The intent superseded while this bin was not dispatchable is put back: the bin is dispatchable again at the same generation.' }
+        : {}),
     });
   }
-  return result.changes === 1;
+  return result.changes === 1 || revived;
 }
 
 /**
