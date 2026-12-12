@@ -2314,7 +2314,6 @@ export async function harvest(input: {
   const signalled = await signalledClaims({
     projectId: input.projectId,
     limit: limit * 4,
-    standingScanGrantId: dedicatedSystemProject ? (await standing())?.grantId : undefined,
     // Market totals stay as archive context. Filter them while paging so
     // they cannot take the window ahead of claims about actual transactions.
     eligible: (claim) => !!claim.opportunitySignal && !!claim.sourceUrl && !isMarketLevelFigure(claim.claim) &&
