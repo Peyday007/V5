@@ -17,6 +17,13 @@ import { judgeCandidate } from '../server/services/russell/planning.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 import { resetSearchState, SEARCH_OUTAGE_FRAGMENTS, webSearch } from '../server/services/sources/discover.ts';
 import { freshProject, teardown } from './helpers.ts';
+import { createWorker } from '../server/repos/identity.ts';
+import { getMissionByOrchestration } from '../server/repos/russellMissions.ts';
+import { getReservation, revokeGoal } from '../server/repos/russellAuthority.ts';
+import { useStandingFragmentOpportunity } from '../server/services/freeLane/worker.ts';
+import { getActiveSystemCommercialDiscoveryGrant } from '../server/services/industry/systemCommercialAuthority.ts';
+import { readStandingVerificationRecovery } from '../server/services/research/packetRunner.ts';
+import { fragmentSearchRoom, webSearchRefusing } from '../server/services/sources/discover.ts';
 
 afterEach(async () => {
   stopAdaptivePool();
@@ -505,3 +512,256 @@ it('uses the active native pair to resume an original verifier excluded by both 
   expect(await listClaimsForFragment(original!.id)).toEqual(claims);
   expect(await listLeases(bootstrap.id)).toEqual(oldLeases);
 }, 30_000);
+
+async function nativeVerificationFixture(stalled = false) {
+  const { projectId: ordinaryProject, layerId, reserved: { projectId, orchestrationId, bootstrap } } = await claimFixture();
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const [researcher, verifier] = workers;
+  // Seed the actual lease history left by the previous claim policy. The
+  // current native take path will preserve the second worker on the repair.
+  for (const [index, worker] of workers.entries()) {
+    const [lease] = await claimWork({
+      workerId: worker.workerId, systemCommercialFreeLane: true, orchestrationId,
+      workTypes: ['RESEARCH_FRAGMENT'], scopes: [{ projectId, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes] }],
+    });
+    expect(lease).toMatchObject({ workItemId: bootstrap.id, leaseGeneration: index + 1 });
+    const proof = { ...lease!, workerId: worker.workerId };
+    expect(index === 0 ? await releaseWork(proof, 'Fixture timeout') : await completeWork(proof, { summary: 'Fixture claims' }))
+      .toMatchObject({ ok: true });
+  }
+  const [original] = await listFragments(orchestrationId);
+  const claims = await insertClaims([{
+    orchestrationId, fragmentId: original!.id, passId: null, passKey: 'TARGETED',
+    claim: structure, sourceUrl: url, sourceTitle: 'Fixture text', sourcePublisher: 'Fixture',
+    evidenceExcerpt: page, evidenceLocator: 'section 1', evidenceLane: 'sub_structure',
+    sourceDate: '2026-12-01', retrievedAt: '2026-12-01', confidence: 0.8, validationState: 'SOURCED',
+    validationDetail: null, sourced: true, accepted: false, contentHash: 'fixture',
+  }]);
+  await updateFragment(original!.id, { status: 'VALIDATING' });
+  await advancePacket(orchestrationId);
+  const [queued] = (await listWorkItemsForOrchestration(orchestrationId)).filter((item) => item.workType === 'RESEARCH_VERIFY');
+  expect(queued).toMatchObject({ state: 'QUEUED', leaseGeneration: 0 });
+  const oldLeases = await listLeases(bootstrap.id);
+  const mission = (await getMissionByOrchestration(orchestrationId))!;
+  if (stalled) {
+    const expiredAt = new Date(Date.now() - 720 * 60_000).toISOString();
+    await getDb().run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [expiredAt, orchestrationId]);
+    await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [expiredAt, mission.reservationId]);
+    expect(await readStandingVerificationRecovery(orchestrationId)).toMatchObject({ selectedNext: true, stalledHold: true });
+  }
+  const reservation = await getReservation(mission.reservationId!);
+  const completer = vi.fn(async () => { throw new Error('The reconciliation does not call providers'); });
+  const search = vi.fn(async () => []);
+  startAdaptivePool({
+    config, completer, fetchSource: readSource, search, pressure: () => ({ db: false, lagMs: 0, cpu: 0 }),
+    poolMax: null, grants: async () => [], stageReading: async () => null,
+  }, 60_000);
+  await vi.waitFor(async () => {
+    expect(await standingVerificationRecoveryExecutors(projectId)).toEqual({
+      researcherWorkerId: researcher!.workerId, verifierWorkerId: verifier!.workerId,
+    });
+  }, { timeout: 12_000, interval: 100 });
+  return {
+    ordinaryProject, layerId, projectId, orchestrationId, bootstrap, config, workers, researcher,
+    original, claims, queued, oldLeases, mission, reservation, completer, search,
+  };
+}
+
+it.each([
+  'recover', 'stop', 'pool stop', 'pass expired', 'pass expires during write',
+  'candidate displaced', 'grant revoked', 'two exhausted windows',
+] as const)('offers the exact stalled verification one bounded opening under five ordinary leases: %s', async (mode) => {
+  const {
+    ordinaryProject, layerId, projectId, orchestrationId, bootstrap, config, workers, researcher,
+    original, claims, queued, oldLeases, mission, reservation, completer, search,
+  } = await nativeVerificationFixture(true);
+  await vi.waitFor(async () => {
+    expect((await controlStep())?.models).toEqual([
+      expect.objectContaining({ busy: 0 }),
+      expect.objectContaining({ busy: 0 }),
+    ]);
+  }, { timeout: 12_000, interval: 100 });
+  resetSearchState();
+  expect(fragmentSearchRoom({})).toBeGreaterThanOrEqual(6);
+  const refused = vi.fn(async () => new Response('', { status: 202 })) as typeof fetch;
+  expect(await webSearch('fixture ordinary versus keyless capacity', {
+    fetchImpl: refused, env: {}, sleepMs: async () => {},
+  })).toEqual([]);
+  expect(refused).toHaveBeenCalledTimes(2);
+  expect(webSearchRefusing({})).toBe(true);
+  expect(fragmentSearchRoom({})).toBe(2);
+  // Let ordinary admission see a configured keyed route. The controlled
+  // provider below intercepts every actual invocation and never calls it.
+  vi.stubEnv('BRAIN_SEARCH_API_KEY', 'AIzaSyTEST-not-a-real-key-0123456789abc');
+  vi.stubEnv('BRAIN_SEARCH_ENGINE_ID', 'a1b2c3d4e5f6g7h8i');
+  expect(fragmentSearchRoom()).toBe(Infinity);
+  const waiting: { finish: () => void; result: ReturnType<typeof takeOne> }[] = [];
+  async function occupyOne() {
+    const add = await ordinaryResearch(ordinaryProject, layerId);
+    const item = await add(9);
+    resetFreeLaneMemberships();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const provider = vi.fn(async () => {
+      await gate;
+      throw new Error('Local fixture releases the search slot');
+    });
+    const result = takeOne({ worker: researcher!, workers, index: 0, config, completer, fetchSource: readSource, search: provider });
+    waiting.push({ finish, result });
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(1), { timeout: 2_000 });
+    expect(await getWorkItem(item.id)).toMatchObject({ state: 'LEASED', attemptCount: 1 });
+  }
+  let passActive = true;
+  try {
+    for (let i = 0; i < 5; i += 1) await occupyOne();
+    const windowCase = mode === 'two exhausted windows';
+    if (windowCase) vi.useFakeTimers({ toFake: ['setTimeout', 'performance'] });
+    const recovery = concludeUnworkablePackets(10, undefined, () => passActive);
+    await vi.waitFor(() => expect(standingVerificationObservation()).toMatchObject({
+      outcome: 'FRAGMENT_CAPACITY', fragmentCapacity: { reservedFragments: 5, keylessFragmentLimit: 2 },
+    }));
+    expect(await getWorkItem(queued!.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+    expect(await getReservation(mission.reservationId!)).toEqual(reservation);
+    const unrelatedOffer = vi.fn();
+    await expect(standingVerificationRecoveryExecutors(ordinaryProject, {
+      confirmStalledMemberships: true, onFragmentCapacity: unrelatedOffer,
+    })).resolves.toBeNull();
+    expect(unrelatedOffer).not.toHaveBeenCalled();
+
+    const add = await ordinaryResearch(ordinaryProject, layerId);
+    const refill = await add(9);
+    const model = vi.fn(async () => 'not-json');
+    const io = { worker: researcher!, workers, index: 0, config, completer: model, fetchSource: readSource, search };
+    if (windowCase) {
+      expect((await takeOne(io)).claimed).toBeNull();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await recovery).toEqual([]);
+
+      // No earlier lease drains. Ordinary keyed work is eligible in the
+      // intervening turn but the same exact verifier cannot reopen a pause.
+      expect(await concludeUnworkablePackets(10)).toEqual([]);
+      expect((await takeOne(io)).claimed?.workItemId).toBe(refill.id);
+      const addSecond = await ordinaryResearch(ordinaryProject, layerId);
+      const secondRefill = await addSecond(9);
+      await vi.advanceTimersByTimeAsync(20_000);
+      const beforeSecond = standingVerificationObservation();
+      let secondSettled = false;
+      const second = concludeUnworkablePackets(10).finally(() => { secondSettled = true; });
+      await vi.waitFor(() => {
+        expect(standingVerificationObservation()).not.toBe(beforeSecond);
+        expect(standingVerificationObservation()).toMatchObject({
+          outcome: 'FRAGMENT_CAPACITY', fragmentCapacity: { reservedFragments: 5, keylessFragmentLimit: 2 },
+        });
+        expect(secondSettled).toBe(false);
+      });
+      expect((await takeOne(io)).claimed).toBeNull();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await second).toEqual([]);
+      expect((await takeOne(io)).claimed?.workItemId).toBe(secondRefill.id);
+      expect(await getWorkItem(queued!.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+      expect(await getReservation(mission.reservationId!)).toEqual(reservation);
+      return;
+    }
+    if (mode === 'recover') {
+      const plan = await enqueueWork({
+        projectId: ordinaryProject, orchestrationId: refill.orchestrationId, workType: 'RESEARCH_PLAN',
+        priority: 10, createdByType: 'SYSTEM',
+      });
+      expect((await takeOne(io)).claimed?.workItemId).toBe(plan.id);
+      expect(await getWorkItem(refill.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+    }
+    if (mode === 'stop') vi.stubEnv('BRAIN_GB2_STOP', '1');
+    if (mode === 'pool stop') stopAdaptivePool();
+    if (mode === 'pass expired') passActive = false;
+    let expectedHold = reservation;
+    if (mode === 'grant revoked') {
+      const grant = (await getActiveSystemCommercialDiscoveryGrant(projectId))!;
+      expect(await revokeGoal({ goalId: grant.id, actorUserId: grant.createdByUserId, reason: 'Fixture revocation' })).toBe(true);
+      expectedHold = await getReservation(mission.reservationId!);
+    }
+    let sawCancellation = false;
+    if (mode === 'pass expires during write') {
+      const db = getDb();
+      const run = db.run.bind(db);
+      vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+        const result = await run(sql, params);
+        if (sql.includes("SET state = 'CANCELLED'") && params?.includes(queued!.id)) {
+          sawCancellation = result.changes === 1;
+          passActive = false;
+        }
+        return result;
+      });
+    }
+    if (mode === 'candidate displaced') {
+      expect(await claimWork({
+        workerId: (await createWorker({ name: 'Fixture new verifier', createdByType: 'SYSTEM', createdById: 'test' })).id, orchestrationId, workTypes: ['RESEARCH_VERIFY'],
+        systemCommercialFreeLane: true, scopes: [{ projectId, scopes: [...workType('RESEARCH_VERIFY').requiredScopes] }],
+      })).toMatchObject([{ workItemId: queued!.id, leaseGeneration: 1 }]);
+    }
+
+    for (let i = 0; i < 4; i += 1) {
+      const slot = waiting.shift()!;
+      slot.finish();
+      await slot.result;
+      if (mode === 'recover' && i < 3) {
+        expect((await takeOne(io)).claimed).toBeNull();
+        expect((await getWorkItem(refill.id))?.attemptCount).toBe(0);
+      }
+    }
+    if (mode !== 'recover') {
+      expect(await recovery).toEqual([]);
+      expect(await getReservation(mission.reservationId!)).toEqual(expectedHold);
+      if (mode === 'pass expires during write') expect(sawCancellation).toBe(true);
+      expect(await listFragments(orchestrationId)).toMatchObject([{ id: original!.id, status: 'VALIDATING' }]);
+      expect(await getWorkItem(queued!.id)).toMatchObject(mode === 'candidate displaced'
+        ? { state: 'LEASED', attemptCount: 1, leaseGeneration: 1 }
+        : { state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+      expect(await listClaimsForFragment(original!.id)).toEqual(claims);
+      return;
+    }
+    expect(await recovery).toEqual([{ orchestrationId, retired: 1 }]);
+    expect(await concludeUnworkablePackets(10)).toEqual([]);
+    expect((await takeOne(io)).claimed?.workItemId).toBe(refill.id);
+    expect(search).toHaveBeenCalledTimes(1);
+  } finally {
+    if (mode === 'two exhausted windows') vi.useRealTimers();
+    for (const slot of waiting) slot.finish();
+    await Promise.all(waiting.map((slot) => slot.result));
+  }
+  expect(await getWorkItem(queued!.id)).toMatchObject({ state: 'CANCELLED', attemptCount: 0, leaseGeneration: 1 });
+  expect(await listLeases(queued!.id)).toEqual([]);
+  const [previous, repair] = await listFragments(orchestrationId);
+  expect(previous).toMatchObject({ id: original!.id, status: 'BLOCKED' });
+  expect(repair).toMatchObject({ attempt: 2, parentFragmentId: original!.id });
+  expect(await listClaimsForFragment(repair!.id)).toEqual([]);
+  expect(await listClaimsForFragment(original!.id)).toEqual(claims);
+  expect(await listLeases(bootstrap.id)).toEqual(oldLeases);
+}, 60_000);
+
+it('expires a held room offer even when its single callback has not returned', async () => {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'performance'] });
+  try {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const first = useStandingFragmentOpportunity(() => true, 100, async (mayBegin) => {
+      expect(mayBegin()).toBe(true);
+      await gate;
+      return mayBegin();
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const duplicate = vi.fn(async () => true);
+    await expect(useStandingFragmentOpportunity(() => true, 100, duplicate)).resolves.toBeNull();
+    expect(duplicate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(useStandingFragmentOpportunity(() => true, 100, duplicate)).resolves.toBeNull();
+    expect(duplicate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(useStandingFragmentOpportunity(() => true, 100, async (mayBegin) => mayBegin())).resolves.toBe(true);
+    finish();
+    await expect(first).resolves.toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

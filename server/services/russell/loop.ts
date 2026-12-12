@@ -1581,7 +1581,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
     await runPass(report, 'unworkable-packets', async (mayBegin) => {
       for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle, (workId) => {
         if (mayBegin()) standingVerificationBeforePool = workId;
-      })) {
+      }, mayBegin)) {
         report.retiredPacketWork.push(entry);
       }
     });
