@@ -1,3 +1,5 @@
+import { standingVerifierAdmissionReadings } from '../server/services/freeLane/worker.ts';
+import { processReadings } from '../server/services/infra/incidents.ts';
 import { setTimeout as waitForAsyncWork } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
@@ -408,8 +410,8 @@ async function verifyReservedFixture({
     return '{}';
   };
   const noSearch = async () => [];
-  const take = (index: number, spillover = false) => takeOne({
-    worker: workers[index]!, workers, index, config, spillover, completer: complete,
+  const take = (index: number, spillover = false, lane = config) => takeOne({
+    worker: workers[index]!, workers, index, config: lane, spillover, completer: complete,
     fetchSource: readSource, search: noSearch, systemCommercialIo: { fetchSource: readSource, search: noSearch },
   });
 
@@ -447,8 +449,14 @@ async function verifyReservedFixture({
   const items = await listWorkItemsForOrchestration(reserved.orchestrationId);
   const verification = items.find((item) => item.workType === 'RESEARCH_VERIFY');
   expect(verification).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+  expect(standingVerifierAdmissionReadings().find((reading) => reading.workItemId === verification!.id)).toBeUndefined();
   expect((await take(0, true)).claimed?.workItemId).not.toBe(verification!.id);
   if (checkerGate === 'held default') {
+    expect((await take(1, false, { ...config, models: [researchRoute], alternateModel: null })).claimed).toBeNull();
+    expect(standingVerifierAdmissionReadings()).toContainEqual(expect.objectContaining({
+      workItemId: verification!.id, workerId: workers[1]!.workerId, leaseGeneration: 0,
+      stage: 'REFUSED', reason: 'NO_INDEPENDENT_MODEL',
+    }));
     const hold = (route: string) => {
       for (let failure = 0; failure < ROUTE_FAILURE_LIMIT; failure += 1) {
         recordRouteOutcome(route, { ok: false, why: 'model call failed [provider availability]: fixture hold' });
@@ -460,6 +468,21 @@ async function verifyReservedFixture({
     hold(verifyRoute);
     expect((await take(1)).claimed).toBeNull();
     expect(await listLeases(verification!.id)).toEqual([]);
+    expect(processReadings()['standingVerifierAdmission']).toContainEqual(expect.objectContaining({
+      workItemId: verification!.id, workerId: workers[1]!.workerId, leaseGeneration: 0,
+      stage: 'REFUSED', reason: 'INDEPENDENT_ALTERNATE_HELD', route: verifyRoute, spillover: false,
+    }));
+    const heartbeat = JSON.parse(JSON.stringify(processReadings()));
+    expect(heartbeat['standingVerifierAdmission']).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        workItemId: verification!.id, workerId: workers[0]!.workerId, leaseGeneration: 0,
+        stage: 'REFUSED', reason: 'PRODUCER_PRINCIPAL', spillover: true,
+      }),
+      expect.objectContaining({
+        workItemId: verification!.id, workerId: workers[1]!.workerId, leaseGeneration: 0,
+        stage: 'REFUSED', reason: 'INDEPENDENT_ALTERNATE_HELD',
+      }),
+    ]));
     resetRouteHealth();
     hold(researchRoute);
     expect(routeHold(verifyRoute)).toBeNull();
@@ -483,6 +506,12 @@ async function verifyReservedFixture({
   }
   expect(await take(1)).toMatchObject({ ok: true, claimed: { workItemId: verification!.id } });
   expect(new Set(verificationRoutes)).toEqual(new Set([verifyRoute]));
+  expect(standingVerifierAdmissionReadings().filter((reading) => reading.workItemId === verification!.id && reading.workerId === workers[1]!.workerId)).toEqual([
+    expect.objectContaining({
+      workItemId: verification!.id, workerId: workers[1]!.workerId, leaseGeneration: 1,
+      stage: 'CLAIMED', route: verifyRoute, spillover: false,
+    }),
+  ]);
   if (checkerGate === 'held default') expect(routeHold(researchRoute)).not.toBeNull();
   const ledger = await getDb().all<{ worker_id: string; outcome: string }>(
     'SELECT worker_id, outcome FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation', [reserved.bootstrap.id],
@@ -514,6 +543,11 @@ async function verifyReservedFixture({
     ]);
     // Do not offer the same ordinary item while testing the other worker.
     await getDb().run("UPDATE work_items SET available_at = '9999-01-01T00:00:00.000Z' WHERE id = ?", [ordinary.id]);
+  }
+  if (checkerGate === 'held default') {
+    const ordinaryVerifier = await enqueueWork({ projectId, workType: 'RESEARCH_VERIFY', createdByType: 'SYSTEM', priority: 9 });
+    expect(await take(1, true)).toMatchObject({ claimed: { workItemId: ordinaryVerifier.id, projectId } });
+    expect(standingVerifierAdmissionReadings().find((reading) => reading.workItemId === ordinaryVerifier.id)).toBeUndefined();
   }
 }
 
