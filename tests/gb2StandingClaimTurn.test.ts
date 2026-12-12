@@ -6,7 +6,7 @@ import { createFragments, createOrchestration, insertClaims, listClaimsForFragme
 import { createRun } from '../server/repos/runs.ts';
 import { claimWork, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
-import { ensureFreeWorkers, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
+import { ensureFreeWorkers, fragmentsWorkedNow, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
 import { controlStep, startAdaptivePool, standingVerificationObservation, standingVerificationRecoveryExecutors, stopAdaptivePool } from '../server/services/freeLane/capacity.ts';
 import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
@@ -15,6 +15,7 @@ import { workType } from '../server/services/queue/workTypes.ts';
 import { advancePacket, concludeUnworkablePackets } from '../server/services/research/packetRunner.ts';
 import { judgeCandidate } from '../server/services/russell/planning.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
+import { resetSearchState, SEARCH_OUTAGE_FRAGMENTS, webSearch } from '../server/services/sources/discover.ts';
 import { freshProject, teardown } from './helpers.ts';
 
 afterEach(async () => {
@@ -244,6 +245,70 @@ it('reads the active reserved role pair without provisioning, dispatching, or ma
   expect(search).not.toHaveBeenCalled();
   expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
 }, 30_000);
+
+it('records the exact capacity refusal until a fresh role witness replaces it', async () => {
+  const { projectId, layerId, reserved } = await claimFixture();
+  await getDb().run("UPDATE work_items SET available_at = '9999-01-01T00:00:00.000Z' WHERE id = ?", [reserved.bootstrap.id]);
+  const offerFirst = await ordinaryResearch(projectId, layerId);
+  const offerSecond = await ordinaryResearch(projectId, layerId);
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const expected = { researcherWorkerId: workers[0]!.workerId, verifierWorkerId: workers[1]!.workerId };
+  resetSearchState();
+  await webSearch('fixture capacity limit', {
+    env: {}, fetchImpl: async () => new Response('', { status: 202 }), sleepMs: async () => {},
+  });
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const completer = vi.fn(async () => {
+    await gate;
+    return '{}';
+  });
+  const search = vi.fn(async () => []);
+  startAdaptivePool({
+    config, completer, fetchSource: readSource, search, pressure: () => ({ db: false, lagMs: 0, cpu: 0 }),
+    poolMax: null, grants: async () => [], stageReading: async () => null,
+  }, 60_000);
+  let working: Promise<unknown> = Promise.resolve();
+  try {
+    await vi.waitFor(async () => {
+      expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toEqual(expected);
+    }, { timeout: 12_000 });
+    await offerFirst(8);
+    await offerSecond(7);
+    // The warmed pool may be sleeping. Exercise its real claim path directly.
+    const input = { workers, worker: workers[0]!, index: 0, config, completer, fetchSource: readSource, search };
+    working = Promise.allSettled([takeOne(input), takeOne(input)]);
+    await vi.waitFor(() => expect(completer.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 12_000 });
+    expect(fragmentsWorkedNow()).toBe(SEARCH_OUTAGE_FRAGMENTS);
+
+    const db = getDb();
+    const reads = [vi.spyOn(db, 'get'), vi.spyOn(db, 'all'), vi.spyOn(db, 'run')];
+    const before = reads.map((spy) => spy.mock.calls.length);
+    const providerCalls = [completer.mock.calls.length, search.mock.calls.length];
+    const current = standingVerificationRecoveryExecutors(reserved.projectId);
+    expect(reads.map((spy) => spy.mock.calls.length)).toEqual(before);
+    expect([completer.mock.calls.length, search.mock.calls.length]).toEqual(providerCalls);
+    await expect(current).resolves.toBeNull();
+    const refusal = standingVerificationObservation();
+    expect(refusal).toMatchObject({
+      at: expect.any(String), outcome: 'FRAGMENT_CAPACITY',
+      fragmentCapacity: { reservedFragments: SEARCH_OUTAGE_FRAGMENTS, keylessFragmentLimit: SEARCH_OUTAGE_FRAGMENTS },
+    });
+
+    release();
+    await vi.waitFor(() => expect(fragmentsWorkedNow()).toBe(0), { timeout: 12_000 });
+    expect(standingVerificationObservation()).toEqual(refusal);
+    await expect(standingVerificationRecoveryExecutors(reserved.projectId)).resolves.toEqual(expected);
+    expect(standingVerificationObservation()?.outcome).toBe('PAIR_READY');
+    expect(standingVerificationObservation()).not.toHaveProperty('fragmentCapacity');
+  } finally {
+    release();
+    await working;
+    resetSearchState();
+  }
+}, 45_000);
 
 it.each([
   { models: 'fixture-a', sharedPrincipal: false, missing: 'a second worker' },
