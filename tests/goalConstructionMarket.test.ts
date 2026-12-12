@@ -7,7 +7,7 @@ import { assembleEvidence, evidenceFromMap, goalConstruction } from '../server/s
 import { freshProject, teardown } from './helpers.ts';
 
 describe('the market of a goal’s industry construction', () => {
-  it.each(['Metro Detroit', 'Detroit, Michigan', 'Greater Detroit', 'metro detroit', 'detroit'])('retains the Detroit reference for %s', (locality) => {
+  it.each(['Metro Detroit', 'Detroit, Michigan', 'Greater Detroit', 'metro detroit', 'detroit', 'Metro Detroit and Greater Detroit', 'Metro Detroit and publish a plan'])('retains the Detroit reference for %s', (locality) => {
     const text = `Last-mile delivery in ${locality}`;
     const objective = interpretObjective({ title: 'Delivery business', intent: text, dueAt: null, outcome: null });
     const evidence = assembleEvidence({
@@ -59,6 +59,22 @@ describe('the market of a goal’s industry construction', () => {
     'Enter last-mile delivery in metro detroit. Compare published price bands in nairobi, kenya.',
     'Use carrier quotes in Metro Detroit as comparables only. The delivery service will operate in Houston.',
   ])('withholds unqualified Detroit evidence for "$text"', (text) => {
+    const objective = interpretObjective({ title: 'Delivery business', intent: text, dueAt: null, outcome: null });
+    const evidence = assembleEvidence({
+      text,
+      industry: 'last-mile delivery',
+      geography: objective.geography,
+      map: evidenceFromMap([], []),
+      recorded: [],
+      operatorNamed: true,
+    });
+    expect(evidence.gates).toEqual([]);
+    expect(evidence.facts).toEqual([]);
+    expect(evidence.actors).toEqual([]);
+  });
+
+  it('withholds the Detroit pack when the objective joins two localities in one state', () => {
+    const text = 'Operate last-mile delivery in Metro Detroit and Grand Rapids.';
     const objective = interpretObjective({ title: 'Delivery business', intent: text, dueAt: null, outcome: null });
     const evidence = assembleEvidence({
       text,

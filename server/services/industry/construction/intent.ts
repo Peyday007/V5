@@ -157,9 +157,21 @@ export function readIndustry(text: string): string | null {
   return phrase || null;
 }
 
+const GEOGRAPHY_PHRASE = /\bin\s+((?:Metro\s+|Greater\s+|Downtown\s+)?[A-Z][A-Za-z.]+(?:[\s-][A-Z][A-Za-z.]+){0,3})/;
+
 export function readGeography(text: string): string | null {
-  const m = /\bin\s+((?:Metro\s+|Greater\s+|Downtown\s+)?[A-Z][A-Za-z.]+(?:[\s-][A-Z][A-Za-z.]+){0,3})/.exec(text);
+  const m = GEOGRAPHY_PHRASE.exec(text);
   return m ? m[1]!.trim().replace(/\.+$/, '') : null;
+}
+
+/** A coordinated locality cannot be resolved by taking only the first place. */
+export function readJoinedGeography(text: string): string | null {
+  const primary = GEOGRAPHY_PHRASE.exec(text);
+  if (!primary) return null;
+  const joined = /^\s+(?:and|or)\s+([^,.!?;]+)/i.exec(text.slice(primary.index + primary[0].length))?.[1]?.trim();
+  if (!joined) return null;
+  const locality = readGeography(`in ${joined}`);
+  return locality === joined ? locality : null;
 }
 
 function has(text: string, pattern: RegExp): boolean {
