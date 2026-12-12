@@ -4181,7 +4181,7 @@ export async function unjudgedGoalIdeas(limit: number, alreadyOffered: string | 
        SELECT c.id, c.created_at AS k_created, c.rowid AS k_seq,
               ROW_NUMBER() OVER (
                 PARTITION BY c.project_id
-                ORDER BY ${goalFirstSql('c')}, c.created_at, c.rowid
+                ORDER BY ${goalFirstSql('c', { knownGoalIdea: true })}, c.created_at, c.rowid
               ) AS rn
          FROM russell_candidates c
         WHERE c.priority IS NULL AND c.state <> 'MERGED' AND c.project_id IS NOT NULL AND ${goalIdeaSql('c')}
