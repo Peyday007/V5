@@ -96,6 +96,25 @@ export async function traceExecutableBins(now = new Date(), limit = 200) {
   };
 }
 
+/**
+ * Run one read with Postgres's JIT compiler off for it alone.
+ *
+ * The executable count below carries the dispatcher's whole predicate — a dozen correlated subplans — so its
+ * estimated cost on a production-sized queue is several times `jit_above_cost` (and past `jit_optimize_above_cost`),
+ * and the server compiled and optimized ~290 expressions before reading a row: ~3.3 s of a ~3.4 s statement, against
+ * ~0.1 s with JIT off (tests/freeLanePoolReadBound.test.ts), on every pools read — the "Capacity pools unreadable
+ * (live read > 20s)" deficiency. The estimate grows with the predicate, not the rows the read returns, so it is not
+ * a cost JIT can repay here. `SET LOCAL` holds to the end of this transaction only; SQLite has no JIT.
+ */
+async function withoutJit<T>(read: () => Promise<T>): Promise<T> {
+  const db = getDb();
+  if (db.dialect !== 'postgres') return read();
+  return db.transaction(async () => {
+    await db.run('SET LOCAL jit = off', []);
+    return read();
+  });
+}
+
 export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'idle' | 'reason' | 'intervened' | 'fired'>> {
   const iso = now.toISOString();
   // The dispatcher's own predicate, all three parts: a research packet bin with
@@ -149,7 +168,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   const noShowSince = new Date(now.getTime() - NO_SHOW_WINDOW_MS).toISOString();
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
-  const executable = await getDb().get<{ n: number | string }>(
+  const executable = await withoutJit(() => getDb().get<{ n: number | string }>(
     `SELECT COUNT(*) AS n FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
         AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
         AND ${notAdmissionRefusedSql('bins.')}
@@ -178,7 +197,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
       new Date(now.getTime() - DEFERRAL_TRUSTED_MS).toISOString(),
       noShowSince,
     ],
-  );
+  ));
   const active = await getDb().get<{ n: number | string }>(
     "SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at > ?",
     [iso],
