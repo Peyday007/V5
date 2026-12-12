@@ -142,6 +142,13 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     expect(returned).toContain('Session attribution is missing.');
     expect(returned).not.toContain('Historical context only.');
     expect(returned).not.toContain('Unbound text must not be quoted.');
+    const report = JSON.parse(cli('status', '--json').out);
+    expect(report.requirements.map(({ id }: { id: string }) => id)).toEqual(['R1', 'R2', 'X1']);
+    expect(report.requirements[2]).toMatchObject({
+      text: 'Start the first transactions the plan names.',
+      status: 'returned_for_correction',
+      nextAction: 'Missing transaction outcome.',
+    });
     expect(ledger().status).toBe('ACTIVE');
   });
 
