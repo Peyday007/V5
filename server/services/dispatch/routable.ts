@@ -58,3 +58,25 @@ export async function routableNow(bins: readonly Bin[], snapshot?: FleetSnapshot
   }
   return { consulted: true, routable, refused, surfaces: chosen.size };
 }
+
+/**
+ * The routing reading as evidence a production row carries (repair F3 of EXECUTION:dispatch_idle_with_executable_work#3).
+ *
+ * The first form recorded only "N executable, M eligible": whether the reading's bins were router refusals or the
+ * purpose/work-type gap (a PLAN_VERIFY item in a PLAY_RESEARCH bin no worker claims) was argued in comments and could
+ * not be read back from the intervention row. Every idle row now names both halves: the refusals that limit the rest,
+ * by kind, and the bins the router would route, by kind and purpose — so the next reading shows which stranding path
+ * it is, rather than a diagnosis no row supports.
+ */
+export function routingSummary(reading: Pick<RoutableReading, 'consulted' | 'routable' | 'refused' | 'surfaces'>, labelOf: (binId: string) => string): string {
+  const count = (keys: string[]) => {
+    const tally = new Map<string, number>();
+    for (const key of keys) tally.set(key, (tally.get(key) ?? 0) + 1);
+    return [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key, n]) => `${key}=${n}`).join(', ');
+  };
+  const routed = reading.routable.length === 0 ? 'none' : `${reading.routable.length} (${count(reading.routable.map(labelOf))})`;
+  const limited = reading.refused.length === 0 ? 'none' : `${reading.refused.length} (${count(reading.refused.map((one) => one.refusal))})`;
+  return reading.consulted
+    ? `Router: routable ${routed} on ${reading.surfaces} surface(s); limited ${limited}.`
+    : `Router not consulted (no Routine registered): ${routed} unrouted.`;
+}
