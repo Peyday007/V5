@@ -2093,6 +2093,8 @@ export async function signalledClaims(input: {
    * a bounded read would fill with stale rows and re-read them for ever.
    */
   staleBefore?: string | null;
+  /** On the dedicated system project, only a scan under this grant can file an opening. */
+  standingScanGrantId?: string;
 }): Promise<{ claim: ResearchClaim; orchestrationId: string; fragmentId: string | null }[]> {
   const pointSignals = [...POINT_IN_TIME_SIGNALS];
   const staleSql = input.staleBefore
@@ -2135,7 +2137,7 @@ export async function signalledClaims(input: {
   const want = Math.max(1, input.limit ?? 50);
   const out: { claim: ResearchClaim; orchestrationId: string; fragmentId: string | null }[] = [];
   for (let page = 0; page < SIGNALLED_MAX_PAGES && out.length < want; page += 1) {
-    const rows = await signalledPage(input.projectId, staleSql, staleParams, want, page * want);
+    const rows = await signalledPage(input.projectId, staleSql, staleParams, want, page * want, input.standingScanGrantId);
     for (const one of keepSignalled(rows)) {
       if (out.length < want && !isStale(one.claim) && (input.eligible?.(one.claim) ?? true)) out.push(one);
     }
@@ -2153,7 +2155,19 @@ async function signalledPage(
   staleParams: readonly (string | number)[],
   limit: number,
   offset: number,
+  standingScanGrantId?: string,
 ): Promise<(ResearchClaimRow & { fragment_required_evidence: string | null })[]> {
+  // The dedicated harvest will refuse other rounds even when their claims
+  // are accepted. Exclude them before paging so old map evidence cannot
+  // consume every bounded scan harvest without ever being removed.
+  const standingScanSql = standingScanGrantId
+    ? `AND EXISTS (
+        SELECT 1 FROM russell_missions sm
+          JOIN industry_rounds sr ON sr.candidate_id = sm.candidate_id AND sr.project_id = sm.project_id
+         WHERE sm.orchestration_id = o.id AND sm.project_id = o.project_id AND sm.goal_id = ?
+           AND sr.purpose = 'SCAN' AND sr.cash_mode_id IS NULL AND sr.node_id IS NOT NULL
+      )`
+    : '';
   return getDb().all<ResearchClaimRow & { fragment_required_evidence: string | null }>(
     `SELECT c.*, f.required_evidence AS fragment_required_evidence FROM research_claims c
        JOIN research_fragments f ON f.id = c.fragment_id
@@ -2282,11 +2296,13 @@ async function signalledPage(
           SELECT 1 FROM cash_opportunities filed
            WHERE filed.project_id = o.project_id AND filed.source_claim_id = c.id
         )
+        ${standingScanSql}
         ${staleSql}
       ORDER BY c.created_at, c.rowid
       LIMIT ? OFFSET ?`,
     [projectId, PATTERN_LANE, 'goal-%-mx-%', 'goal-%', GOAL_REQUEST_LANE, GOAL_REQUEST_LANE_DECLARED,
-      `%${GOAL_REQUEST_LANE_MEANS}%`, 'goal-%', ...staleParams, limit, offset],
+      `%${GOAL_REQUEST_LANE_MEANS}%`, 'goal-%', ...(standingScanGrantId ? [standingScanGrantId] : []),
+      ...staleParams, limit, offset],
   );
 }
 
