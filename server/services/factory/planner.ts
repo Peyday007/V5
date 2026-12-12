@@ -116,7 +116,32 @@ export interface PlanValidation {
   issues: OwnershipIssue[];
   /** What the factory changed about the proposed graph to make it completable, in order. */
   rewrites: PlanRewrite[];
+  /** How parallel the final units are. Advisory: it produces warnings, never errors. */
+  shape: PlanShape;
 }
+
+/**
+ * Whether a plan is shaped for parallel work.
+ *
+ * The Development stage serialises behind a deep dependency chain or one unit
+ * that owns most of the change, and nothing refused either. This is measured
+ * here, on the final units, and reported as warnings so the architect can split
+ * by file ownership — it never refuses a plan that was otherwise valid.
+ */
+export interface PlanShape {
+  units: number;
+  /** The longest `dependsOn` chain, counted in units (an independent plan is 1). */
+  depth: number;
+  /** The most units that sit at the same depth, so could start together. */
+  width: number;
+  /** Units owning more than `OVERSIZED_UNIT_PATHS` paths or more than `OVERSIZED_UNIT_TOP_DIRS` top-level directories. */
+  oversizedUnits: string[];
+}
+
+export const OVERSIZED_UNIT_PATHS = 6;
+export const OVERSIZED_UNIT_TOP_DIRS = 3;
+const SERIAL_CHAIN_MIN_UNITS = 3;
+const EMPTY_SHAPE: PlanShape = { units: 0, depth: 0, width: 0, oversizedUnits: [] };
 
 export const MAX_PLAN_UNITS = 24;
 
@@ -148,14 +173,14 @@ export function validatePlan(
   const forbiddenHere = forbiddenPathsFor(changeRequest.repository);
 
   if (typeof proposed !== 'object' || proposed === null || Array.isArray(proposed)) {
-    return { ok: false, units: [], errors: ['The plan is not an object.'], warnings, uncoveredConditions: [], issues: [], rewrites: [] };
+    return { ok: false, units: [], errors: ['The plan is not an object.'], warnings, uncoveredConditions: [], issues: [], rewrites: [], shape: { ...EMPTY_SHAPE, oversizedUnits: [] } };
   }
   const raw = (proposed as { units?: unknown }).units;
   if (!Array.isArray(raw)) {
-    return { ok: false, units: [], errors: ['The plan has no `units` array.'], warnings, uncoveredConditions: [], issues: [], rewrites: [] };
+    return { ok: false, units: [], errors: ['The plan has no `units` array.'], warnings, uncoveredConditions: [], issues: [], rewrites: [], shape: { ...EMPTY_SHAPE, oversizedUnits: [] } };
   }
   if (raw.length === 0) {
-    return { ok: false, units: [], errors: ['The plan has no units.'], warnings, uncoveredConditions: [], issues: [], rewrites: [] };
+    return { ok: false, units: [], errors: ['The plan has no units.'], warnings, uncoveredConditions: [], issues: [], rewrites: [], shape: { ...EMPTY_SHAPE, oversizedUnits: [] } };
   }
   if (raw.length > maxUnits) {
     errors.push(`The plan has ${raw.length} units; the ceiling is ${maxUnits}.`);
@@ -276,6 +301,9 @@ export function validatePlan(
     .filter((condition) => condition.mandatory && !served.has(condition.id))
     .map((condition) => condition.id);
 
+  const shape = planShape(finalUnits);
+  warnings.push(...shapeWarnings(finalUnits, shape));
+
   return {
     ok: errors.length === 0,
     units: finalUnits,
@@ -284,7 +312,79 @@ export function validatePlan(
     uncoveredConditions,
     issues: verdict.issues,
     rewrites,
+    shape,
   };
+}
+
+/** The depth of every unit: 1 plus the deepest unit it depends on. Unknown keys and cycles do not recurse. */
+function unitDepths(units: Pick<UnitSpec, 'key' | 'dependsOn'>[]): Map<string, number> {
+  const byKey = new Map(units.map((unit) => [unit.key, unit]));
+  const depth = new Map<string, number>();
+  const visiting = new Set<string>();
+  const visit = (key: string): number => {
+    const known = depth.get(key);
+    if (known !== undefined) return known;
+    if (visiting.has(key)) return 0; // a cycle: refused by the graph check, not measured here
+    visiting.add(key);
+    let deepest = 0;
+    for (const dependency of byKey.get(key)?.dependsOn ?? []) {
+      if (dependency === key || !byKey.has(dependency)) continue;
+      deepest = Math.max(deepest, visit(dependency));
+    }
+    visiting.delete(key);
+    depth.set(key, deepest + 1);
+    return deepest + 1;
+  };
+  for (const unit of units) visit(unit.key);
+  return depth;
+}
+
+function topLevelDirectory(owned: string): string {
+  const cleaned = owned.replace(/^\.\//, '');
+  const slash = cleaned.indexOf('/');
+  return slash === -1 ? '.' : cleaned.slice(0, slash);
+}
+
+function isOversized(unit: Pick<UnitSpec, 'ownedPaths'>): boolean {
+  const directories = new Set(unit.ownedPaths.map(topLevelDirectory));
+  return unit.ownedPaths.length > OVERSIZED_UNIT_PATHS || directories.size > OVERSIZED_UNIT_TOP_DIRS;
+}
+
+export function planShape(units: Pick<UnitSpec, 'key' | 'dependsOn' | 'ownedPaths'>[]): PlanShape {
+  if (units.length === 0) return { ...EMPTY_SHAPE, oversizedUnits: [] };
+  const depths = unitDepths(units);
+  const perLevel = new Map<number, number>();
+  for (const level of depths.values()) perLevel.set(level, (perLevel.get(level) ?? 0) + 1);
+  return {
+    units: units.length,
+    depth: Math.max(...depths.values()),
+    width: Math.max(...perLevel.values()),
+    oversizedUnits: units.filter(isOversized).map((unit) => unit.key),
+  };
+}
+
+/** The advisory warnings a shape earns. Never fatal. */
+function shapeWarnings(units: Pick<UnitSpec, 'key' | 'dependsOn' | 'ownedPaths'>[], shape: PlanShape): string[] {
+  const warnings: string[] = [];
+  if (shape.units >= SERIAL_CHAIN_MIN_UNITS && shape.depth === shape.units) {
+    const depths = unitDepths(units);
+    const chain = [...units].sort((a, b) => (depths.get(a.key) ?? 0) - (depths.get(b.key) ?? 0)).map((unit) => unit.key);
+    warnings.push(
+      `Serial chain: ${chain.join(' -> ')} is a single dependency chain of ${shape.units} units, so the ` +
+        'Development stage runs them one at a time. Split by file ownership so units that touch disjoint ' +
+        'paths do not depend on each other and can be implemented in parallel.',
+    );
+  }
+  for (const key of shape.oversizedUnits) {
+    const unit = units.find((candidate) => candidate.key === key);
+    const directories = new Set((unit?.ownedPaths ?? []).map(topLevelDirectory));
+    warnings.push(
+      `Oversized unit: ${key} owns ${unit?.ownedPaths.length ?? 0} path(s) across ${directories.size} top-level ` +
+        `director${directories.size === 1 ? 'y' : 'ies'} (limits ${OVERSIZED_UNIT_PATHS} and ${OVERSIZED_UNIT_TOP_DIRS}). ` +
+        'Split it by file ownership into independent units so the work can run in parallel.',
+    );
+  }
+  return warnings;
 }
 
 function asStringArray(value: unknown): string[] {
