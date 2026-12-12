@@ -200,7 +200,14 @@ export function forgetInstantlyCapacity(): void {
   cachedStanding = null;
 }
 
-/** What the owner's own sends have measured, summed over every campaign in the workspace (§92). */
+/**
+ * What the owner's own sends have measured, summed over every campaign in the workspace (§92).
+ *
+ * A count Instantly did not report (absent, null, non-numeric, negative) is `NaN` — unmeasured — never
+ * zero, here and in every total it enters: `assessOutreachRecord` reads a non-finite count as unmeasured
+ * and the record as NOISE (OPERATOR:CAPABILITY_BELOW_TARGET:53d90a5019e89339). Coerced to 0, an unread
+ * bounced count was read as no bounces and cleared LIST_QUALITY.
+ */
 export interface InstantlyMeasuredRates {
   sent: number;
   replies: number;
@@ -215,9 +222,12 @@ export const MEASURED_RATES_MIN_SENT = 500;
 
 let cachedRates: { at: number; value: InstantlyMeasuredRates | null } | null = null;
 
+/** One reported count, or NaN when the row does not report it: unmeasured is not zero. */
 function count(row: Record<string, unknown>, key: string): number {
-  const n = Number(row[key]);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  const raw = row[key];
+  if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') return Number.NaN;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : Number.NaN;
 }
 
 /**
@@ -250,7 +260,8 @@ export async function instantlyMeasuredRates(options: { fetch?: FetchLike; env?:
       total.bounced += c.bounced;
       total.campaigns.push(c);
     }
-    value = total.sent >= MEASURED_RATES_MIN_SENT ? total : null;
+    // An unmeasured send count is not "too few sends": the record is kept, and the assessment calls it NOISE.
+    value = Number.isNaN(total.sent) || total.sent >= MEASURED_RATES_MIN_SENT ? total : null;
   }
   // A failed read is not cached: the next plan asks again rather than trusting a gap for ten minutes.
   if (answer && answer.kind === 'OK') cachedRates = { at: now, value };

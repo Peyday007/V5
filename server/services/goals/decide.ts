@@ -414,11 +414,20 @@ export async function changeObjective(
           capitalPerWeekCents: toCents(reading.capitalPerWeek),
         }
       : null;
-  if (restated && reading) {
+  /*
+   * Money in the new words that the reader could not place is refused before anything is written, whether or not the
+   * words also state an amount, whenever there is a target to carry it to. Checked only for a restated target, words
+   * such as "$1,000 a week" (no amount: "a rate, not a total") were stored with `ok: true` while the target kept
+   * counting the old figure — the owner's instruction replaced without blocking (OPERATOR:CAPABILITY_BELOW_TARGET:
+   * 53d90a5019e89339). `createGoal` refuses the same words for a cash goal.
+   */
+  if (reading && (restated || before.target)) {
     const unplacedMoney = reading.unread.filter((one) => UNPLACED_MONEY.test(one));
     if (unplacedMoney.length) {
       return { ok: false, reason: `These money figures could not be read as the amount or a limit: ${unplacedMoney.join('; ')}. Restate them (for example "with at most $3,000 of capital", "$375 a week").`, consequence: 'Nothing changed.' };
     }
+  }
+  if (restated && reading) {
     if (!reading.deadline && !before.dueAt) {
       return { ok: false, reason: 'A cash objective needs a deadline ("within 30 days", "by 2026-12-31"): with none there is no window to count money in.', consequence: 'Nothing changed.' };
     }

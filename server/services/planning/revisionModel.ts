@@ -94,10 +94,11 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
   const { assessOutreachRecord } = await import('../goals/evidenceAuthority.ts');
   // Apply the counts the authority was judged on (Brain's own subset when that is what cleared the thresholds), not
   // the workspace aggregate: a subset's COMPARABLE authority on the owner's defective aggregate is a mislabelled floor.
-  const assessment = rates ? assessOutreachRecord({ ...rates, bounced: rates.bounced ?? 0, campaigns: rates.campaigns ?? [] }) : null;
+  const assessment = rates ? assessOutreachRecord({ ...rates, campaigns: rates.campaigns ?? [] }) : null;
   const authority = assessment?.authority ?? null;
   const judged = assessment?.judged ?? null;
-  const interval = judged ? measuredReplyInterval(judged) : null;
+  // An unmeasured count (NaN from the producer, never coerced to 0) leaves the record NOISE and yields no interval.
+  const interval = judged && Object.values(judged).every(Number.isFinite) ? measuredReplyInterval(judged) : null;
   const grounds: GroundedGap[] = [];
   const gap = (one: GroundedGap) => grounds.push(one);
   const json = <T>(id: string, field: string, valid: (v: any) => boolean): T | null => {

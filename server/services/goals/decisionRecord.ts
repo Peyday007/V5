@@ -549,6 +549,42 @@ export function deriveDecisionStates(records: Array<{ eventId: string; record: D
     } else if (now.verdict === 'STALE') {
       current = 'SUPERSEDED_BY_POLICY';
       why = now.reason;
+    } else if (record.status !== 'IN_FORCE' || record.authority?.verdict !== 'CURRENT') {
+      /*
+       * The record is immutable history: a decision its own authority refused when it was
+       * written (policy unknown or stale) is never promoted to in force by a later reading.
+       *
+       * This and the next branch are reached in production, not only in constructed histories,
+       * because a policy version can carry a time earlier than readings recorded before it existed.
+       * The writer is `setTarget` (goals/target.ts, `const at = same ? before.setAt : now`, and
+       * the GOAL_TARGET_SET insert stamped with `at`). When a person re-sets only the capital,
+       * hours or before-proof limits (same metric, amount, currency and project), for example
+       * through `changeObjective` (goals/decide.ts, the `setTarget` call under `if (restated)`),
+       * the new policy event is stamped with the ORIGINAL target's `setAt`. For this branch: a
+       * goal whose target predates its first GOAL_TARGET_SET event has its readings recorded
+       * POLICY_UNKNOWN ("No owner decision is recorded"). The first limits-only re-set then
+       * writes a version dated before those readings, so `staleAgainstPolicy` reads them CURRENT,
+       * and only this branch keeps the refused record from being promoted.
+       */
+      current = record.status === 'POLICY_UNKNOWN' || record.authority?.verdict === 'UNKNOWN' ? 'POLICY_UNKNOWN' : 'SUPERSEDED_BY_POLICY';
+      why = `when it was recorded its authority refused it (${record.authority?.verdict ?? 'no verdict'}): ${record.authority?.reason ?? 'no reason recorded'}`;
+    } else if (policy.known && record.authority.policyEventId !== policy.eventId) {
+      /*
+       * The same backdated GOAL_TARGET_SET (see above) is the production path here. A reading
+       * recorded IN_FORCE under the original target's event, after that target was set and
+       * before a limits-only re-set, is placed by time under the re-set version (dated the same
+       * `setAt`), so `staleAgainstPolicy` calls it CURRENT although it was made before the new
+       * capital or hours instruction existed (S-0471). Only the recorded policy event id shows
+       * the reading was decided under a different instruction. The two events tie on created_at,
+       * and `listWorkstreamEvents` breaks the tie by random id (repos/register.ts, `ORDER BY
+       * created_at DESC, id DESC`), so which of them governs is itself not ordered by when the
+       * owner decided. When the re-set governs, this guard refuses the record. When the tie leaves
+       * the original event governing, the record stays IN_FORCE over the newer instruction. That
+       * defect is in the stamp (target.ts) and the ordering (ownerPolicy.ts `policyVersions`),
+       * not in this reader.
+       */
+      current = 'SUPERSEDED_BY_POLICY';
+      why = `it was decided under owner decision ${record.authority.policyEventId ?? 'none'}, not the governing ${policy.eventId} (version ${policy.version})`;
     } else if (record.readingId !== newest) {
       current = 'REPLACED';
       why = `a later plan reading (${newest}) replaced it`;
