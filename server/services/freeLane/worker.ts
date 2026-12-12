@@ -2772,10 +2772,51 @@ export function refundedReleasesSoFar(claimed: Pick<ClaimedWork, 'leaseGeneratio
 }
 
 /**
+ * Whether a refunded hand-back, read from its lease row's detail, was the item's own failure. Pure. Exported for tests.
+ *
+ * A route outage (the model's provider, Brain's own database) is refunded without bound by `refundsFailure`
+ * because it says nothing about the item, and a shutdown or an ended system authority hands an item back
+ * unworked. None of those may spend the item's refund ceiling. They did: the ceiling was read as
+ * `leaseGeneration - attemptNumber`, which counts every hand-back, so an item that sat through
+ * `MAX_REFUNDED_RELEASES` provider outages or deploys had its next own transient miss charged at once, and the one
+ * after it, and reached ATTEMPTS_EXHAUSTED on two failures it was meant to be refunded for
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:277b2c293c9a2745; tests/freeLaneAttemptAccounting.test.ts).
+ * Anything this lane did not write — another worker's release with its own words — is counted, as before.
+ */
+export function releaseChargedToItem(detail: string | null): boolean {
+  const why = (detail ?? '').replace(/^free lane: /, '');
+  if (/^(?:Brain shut down before this item was answered|claimed as Brain shut down)/.test(why)) return false;
+  if (why === SYSTEM_COMMERCIAL_WORK_STOPPED) return false;
+  const k = classifyItemFailure({ ok: false, why, workType: '', touched: false, webSearchRefusing: false, searchStarved: false });
+  return !k.providerFailure;
+}
+
+/**
+ * Refunded hand-backs before this claim that were the item's own, from the queue's lease rows: the durable
+ * count `refundsFailure`'s ceiling reads. Never more than `refundedReleasesSoFar`; when the rows cannot be read,
+ * that reading, so a failed read never refunds more than before.
+ */
+export async function itemRefundsSoFar(
+  claimed: Pick<ClaimedWork, 'workItemId' | 'leaseGeneration' | 'attemptNumber'>,
+): Promise<number> {
+  const all = refundedReleasesSoFar(claimed);
+  if (all === 0) return 0;
+  try {
+    const rows = await getDb().all<{ detail: string | null }>(
+      `SELECT detail FROM work_leases WHERE work_item_id = ? AND outcome = 'RELEASED' AND lease_generation < ?`,
+      [claimed.workItemId, claimed.leaseGeneration],
+    );
+    return Math.min(all, rows.filter((r) => releaseChargedToItem(r.detail)).length);
+  } catch {
+    return all;
+  }
+}
+
+/**
  * Whether a failed item is handed back with its attempt refunded. Pure.
  *
  * `strikes` is this process's count for the item; `releasesSoFar` the durable
- * count from its row (`refundedReleasesSoFar`).
+ * count of the item's own refunded hand-backs (`itemRefundsSoFar`).
  */
 export function refundsFailure(input: {
   transient: boolean;
@@ -4170,7 +4211,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * resumes with its work when search answers again.
    */
   const strikes = transient || brainUnavailable || searchOutage ? (transientStrikes.get(one.workItemId) ?? 0) + 1 : 0;
-  const refund = refundsFailure({ transient, brainUnavailable, searchOutage, providerFailure, strikes, releasesSoFar: refundedReleasesSoFar(one) });
+  const refund = refundsFailure({ transient, brainUnavailable, searchOutage, providerFailure, strikes, releasesSoFar: await itemRefundsSoFar(one) });
   // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
   // mostly failed is its re-probe, and does not reopen it to every cooled item (CAP-16-3).
   // A check voided because a producer answered it says nothing about the route's health.
