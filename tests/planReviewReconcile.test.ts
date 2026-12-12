@@ -15,7 +15,7 @@ import { freshProject, type TestProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorker } from '../server/repos/identity.ts';
 import { createBin, getBin } from '../server/repos/bins.ts';
-import { enqueueWork } from '../server/repos/workQueue.ts';
+import { enqueueWork, MAX_LEASE_MS } from '../server/repos/workQueue.ts';
 import { reconcileBins } from '../server/services/bins/service.ts';
 import type { BinManifest } from '../server/domain/types.ts';
 
@@ -70,7 +70,7 @@ beforeEach(async () => {
   await getDb().run('UPDATE bins SET attempt_count = max_attempts WHERE id = ?', [binId]);
 });
 
-async function leaseItemElsewhere(expiresAt: string): Promise<void> {
+async function leaseItemElsewhere(expiresAt: string, leasedAt: string = new Date().toISOString()): Promise<void> {
   const elsewhere = await createWorker({
     name: `elsewhere-${Math.random().toString(36).slice(2, 8)}`,
     createdByType: 'SYSTEM',
@@ -81,7 +81,7 @@ async function leaseItemElsewhere(expiresAt: string): Promise<void> {
     `UPDATE work_items SET state = 'LEASED', worker_id = ?, lease_id = 'wls_elsewhere',
        leased_at = ?, heartbeat_at = ?, lease_expires_at = ?, attempt_count = 1
       WHERE id = ?`,
-    [elsewhere.id, now, now, expiresAt, itemId],
+    [elsewhere.id, leasedAt, now, expiresAt, itemId],
   );
 }
 
@@ -105,6 +105,22 @@ describe('an exhausted PLAN_REVIEW_V1 bin', () => {
     const detail = report.details.find((d) => d.binId === binId);
     expect(detail?.disposition).toBe('NEEDS_HUMAN');
     expect(detail?.reason).toContain('The bin used all 6 attempts without satisfying PLAN_REVIEW_V1 v1.');
+    expect(detail?.reason).toContain('The PLAN_CONTINUE item is not complete');
+    expect((await getBin(binId))!.state).toBe('NEEDS_HUMAN');
+  });
+
+  it('is escalated NEEDS_HUMAN when a lease kept alive by heartbeats has outlived one maximum lease window', async () => {
+    // Taken over an hour ago and still being renewed: a holder that heartbeats
+    // without ever completing must not keep an exhausted bin from a person.
+    await leaseItemElsewhere(
+      new Date(Date.now() + 5 * 60_000).toISOString(),
+      new Date(Date.now() - MAX_LEASE_MS - 60_000).toISOString(),
+    );
+
+    const report = await reconcileBins(fixture.project.id);
+
+    const detail = report.details.find((d) => d.binId === binId);
+    expect(detail?.disposition).toBe('NEEDS_HUMAN');
     expect(detail?.reason).toContain('The PLAN_CONTINUE item is not complete');
     expect((await getBin(binId))!.state).toBe('NEEDS_HUMAN');
   });
