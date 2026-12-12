@@ -123,6 +123,8 @@ jobs:
         timeout-minutes: 30
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          G_EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
           G_COMMAND: ${{ inputs.command || 'check' }}
           G_GOAL: ${{ inputs.goal }}
           G_OTHER: ${{ inputs.other }}
@@ -182,6 +184,32 @@ jobs:
           [ -n "$G_ADMIN" ] && args="$args --admin $G_ADMIN"
           [ -n "$G_RESOURCES" ] && args="$args --resources \"$G_RESOURCES\""
 
+          integrity_env=''
+          if [ "$G_COMMAND" = check ] && [ -z "$G_GOAL" ] && [ -z "$G_OTHER" ]; then
+            # The remote child checks this against its own image before listing
+            # goals. The runner must never attach a previous release's receipt.
+            if ! [[ "$G_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::The full integrity check is missing an exact release revision."; exit 1
+            fi
+            integrity_env="GOALS_INTEGRITY_REVISION=$G_EXPECTED_REVISION"
+            if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+              previous=$(( GITHUB_RUN_ATTEMPT - 1 ))
+              gh run download "$GITHUB_RUN_ID" --name "goals-integrity-attempt-$previous" --dir previous-integrity
+              previous_log=previous-integrity/goals.txt
+              test "$(head -n 1 "$previous_log")" = "SERVING_REVISION $G_EXPECTED_REVISION"
+              # Resume only after the previous check emitted its terminal
+              # incomplete verdict. A disconnected runner can leave a child
+              # alive, so an unterminated snapshot cannot start another one.
+              test "$(tail -n 1 "$previous_log")" = 'GOALS: INTEGRITY INCOMPLETE'
+              receipt=$(tail -n 2 "$previous_log" | head -n 1 | sed -n 's/^GOALS_INTEGRITY_CHECKPOINT //p')
+              if [ -z "$receipt" ] || [ "${#receipt}" -gt 24000 ]; then
+                echo "::error::No usable continuation was recorded by the preceding attempt."; exit 1
+              fi
+              resume=$(printf '%s' "$receipt" | base64 -w0)
+              integrity_env="$integrity_env GOALS_INTEGRITY_RESUME=$resume"
+            fi
+          fi
+
           echo "goals $args"
           # Run 44960240885 (2026-11-21): goal C's plan printed its plan, then
           # nothing more reached this runner from 23:10 until the step's
@@ -208,7 +236,7 @@ jobs:
             # mid-read twice in a day, and each read ended with no verdict.
             log="/tmp/goals-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
             started=$(timeout 120 flyctl ssh console --app "$app" \
-              -C "sh -c 'nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 sh /app/scripts/goals.sh $args > $log 2>&1 < /dev/null & echo READ_STARTED'" \
+              -C "sh -c '$integrity_env nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 sh /app/scripts/goals.sh $args > $log 2>&1 < /dev/null & echo READ_STARTED'" \
               2>&1 | tr -d '\r' || true)
             : > goals.txt
             if ! printf '%s\n' "$started" | grep -q '^READ_STARTED'; then
@@ -239,6 +267,11 @@ jobs:
           fi
           # The verdict is a line the script printed, never an exit code that
           # had to survive an SSH session, a shell and a CLI.
+          if [ -n "$integrity_env" ]; then
+            test "$(head -n 1 goals.txt)" = "SERVING_REVISION $G_EXPECTED_REVISION"
+            tail -n 2 goals.txt | head -n 1 | grep -q '^GOALS_INTEGRITY_COVERAGE '
+            test "$(tail -n 1 goals.txt)" = 'GOALS: OK'
+          fi
           grep -q '^GOALS: OK' goals.txt
 
       # The output, published as notices, so it can be read without the log.
@@ -258,4 +291,11 @@ jobs:
         if: always()
         with:
           name: goals
+          path: goals.txt
+          overwrite: true
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && (inputs.command || 'check') == 'check' && !inputs.goal && !inputs.other }}
+        with:
+          name: goals-integrity-attempt-${{ github.run_attempt }}
           path: goals.txt
