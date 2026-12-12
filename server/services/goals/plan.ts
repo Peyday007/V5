@@ -7599,9 +7599,9 @@ const lastContinuation = new Map<string, number>();
  * landed, new evidence), and a stop waits for its independent challenge. Only goals a planning session contracted;
  * a failure here is logged and never thrown into the pass.
  */
-async function continueSessionPlanning(goalId: string, now: Date): Promise<'NOT_DUE' | 'NOT_PLANNED' | 'RAN'> {
-  if (now.getTime() - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
-  lastContinuation.set(goalId, now.getTime());
+async function continueSessionPlanning(goalId: string, now: Date, enteredAt: number): Promise<'NOT_DUE' | 'NOT_PLANNED' | 'RAN'> {
+  if (enteredAt - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
+  lastContinuation.set(goalId, enteredAt);
   const planned = await getDb().get<{ id: string }>(`SELECT id FROM workstream_events WHERE workstream_id = ? AND kind = 'PLANNING_CONTRACT' LIMIT 1`, [goalId]);
   // A starter goal (no numerical target) has no other planning path: Brain's money planner does not apply to it, so
   // without a contract it was never planned unless a person opened a session (release 04 production evaluation,
@@ -7682,6 +7682,10 @@ export async function advanceGoalPlans(
    * goals it just read, never the ones it has not.
    */
   const { onPhase, mayBegin = () => true } = options;
+  const passStarted = performance.now();
+  // Use the elapsed time when each continuation starts. The pass's as-of time
+  // still governs deadline checks and forecast inputs.
+  const continuationEnteredAt = () => now.getTime() + Math.floor(performance.now() - passStarted);
   const empty = { read: 0, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
   if (!mayBegin()) return empty;
   onPhase?.('LOAD_TARGETS');
@@ -7734,7 +7738,7 @@ export async function advanceGoalPlans(
     for (const one of starters) {
       if (!mayBegin()) break;
       onPhase?.('CONTINUE_STARTER', one.id);
-      await continueSessionPlanning(one.id, now).catch((error: unknown) => ownFailure(one.id, error));
+      await continueSessionPlanning(one.id, now, continuationEnteredAt()).catch((error: unknown) => ownFailure(one.id, error));
     }
   }
   // The planning session's continuation, on its own clock, for every live goal before any plan read: a held search
@@ -7749,7 +7753,7 @@ export async function advanceGoalPlans(
       if (due !== null && Date.parse(due) <= now.getTime()) continue;
       if (!mayBegin()) break;
       onPhase?.('CONTINUE_TARGET', row.id);
-      await continueSessionPlanning(row.id, now).catch((error: unknown) => ownFailure(row.id, error));
+      await continueSessionPlanning(row.id, now, continuationEnteredAt()).catch((error: unknown) => ownFailure(row.id, error));
     }
   }
   let read = 0;
@@ -7774,7 +7778,7 @@ export async function advanceGoalPlans(
       if (continued >= THROTTLED_CONTINUATIONS) break;
       if (!mayBegin()) break;
       onPhase?.('CONTINUE_TARGET', row.id);
-      if ((await continueSessionPlanning(row.id, now).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
+      if ((await continueSessionPlanning(row.id, now, continuationEnteredAt()).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
     }
   }
   for (const row of goals) {

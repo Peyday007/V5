@@ -24,7 +24,7 @@ import { activate } from '../server/services/cash/lifecycle.ts';
 import { createWorkstream, getWorkstream, recordWorkstreamEvent } from '../server/repos/register.ts';
 import { setTerms } from '../server/services/goals/decide.ts';
 import { setTarget } from '../server/services/goals/target.ts';
-import { advanceGoalPlans, forgetGoalReadings, planningContinuationsRan, THROTTLED_CONTINUATIONS } from '../server/services/goals/plan.ts';
+import { advanceGoalPlans, forgetGoalReadings, planningContinuationsRan, PLANNING_CONTINUATION_MS, THROTTLED_CONTINUATIONS } from '../server/services/goals/plan.ts';
 
 let userId = '';
 const now = new Date();
@@ -71,6 +71,34 @@ describe('planning continuation under database pressure', () => {
       ['CONTINUE_TARGET', id], ['CHECK_OUTCOME', id], ['CHECK_READ_DUE', id],
       ['READ_PLAN', id], ['PUBLISH_PLAN', id], ['REFRESH_INPUTS', id],
     ]);
+  });
+
+  it('starts the continuation cooldown when a late target is reached', async () => {
+    const id = await contractedGoal('late target');
+    const delay = PLANNING_CONTINUATION_MS + 60_000;
+    const clock = vi.spyOn(performance, 'now');
+    const started = performance.now();
+    clock.mockReturnValue(started);
+    try {
+      let entered = false;
+      await advanceGoalPlans(now, {
+        mayBegin: () => !entered,
+        onPhase: (phase, goalId) => {
+          if (phase !== 'CONTINUE_TARGET' || goalId !== id) return;
+          clock.mockReturnValue(started + delay);
+          entered = true;
+        },
+      });
+      expect(continued).toEqual([id]);
+
+      await advanceGoalPlans(new Date(now.getTime() + delay + 1), { maxReads: 0 });
+      expect(continued).toEqual([id]);
+
+      await advanceGoalPlans(new Date(now.getTime() + delay + PLANNING_CONTINUATION_MS), { maxReads: 0 });
+      expect(continued).toEqual([id, id]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('continues contracted goals on a throttled pass, bounded, and reaches every goal in turn', async () => {
