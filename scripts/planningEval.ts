@@ -159,6 +159,7 @@ function groundingSummary(value: unknown) {
 
 /** A bounded view for exact structural evaluations with no research dependency. */
 async function readObjectives(run: string, only: string | undefined): Promise<void> {
+  const { objectiveDefectsBeforeAfter, objectiveEvidenceReceipt } = await import('./planningEvalObjectiveEvidence.ts');
   const prefix = `Planning evaluation ${run} `;
   const projects = await getDb().all<{ id: string; name: string }>(
     only ? 'SELECT id, name FROM projects WHERE name = ?' :
@@ -226,14 +227,17 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
       console.log(`EVAL_OBJECTIVE_ORDER ${kase} ${JSON.stringify(orderFor(goal.id, reading?.createdAt))}`);
     }
     if (reading) {
+      console.log(`EVAL_OBJECTIVE_RECEIPT ${kase} ${JSON.stringify(await objectiveEvidenceReceipt(reading))}`);
       console.log(`EVAL_OBJECTIVE_DETAIL ${kase} ${JSON.stringify({
         objective: goal.intent, interpretation: reading.interpretation, critique: reading.critique,
       })}`);
     }
     if (Array.isArray(reading?.decision.iterations)) {
-      for (const iteration of reading.decision.iterations) {
+      const iterations = reading.decision.iterations;
+      for (const [index, iteration] of iterations.entries()) {
         const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped, revised, unparsed } = iteration;
-        console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
+        const criticalDefects = objectiveDefectsBeforeAfter(iterations[index - 1], iteration);
+        console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped, criticalDefects })}`);
         console.log(`EVAL_ITERATION_DETAIL ${kase} ${JSON.stringify({ round, found, fixed, introduced, revised, unparsed })}`);
       }
     }
