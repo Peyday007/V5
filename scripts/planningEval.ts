@@ -212,6 +212,13 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
     }
     const chosen = reading?.strategies.find((row) =>
       (row as { strategy?: { key?: string } } | null)?.strategy?.key === reading.chosenStrategy);
+    const groundingRetry = reading?.decision.closedCaseGroundingRetry as {
+      predecessor?: string;
+      outcome?: string;
+      round?: number;
+      strategy?: string;
+      review?: { verdict: string; detail: string };
+    } | undefined;
     console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({
       project: project.id, goal: goal.id, goalCreatedAt: goal.created_at, status,
       retryAt: status === 'SAME_INPUT_RETRY_WAITING' && retryAt !== null ? new Date(retryAt).toISOString() : null,
@@ -221,6 +228,12 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
       closedCaseGroundingRetry: groundingSummary(reading?.decision.closedCaseGroundingRetry),
       schedulerTurn: reading?.decision.schedulerTurn,
       modelAttempts: reading?.calls.attempts, error: reading?.error, chosen,
+      readingKey: reading?.readingKey, inputsDigest: reading?.inputsDigest, provenance: reading?.decision.provenance,
+      closedCaseGroundingRetry: groundingRetry ? {
+        predecessor: groundingRetry.predecessor, outcome: groundingRetry.outcome,
+        round: groundingRetry.round, strategy: groundingRetry.strategy,
+        review: groundingRetry.review ? { verdict: groundingRetry.review.verdict, detail: groundingRetry.review.detail } : undefined,
+      } : undefined,
     })}`);
     if (status !== 'INACTIVE') {
       console.log(`EVAL_OBJECTIVE_ORDER ${kase} ${JSON.stringify(orderFor(goal.id, reading?.createdAt))}`);
