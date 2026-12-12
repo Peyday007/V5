@@ -114,6 +114,106 @@ export function nextApproach(attempts: readonly PriorAttempt[], evidence: readon
   return { method, digest, tried, newEvidence, why };
 }
 
+/**
+ * Card fields that answer the same link as a research field, asked under their own keys by another path. The card's
+ * own `price` question (operate.ts, FIELD:price, "Quote one price, read from what comparable work is published at") is
+ * the OFFER_AND_PRICE link this pass asks as `revenueRange` — `openingReadiness` (`CORE_LINK_FIELDS`) holds the link's
+ * price group satisfied by either, but only a `price` answer writes `price_cents` and settles the card (see `askedField`).
+ * `answers.ts` proposes a price from the card's `economics` evidence and a buyer's own signal, never from a
+ * `revenueRange` answer: the sibling relation is about the link, not where a price comes from. Read separately, an ended FIELD:price
+ * question was invisible here: never counted as an attempt, its method never advanced, and a recorded price never
+ * stopped a second ask (ORIGINATED:UNMET_NEED:field-price, 82 openings).
+ */
+export const SIBLING_FIELDS: Readonly<Record<string, readonly string[]>> = { revenueRange: ['price'] };
+
+/** The field and every card field that answers the same link (pure). */
+export function linkFields(field: string): string[] {
+  return [field, ...(SIBLING_FIELDS[field] ?? [])];
+}
+
+/**
+ * The field this pass asks a link's question under on one opening (pure). The OFFER_AND_PRICE link is asked as
+ * `revenueRange` — unless the card itself holds an open `price` question and no price. Then that question is the one
+ * asked: only an answer to `price` writes `price_cents` (answers.ts COLUMN, the low end of a stated figure), and the
+ * card's FIELD:price question is settled by nothing else (operate.ts filled-gap pass reads `priceCents`). A
+ * `revenueRange` answer lands on its own card fact and fills `price` only on a route opening (validation.ts), so asking
+ * the range beside an open price question left every non-route card blocked on its price for ever
+ * (ORIGINATED:UNMET_NEED:field-price, 82 openings). Asked under the card's own key, the stale question is withdrawn
+ * and re-asked by the next method like any path question of this pass.
+ */
+export function askedField(field: string, card: { priceCents: number | null; priceQuestionOpen: boolean }): string {
+  return field === 'revenueRange' && card.priceCents === null && card.priceQuestionOpen ? 'price' : field;
+}
+
+/** The cash event recorded when the card's price is settled from evidence Brain already held, with no research raised. */
+export const PRICE_FROM_HELD_EVIDENCE_EVENT = 'CASH_PRICE_FROM_HELD_EVIDENCE';
+
+/**
+ * Settle the card's `price` from a published price Brain already holds on the same OFFER_AND_PRICE link, instead of
+ * asking research for it again (ORIGINATED:UNMET_NEED:field-price, attempt 3).
+ *
+ * The route this replaces: the card's FIELD:price question ("Quote one price, read from what comparable work is
+ * published at") was answered only by research — the card asking, and this pass asking the same link as
+ * `revenueRange` — and handing it to research again ended REVERTED. But a sourced `revenueRange` answer is exactly
+ * "what comparable work is published at": an accepted, live claim the gate already passed, stating what buyers pay.
+ * Its figure never reached the card's price (the planner and `evidenceCard` read `price_cents`, never `revenueRange`),
+ * and once `revenueRange` was established `openingReadiness` held the link satisfied, so no path asked anything and
+ * the card's price question waited on research for ever (82 openings).
+ *
+ * So the price is applied from that held claim through the one evidence writer (`writeEvidenceAnswerOrWhy`): the same
+ * gate, the same money reading (`figureFor` — the lowest published figure, a per-unit rate refused, never a guess), the
+ * same authority order (a person's price or earlier evidence is never replaced), and the card's open price question
+ * closes because its completion condition is now true. No bar is lowered: a claim no longer accepted, invalidated, or
+ * stating no total figure in the opening's currency settles nothing, and the link falls through to the ordinary path.
+ * Spends no research capacity, so it runs for every opening considered, outside the caps.
+ */
+export async function settlePriceFromHeldEvidence(opportunityId: string, opts: { dryRun?: boolean } = {}): Promise<{ settled: boolean; why: string }> {
+  const own = await cardFact(opportunityId, 'price');
+  if (own && own.value !== null && own.kind !== 'RECOMMENDATION') return { settled: false, why: 'the card already holds a sourced or decided price' };
+  const range = await cardFact(opportunityId, 'revenueRange');
+  if (!range || range.kind !== 'EVIDENCE' || !range.claimId) return { settled: false, why: 'no sourced revenueRange is held on this link' };
+  const { getDb } = await import('../../db/database.ts');
+  const live = await getDb().get<{ id: string }>(`SELECT id FROM research_claims WHERE id = ? AND accepted = 1 AND invalidation_met_at IS NULL`, [range.claimId]);
+  if (!live) return { settled: false, why: `the revenueRange claim ${range.claimId} is no longer accepted and live` };
+  const { getClaim } = await import('../../repos/research.ts');
+  const claim = await getClaim(range.claimId);
+  const opportunity = await getOpportunity(opportunityId);
+  if (!claim || !opportunity) return { settled: false, why: 'the claim or the opening is gone' };
+  const { figureFor } = await import('../cash/answers.ts');
+  if (figureFor('price', claim.claim, opportunity.currency) === null) return { settled: false, why: `the held claim states no total figure in ${opportunity.currency}` };
+  /*
+   * A price is what a buyer pays a supplier (failure memory R18/R20, §116): the screen every research answer passes on
+   * its way to a price field (`applyResearchAnswers`). A held revenueRange claim can come from a writer that never ran
+   * it (a dive, a route's harvest), so a bounty, wage, grant or prize stated there would otherwise become the price here.
+   */
+  const { purchasesOnly } = await import('../failureMemory/cycles.ts');
+  const screened = await purchasesOnly({ projectId: opportunity.projectId, field: 'price', claims: [claim], cycle: 'PLANNING' });
+  if (screened.allowed.length === 0) return { settled: false, why: `the held claim states money that is not a purchase: ${screened.refused[0]?.detail ?? 'refused by the purchase screen'}` };
+  if (opts.dryRun) return { settled: true, why: `would settle from held claim ${claim.id}` };
+  const openPrice = (await listNeeds({ projectId: opportunity.projectId, states: ['OPEN'] })).filter((n) => n.opportunityId === opportunityId && n.blockerKey === 'FIELD:price');
+  const { writeEvidenceAnswerOrWhy, EVIDENCE_REFUSAL_TEXT } = await import('../cash/answers.ts');
+  const written = await writeEvidenceAnswerOrWhy({ opportunity, field: 'price', claim, needId: openPrice[0]?.id ?? null });
+  if (written !== true) return { settled: false, why: EVIDENCE_REFUSAL_TEXT[written] };
+  for (const need of openPrice) {
+    await closeNeed({
+      needId: need.id,
+      to: 'RESOLVED',
+      resolution: `Established from evidence already held on this link (claim ${claim.id}): ${claim.claim.replace(/\s+/g, ' ').slice(0, 200)}`,
+      actorUserId: 'BRAIN',
+      verifiedBy: 'BRAIN_READ_THE_ROW',
+    });
+  }
+  await recordCashEvent({
+    projectId: opportunity.projectId,
+    opportunityId,
+    kind: PRICE_FROM_HELD_EVIDENCE_EVENT,
+    actorRef: 'BRAIN',
+    summary: 'The price was settled from a published price already held on this link; no research was asked.',
+    detail: { claimId: claim.id, sourceUrl: claim.sourceUrl, closedNeeds: openPrice.map((n) => n.id) },
+  });
+  return { settled: true, why: `settled from held claim ${claim.id}` };
+}
+
 /** The method a question was asked by, read from its recorded attempt or, for one asked before they were, its words. */
 function methodOfWords(nextStep: string | null): ResearchMethod {
   if (/comparable published cases/.test(nextStep ?? '')) return 'COMPARABLES';
@@ -129,19 +229,20 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 export async function attemptHistory(opportunityId: string, field: string, key: string) {
   const { getDb } = await import('../../db/database.ts');
   const db = getDb();
-  const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
-    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key = ?)`,
-    [opportunityId, key, `FIELD:${field}`],
+  const fields = linkFields(field);
+  const needs = await db.all<{ id: string; request_key: string | null; blocker_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
+    `SELECT id, request_key, blocker_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key IN (${fields.map(() => '?').join(', ')}))`,
+    [opportunityId, key, ...fields.map((f) => `FIELD:${f}`)],
   );
   const recorded = new Map<string, ResearchMethod>();
   for (const e of await cashEventsOfKind(opportunityId, RESEARCH_ATTEMPT_EVENT)) {
     const d = e.detail as { needId?: unknown; method?: unknown };
     if (typeof d.needId === 'string' && RESEARCH_METHODS.includes(d.method as ResearchMethod)) recorded.set(d.needId, d.method as ResearchMethod);
   }
-  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
+  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null; sibling: boolean }> = [];
   for (const n of needs) {
     const ending = await attemptEnding(n.candidate_id);
-    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id, sibling: n.request_key !== key && n.blocker_key !== `FIELD:${field}` });
   }
   const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
@@ -158,8 +259,10 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
         )
       ).map((c) => ({ id: c.id, at: c.created_at }))
     : [];
-  const fact = await cardFact(opportunityId, field);
-  if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  for (const one of fields) {
+    const fact = await cardFact(opportunityId, one);
+    if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  }
   return { attempts, evidence };
 }
 
@@ -253,7 +356,7 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
 
 /** The chain link a research field's answer establishes, or null for a field no link asks (pure). */
 export function linkOfField(field: string): ChainLink | null {
-  for (const [link, asks] of Object.entries(FIELDS_FOR)) if ((asks ?? []).some((a) => a.field === field)) return link as ChainLink;
+  for (const [link, asks] of Object.entries(FIELDS_FOR)) if ((asks ?? []).some((a) => a.field === field || (SIBLING_FIELDS[a.field] ?? []).includes(field))) return link as ChainLink;
   return null;
 }
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
@@ -420,6 +523,15 @@ export async function researchGoalPaths(input: {
   if (squeeze) order.sort((a, b) => Number(selling.has(b.opportunityId)) - Number(selling.has(a.opportunityId)));
   // The revision's own openings first: an answer there changes the plan that is being reviewed now.
   if (planned.size) order.sort((a, b) => Number(planned.has(b.opportunityId)) - Number(planned.has(a.opportunityId)));
+  /*
+   * The card's price is settled from a price already held on its link before any research is asked
+   * (`settlePriceFromHeldEvidence`): it spends no research capacity, so every opening considered gets it, outside
+   * the caps, and an opening whose OFFER_AND_PRICE link reads satisfied (no ask below) still gets its price.
+   */
+  for (const one of order) {
+    const settled = await settlePriceFromHeldEvidence(one.opportunityId, { dryRun: input.dryRun });
+    if (settled.settled) note(`${one.title.slice(0, 60)} price: ${input.dryRun ? 'would be ' : ''}settled from evidence already held — ${settled.why}`);
+  }
   for (const one of order) {
     const beingSold = (squeeze && selling.has(one.opportunityId)) || planned.has(one.opportunityId);
     if ((openings >= openingCap || openHere >= questionCap) && !beingSold) break;
@@ -496,9 +608,11 @@ export async function researchGoalPaths(input: {
     // spending the budget on openings where nothing could be asked left the
     // next ones unresearched.
     let actedHere = false;
-    for (const { field, ask } of asks) {
+    const card = { priceCents: opportunity.priceCents, priceQuestionOpen: open.some((n) => n.requestKey === questionKey(opportunity.id, 'price')) };
+    for (const { field: linkField, ask } of asks) {
       if (openHere >= questionCap && !sold) break;
-      const measured = priority.get(`${one.opportunityId}:${field}`);
+      const field = askedField(linkField, card);
+      const measured = priority.get(`${one.opportunityId}:${linkField}`);
       // A sale's demand, price and market size are researched beside it whatever the run ranked them.
       if (measured && measured.decision !== 'RESEARCH_FIRST' && !sold) {
         note(`${one.title.slice(0, 60)} ${field}: not asked — ${measured.decision.toLowerCase().replace(/_/g, ' ')}: ${measured.reason}`);
@@ -508,7 +622,13 @@ export async function researchGoalPaths(input: {
       let nextStep = ask;
       // Already established from a source or by a person: asking again would
       // be settled the instant it was raised and re-raised on the next read.
-      const known = await cardFact(opportunity.id, field);
+      let known = await cardFact(opportunity.id, field);
+      // A sibling field that answers the same link (the card's own `price`) established is this link established.
+      for (const sibling of SIBLING_FIELDS[field] ?? []) {
+        if (known && known.value !== null && known.kind !== 'RECOMMENDATION') break;
+        const other = await cardFact(opportunity.id, sibling);
+        if (other && other.value !== null && other.kind !== 'RECOMMENDATION') known = other;
+      }
       if (known && known.value !== null && known.kind !== 'RECOMMENDATION') {
         /*
          * …unless the plan under review still estimates a quantity this field stands for: then the recorded fact did
@@ -543,6 +663,8 @@ export async function researchGoalPaths(input: {
           lastReason = ended.reason;
           continue;
         }
+        // A sibling field's question nobody has started researching holds no research: it does not make this one wait.
+        if (a.sibling && !a.candidateId) continue;
         const alive = await researchAlive(a.candidateId);
         if (alive) actedHere = true;
         note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
