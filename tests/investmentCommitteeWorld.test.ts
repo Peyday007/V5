@@ -125,8 +125,15 @@ describe('the investment committee on the real planner', () => {
   it('(b) passes a fully evidenced legitimate plan on every deterministic role, and does not block it', { timeout: 300_000 }, async () => {
     const r = await read(LEGITIMATE);
     const c = r.committee!;
-    expect(c.roles.map((one) => [one.role, one.verdict])).toEqual(['SKEPTIC', 'INVESTOR', 'OPERATOR', 'MARKET_EXPERT', 'QUANT', 'OWNER_PROXY'].map((role) => [role, 'PASS']));
-    expect(c).toMatchObject({ verdict: 'PASS', blocks: false, criticalDefects: 0 });
+    // The goal states no likelihood, so the planner itself now accepts this fully evidenced plan on structure
+    // (OPERATOR:CAPABILITY_BELOW_TARGET:e0cd4cdd75159374) — no counterfactual record is needed to reach a final plan. A
+    // final plan earns the FULL review: every deterministic role passes it with no defect, and the one thing open is the
+    // deep-review model challenge, which holds it (a candidate, never a rejection) until the existing challenger answers.
+    expect(c.roles.map((one) => [one.role, one.verdict])).toEqual([['SKEPTIC', 'UNKNOWN'], ...['INVESTOR', 'OPERATOR', 'MARKET_EXPERT', 'QUANT', 'OWNER_PROXY'].map((role) => [role, 'PASS'])]);
+    expect(c.roles.flatMap((one) => one.defects)).toEqual([]);
+    expect(c.roles.flatMap((one) => one.open.map((q) => q.subject))).toEqual(['SKEPTIC: the independent model challenge']);
+    expect(c).toMatchObject({ tier: 'FULL', verdict: 'UNKNOWN', blocks: true, criticalDefects: 0 });
+    expect(r.acceptance.shortfalls).toEqual(['committee SKEPTIC has not settled the independent model challenge']);
     // A full review (a final plan) owes the deep-review model challenge: until the existing challenger answers, SKEPTIC is
     // open on that alone — held, not rejected. Answered PROCEED, nothing blocks, and the gate leaves a counterfactual acceptance standing.
     const full = committeeInputOf(r);

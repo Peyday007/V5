@@ -2202,6 +2202,33 @@ export function judgeAcceptance(input: {
       construction,
     };
   }
+  /*
+   * A goal whose words require no likelihood qualifies on structural soundness
+   * and reports its probability (F-04, `RECOMMENDATION_POLICY.requiredProbability`).
+   * The measured record above is a probability source: it states how likely a
+   * plan like this one is, which such a goal does not ask. Requiring it anyway
+   * made a plan with every chain link established and every leg executable
+   * wait on ten finished earlier plans — a record no research fact supplies —
+   * so a plan read NEEDS_EVIDENCE stayed there after its missing evidence was
+   * filed (OPERATOR:CAPABILITY_BELOW_TARGET:e0cd4cdd75159374). Every link and
+   * leg is still required; no probability is claimed, and none is invented.
+   */
+  if (required === null && !m && input.chosen?.chainComplete && input.chosen.verdict !== 'NOT_VIABLE' && input.chosen.opportunityIds.length > 0 && chosenLegs !== null && !chosenUnsupported) {
+    const blocker = permissionBlocker(chosenLegs);
+    return {
+      status: 'ACCEPTED',
+      required,
+      probability: null,
+      accepted: { label: input.chosen.label, opportunityIds: input.chosen.opportunityIds },
+      candidate,
+      shortfalls: [],
+      legs: chosenLegs,
+      blocker,
+      sentence: `Accepted on structure: "${input.chosen.label.slice(0, 160)}" has every chain link established and every counted leg executable; the goal requires no likelihood, and this Brain has too few finished accepted plans (under ${RECOMMENDATION_POLICY.minPlanOutcomes}) to report a calibrated success rate, so none is stated.${blocker ? ` Its one blocker: ${blocker}.` : ''}`,
+      verdict: 'CONFIDENCE_VERIFIED',
+      construction,
+    };
+  }
   shortfalls.push(
     m
       ? `this Brain's record of accepted plans has a lower bound of ${pct(m.lowerBound)} over ${m.sampleSize}${required === null ? '' : `, under ${pct(required)}`}${input.chosen?.chainComplete ? '' : ', and the chosen strategy\'s chain is not complete'}`
