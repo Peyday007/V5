@@ -593,7 +593,8 @@ describe('idle is read from the dispatcher’s own routing decision (EXECUTION:d
     const { createAccount, createRoutine, bindRoutineWorker, setPolicy } = await import('../server/repos/fleet.ts');
     const { dispatchTick } = await import('../server/services/dispatch/loop.ts');
     const { resetNetworkBlockCache } = await import('../server/services/dispatch/candidates.ts');
-    const { watchIdle, idleInputFingerprint } = await import('../server/services/engineering/watchdog.ts');
+    const { watchIdle, idleInputFingerprint, IDLE_OPERATION } = await import('../server/services/engineering/watchdog.ts');
+    const { executionFindingState } = await import('../server/services/failureMemory/guard.ts');
     const account = await createAccount({ provider: 'anthropic', name: `idle-${Math.random().toString(36).slice(2, 8)}` });
     const worker = await createWorker({ name: `idle-worker-${Math.random().toString(36).slice(2, 8)}`, createdByType: 'SYSTEM', createdById: 'test' });
     await grantMembership({
@@ -675,6 +676,7 @@ describe('idle is read from the dispatcher’s own routing decision (EXECUTION:d
       // was never answered, so past the no-show window it holds no slot and its bin is executable again too.
       await getDb().run("UPDATE bin_dispatch SET sent_at = ? WHERE bin_id = ? AND state = 'SENT'", [new Date(Date.now() - 20 * 60_000).toISOString(), firedBin]);
       await getDb().run("DELETE FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'");
+      await getDb().run('DELETE FROM failure_events WHERE operation = ?', [IDLE_OPERATION]);
       const first = await watchIdle({ continueWork: false });
       expect(first.idle).toBe(true);
       {
@@ -690,6 +692,30 @@ describe('idle is read from the dispatcher’s own routing decision (EXECUTION:d
         expect(rows[0]!.task_ref).toBe(idleInputFingerprint(first));
         expect(rows[1]!.task_ref).toBe(rows[0]!.task_ref);
         expect(rows[1]!.attempted_action).toMatch(/Unchanged input since the last reading; first blocked transition: dispatch /);
+      }
+      {
+        // The repeated input is not reported again, but its continuation still runs: when that tick sends the work on,
+        // the finding records RESUMED, so the next clear reading can verify it closed.
+        const before = await executionFindingState(IDLE_OPERATION);
+        expect(before.open).toBe(true);
+        expect(before.resumedAt).toBeNull();
+        const investigations = async () =>
+          Number((await getDb().get<{ n: number | string }>("SELECT COALESCE(SUM(occurrences), 0) AS n FROM failure_events WHERE operation = ? AND kind = 'INVESTIGATION'", [IDLE_OPERATION]))?.n ?? 0);
+        const reported = await investigations();
+        await getDb().run("UPDATE engineering_interventions SET created_at = ? WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'", [
+          new Date(Date.now() - 60 * 60_000).toISOString(),
+        ]);
+        const third = await watchIdle();
+        expect(third.intervened).toBe(true);
+        expect(third.fired).toBeGreaterThan(0);
+        const latest = await getDb().get<{ attempted_action: string }>(
+          "SELECT attempted_action FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' ORDER BY created_at DESC LIMIT 1",
+        );
+        expect(latest?.attempted_action).toMatch(/Unchanged input since the last reading/);
+        expect(await investigations()).toBe(reported);
+        const after = await executionFindingState(IDLE_OPERATION);
+        expect(after.resumedAt).not.toBeNull();
+        expect(after.resumedAt! >= after.investigatedAt!).toBe(true);
       }
     } finally {
       globalThis.fetch = realFetch;

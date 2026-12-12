@@ -275,21 +275,21 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
         actorId: 'engineering:watchdog',
       });
       intervened = true;
-      if (repeated) {
-        if (options.continueWork !== false) fired = (await dispatchTick()).fired;
-        return { ...counts, ...check, intervened, fired };
-      }
       // And into the shared failure memory (§129, assignment section 5): an execution defect is investigated and
-      // routed like any other, not only recorded as an intervention. Coalesced per operation, never thrown.
-      const { reportFailure } = await import('../failureMemory/guard.ts');
-      await reportFailure({
-        cycle: 'ENGINEERING',
-        entryPoint: 'MONITORING',
-        goalId: null,
-        operation: IDLE_OPERATION,
-        message: `Executable work beside eligible capacity with nothing running: ${check.reason}`,
-        classification: null,
-      });
+      // routed like any other, not only recorded as an intervention. Coalesced per operation, never thrown. A repeated
+      // input skips only this report: the continuation below still runs, and a tick that does send its work on records
+      // RESUMED, without which the finding could never be verified cleared.
+      if (!repeated) {
+        const { reportFailure } = await import('../failureMemory/guard.ts');
+        await reportFailure({
+          cycle: 'ENGINEERING',
+          entryPoint: 'MONITORING',
+          goalId: null,
+          operation: IDLE_OPERATION,
+          message: `Executable work beside eligible capacity with nothing running: ${check.reason}`,
+          classification: null,
+        });
+      }
     }
     if (options.continueWork !== false) {
       const tick = await dispatchTick();
