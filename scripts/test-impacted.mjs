@@ -68,9 +68,10 @@ export const ALWAYS_RUN = [
  * Run when a workflow changed: the integration registry reads every workflow for the
  * secrets it names, so a workflow that reads a new secret fails it, and no import
  * reaches it (2026-12-02: a Deploy's gate failed on CLAUDE_CODE_OAUTH_TOKEN after
- * test:impacted had passed).
+ * test:impacted had passed). The shell integration extracts workflow steps through
+ * helpers, so literal source-read detection cannot discover that dependency either.
  */
-export const WHEN_WORKFLOWS_CHANGE = ['tests/integrationRegistry.test.ts'];
+export const WHEN_WORKFLOWS_CHANGE = ['tests/integrationRegistry.test.ts', 'tests/releaseMachinery.test.ts'];
 /** Run when either migration chain moved. */
 export const WHEN_SCHEMA_CHANGES = [
   'tests/migration.test.ts',
