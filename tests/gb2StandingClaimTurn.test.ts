@@ -1,3 +1,4 @@
+import { setTimeout as waitForAsyncWork } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { createBin } from '../server/repos/bins.ts';
@@ -176,9 +177,9 @@ async function ordinaryResearch(projectId: string, layerId: string) {
       retry: { maxAttempts: 3, backoffSeconds: 60 }, stoppingConditions: [],
     },
   });
-  return (priority: number) => enqueueWork({
+  return (priority: number, targetWorkerId?: string) => enqueueWork({
     projectId, orchestrationId: orchestration.id, fragmentId: fragment!.id, workType: 'RESEARCH_FRAGMENT',
-    priority, createdByType: 'SYSTEM',
+    priority, targetWorkerId, createdByType: 'SYSTEM',
   });
 }
 
@@ -820,3 +821,77 @@ it('expires a held room offer even when its single callback has not returned', a
     vi.useRealTimers();
   }
 });
+
+it('does not let a retired native pool claim work when its idle slots wake after a pool restart', async () => {
+  const testProject = await freshProject();
+  const { project, layerByName } = testProject;
+  const layer = await layerByName('Monetization Logic');
+  const addOrdinary = await ordinaryResearch(project.id, layer.id);
+  const poolConfig = (models: string) => laneConfig({
+    BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: models,
+  })!;
+  const options = {
+    completer: async () => '',
+    fetchSource: readSource,
+    search: async () => [],
+    pressure: () => ({ db: false, lagMs: 0, cpu: 0 }),
+    poolMax: null,
+    grants: async () => [],
+    stageReading: async () => null,
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const schedule = vi.spyOn(globalThis, 'setTimeout');
+  const idleWakeups = () => schedule.mock.calls
+    .filter(([, delay]) => delay === 20_000)
+    .map(([wake]) => wake as () => void);
+  try {
+    const retired = poolConfig('retired-a,retired-b');
+    const retiredWorkers = await ensureFreeWorkers(retired);
+    const [retiredWorker] = retiredWorkers;
+    startAdaptivePool({ ...options, config: retired }, 60_000);
+    await vi.waitFor(async () => {
+      expect((await controlStep())?.models).toEqual(retired.models.map((model) => expect.objectContaining({
+        model, busy: 0, running: expect.any(Number),
+      })));
+    });
+    await vi.waitFor(() => expect(idleWakeups().length).toBeGreaterThan(0));
+    const retiredWakeups = idleWakeups();
+    stopAdaptivePool();
+    // Keep the previous principals valid for the stale lease test, while
+    // allowing the new pool to provision different principals for its slots.
+    for (const [index, worker] of retiredWorkers.entries()) {
+      await getDb().run('UPDATE workers SET name = ? WHERE id = ?', [`fixture-retired-${index}`, worker.workerId]);
+    }
+    const current = poolConfig('current-a,current-b');
+    const [currentWorker] = await ensureFreeWorkers(current);
+    expect(currentWorker!.workerId).not.toBe(retiredWorker!.workerId);
+    startAdaptivePool({ ...options, config: current }, 60_000);
+    await vi.waitFor(async () => {
+      expect((await controlStep())?.models).toEqual(current.models.map((model) => expect.objectContaining({
+        model, busy: 0, running: expect.any(Number),
+      })));
+    });
+    await vi.waitFor(() => expect(idleWakeups().length).toBeGreaterThan(retiredWakeups.length));
+    const currentWakeups = idleWakeups().slice(retiredWakeups.length);
+    const item = await addOrdinary(9, retiredWorker!.workerId);
+    resetFreeLaneMemberships();
+
+    // Wake only the retired generation first, as can happen after an
+    // in-process stop/start while its old idle deadlines remain outstanding.
+    for (const wake of retiredWakeups) wake();
+    await waitForAsyncWork(200);
+    expect(await listLeases(item.id)).toEqual([]);
+
+    const currentItem = await addOrdinary(9, currentWorker!.workerId);
+    for (const wake of currentWakeups) wake();
+    await vi.waitFor(async () => {
+      expect(await listLeases(currentItem.id)).toMatchObject([{ workerId: currentWorker!.workerId }]);
+    });
+    expect(await listLeases(item.id)).toEqual([]);
+  } finally {
+    stopAdaptivePool();
+    schedule.mockRestore();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+}, 30_000);

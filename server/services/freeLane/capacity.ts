@@ -672,9 +672,12 @@ const sleep = (ms: number): Promise<void> =>
 
 /** One slot: take jobs until the pool's target no longer includes it. */
 async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<void> {
+  // An idle timer can wake after a stop and start have installed a new pool.
+  const openedGeneration = generation;
+  const current = () => !stopped && generation === openedGeneration;
   pool.running += 1;
   try {
-    while (!stopped && k < pool.target) {
+    while (current() && k < pool.target) {
       const base = {
         workers: workersCache,
         worker: pool.worker,
@@ -691,13 +694,13 @@ async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<voi
       try {
         result = await takeOne(base);
         // Nothing for this model's own roles: take the other model's, so idle capacity is used.
-        if (!result.claimed) result = await takeOne({ ...base, spillover: true });
+        if (!result.claimed && current()) result = await takeOne({ ...base, spillover: true });
       } catch (error) {
         console.warn('[free-lane] slot failed:', (error as Error).message);
       } finally {
         pool.busy -= 1;
       }
-      if (!result.claimed) await sleep(IDLE_SLEEP_MS);
+      if (!result.claimed && current()) await sleep(IDLE_SLEEP_MS);
     }
   } finally {
     pool.running -= 1;
