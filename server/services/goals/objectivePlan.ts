@@ -250,7 +250,13 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   // "≤$200 before the first customer pays" is a limit until the first payment, not on the whole plan.
   const beforePayment = reading.beforeProof;
   const industry = objectiveIndustry(text);
-  const commercial = reading.kind === 'CASH' || beforePayment !== null || industry !== null || SELLS.test(text) || GRANT_FUNDING.test(text);
+  // An industry can describe an existing operation whose bills the owner wants to reduce.
+  const reducingOperatingCosts = industry !== null && clauses.some((clause) => {
+    const at = clause.search(OPERATING_COST_REDUCTION);
+    return at >= 0 && !negated(clause, at);
+  });
+  const commercial = reading.kind === 'CASH' || beforePayment !== null || SELLS.test(text) || GRANT_FUNDING.test(text) ||
+    (industry !== null && !reducingOperatingCosts);
   const conditionalOnly = capital !== null && beforePayment !== null && reading.capitalCeiling === null && capital.high === beforePayment;
   if (capital && !conditionalOnly) constraints.push({ id: 'budget', kind: 'BUDGET', statement: `spend at most ${usd(capital.high)}`, value: capital.high, unit: 'USD' });
   if (beforePayment !== null) {
@@ -280,8 +286,26 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     const n = count(quantity[1]!);
     if (n !== null) constraints.push({ id: 'quantity', kind: 'QUANTITY', statement: quantity[0], value: n, unit: quantity[2]!.toLowerCase() });
   }
-  const rate = /\b(below|under|above|over|at least|at most|less than|more than)\s+(\d+(?:\.\d+)?)\s?%/i.exec(text);
+  let rate: RegExpMatchArray | undefined;
+  const guardedRates = new Map<string, { statement: string; value: number }>();
+  for (const bound of text.matchAll(/\b(below|under|above|over|at least|at most|less than|more than)\s+(\d+(?:\.\d+)?)\s?%/gi)) {
+    // "Without letting uptime fall below 99.9%" preserves an inclusive floor
+    // during other work. The same bare comparator can also be the desired result.
+    const before = clauseBefore(text, bound.index);
+    const metric = /\bwithout\s+(?:letting|allowing)\s+([a-z][a-z-]*(?:\s+[a-z][a-z-]*){0,4}?)\s+(?:to\s+)?(?:fall|drop|rise|go)\s+$/i.exec(before)?.[1];
+    const direction = bound[1]!.toLowerCase();
+    if (!metric || !/^(?:below|under|above|over)$/.test(direction)) {
+      rate ??= bound;
+      continue;
+    }
+    const limit = direction === 'below' || direction === 'under' ? 'at least' : 'at most';
+    const statement = `${metric} ${limit} ${bound[2]}%`;
+    guardedRates.set(statement.toLowerCase(), { statement, value: Number(bound[2]) });
+  }
   if (rate) constraints.push({ id: 'rate', kind: 'RATE', statement: rate[0], value: Number(rate[2]), unit: '%' });
+  for (const [index, bound] of [...guardedRates.values()].entries()) {
+    constraints.push({ id: `rate_guardrail_${index + 1}`, kind: 'RATE', ...bound, unit: '%' });
+  }
   // §92's HARD requirements beyond the budget, which is read above — in the owner's words where they said it.
   for (const r of intent.requirements.filter((one) => one.from === 'OPERATOR' && one.kind === 'HARD' && one.id !== 'capital').slice(0, 4)) {
     const said = r.id === 'no_physical_work' ? clauseWith(/\bphysical|\bhandl|\bpersonally\b|\bmyself\b|\bdeliver/i) : null;
@@ -348,6 +372,7 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
 
 /** Words that put a sale in the objective: someone is to pay for something. */
 const SELLS = /\b(?:sell\w*|resell\w*|resale|broker\w*|flip\w*|customers?|clients?|buyers?|revenue|profit\w*|earn\w*|income|paid|commission\w*)\b/i;
+const OPERATING_COST_REDUCTION = /\b(?:cut|reduce|lower|trim|decrease)\s+(?:(?:the|our|its|my|their)\s+)?(?:(?:monthly|annual|recurring)\s+)?(?:cloud|hosting|infrastructure|operating)\s+(?:bills?|costs?|spend(?:ing)?|expenses?)\b/i;
 // A bare "grant" can be a permission verb, as in "cannot grant a vendor access".
 const GRANT_FUNDING = /\b(?:grants?[- ](?:funding|funded|applications?|awards?)|(?:apply for|secure|obtain|receive|win|get|find)\s+(?:(?:a|an|the|some)\s+)?(?:[a-z-]+\s+){0,2}grants?)\b/i;
 
@@ -1842,7 +1867,8 @@ async function objectiveAnswers(goal: Workstream, read: typeof claimsAnsweringSc
   if (!goal.projectId) return [];
   try {
     const rows = await read(goal.projectId, objectiveScope(goal.id));
-    return rows.slice(-OBJECTIVE_ANSWERS_MAX).map(({ claim, idea }) => ({
+    // Source-change propagation invalidates a claim without changing its acceptance record.
+    return rows.filter(({ claim }) => !claim.invalidationMetAt).slice(-OBJECTIVE_ANSWERS_MAX).map(({ claim, idea }) => ({
       ref: `claim:${claim.id}`,
       text: `answer to "${idea.title.replace(/^Causal unknown: /, '')}": ${claim.claim} (source: ${claim.sourceUrl})`,
     }));
@@ -1870,7 +1896,11 @@ async function readInputs(
   const evidence: ObjectiveEvidence[] = [{ ref: `goal:${goal.id}:intent`, text: `the owner's stated intent: ${goal.intent}` }];
   if (goal.outcome) evidence.push({ ref: `goal:${goal.id}:outcome`, text: `the owner's stated outcome: ${goal.outcome}` });
   if (!interp.commercial) evidence.push(...casePremises(goal.id, goal.intent));
-  for (const l of links.slice(0, 20)) evidence.push({ ref: `link:${l.kind}:${l.ref}`, text: `${l.relation.toLowerCase()} ${l.kind.toLowerCase()}: ${l.label}` });
+  const linkedEvidence = links.slice(0, 20).map((link) => ({
+    ref: `link:${link.kind}:${link.ref}`,
+    text: `${link.relation.toLowerCase()} ${link.kind.toLowerCase()}: ${link.label}`,
+  }));
+  evidence.push(...linkedEvidence);
   const answers = await objectiveAnswers(goal, read);
   evidence.push(...answers);
   const digest = createHash('sha256')
@@ -1882,6 +1912,9 @@ async function readInputs(
         d: goal.dueAt,
         p: goal.projectId,
         l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort(),
+        // A link can be corrected in place under its original source reference.
+        // Re-read when the bounded evidence the writer sees changes.
+        ...(linkedEvidence.length ? { le: linkedEvidence.map(({ ref, text }) => JSON.stringify([ref, text])).sort() } : {}),
         // Only when answers exist, so a goal with none keeps the key it was read under.
         ...(answers.length ? { a: answers.map((a) => a.ref).sort() } : {}),
       }),
@@ -1897,7 +1930,7 @@ async function readInputs(
 
 /** §92's construction for a named industry: its decision and decisive research questions, as evidence and questions. */
 async function constructionFor(goalId: string, interp: ObjectiveInterpretation, now: Date): Promise<{ evidence: ObjectiveEvidence[]; questions: string[]; note: string | null }> {
-  if (!interp.industry) return { evidence: [], questions: [], note: null };
+  if (!interp.commercial || !interp.industry) return { evidence: [], questions: [], note: null };
   try {
     const read = await goalConstruction(goalId, { now, overrides: { industry: interp.industry, ...(interp.geography ? { geography: interp.geography } : {}) } });
     if (!read) return { evidence: [], questions: [], note: 'construction: goal not found' };

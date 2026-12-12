@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
-import { createWorkstream, linkWorkstream, listWorkstreamEvents } from '../server/repos/register.ts';
+import { createWorkstream, linkWorkstream, listWorkstreamEvents, supersedeLink } from '../server/repos/register.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import {
   advanceObjectivePlans,
@@ -95,6 +95,42 @@ function fakeModel(script: { generate: (intentRef: string) => string; critique?:
 }
 
 describe('interpretation', () => {
+  it('keeps the stated SaaS bill reduction out of the sales-plan frame', async () => {
+    // Production reading gor_74fa1bb849754e81b958 named an industry as context for the bill.
+    const owner = 'Within 45 days, cut the monthly cloud bill of a three-person SaaS company from $9,000 to under $5,000 without letting uptime fall below 99.9%.';
+    const interp = interpretObjective({ title: owner, intent: owner, outcome: null, dueAt: null }, now);
+    const candidate = parseStrategy({
+      name: 'Operating cost test',
+      mechanism: 'Compare recurring operating costs',
+      steps: [{ id: '1', action: 'Measure current operating costs', dependsOn: [], days: 1 }],
+      timeDays: { low: 1, high: 1 },
+      costUsd: { low: 0, high: 0 },
+      assumptions: [{ statement: 'Current operating costs can be measured', basis: 'ASSUMPTION' }],
+      killCriteria: ['Stop if cost measurement is unavailable'],
+    }, new Set(), 'S1')!;
+    expect(interp.industry).toBe('three-person saas');
+    expect(interp.commercial).toBe(false);
+    expect(interp.target).toBeNull();
+    expect(generatePrompt(interp, [], [], 4)).not.toContain('Give each strategy its economics');
+    const findings = codeFindings(candidate, interp);
+    expect(findings).not.toContainEqual(expect.objectContaining({ kind: 'MISSING_COMMERCIAL_LINK' }));
+    expect(findings).not.toContainEqual(expect.objectContaining({ kind: 'INCOMPLETE_ECONOMICS' }));
+
+    const workstream = await createWorkstream({ projectId, title: owner, intent: owner, purpose: 'CAPABILITY', createdByUserId: null });
+    const read = await planObjective(workstream.id, { now, model: async () => '{"strategies":[]}' });
+    expect(read?.reading.decision.constructionNote).toBeNull();
+  });
+
+  it.each([
+    'Build a SaaS company',
+    'Build a SaaS company. Do not cut the monthly cloud bill.',
+    'Sell a SaaS subscription to hospitals and reduce its monthly cloud bill',
+    'Win the first paying customer for a SaaS business and cut the monthly cloud bill',
+    'Earn $10,000 in monthly revenue from our SaaS company and trim the monthly cloud bill',
+  ])('retains the commercial frame for %s', (intent) => {
+    expect(interpretObjective({ title: intent, intent, outcome: null, dueAt: null }, now).commercial).toBe(true);
+  });
+
   it('distinguishes granting access from seeking grant funding', () => {
     const objective = { title: 'Archive migration', outcome: null, dueAt: null };
     const migration = interpretObjective({
@@ -124,6 +160,27 @@ describe('interpretation', () => {
     expect(cleaning.geography).toBe('Harrisburg');
     expect(cleaning.successMeasure).toBeNull();
     expect(cleaning.questions[0]).toMatch(/success measure|observable result/i);
+  });
+
+  it('treats the uptime floor in the live cloud-cost objective as a guardrail', () => {
+    const intent = 'Within 45 days, cut the monthly cloud bill of a three-person SaaS company from $9,000 to under $5,000 without letting uptime fall below 99.9%.';
+    const reading = interpretObjective({ title: intent, intent, outcome: null, dueAt: null }, now);
+    expect(reading.constraints.filter((c) => c.kind === 'RATE')).toEqual([
+      expect.objectContaining({ statement: 'uptime at least 99.9%', value: 99.9, unit: '%' }),
+    ]);
+    expect(reading.successMeasure?.statement ?? '').not.toMatch(/uptime|99\.9%/i);
+    expect(reading.constraints.some((c) => c.kind === 'STATED_RULE' && c.statement.includes('without letting uptime fall below 99.9%'))).toBe(true);
+  });
+
+  it.each([
+    ['Cut the no-report rate below 20% without allowing the timeout rate to rise above 5%.', 'the measured rate is below 20%', 'the timeout rate at most 5%'],
+    ['Without letting uptime fall below 99.9%, cut the no-report rate below 20%.', 'the measured rate is below 20%', 'uptime at least 99.9%'],
+    ['Raise availability above 99.9%.', 'the measured rate is above 99.9%', null],
+  ])('keeps the positive percentage result and its comparator in %s', (intent, statement, guardrail) => {
+    const reading = interpretObjective({ title: 'Operational result', intent, outcome: null, dueAt: null }, now);
+    expect(reading.successMeasure).toEqual({ statement, from: 'STATED' });
+    const rates = reading.constraints.filter((c) => c.kind === 'RATE').map((c) => c.statement);
+    expect(rates).toEqual([statement.replace('the measured rate is ', ''), ...(guardrail ? [guardrail] : [])]);
   });
 
   it.each([
@@ -562,9 +619,93 @@ describe('advanceObjectivePlans', () => {
   });
 });
 
+describe('objective evidence freshness', () => {
+  it('rechecks a ready plan in the same window when linked evidence is corrected under the same reference', async () => {
+    const id = await goal('Build or expand a cleaning business in Harrisburg', 'Ten recurring commercial clients under contract');
+    const source = { workstreamId: id, kind: 'PASSAGE', ref: 'psg_corrected_rates', relation: 'EVIDENCE', recordedBy: 'BRAIN' } as const;
+    const original = await linkWorkstream({ ...source, label: 'The buyer offers a 30-day contract' });
+    const { model, calls } = fakeModel({ generate: (ref) => JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy(s, ref)) }) });
+    const run = (at: Date) => advanceObjectivePlans(at, { model, construction: false });
+
+    expect(await run(now)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+    const first = await latestObjectiveReading(id);
+    expect(calls[0]?.prompt).toContain('The buyer offers a 30-day contract');
+
+    const before = calls.length;
+    expect(await supersedeLink(original.id, 'Re-record the source')).toBe(true);
+    const same = await linkWorkstream({ ...source, label: 'The buyer offers a 30-day contract' });
+    expect(await run(new Date(now.getTime() + 1_000))).toMatchObject({ read: 0, skipped: 'no goal due' });
+    expect(calls).toHaveLength(before);
+
+    expect(await supersedeLink(same.id, 'Correct the recorded terms')).toBe(true);
+    await linkWorkstream({ ...source, label: 'The buyer withdrew its offer' });
+    const later = new Date(now.getTime() + 2_000);
+    expect(await run(later)).toMatchObject({ read: 1, goalId: id });
+    expect((await latestObjectiveReading(id))?.readingKey).not.toBe(first?.readingKey);
+    const corrected = calls.filter((call) => call.role === 'STRATEGIST').at(-1)?.prompt;
+    expect(corrected).toContain('The buyer withdrew its offer');
+    expect(corrected).not.toContain('The buyer offers a 30-day contract');
+    expect(await run(later)).toMatchObject({ read: 0, skipped: 'no goal due' });
+  });
+});
+
 describe('decideObjective', () => {
   it('never reports success with no strategies', () => {
     const interp = interpretObjective({ title: 'x', intent: 'Do something', outcome: 'done', dueAt: null }, now);
     expect(decideObjective(interp, []).verdict).toBe('NEEDS_EVIDENCE');
   });
+});
+
+it('rechecks a ready plan when its accepted source answer is invalidated', async () => {
+  const { createCandidate } = await import('../server/repos/russellCandidates.ts');
+  const { launchMission, linkMission } = await import('../server/repos/russellMissions.ts');
+  const { createRun } = await import('../server/repos/runs.ts');
+  const { createOrchestration, getClaim, insertClaims } = await import('../server/repos/research.ts');
+  const { propagateSourceChange } = await import('../server/services/sources/changes.ts');
+  const id = await goal('Build a cleaning business in Harrisburg', 'Ten recurring contracts');
+  const layer = (await getDb().get<{ id: string }>('SELECT id FROM layers WHERE project_id = ? LIMIT 1', [projectId]))!;
+  const candidate = await createCandidate({ projectId, title: 'Causal unknown: local buyer terms', statement: `For causal graph goal:${id}:objective, establish buyer terms.` });
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', provider: 'WORKER' });
+  const packet = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 'Buyer terms', assignment: candidate.statement, provider: 'WORKER' });
+  const { mission } = await launchMission({ projectId, layerId: layer.id, visibility: 'SHARED', objective: candidate.statement, whyNow: 'Answer the objective question', candidateId: candidate.id, idempotencyKey: id });
+  await linkMission({ missionId: mission.id, orchestrationId: packet.id });
+
+  const sourceUrl = 'https://buyer.example.test/terms';
+  const obsolete = 'The buyer offers a 30-day contract.';
+  const current = 'The buyer accepts electronic invoices.';
+  const [retracted, retained] = await insertClaims([obsolete, current].map((claim) => ({
+    orchestrationId: packet.id, fragmentId: null, passId: null, passKey: 'BROAD_SCAN',
+    claim, sourceUrl, sourceTitle: null, sourcePublisher: null, sourceDate: null, evidenceExcerpt: claim,
+    evidenceLocator: null, evidenceLane: null, retrievedAt: now.toISOString(), confidence: 0.9,
+    validationState: 'SOURCED', validationDetail: null, sourced: true, accepted: true, contentHash: claim,
+  })));
+  const prompts: string[] = [];
+  const model: ObjectiveModel = async (role, _system, prompt) => {
+    if (role === 'CRITIC') return '{"findings":[]}';
+    if (role !== 'STRATEGIST') return '{"strategies":[]}';
+    prompts.push(prompt);
+    return JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy({ ...s, brokenDependency: false, evidence: 2, guesses: 0 }, `claim:${retained!.id}`)) });
+  };
+  const opts = { model, construction: false } as const;
+  expect(await advanceObjectivePlans(now, opts)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+  expect(prompts.at(-1)).toContain(obsolete);
+  expect(prompts.at(-1)).toContain(current);
+  const first = await latestObjectiveReading(id);
+
+  const later = new Date(now.getTime() + 1_000);
+  const impact = await propagateSourceChange({
+    urlKey: sourceUrl,
+    previous: { snapshotId: 'old', text: `${obsolete} ${current}` },
+    current: { snapshotId: 'new', text: `The buyer withdrew the contract offer. ${current}` },
+    diff: 'Contract offer withdrawn',
+  }, later);
+  expect(impact).toMatchObject({ invalidated: [retracted!.id], retained: [retained!.id] });
+  expect(await getClaim(retracted!.id)).toMatchObject({ accepted: true, invalidationMetAt: later.toISOString() });
+
+  expect(await advanceObjectivePlans(later, opts)).toMatchObject({ read: 1, goalId: id, verdict: 'PLAN_READY' });
+  expect((await latestObjectiveReading(id))?.readingKey).not.toBe(first?.readingKey);
+  expect(prompts.at(-1)).not.toContain(obsolete);
+  expect(prompts.at(-1)).not.toContain(`claim:${retracted!.id}`);
+  expect(prompts.at(-1)).toContain(current);
+  expect(await advanceObjectivePlans(later, opts)).toMatchObject({ read: 0, skipped: 'no goal due' });
 });
