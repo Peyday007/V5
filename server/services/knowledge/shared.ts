@@ -232,6 +232,12 @@ function withheldReason(finding: SharedFindingEvidence, now: string): string | n
   if (finding.validUntil && finding.validUntil <= now) {
     return `Declared good until ${finding.validUntil}, which has passed.`;
   }
+  if (finding.claimInvalidated) {
+    return 'The source claim’s invalidating condition has been met.';
+  }
+  if (finding.claimExpiresAt !== undefined && Date.parse(now) >= finding.claimExpiresAt) {
+    return 'The source claim is past its published validity date.';
+  }
   if (finding.contradictionState === 'CONTESTED' || finding.contradictionState === 'REFUTED') {
     return 'A contradiction was recorded against the claim and nothing resolved it.';
   }

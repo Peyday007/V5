@@ -1517,12 +1517,16 @@ export async function claimSources(ids: string[]): Promise<Map<string, ClaimSour
  * nothing to be about there.
  */
 export async function recordClaimInvalidationMet(id: string, note: string, at: string = nowIso()): Promise<ResearchClaim | null> {
-  const result = await getDb().run(
-    'UPDATE research_claims SET invalidation_met_at = ?, invalidation_note = ? WHERE id = ? AND invalidated_by IS NOT NULL',
-    [at, note, id],
-  );
-  if (result.changes === 0) return null;
-  return getClaim(id);
+  const db = getDb();
+  return db.transaction(async () => {
+    const result = await db.run(
+      'UPDATE research_claims SET invalidation_met_at = ?, invalidation_note = ? WHERE id = ? AND invalidated_by IS NOT NULL',
+      [at, note, id],
+    );
+    if (result.changes === 0) return null;
+    await touchSharedFindingForClaim(id);
+    return getClaim(id);
+  });
 }
 
 export async function listClaimsForFragment(fragmentId: string): Promise<ResearchClaim[]> {

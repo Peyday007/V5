@@ -34,7 +34,7 @@
  * already declares: the sentences a worker found, and the two judgements only
  * somebody who read the source can make.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { attachContext, newRequestId } from '../server/services/identity/context.ts';
@@ -51,6 +51,7 @@ import {
   insertClaims,
   listClaims,
   markContradiction,
+  recordClaimInvalidationMet,
 } from '../server/repos/research.ts';
 import {
   createBoundaryContract,
@@ -60,6 +61,7 @@ import { approvePlan, advancePacket } from '../server/services/research/packetRu
 import { reconcile } from '../server/services/reconcile/plan.ts';
 import { coverBeforeWork } from '../server/services/russell/coverage.ts';
 import {
+  eligibleClaimIds,
   eligibleFindings,
   getFinding,
   listFindings,
@@ -872,6 +874,66 @@ describe('the eligible pool is read once while nothing it depends on changed (IN
     expect((await eligibleFindings({ excludeProjectId: ben.projectId })).length).toBe(2);
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect((await eligibleFindings({ excludeProjectId: ben.projectId })).length).toBe(1);
+  });
+
+  it('expires a cached finding at the end of its claim’s published validity date', async () => {
+    const produced = await anaEstablishesTheFact();
+    const [claimId, otherId] = produced.claimIds;
+    await getDb().run('UPDATE research_claims SET valid_until = ? WHERE id = ?', ['2031-06-10', claimId!]);
+    await promoteEligibleClaims();
+
+    const scope = { excludeProjectId: ben.projectId };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2031-06-10T23:59:59.000Z'));
+      expect((await eligibleFindings(scope)).map((row) => row.claimId)).toContain(claimId);
+      expect(await eligibleClaimIds(produced.claimIds)).toEqual(new Set([claimId, otherId]));
+      const midnight = '2031-06-11T00:00:00.000Z';
+      expect((await eligibleFindings({ ...scope, now: midnight })).map((row) => row.claimId)).toEqual([otherId]);
+
+      // Under the memo TTL with no intervening write, but beyond the source's date.
+      vi.setSystemTime(new Date(midnight));
+      expect((await eligibleFindings(scope)).map((row) => row.claimId)).toEqual([otherId]);
+      expect(await eligibleClaimIds(produced.claimIds)).toEqual(new Set([otherId]));
+      const expired = (await sharedPoolForReader(personFor(ben), { now: midnight })).find((row) => row.provenance.claimId === claimId);
+      expect(expired?.withheldReason).toContain('past its published validity date');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await listFindings()).map((row) => row.claimId)).toContain(claimId);
+  });
+
+  it('stops reusing a claim and refreshes the shared memo when its invalidating condition is met', async () => {
+    const produced = await anaEstablishesTheFact();
+    const [claimId, otherId] = produced.claimIds;
+    await getDb().run('UPDATE research_claims SET invalidated_by = ? WHERE id = ?', ['The filing rule is replaced.', claimId!]);
+    await promoteEligibleClaims();
+
+    const scope = { excludeProjectId: ben.projectId };
+    expect((await eligibleFindings(scope)).map((row) => row.claimId)).toContain(claimId);
+    const db = getDb();
+    const run = db.run.bind(db);
+    const failedMarker = vi.spyOn(db, 'run').mockImplementation((sql, params) => {
+      if (sql.startsWith('UPDATE shared_findings SET updated_at')) throw new Error('Shared cache marker write failed');
+      return run(sql, params);
+    });
+    try {
+      await expect(recordClaimInvalidationMet(claimId!, 'The county published a replacement rule.')).rejects.toThrow('Shared cache marker write failed');
+    } finally {
+      failedMarker.mockRestore();
+    }
+    expect(await eligibleClaimIds(produced.claimIds)).toEqual(new Set([claimId, otherId]));
+    expect(await recordClaimInvalidationMet(claimId!, 'The county published a replacement rule.')).toMatchObject({
+      accepted: true, invalidationNote: 'The county published a replacement rule.',
+    });
+    expect((await eligibleFindings(scope)).map((row) => row.claimId)).toEqual([otherId]);
+    expect(await eligibleClaimIds(produced.claimIds)).toEqual(new Set([otherId]));
+    expect((await listFindings()).map((row) => row.claimId)).toContain(claimId);
+    const withheld = (await sharedPoolForReader(personFor(ben))).find((row) => row.provenance.claimId === claimId);
+    expect(withheld?.withheldReason).toContain('invalidating condition has been met');
+    expect(withheld).not.toHaveProperty('claimInvalidated');
+    expect(withheld).not.toHaveProperty('claimExpiresAt');
+    expect(JSON.stringify(withheld)).not.toContain('The county published a replacement rule.');
   });
 
   it('the tick skips the promotion walk while nothing was decided, and walks again when something was', async () => {

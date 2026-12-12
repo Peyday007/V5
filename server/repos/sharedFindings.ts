@@ -24,10 +24,8 @@
  * The rule, in one place
  * ---------------------------------------------------------------------------
  *
- * `ELIGIBLE_SQL` is both halves: the derivation that promotes, and the
- * predicate that retrieves. Two copies of it is a design where one of them
- * drifts and the drifting one is whichever nobody reads — this repository has
- * had to write that sentence four times already.
+ * `ELIGIBLE_SQL` is the rule shared by promotion and retrieval. Retrieval
+ * also checks whether the finding and its underlying claim are still current.
  */
 import { afterCommit, getDb, inTransaction } from '../db/database.ts';
 import { newId, nowIso } from './util.ts';
@@ -71,6 +69,15 @@ const ELIGIBLE_SQL = `
   AND c.contradiction_state IN ('UNCHALLENGED','SUPPORTED')
   AND c.derived = 0
   AND fr.status = 'ACCEPTED'
+`;
+
+/** A claim's published date is inclusive, as in the research knowledge model. */
+const LIVE_FINDING_SQL = `
+      f.state = 'ACTIVE'
+  AND (f.valid_until IS NULL OR f.valid_until > ?)
+  AND c.invalidation_met_at IS NULL
+  AND (c.valid_until IS NULL OR c.valid_until >= ?)
+  AND ${ELIGIBLE_SQL}
 `;
 
 function mapFinding(row: SharedFindingRow): SharedFinding {
@@ -229,6 +236,10 @@ export interface SharedFindingEvidence {
   revokedAt: string | null;
   revokedReason: string | null;
   promotedAt: string;
+  /** The source's validity ends at this UTC instant, when it named a day. */
+  claimExpiresAt?: number;
+  /** Whether the claim's recorded invalidating condition was met. */
+  claimInvalidated?: boolean;
   /** Live from `research_claims`. */
   claim: string;
   claimType: string;
@@ -275,6 +286,8 @@ const EVIDENCE_COLUMNS = `
   f.revoked_at        AS revoked_at,
   f.revoked_reason    AS revoked_reason,
   f.promoted_at       AS promoted_at,
+  c.valid_until       AS claim_valid_until,
+  c.invalidation_met_at AS claim_invalidation_met_at,
   c.claim             AS claim,
   c.claim_type        AS claim_type,
   c.source_url        AS source_url,
@@ -308,6 +321,8 @@ interface EvidenceRow {
   revoked_at: string | null;
   revoked_reason: string | null;
   promoted_at: string;
+  claim_valid_until: string | null;
+  claim_invalidation_met_at: string | null;
   claim: string;
   claim_type: string;
   source_url: string | null;
@@ -327,6 +342,8 @@ interface EvidenceRow {
 }
 
 function mapEvidence(row: EvidenceRow): SharedFindingEvidence {
+  // A source date holds through its whole UTC day.
+  const validDay = row.claim_valid_until ? Date.parse(row.claim_valid_until) : NaN;
   return {
     findingId: row.finding_id,
     claimId: row.claim_id,
@@ -342,6 +359,8 @@ function mapEvidence(row: EvidenceRow): SharedFindingEvidence {
     revokedAt: row.revoked_at,
     revokedReason: row.revoked_reason,
     promotedAt: row.promoted_at,
+    claimExpiresAt: Number.isFinite(validDay) ? validDay + 86_400_000 : undefined,
+    claimInvalidated: row.claim_invalidation_met_at !== null,
     claim: row.claim,
     claimType: row.claim_type,
     sourceUrl: row.source_url,
@@ -366,9 +385,8 @@ function mapEvidence(row: EvidenceRow): SharedFindingEvidence {
 /**
  * Every finding that may be reused right now.
  *
- * Three exclusions, and only the first two are rows here: a person's
- * revocation, an expired horizon, and — re-derived from the live claim and
- * fragment — the rule itself. The third is the reason nothing is snapshotted.
+ * The finding must be active and within its reuse horizon. Its claim must
+ * still be current and satisfy the eligibility rule with its live fragment.
  *
  * `excludeProjectId` leaves out the asking project's own findings, because they
  * already reach it through its own archive and counting them twice would make
@@ -399,7 +417,7 @@ async function readEligible(
   now: string,
   limit: number,
 ): Promise<SharedFindingEvidence[]> {
-  const params: unknown[] = [now];
+  const params: unknown[] = [now, now.slice(0, 10)];
   let exclusion = '';
   if (excludeProjectId) {
     exclusion = 'AND f.origin_project_id <> ?';
@@ -412,10 +430,8 @@ async function readEligible(
        FROM shared_findings f
        JOIN research_claims c ON c.id = f.claim_id
        JOIN research_fragments fr ON fr.id = c.fragment_id
-      WHERE f.state = 'ACTIVE'
-        AND (f.valid_until IS NULL OR f.valid_until > ?)
+      WHERE ${LIVE_FINDING_SQL}
         ${exclusion}
-        AND ${ELIGIBLE_SQL}
       ORDER BY f.promoted_at DESC, f.id DESC
       LIMIT ?`,
     params as never[],
@@ -433,14 +449,14 @@ async function readEligible(
  *
  *   * every write that can change it goes through this module — a promotion,
  *     a revocation, a horizon, and `touchSharedFinding*`, which `research.ts`
- *     calls whenever a claim's acceptance or contradiction state or a
- *     fragment's status moves (the fields `ELIGIBLE_SQL` reads). Each bumps
+ *     calls when a claim's acceptance, contradiction or invalidation changes,
+ *     or when a fragment's status moves. Each bumps
  *     `generation` in this process at once, and moves `updated_at`, which
  *     another process sees in the marker below;
  *   * the marker — the pool's row count and newest `updated_at` — is one
  *     aggregate over `shared_findings` alone, read on every call;
- *   * a horizon passing changes no row, so a cached answer is not used past
- *     the earliest `valid_until` still ahead of it;
+ *   * a horizon passing changes no row, so a cached answer expires at the
+ *     earliest manual horizon or underlying claim's validity boundary;
  *   * and whatever none of those sees (a second process whose clock is behind,
  *     a write that bypassed this module) is bounded by `CACHE_TTL_MS`.
  *
@@ -454,7 +470,7 @@ let generation = 0;
 interface CachedAnswer {
   generation: number;
   marker: string;
-  nextExpiry: string | null;
+  nextExpiry: number;
   computedAt: number;
   rows: SharedFindingEvidence[];
 }
@@ -496,17 +512,22 @@ async function eligibleFromCache(excludeProjectId: string | null, limit: number)
     cached.generation === seenGeneration &&
     cached.marker === markerText &&
     Date.now() - cached.computedAt < CACHE_TTL_MS &&
-    (cached.nextExpiry === null || now < cached.nextExpiry)
+    Date.parse(now) < cached.nextExpiry
   ) {
     return cached.rows;
   }
   const rows = await readEligible(excludeProjectId, now, limit);
+  let nextExpiry = marker?.next_expiry ? Date.parse(marker.next_expiry) : Infinity;
+  // Only a finding already in this answer can affect it by expiring.
+  for (const row of rows) {
+    if (row.claimExpiresAt !== undefined) nextExpiry = Math.min(nextExpiry, row.claimExpiresAt);
+  }
   // A write that landed while this read ran leaves the next call to read again.
   if (generation === seenGeneration) {
     byKey.set(key, {
       generation: seenGeneration,
       marker: markerText,
-      nextExpiry: marker?.next_expiry ?? null,
+      nextExpiry,
       computedAt: Date.now(),
       rows,
     });
@@ -592,7 +613,7 @@ export async function setFindingHorizon(input: {
 }
 
 /**
- * Note that something `ELIGIBLE_SQL` reads about a claim changed, so anything
+ * Note that something reuse eligibility reads about a claim changed, so anything
  * keyed on the shared pool's `updated_at` (the continuation pass's archive
  * marker) sees it. One indexed write on the unique `claim_id`; a no-op for a
  * claim that was never promoted.
@@ -630,10 +651,8 @@ export async function eligibleClaimIds(claimIds: readonly string[], now: string 
          JOIN research_claims c ON c.id = f.claim_id
          JOIN research_fragments fr ON fr.id = c.fragment_id
         WHERE f.claim_id IN (${chunk.map(() => '?').join(',')})
-          AND f.state = 'ACTIVE'
-          AND (f.valid_until IS NULL OR f.valid_until > ?)
-          AND ${ELIGIBLE_SQL}`,
-      [...chunk, now] as never[],
+          AND ${LIVE_FINDING_SQL}`,
+      [...chunk, now, now.slice(0, 10)] as never[],
     );
     for (const row of rows) out.add(row.claim_id);
   }
