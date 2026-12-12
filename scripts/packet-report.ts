@@ -19,6 +19,7 @@
  * string, a bucket key or a token: it reports what a project contains, never
  * where it is kept.
  */
+import { pathToFileURL } from 'node:url';
 import { describeLane, laneIds } from '../server/domain/evidenceLanes.ts';
 import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
@@ -124,7 +125,7 @@ function modelLabels(value: unknown): string {
 }
 
 /** Show the historical attempts and native proof whose effect points to their exact pass. */
-async function reportStandingEvidenceLineage(
+export async function reportStandingEvidenceLineage(
   packet: ResearchOrchestration,
   claims: readonly ResearchClaim[],
   passes: readonly ResearchPass[],
@@ -771,9 +772,11 @@ async function main(): Promise<void> {
   );
 }
 
-main()
-  .catch((error) => {
-    console.error('PACKET-REPORT: FAILED', error);
-    process.exitCode = 1;
-  })
-  .finally(() => closeDatabase());
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main()
+    .catch((error) => {
+      console.error('PACKET-REPORT: FAILED', error);
+      process.exitCode = 1;
+    })
+    .finally(() => closeDatabase());
+}
