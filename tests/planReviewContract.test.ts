@@ -98,6 +98,8 @@ describe('PLAN_REVIEW_V1 (recorded failure: the bin used all N attempts without 
     expect(v.disposition).toBe('HUMAN');
     expect(v.reasons.join(' ')).toContain(itemId);
     expect(v.reasons.join(' ')).toContain('FAILED');
+    // Counted with its failure class: a count by recorded reason text still matches it.
+    expect(v.reasons.join(' ')).toContain('The PLAN_CONTINUE item is not complete');
   });
 
   it('decides at once on a waiting item whose own attempts are spent', async () => {
@@ -106,6 +108,9 @@ describe('PLAN_REVIEW_V1 (recorded failure: the bin used all N attempts without 
     const v = await verdict(binId);
     expect(v.disposition).toBe('HUMAN');
     expect(v.reasons.join(' ')).toContain(itemId);
+    expect(v.reasons.join(' ')).toMatch(/used all \d+ of its attempts/);
+    // The method research counts this class by 'The PLAN_VERIFY item is not complete'.
+    expect(v.reasons.join(' ')).toContain('The PLAN_VERIFY item is not complete');
   });
 
   it('is satisfied only when every item SUCCEEDED or was CANCELLED, and an empty bin is still a decision', async () => {
