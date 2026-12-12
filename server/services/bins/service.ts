@@ -2078,6 +2078,32 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
         continue;
       }
     }
+    /*
+     * The same fact for a plan review or verification bin, which has no packet:
+     * its one item is often claimed directly (`brain_claim_work`, which
+     * `reviewBin` deliberately leaves open), and that claim never touches the
+     * bin's attempt count until the item completes and credits one back. 36 of
+     * 43 PLAN_REVIEW bins ended NEEDS_HUMAN in a week with "The PLAN_CONTINUE
+     * item is not complete" while that item was moving. Left and named while a
+     * live lease holds it; a lapsed lease escalates exactly as before.
+     */
+    if (full.completionContract === 'PLAN_REVIEW_V1') {
+      const nowIso = new Date().toISOString();
+      const held = (await listWorkItemsForBin(confinementFor(full))).find(
+        (item) => item.state === 'LEASED' && item.leaseExpiresAt !== null && item.leaseExpiresAt > nowIso,
+      );
+      if (held) {
+        report.healthy += 1;
+        report.details.push({
+          binId: bin.id,
+          disposition: 'WORK_IN_PROGRESS_ELSEWHERE',
+          reason:
+            `Its ${held.workType} item ${held.id} is under a live lease until ${held.leaseExpiresAt}, so it is ` +
+            'progressing; the item completing gives this bin an attempt back. Not a decision for a person.',
+        });
+        continue;
+      }
+    }
     const verdict = await evaluateContract(full);
     /*
      * Not a decision for a person when the only thing outstanding is the
