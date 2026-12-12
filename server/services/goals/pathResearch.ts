@@ -537,10 +537,10 @@ export async function researchGoalPaths(input: {
       let lastReason: string | null = null;
       for (const a of openAttempts) {
         /*
-         * Another path's question that never became research — no candidate, its own request key — is not research
-         * under way, and nothing here launches it, so it does not stand in for research: it is left as it is — its own
-         * completion condition closes it when the card field lands — and this pass asks under its own key, within the
-         * same caps. (The 68 "Who does the work for …" openings were the same-key case below, not this one.)
+         * Another path's question that never became research — no candidate, a request key outside `question:` that
+         * the dependent-work launcher does not read — is not research under way, so it does not stand in for research:
+         * it is left as it is — its own completion condition closes it when the card field lands — and this pass asks
+         * under its own key, within the same caps.
          */
         const never = neverBecameResearch(a, key);
         if (never === 'ELSEWHERE') {
@@ -573,12 +573,13 @@ export async function researchGoalPaths(input: {
           break;
         }
         /*
-         * The same question under this pass's own key — the shape production raises it in (operate.ts and every other
-         * FIELD:<field> raiser use `questionKey(opening, field)`, so the 68 "Who does the work for …" needs were all
-         * this case) — that never became research is not research under way either. Re-raising it would only
-         * withdraw and re-raise the same key on every pass, so it is started here, through the one per-need launcher
-         * (`startNeedWork`) with every launch gate it applies; a refusal is noted with its reason rather than read as
-         * "being researched" for ever (tests/pathResearchFulfillmentPlaceholder.test.ts, tests/quant/knowledge.ts).
+         * The same question under this pass's own key with no candidate yet. `startDependentWork` (cash/operate.ts)
+         * launches every such `question:` need on its next tick unless one of its gates holds it — the opening's
+         * dive owns it, it is not worth researching, its card rules it out, its question is unanswerable, or the goal
+         * terms refuse it. So a candidate-less need here is either raised since the last tick or held by one of those
+         * gates; it is never "research under way". It is started here through the one per-need launcher
+         * (`startNeedWork`), which applies the same gates and names the one that holds it, so the trace says why it
+         * stays open instead of reading "being researched" (tests/pathResearchFulfillmentPlaceholder.test.ts).
          */
         if (never === 'HERE') {
           waiting = true;
@@ -686,7 +687,126 @@ export async function researchGoalPaths(input: {
     }
     if (actedHere) openings += 1;
   }
+  /*
+   * And the card's own questions whose research ended without an answer, on openings this goal does not weigh. Their
+   * cause is not a missing launch: `startDependentWork` launches a candidate-less `question:` need, but skips every
+   * need that already names a candidate (it re-launches only an idea asked without naming its opening, and every idea
+   * it creates names it), and the loop above re-asks only `considered` openings. So once one asking failed, a
+   * FIELD:<field> question on any other opening stayed OPEN on a dead idea for ever — production's 68 "Who does the
+   * work for …" needs (bug bounties, magazine submissions, job postings) were of this shape, all blocked by one open
+   * need group that nothing could move. They are asked again here by the method the attempt history says is next,
+   * within what is left of the same question cap, and never once every method has failed on unchanged evidence.
+   */
+  if (openHere < questionCap) {
+    const budget = Math.min(questionCap - openHere, STRANDED_REASKS_PER_PASS + spare);
+    const again = await reaskStrandedQuestions({ projectId: input.projectId, now, skip: ids, budget, dryRun: input.dryRun, note, remedyInstruction: input.remedyInstruction });
+    openHere += again.length;
+    raised.push(...again);
+  }
   note(`live path questions ${openHere} of ${questionCap}; openings researched ${openings} of ${openingCap}`);
+  return raised;
+}
+
+/** At most this many stranded card questions (outside the goal's own openings) are asked again per pass. */
+export const STRANDED_REASKS_PER_PASS = 2;
+
+/**
+ * Ask again the card questions whose research ended without an answer on openings the goal pass does not weigh
+ * (see the call above). A need qualifies only when it is OPEN, keyed `question:<opening>:<field>` with blocker key
+ * FIELD:<field> for a field this pass knows how to ask, points at an idea whose research failed, was cancelled, was
+ * parked or turned away at least `REASK_AFTER_MS` ago, and its opening is neither owned by its deep dive nor judged
+ * not worth researching. The question is withdrawn and raised again under the same key with the next method
+ * (`nextApproach`) — never the same method on unchanged evidence, and nothing once every method is exhausted — and
+ * the ordinary launcher (`startDependentWork`) starts it with every gate it applies. Returns the needs raised.
+ */
+export async function reaskStrandedQuestions(input: {
+  projectId: string;
+  now: Date;
+  /** Openings the caller handles itself. */
+  skip: ReadonlySet<string>;
+  budget: number;
+  dryRun?: boolean;
+  note?: (line: string) => void;
+  remedyInstruction?: string;
+}): Promise<string[]> {
+  const note = input.note ?? (() => {});
+  const raised: string[] = [];
+  if (input.budget <= 0) return raised;
+  const { notWorthResearching, describeNotWorthResearching } = await import('../cash/worthResearching.ts');
+  const open = await listNeeds({ projectId: input.projectId, states: ['OPEN'] });
+  // Oldest first, so a need stranded longest is asked before a newer one.
+  for (const need of [...open].reverse()) {
+    if (raised.length >= input.budget) break;
+    if (!need.opportunityId || input.skip.has(need.opportunityId) || !need.candidateId) continue;
+    const field = need.blockerKey?.startsWith('FIELD:') ? need.blockerKey.slice('FIELD:'.length) : null;
+    if (!field || need.requestKey !== questionKey(need.opportunityId, field)) continue;
+    const ask = ASK_BY_FIELD.get(field);
+    if (!ask) continue;
+    const ended = await endedWithoutAnswer(need.candidateId, input.now);
+    if (!ended) continue;
+    const opportunity = await getOpportunity(need.opportunityId);
+    if (!opportunity) continue;
+    const label = `${opportunity.title.slice(0, 60)} ${field}`;
+    if (diveOwnsItsQuestions(opportunity)) continue;
+    const unworthy = await notWorthResearching(opportunity, { now: input.now.toISOString() });
+    if (unworthy) {
+      note(`${label}: its research ended and it is not asked again — ${describeNotWorthResearching(unworthy)}`);
+      continue;
+    }
+    const history = await attemptHistory(opportunity.id, field, need.requestKey);
+    const approach = nextApproach(history.attempts, history.evidence);
+    if (!approach.method) {
+      note(`${label}: exhausted — ${approach.why}`);
+      continue;
+    }
+    if (input.dryRun) {
+      note(`${label}: its research ended without an answer; would ask again (${approach.method})`);
+      raised.push(need.id);
+      continue;
+    }
+    const closed = await closeNeed({
+      needId: need.id,
+      to: 'WITHDRAWN',
+      resolution: `Its research ended without an answer (${ended.reason}); asked again: ${approach.why}.`,
+      actorUserId: 'BRAIN',
+    });
+    if (!closed.ok) continue;
+    let nextStep =
+      approach.method === 'DIRECT'
+        ? approach.newEvidence.length
+          ? `${ask.ask} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
+          : ask.ask
+        : differentMethod(ask.ask, approach.method === 'OTHER_SOURCES' ? 2 : 3, ended.reason);
+    if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
+    const again = await raiseNeed({
+      projectId: input.projectId,
+      opportunityId: opportunity.id,
+      actorRef: 'BRAIN',
+      blockedAction: need.blockedAction,
+      whyItMatters: need.whyItMatters,
+      recommendedPath: nextStep,
+      setupEffort: 'One bounded look.',
+      nextStep,
+      completionCondition: need.completionCondition ?? `The ${field} is recorded on this card.`,
+      blocksState: 'EXECUTING',
+      requestKey: need.requestKey,
+      blockerKey: parseBlockerKey(`FIELD:${field}`),
+    });
+    if (!again.ok) {
+      note(`${label}: refused — ${again.reason}`);
+      continue;
+    }
+    raised.push(again.value.id);
+    await recordCashEvent({
+      projectId: input.projectId,
+      opportunityId: opportunity.id,
+      kind: RESEARCH_ATTEMPT_EVENT,
+      actorRef: 'BRAIN',
+      summary: `Research on the ${field} (${approach.method}): ${approach.why.slice(0, 200)}`,
+      detail: { needId: again.value.id, field, link: linkOfField(field), method: approach.method, evidenceDigest: approach.digest, evidenceItems: history.evidence.length, tried: approach.tried, newEvidence: approach.newEvidence, why: approach.why },
+    });
+    note(`${label}: its research ended without an answer; asked again (${approach.method})`);
+  }
   return raised;
 }
 
