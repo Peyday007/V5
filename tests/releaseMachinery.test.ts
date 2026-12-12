@@ -45,9 +45,9 @@ function fakeGit(): void {
 function setTip(sha: string): void {
   fs.writeFileSync(path.join(state, 'tip'), sha);
 }
-function runScript(script: string, args: string[], env: Record<string, string> = {}) {
+function runScript(script: string, args: string[], env: Record<string, string> = {}, cwd = ROOT) {
   const out = spawnSync('bash', [path.join(ROOT, script), ...args], {
-    cwd: ROOT,
+    cwd,
     encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(state, 'out'), ...env },
     timeout: 60_000,
@@ -379,25 +379,55 @@ describe('a rollback asks the merge judge for its revert before merging it (rule
 });
 
 describe('a head the judge could not judge is judged again (2026-12-04, the 16:03Z sweep)', () => {
-  /** `gh api <path> [--jq expr]` answered from state/<path with / as _>, through the real jq. */
+  /** Answer from state/<path with / as _>, including GitHub CLI's slurped page envelope. */
   function fakeForge(): void {
     fake(
       'gh',
-      `p=""; q="."; while [ $# -gt 0 ]; do case "$1" in api) shift; [ "$1" = "-X" ] && shift 2; p="$1";; --jq) shift; q="$1";; esac; shift; done
-f="${state}/$(printf '%s' "\${p%%\\?*}" | tr '/' '_')"; [ -f "$f" ] || exit 1; jq -r "$q" "$f"`,
+      `p=""; q="."; slurp=0; while [ $# -gt 0 ]; do
+  case "$1" in api|--paginate) ;; -X) shift ;; --jq) shift; q="$1" ;; --slurp) slurp=1 ;; *) p="$1" ;; esac
+  shift
+done
+f="${state}/$(printf '%s' "\${p%%\\?*}" | tr '/' '_')"
+[ -f "$f" ] || exit 1
+if [ "$slurp" = 1 ]; then jq -sr "$q" "$f"; else jq -r "$q" "$f"; fi`,
     );
   }
   const answer = (route: string, body: unknown) => fs.writeFileSync(path.join(state, route.replace(/\//g, '_')), JSON.stringify(body));
-  const review = (body: string, sha = SHA) => ({ user: { login: 'judge' }, commit_id: sha, body, state: 'COMMENTED' });
+  function policyMarker(): string {
+    const out = spawnSync(process.execPath, ['scripts/merge-judge.mjs', 'policy-key', ROOT], {
+      cwd: ROOT, encoding: 'utf8',
+    });
+    expect(out.status, out.stderr).toBe(0);
+    return `<!-- merge-judge-policy:${out.stdout.trim()} -->`;
+  }
+  function review(body: string, sha = SHA, submittedAt = new Date().toISOString(), currentPolicy = true) {
+    const status = body.includes('**Approved by the merge judge.**') ? 'APPROVED'
+      : body.includes('**Changes required.**') ? 'CHANGES_REQUESTED' : 'COMMENTED';
+    const comment = body.startsWith('<!-- merge-judge -->') ? body : `<!-- merge-judge -->\n${body}`;
+    return {
+      user: { login: 'judge' }, commit_id: sha, state: status, submitted_at: submittedAt,
+      body: currentPolicy ? `${comment}\n${policyMarker()}` : comment,
+    };
+  }
   function plan(reviews: unknown[]): string {
     fakeForge();
     answer('user', { login: 'judge' });
     answer('repos/o/r/pulls', [{ number: 7 }]);
     answer('repos/o/r/pulls/7', { state: 'open', draft: false, base: { ref: 'production' }, head: { repo: { full_name: 'o/r' }, sha: SHA, ref: 'feat' } });
     answer('repos/o/r/pulls/7/reviews', reviews);
+    const trusted = path.join(state, 'trusted');
+    if (!fs.existsSync(trusted)) {
+      fs.mkdirSync(path.join(trusted, 'scripts'), { recursive: true });
+      fs.symlinkSync(path.join(ROOT, '.github'), path.join(trusted, '.github'), 'dir');
+      fs.symlinkSync(path.join(ROOT, 'docs'), path.join(trusted, 'docs'), 'dir');
+      // Run the CLI at its real checkout path, where Node runs its main entry point.
+      for (const file of ['merge-judge.mjs', 'merge-judge-openai.mjs']) {
+        fs.copyFileSync(path.join(ROOT, 'scripts', file), path.join(trusted, 'scripts', file));
+      }
+    }
     fs.rmSync(path.join(state, 'out'), { force: true });
     fs.writeFileSync(path.join(state, 'step.sh'), stepBody('.github/workflows/merge-judge.yml', 'Plan'));
-    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], { GITHUB_REPOSITORY: 'o/r', JUDGE_TOKEN: 't', EVENT_PR: '', INPUT_PR: '' });
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], { GITHUB_REPOSITORY: 'o/r', JUDGE_TOKEN: 't', EVENT_PR: '', INPUT_PR: '' }, state);
     expect(out.status).toBe(0);
     return out.outputs;
   }
@@ -415,5 +445,13 @@ f="${state}/$(printf '%s' "\${p%%\\?*}" | tr '/' '_')"; [ -f "$f" ] || exit 1; j
     const failed = review('**Not judged** (judge step failure).');
     expect(plan([failed, failed])).toContain('"number":7');
     expect(plan([failed, failed, failed])).toBe('prs=[]\n');
+  });
+
+  it('only reopens stale owner comments and current-policy failures after cooldown', () => {
+    const ownerGate = review('**Owner review required.**', SHA, undefined, false);
+    expect(plan([review('**Changes required.**')])).toBe('prs=[]\n');
+    expect(plan([ownerGate])).toContain('"number":7');
+    const cooled = review('**Not judged** (judge step failure).', SHA, new Date(Date.now() - 2 * 60 * 60_000).toISOString());
+    expect(plan([cooled, cooled, cooled])).toContain('"number":7');
   });
 });
