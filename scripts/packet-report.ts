@@ -22,7 +22,7 @@
 import { describeLane, laneIds } from '../server/domain/evidenceLanes.ts';
 import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
-import type { ResearchOrchestration } from '../server/domain/types.ts';
+import type { IdempotencyOperation, ResearchClaim, ResearchOrchestration, ResearchPass, WorkItem } from '../server/domain/types.ts';
 import { getDocument } from '../server/repos/documents.ts';
 import { listAuditsByProject } from '../server/repos/audits.ts';
 import {
@@ -32,6 +32,7 @@ import {
   getOrchestration,
   listClaims,
   listClaimsForFragment,
+  listFragments,
   listPasses,
 } from '../server/repos/research.ts';
 import { auditMatrixVerdict } from '../server/services/research/auditEligibility.ts';
@@ -40,6 +41,7 @@ import { binForOrchestration } from '../server/repos/bins.ts';
 import { listCoverage, listRequirements } from '../server/repos/reconciliation.ts';
 import { listWorkItemsForOrchestration } from '../server/repos/workQueue.ts';
 import { listAttempts, operationsForWorkItems } from '../server/repos/idempotency.ts';
+import { parseJson } from '../server/repos/util.ts';
 import { objectExists, objectSize, readObject, storageKeyOf } from '../server/services/storage.ts';
 import { getStorage, initStorage } from '../server/services/storage/index.ts';
 import { getCurrentExtractionRun } from '../server/repos/extraction.ts';
@@ -113,6 +115,67 @@ async function reportStandingAuthority(packet: ResearchOrchestration): Promise<v
     `   selected next ${recovery.selectedNext ? 'yes' : 'no'}   stalled hold ${recovery.stalledHold ? 'yes' : 'no'}`);
   const prior = recovery.priorResearchWorkerIds;
   console.log(`  prior research lease workers   ${prior.length === 3 ? 'first 3: ' : ''}${prior.join(', ') || 'none'}`);
+}
+
+function modelLabels(value: unknown): string {
+  if (!Array.isArray(value)) return '—';
+  return value.filter((label): label is string => typeof label === 'string' && label.trim().length > 0)
+    .map((label) => trim(label, 160)).join(', ') || '—';
+}
+
+/** Show the historical attempts and native proof whose effect points to their exact pass. */
+async function reportStandingEvidenceLineage(
+  packet: ResearchOrchestration,
+  claims: readonly ResearchClaim[],
+  passes: readonly ResearchPass[],
+  items: readonly WorkItem[],
+  operations: readonly IdempotencyOperation[],
+): Promise<void> {
+  if (packet.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return;
+  const attempts = await listFragments(packet.id);
+  const recorded = passes.filter((pass) => pass.fragmentId && pass.status === 'COMPLETE' &&
+    (pass.passKey === 'TARGETED' || pass.passKey === 'VERIFICATION'));
+  // Native item events have no orchestration value on some revisions. Bound
+  // the read by the packet's bins (including spent ones) and by its work ids.
+  // Event type/time alone would scan the whole lane.
+  const receipts = recorded.length === 0 ? [] : await getDb().all<{
+    id: string; work_item_id: string; worker_id: string | null; session_ref: string | null;
+    at: string; reason: string | null; measures: string;
+  }>(
+    `SELECT e.id, e.work_item_id, e.worker_id, e.session_ref, e.at, e.reason, e.measures FROM bin_events e
+      WHERE e.bin_id IN (SELECT b.id FROM bins b WHERE b.orchestration_id = ? AND b.project_id = ?)
+        AND e.project_id = ? AND e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED'
+        AND e.work_item_id IN (
+          SELECT w.id FROM work_items w WHERE w.orchestration_id = ?
+            AND w.work_type IN ('RESEARCH_FRAGMENT', 'RESEARCH_VERIFY')
+        )
+      ORDER BY e.at, e.id`,
+    [packet.id, packet.projectId, packet.projectId, packet.id],
+  );
+  console.log('');
+  console.log(`STANDING EVIDENCE ATTEMPTS (${attempts.length})`);
+  for (const fragment of attempts) {
+    const evidence = claims.filter((claim) => claim.fragmentId === fragment.id);
+    console.log(`  attempt ${fragment.attempt} ${fragment.id} ${fragment.status} parent ${fragment.parentFragmentId ?? '—'}` +
+      ` · claims ${evidence.length} stored, ${evidence.filter((claim) => claim.accepted).length} accepted`);
+    for (const pass of recorded.filter((entry) => entry.fragmentId === fragment.id && entry.attempt === fragment.attempt)) {
+      const role = pass.passKey === 'VERIFICATION' ? 'RESEARCH_VERIFY' : 'RESEARCH_FRAGMENT';
+      const linked = operations.find((operation) => operation.state === 'SUCCEEDED' && operation.resultRef === pass.id);
+      const item = items.find((work) => work.id === linked?.workItemId && work.fragmentId === fragment.id && work.workType === role);
+      const native = receipts.filter((event) => item && event.work_item_id === item.id && pass.executorWorkerId &&
+        event.worker_id === pass.executorWorkerId && pass.executorSessionRef && event.session_ref === pass.executorSessionRef &&
+        pass.completedAt && event.at >= pass.completedAt);
+      const lineage = `    ${role} pass=${pass.id} item=${item?.id ?? '—'} worker=${pass.executorWorkerId ?? '—'}` +
+        ` completed=${pass.completedAt ?? '—'}`;
+      if (native.length === 0) console.log(`${lineage} · no linked native submission receipt`);
+      for (const event of native) {
+        const measures = parseJson<Record<string, unknown> | null>(event.measures, null);
+        const asked = /^model (.+)$/.exec(event.reason ?? '')?.[1];
+        console.log(`${lineage} receipt=${event.id} asked=${trim(asked, 160)}` +
+          ` served=[${modelLabels(measures?.['servedBy'])}] reported=[${modelLabels(measures?.['reportedModels'])}]`);
+      }
+    }
+  }
 }
 
 async function main(): Promise<void> {
@@ -422,6 +485,7 @@ async function main(): Promise<void> {
   console.log('EVIDENCE');
   console.log(`  claims      ${claims.length} stored, ${accepted.length} accepted`);
   console.log(`  passes      ${passes.length}`);
+  await reportStandingEvidenceLineage(packet, claims, passes, items, operations);
   /*
    * Who wrote it, and who reviewed it — beside each other, from the rows.
    *
