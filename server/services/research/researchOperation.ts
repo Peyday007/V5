@@ -28,6 +28,13 @@ export const FUNNEL_HELD_EVENT = 'RESEARCH_FUNNEL_HELD';
 /** A goal's research resumed under a corrected objective; the superseded pass is history. */
 export const FUNNEL_CORRECTED_EVENT = 'RESEARCH_FUNNEL_CORRECTED';
 export const FUNNEL_EVERY_MS = 60 * 60_000;
+/**
+ * An unchanged referee hold (same code, same governing intent digest, same goal words) is not re-asked more often than
+ * this: re-asking produces the same verdict and a fresh detection each time — activity without outcome
+ * (M-NO-OUTCOME-PROGRESS). A changed goal word or intent digest is judged at once; this bounds only the unchanged case,
+ * so a corrected referee is still consulted within a day.
+ */
+export const FUNNEL_HELD_RECHECK_MS = 24 * 60 * 60_000;
 /** How often the Russell pass looks for due goals at all: the per-goal reads are not repeated every 30-second tick. */
 export const FUNNEL_TICK_EVERY_MS = 5 * 60_000;
 /** Audits per pass: a few re-examinations through the reconsideration owner, never a re-screen of everything. */
@@ -851,6 +858,12 @@ export async function runResearchFunnel(
   const { milestoneOf } = await import('../../domain/instructionFidelity.ts');
   const intentId = deps.intentId ?? gate.RESEARCH_INTENT;
   const purpose = deps.purpose ?? (await goalWords(goalId));
+  // An unchanged referee hold is not re-asked every tick (probe seams always ask): same code, intent and words → same verdict.
+  const probe = deps.intentId !== undefined || deps.purpose !== undefined || deps.carries !== undefined;
+  if (!probe) {
+    const unchanged = await unchangedHold(goalId, intentId, purpose, now);
+    if (unchanged) return unchanged;
+  }
   const ctx = { cycle: 'RESEARCH' as const, entryPoint: 'ASSIGNMENT' as const, stage: 'BEFORE_WORK' as const, operation: 'research_funnel', goalId, projectId };
   const dispatch = await gate.transition(
     ctx,
@@ -858,8 +871,15 @@ export async function runResearchFunnel(
     intentId,
     { kind: 'RESEARCH', ref: `research:${goalId}:funnel`, optimizes: milestoneOf(purpose), ...(deps.carries !== undefined ? { carries: deps.carries } : {}) },
   );
-  if (!dispatch.allowed) return held(goalId, dispatch, intentId);
+  // A probe's hold is not stamped with the goal's words: it judged another objective or header, so the goal's own
+  // next pass is never taken for the same, unchanged hold.
+  if (!dispatch.allowed) return held(goalId, dispatch, intentId, probe ? undefined : purpose);
   const header = dispatch.intent!;
+  // The referee now admits a pass it held: the held work was corrected and resumes. Close the hold's signature in the
+  // failure memory (REPAIRED + RESUMED, once per hold), so its investigation is not left unactioned (INVESTIGATION_UNACTIONED).
+  await closeRefereeHold(goalId, projectId, header).catch((error: unknown) => {
+    console.warn(`research funnel: closing the referee hold on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+  });
   /*
    * The goal's terms are read before anything is selected (audit F-03). A goal that states no term is unconstrained by
    * it; terms that could not be read are unknown, and selecting as if the goal stated none would research what its terms
@@ -967,18 +987,79 @@ async function goalWords(goalId: string): Promise<string> {
   return [row?.title, row?.intent].filter(Boolean).join(' — ');
 }
 
-/** A pass the referee held: recorded on the goal with its reason, nothing dispatched; the next tick asks again. */
-async function held(goalId: string, t: import('../intent/gate.ts').TransitionDecision, intentId: string): Promise<FunnelPassResult> {
-  return holdPass(goalId, t.code, t.reason, intentId, t.intent, 'the instruction referee');
+const REFEREE = 'the instruction referee';
+
+/** A pass the referee held: recorded on the goal with its reason, nothing dispatched; re-judged when its inputs change. */
+async function held(goalId: string, t: import('../intent/gate.ts').TransitionDecision, intentId: string, purpose: string | undefined): Promise<FunnelPassResult> {
+  return holdPass(goalId, t.code, t.reason, intentId, t.intent, REFEREE, purpose);
+}
+
+/** The goal's latest referee hold that no recorded pass has followed, or null. */
+async function openRefereeHold(goalId: string) {
+  const [h] = await workstreamEventsOfKind(goalId, FUNNEL_HELD_EVENT, SINCE_EVER, 1);
+  if (!h) return null;
+  const by = h.detail['by'] as string | undefined;
+  // Holds recorded before `by` was stamped: every hold but the goal-terms one came from the referee.
+  if (by ? by !== REFEREE : h.detail['code'] === 'GOAL_TERMS_UNREADABLE') return null;
+  const [p] = await workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 1);
+  if (p && p.createdAt >= h.createdAt) return null;
+  return h;
+}
+
+/**
+ * The same hold, asked again with nothing changed: the code, the governing intent's digest and the goal's words are
+ * those of the open hold, and it is younger than `FUNNEL_HELD_RECHECK_MS`. Returned as held without asking the referee
+ * (nothing is dispatched either way) and without appending another held event.
+ */
+async function unchangedHold(goalId: string, intentId: string, purpose: string, now: Date): Promise<FunnelPassResult | null> {
+  const h = await openRefereeHold(goalId).catch(() => null);
+  if (!h || typeof h.detail['purpose'] !== 'string' || h.detail['purpose'] !== purpose || h.detail['intentId'] !== intentId) return null;
+  if (now.getTime() - Date.parse(h.createdAt) >= FUNNEL_HELD_RECHECK_MS) return null;
+  const { governing } = await import('../intent/gate.ts');
+  const g = await governing(intentId).catch(() => null);
+  const was = (h.detail['intent'] as { digest?: string } | null)?.digest;
+  if (!g || !was || g.digest !== was) return null;
+  const code = (h.detail['code'] as string | null) ?? null;
+  const reason = `held by ${REFEREE}: ${code}: unchanged since ${h.createdAt}; reassessed when the goal's words or the governing intent change (or after ${FUNNEL_HELD_RECHECK_MS / 3_600_000} h)`;
+  return { goalId, recorded: false, reason, held: { code, reason: (h.detail['reason'] as string | null) ?? null }, intent: h.detail['intent'] };
+}
+
+/** Whether the goal's open referee hold would be returned unchanged by its next pass (nothing to re-judge yet). */
+async function heldUnchanged(goalId: string, now: Date): Promise<boolean> {
+  const gate = await import('../intent/gate.ts');
+  return !!(await unchangedHold(goalId, gate.RESEARCH_INTENT, await goalWords(goalId), now).catch(() => null));
+}
+
+/**
+ * A pass the referee had held is now admitted: the held subject was corrected (its words, its terms or the governing
+ * intent changed) and the work resumes. The hold's INTENT_REFEREE investigation for this goal gets its REPAIRED and
+ * RESUMED rows, once per hold; VERIFIED stays with the failure memory's own check. Without them the investigation
+ * reads as an ENGINEERING_REPAIR nobody delivered.
+ */
+async function closeRefereeHold(goalId: string, projectId: string, header: import('../../domain/instructionFidelity.ts').IntentHeader): Promise<void> {
+  const h = await openRefereeHold(goalId);
+  if (!h) return;
+  const { recordFailureEvent, hasFailureEventFor } = await import('../../repos/failureMemory.ts');
+  const workRef = `research:${goalId}:held:${h.id}`;
+  if (await hasFailureEventFor('REPAIRED', 'research_funnel', workRef)) return;
+  const inv = await getDb().get<{ id: string }>(
+    `SELECT id FROM failure_events WHERE kind = 'INVESTIGATION' AND goal_id = ? AND failure_code = 'INTENT_REFEREE' AND operation = 'research_funnel' LIMIT 1`,
+    [goalId],
+  );
+  if (!inv) return;
+  const base = { mechanismId: 'M-INSTRUCTION-DRIFT', cycle: 'RESEARCH' as const, entryPoint: 'ASSIGNMENT', checkId: 'INTENT_REFEREE', goalId, projectId, operation: 'research_funnel', failureCode: 'INTENT_REFEREE', workRef };
+  const code = String(h.detail['code'] ?? 'DIVERGES');
+  await recordFailureEvent({ ...base, kind: 'REPAIRED', evidenceRef: `workstream_events ${h.id}`, detail: `the research pass held at ${h.createdAt} (${code}) was corrected: the instruction referee now admits it under ${header.intentId} v${header.version}` });
+  await recordFailureEvent({ ...base, kind: 'RESUMED', detail: `research on the goal resumed after the ${code} hold of ${h.createdAt}` });
 }
 
 /** A held pass, recorded on the goal with its code and reason (`FUNNEL_HELD_EVENT`); nothing is dispatched. */
-async function holdPass(goalId: string, code: string | null, reason: string | null, intentId: string, intent: unknown, by = 'its own checks'): Promise<FunnelPassResult> {
+async function holdPass(goalId: string, code: string | null, reason: string | null, intentId: string, intent: unknown, by = 'its own checks', purpose?: string): Promise<FunnelPassResult> {
   await recordWorkstreamEvent({
     workstreamId: goalId,
     kind: FUNNEL_HELD_EVENT,
     summary: `Research funnel held by ${by}: ${code}: ${(reason ?? '').slice(0, 300)}`,
-    detail: { code, reason, intentId, intent, at: new Date().toISOString() } as Record<string, unknown>,
+    detail: { code, reason, intentId, intent, by, ...(purpose !== undefined ? { purpose } : {}), at: new Date().toISOString() } as Record<string, unknown>,
     actorRef: 'brain:research-funnel',
   }).catch(() => null);
   return { goalId, recorded: false, reason: `held by ${by}: ${code}: ${reason}`, held: { code, reason }, intent };
@@ -1069,9 +1150,17 @@ export async function researchFunnelTick(now: Date = new Date(), maxGoals = 3): 
   );
   const due: Array<{ id: string; last: number }> = [];
   for (const g of goals) {
+    // A held pass spaces the next one like a recorded pass does: a held goal (which records no pass) would otherwise be
+    // due every tick, re-asked unchanged and always sorted first, taking the slots of goals that can make progress.
     const last = (await workstreamEventsOfKind(g.id, FUNNEL_EVENT, SINCE_EVER, 1))[0];
-    const lastMs = last ? Date.parse(last.createdAt) : 0;
-    if (now.getTime() - lastMs >= FUNNEL_EVERY_MS) due.push({ id: g.id, last: lastMs });
+    const lastHeld = (await workstreamEventsOfKind(g.id, FUNNEL_HELD_EVENT, SINCE_EVER, 1))[0];
+    const lastMs = Math.max(last ? Date.parse(last.createdAt) : 0, lastHeld ? Date.parse(lastHeld.createdAt) : 0);
+    if (now.getTime() - lastMs < FUNNEL_EVERY_MS) continue;
+    // An unchanged referee hold appends no event, so its age alone would make the goal due on every tick for the whole
+    // recheck interval, sorted first (oldest) and taking a slot from a goal that can progress. It is due again only when
+    // its words or the governing intent changed, or after FUNNEL_HELD_RECHECK_MS — the same test the pass itself applies.
+    if (lastHeld && (!last || lastHeld.createdAt > last.createdAt) && (await heldUnchanged(g.id, now))) continue;
+    due.push({ id: g.id, last: lastMs });
   }
   const out: FunnelPassResult[] = [];
   for (const g of due.sort((a, b) => a.last - b.last).slice(0, maxGoals)) {
