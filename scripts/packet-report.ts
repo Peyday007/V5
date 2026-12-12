@@ -336,6 +336,28 @@ async function main(): Promise<void> {
     }
   }
 
+  if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    for (const item of [...live, ...ended].filter((work) => work.workType === 'RESEARCH_VERIFY')) {
+      const latest = await getDb().get<{
+        lease_generation: number; worker_id: string; claimed_at: string; last_heartbeat_at: string | null;
+        heartbeat_count: number; expires_at: string; ended_at: string | null; outcome: string | null;
+      }>(
+        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome
+           FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation DESC LIMIT 1`,
+        [item.id],
+      );
+      console.log(
+        `      verifier lease ${item.id} item generation ${item.leaseGeneration}` +
+          ` · item heartbeat ${item.heartbeatAt ?? '—'} expires ${item.leaseExpiresAt ?? '—'}`,
+      );
+      console.log(latest
+        ? `        latest lease generation ${latest.lease_generation} worker ${latest.worker_id} claimed ${latest.claimed_at}` +
+          ` · heartbeat ${latest.last_heartbeat_at ?? '—'} count ${latest.heartbeat_count} expires ${latest.expires_at}` +
+          ` · ended ${latest.ended_at ?? '—'} outcome ${latest.outcome ?? '—'}`
+        : '        no recorded lease');
+    }
+  }
+
   /*
    * What the failures actually recorded.
    *
