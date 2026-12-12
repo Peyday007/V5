@@ -57,7 +57,7 @@ import { databasePressure } from '../../db/pressure.ts';
 import { discoveryAllowed } from '../cash/lifecycle.ts';
 import { harvest, SEARCH_BUCKETS } from '../cash/discovery.ts';
 import { yieldBalance } from '../cash/discoveryYield.ts';
-import { carriedGaps, deepens } from '../../domain/discoveryDeepening.ts';
+import { MAX_GAP_ROUNDS, deepens, standingCarriedGaps } from '../../domain/discoveryDeepening.ts';
 import { CASH_DISCOVERY_AUTHORITY_NAME } from '../cash/discoveryAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../russell/launch.ts';
 import {
@@ -582,12 +582,38 @@ export async function deepeningSignals(snapshot: GraphSnapshot): Promise<Pick<Su
       const at = (one: typeof round) => one.harvestedAt ?? one.openedAt;
       if (!held || at(round) > at(held)) last.set(round.nodeId, round);
     }
-    const harvested = [...last.values()].filter((one) => one.state === 'HARVESTED');
+    const harvested = [...last.values()]
+      .filter((one) => one.state === 'HARVESTED')
+      .sort((a, b) => (b.harvestedAt ?? '').localeCompare(a.harvestedAt ?? ''));
     const { roundGaps } = await import('../research/goalContinuation.ts');
-    const gaps = await roundGaps(harvested.sort((a, b) => (b.harvestedAt ?? '').localeCompare(a.harvestedAt ?? '')).map((one) => one.candidateId));
+    const gaps = await roundGaps(harvested.map((one) => one.candidateId));
+
+    // Compare a named gap with the preceding harvested rounds for its own
+    // subject and mechanism. Round numbers count work, not repetitions of a
+    // particular requirement. Keep the existing bounded gap reads and only
+    // consult history when the current packet could exhaust a gap.
+    const historySize = MAX_GAP_ROUNDS - 1;
+    const histories = new Map<string, typeof standingScans>();
+    for (const round of standingScans) {
+      if (!round.nodeId || round.state !== 'HARVESTED') continue;
+      const current = last.get(round.nodeId);
+      if (!current || current.round < MAX_GAP_ROUNDS || !gaps.has(current.candidateId) ||
+          round.bucketId !== current.bucketId || round.round >= current.round) continue;
+      const history = histories.get(current.candidateId) ?? [];
+      history.push(round);
+      history.sort((a, b) => b.round - a.round);
+      if (history.length > historySize) history.pop();
+      histories.set(current.candidateId, history);
+    }
+    const previousGaps = await roundGaps(harvested.flatMap((round) => {
+      const history = histories.get(round.candidateId);
+      return history?.length === historySize ? history.map((one) => one.candidateId) : [];
+    })).catch(() => new Map<string, string[]>());
     const deepen = new Map<string, { bucketId: string; gaps: readonly string[] }>();
     for (const [nodeId, round] of last) {
-      const left = carriedGaps(round.round, gaps.get(round.candidateId) ?? []);
+      const current = gaps.get(round.candidateId) ?? [];
+      const previous = (histories.get(round.candidateId) ?? []).map((one) => previousGaps.get(one.candidateId) ?? []);
+      const left = standingCarriedGaps(current, previous);
       if (deepens(round, left)) deepen.set(nodeId, { bucketId: round.bucketId!, gaps: left });
     }
     // What each subject's searches yielded, as `discoveryYield` rows keyed by subject, through `yieldBalance`.
