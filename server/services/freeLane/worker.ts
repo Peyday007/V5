@@ -3753,13 +3753,14 @@ let ordinaryAfterBootstrap = false;
 let nextStandingBootstrapLookupAt = 0;
 
 /** The timed lookup never claims; only its caller can pass the packet to the normal claim path. */
-async function claimStandingBootstrap(askPacket: (packet: string) => Promise<ClaimedWork | undefined>): Promise<ClaimedWork | undefined> {
+async function claimStandingBootstrap(model: string, askPacket: (packet: string) => Promise<ClaimedWork | undefined>): Promise<ClaimedWork | undefined> {
   if (ordinaryAfterBootstrap) {
     ordinaryAfterBootstrap = false;
     return undefined;
   }
   if (standingBootstrapRead || Date.now() < nextStandingBootstrapLookupAt) return undefined;
 
+  const lookupEndsAt = performance.now() + STANDING_BOOTSTRAP_LOOKUP_MS;
   const read = (async () => {
     const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
     if (!grant) return null;
@@ -3795,7 +3796,13 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
   const packet = await Promise.race([read, deadline]);
   clearTimeout(timer);
   try {
-    if (packet === null) {
+    // A settled read can win the race before a delayed timer callback runs.
+    const timedOut = expired || performance.now() >= lookupEndsAt;
+    if (timedOut) {
+      const key = `${model}: standing bootstrap lookup deadline; retries after lookup settles and cooldown`;
+      skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
+    }
+    if (packet === null || timedOut) {
       // Share the scope refresh cadence for misses only. No approval is carried to a later turn.
       nextStandingBootstrapLookupAt = Date.now() + FREE_LANE_SCOPE_REFRESH_MS;
       return undefined;
@@ -4010,7 +4017,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
       waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT')) &&
       fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
-    one = await claimStandingBootstrap((packet) => ask(['RESEARCH_FRAGMENT'], packet));
+    one = await claimStandingBootstrap(worker.model, (packet) => ask(['RESEARCH_FRAGMENT'], packet));
   }
 
   for (const types of one ? [] : asksByPriority(asks, waiting)) {
