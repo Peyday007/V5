@@ -3235,23 +3235,39 @@ export async function readStandingVerificationRecovery(orchestrationId: string) 
   };
 }
 
+type StandingVerificationTiming = {
+  expectedWorkId?: string;
+  onPoolNotStarted?: (workId: string) => void;
+  mayBegin?: () => boolean;
+};
+
 /** Resume one dedicated bootstrap whose exact verifier is excluded by both native research leases. */
-async function retireStandingVerification(): Promise<{ orchestrationId: string; advanced: boolean } | null> {
-  if (!systemCommercialDiscoveryEnabled()) return null;
+async function retireStandingVerification({
+  expectedWorkId, onPoolNotStarted, mayBegin = () => true,
+}: StandingVerificationTiming = {}): Promise<{ orchestrationId: string; advanced: boolean } | null> {
+  if (!systemCommercialDiscoveryEnabled() || !mayBegin()) return null;
   const candidate = await standingVerificationCandidate();
-  if (!candidate) return null;
+  if (!candidate || !mayBegin()) return null;
+  if (expectedWorkId !== undefined && (candidate.work_id !== expectedWorkId || !candidate.stalled_hold)) return null;
   // The live lane owns this decision. This sweep never creates a worker or
   // assumes availability from a configured route name.
-  const { standingVerificationRecoveryExecutors } = await import('../freeLane/capacity.ts');
+  const { adaptivePoolRunning, standingVerificationRecoveryExecutors } = await import('../freeLane/capacity.ts');
+  const poolWasNotStarted = (expectedWorkId !== undefined || onPoolNotStarted !== undefined) && !adaptivePoolRunning();
+  if (expectedWorkId !== undefined && poolWasNotStarted) return null;
   const pair = candidate.stalled_hold
     ? await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID, { confirmStalledMemberships: true })
     : await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID);
-  if (!pair || pair.researcherWorkerId === pair.verifierWorkerId) return null;
+  if (!pair) {
+    if (candidate.stalled_hold && poolWasNotStarted) onPoolNotStarted?.(candidate.work_id);
+    return null;
+  }
+  if (pair.researcherWorkerId === pair.verifierWorkerId || !mayBegin()) return null;
   const db = getDb();
   const retire = async () => {
     const current = await standingVerificationCandidate(true);
     if (!current || current.work_id !== candidate.work_id || current.fragment_id !== candidate.fragment_id ||
         current.grant_id !== candidate.grant_id || current.reservation_id !== candidate.reservation_id) return null;
+    if (expectedWorkId !== undefined && !current.stalled_hold) return null;
     const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
     if (!grant || grant.id !== current.grant_id) return null;
     const holders = await db.all<{ worker_id: string }>(
@@ -3279,7 +3295,7 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
 
     // A claim that wins after the role read changes the generation. Leave its
     // owner alone. Preserve the unjudged claims exactly for the original attempt.
-    if (!(await cancelWork(current.work_id, reason, { onlyNeverLeased: true })).ok) return null;
+    if (!mayBegin() || !(await cancelWork(current.work_id, reason, { onlyNeverLeased: true })).ok) return null;
     // Retire and readmit atomically. Refusal rolls back the cancellation, and a
     // verifier that won the claim above never causes a reservation write.
     if (needsReadmission && !await readmitReservation(current.reservation_id)) {
@@ -3304,6 +3320,19 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
     if (error instanceof StandingVerificationReadmissionRefused) return null;
     throw error;
   });
+}
+
+/** The early sweep and its same-cycle startup recheck share retirement and advancement. */
+async function recoverStandingVerification(timing?: StandingVerificationTiming) {
+  const recovered = await retireStandingVerification(timing);
+  if (!recovered) return null;
+  if (!recovered.advanced) await advancePacket(recovered.orchestrationId);
+  return { orchestrationId: recovered.orchestrationId, retired: 1 };
+}
+
+/** Recheck only the stalled verifier selected before the adaptive pool started. */
+export async function revisitStandingVerificationAfterStartup(workId: string, mayBegin: () => boolean) {
+  return await recoverStandingVerification({ expectedWorkId: workId, mayBegin });
 }
 
 /**
@@ -3369,6 +3398,7 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
  */
 export async function concludeUnworkablePackets(
   limit: number,
+  onPoolNotStarted?: (workId: string) => void,
 ): Promise<{ orchestrationId: string; retired: number }[]> {
   /*
    * NEEDS_HUMAN is not terminal (it is re-entered every tick), so the terminal
@@ -3462,12 +3492,8 @@ export async function concludeUnworkablePackets(
     await advancePacket(orchestration.id);
     out.push({ orchestrationId: orchestration.id, retired });
   }
-  const strandedStanding = await retireStandingVerification();
-  if (strandedStanding) {
-    const { orchestrationId, advanced } = strandedStanding;
-    if (!advanced) await advancePacket(orchestrationId);
-    out.push({ orchestrationId, retired: 1 });
-  }
+  const strandedStanding = await recoverStandingVerification({ onPoolNotStarted });
+  if (strandedStanding) out.push(strandedStanding);
   // Same tick, same owner: a live packet with nothing outstanding and no recent
   // movement is advanced too. Not reported as retirement — nothing was retired.
   await advanceIdlePackets(limit);
