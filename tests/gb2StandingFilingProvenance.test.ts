@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
+import { createUser } from '../server/repos/identity.ts';
 import { openIndustryRound } from '../server/repos/industry.ts';
-import { currentFragments, insertClaims, listClaims } from '../server/repos/research.ts';
-import { getGoal } from '../server/repos/russellAuthority.ts';
+import { currentFragments, insertClaims, listClaims, signalledClaims } from '../server/repos/research.ts';
+import { createGoal, getGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
+import { listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
 import { transitionMission } from '../server/repos/russellMissions.ts';
 import { harvest, SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
@@ -86,3 +88,55 @@ it('files a dedicated standing scan behind old accepted leads from its bootstrap
   expect(await harvest({ projectId, limit: 1 })).toEqual([]);
   expect((await listClaims(bootstrapPacket)).filter((claim) => claim.accepted)).toHaveLength(5);
 });
+
+it.each(['no mission grant', 'different mission grant', 'stopped authority', 'revoked authority'] as const)(
+  'does not return or file a dedicated scan with %s',
+  async (situation) => {
+    const { project: ordinaryProject } = await freshProject();
+    vi.stubEnv('BRAIN_GB2_STOP', undefined);
+    vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+    const authority = (await provisionSystemCommercialDiscoveryAuthority())!;
+    const { projectId, grantId } = authority;
+    const owner = (await getGoal(grantId))!.ownerUserId;
+    const { node } = await seedSubject({ projectId, name: 'Commercial laundry services in Germany', actorRef: owner });
+    const bucket = SEARCH_BUCKETS[0]!;
+    const candidate = await createCandidate({
+      projectId, visibility: 'SHARED', title: 'Discovery: linen buyers',
+      statement: scanQuestion({ bucket, path: [node.name], objective: null, round: 1, foundSoFar: 0 }),
+    });
+    const scan = await openIndustryRound({
+      projectId, nodeId: node.id, cashModeId: null, purpose: 'SCAN', bucketId: bucket.id, round: 1, candidateId: candidate.id,
+    });
+    const orchestrationId = await settleWithFindings(scan.round.candidateId, [{
+      claim: 'A hotel consortium pays 42 EUR per recurring weekly linen pickup.',
+      url: 'https://hotels.example.test/linen-contract',
+      population: 'Hotel consortium',
+    }]);
+    expect(await signalledClaims({ projectId, limit: 1 })).toEqual([expect.objectContaining({ orchestrationId })]);
+
+    if (situation === 'stopped authority') {
+      vi.stubEnv('BRAIN_GB2_STOP', '1');
+    } else if (situation === 'no mission grant') {
+      await getDb().run('UPDATE russell_missions SET goal_id = NULL WHERE orchestration_id = ?', [orchestrationId]);
+    } else {
+      const admin = await createUser({
+        email: 'filing-provenance-admin@example.test', displayName: 'Fixture admin',
+        password: 'correct horse battery staple', isBrainAdmin: true,
+      });
+      if (situation === 'revoked authority') {
+        expect(await revokeGoal({ goalId: grantId, actorUserId: admin.id, reason: 'Stop fixture research' })).toBe(true);
+      } else {
+        const other = await createGoal({
+          projectId: ordinaryProject.id, ownerUserId: admin.id, createdByUserId: admin.id,
+          name: 'Unrelated research', allowedWork: ['RESEARCH'], maxConcurrent: 1,
+          maxMissions: 0, maxFragments: 0, maxProbes: 0, workPolicy: 'UNCAPPED',
+        });
+        await getDb().run('UPDATE russell_missions SET goal_id = ? WHERE orchestration_id = ?', [other.id, orchestrationId]);
+      }
+    }
+    expect(await signalledClaims({ projectId, limit: 1 })).toEqual([]);
+    expect(await harvest({ projectId, limit: 1 })).toEqual([]);
+    expect(await listOpportunities({ projectId })).toEqual([]);
+    expect((await listClaims(orchestrationId)).filter((claim) => claim.accepted)).toHaveLength(1);
+  },
+);

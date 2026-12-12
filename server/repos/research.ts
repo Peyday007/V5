@@ -2093,9 +2093,16 @@ export async function signalledClaims(input: {
    * a bounded read would fill with stale rows and re-read them for ever.
    */
   staleBefore?: string | null;
-  /** On the dedicated system project, only a scan under this grant can file an opening. */
-  standingScanGrantId?: string;
 }): Promise<{ claim: ResearchClaim; orchestrationId: string; fragmentId: string | null }[]> {
+  let standingScanGrantId: string | undefined;
+  if (input.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    // Dedicated scan lineage is derived from the project's audited authority,
+    // so an absent or arbitrary caller-supplied grant cannot widen the read.
+    const { getActiveSystemCommercialDiscoveryGrant } = await import('../services/industry/systemCommercialAuthority.ts');
+    const grant = await getActiveSystemCommercialDiscoveryGrant(input.projectId);
+    if (!grant) return [];
+    standingScanGrantId = grant.id;
+  }
   const pointSignals = [...POINT_IN_TIME_SIGNALS];
   const staleSql = input.staleBefore
     ? // Every operand is non-null, so a NULL can never turn NOT (…) into "not read".
@@ -2137,7 +2144,7 @@ export async function signalledClaims(input: {
   const want = Math.max(1, input.limit ?? 50);
   const out: { claim: ResearchClaim; orchestrationId: string; fragmentId: string | null }[] = [];
   for (let page = 0; page < SIGNALLED_MAX_PAGES && out.length < want; page += 1) {
-    const rows = await signalledPage(input.projectId, staleSql, staleParams, want, page * want, input.standingScanGrantId);
+    const rows = await signalledPage(input.projectId, staleSql, staleParams, want, page * want, standingScanGrantId);
     for (const one of keepSignalled(rows)) {
       if (out.length < want && !isStale(one.claim) && (input.eligible?.(one.claim) ?? true)) out.push(one);
     }
