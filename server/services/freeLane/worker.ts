@@ -3717,6 +3717,7 @@ export function standingVerificationRoleWitness(
   config: LaneConfig,
   at = Date.now(),
   onRefusal?: (reason: StandingVerificationRoleRefusal) => void,
+  confirmedProjectWorkers: readonly string[] = [],
 ): { researcherWorkerId: string; verifierWorkerId: string } | null {
   const refuse = (reason: StandingVerificationRoleRefusal) => {
     onRefusal?.(reason);
@@ -3728,8 +3729,9 @@ export function standingVerificationRoleWitness(
   if (!roles) return refuse('INDEPENDENT_ROUTES_UNAVAILABLE');
   if (!unfit) return refuse('FITNESS_NOT_CACHED');
   const { researcher, verifier, researchRoute, verifyRoute } = roles;
-  if (!cachedWorkerProjects(researcher, at)?.includes(projectId) ||
-      !cachedWorkerProjects(verifier, at)?.includes(projectId)) return refuse('PROJECT_MEMBERSHIP_NOT_CACHED');
+  const hasProject = (worker: FreeWorker) => confirmedProjectWorkers.includes(worker.workerId) ||
+    cachedWorkerProjects(worker, at)?.includes(projectId);
+  if (!hasProject(researcher) || !hasProject(verifier)) return refuse('PROJECT_MEMBERSHIP_NOT_CACHED');
   const hold = (model: string) => routeHold(model, at);
   if (hold(researchRoute) || hold(verifyRoute)) return refuse('ROUTE_HELD');
   if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) return refuse('FRAGMENT_CAPACITY');

@@ -3243,7 +3243,9 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
   // The live lane owns this decision. This sweep never creates a worker or
   // assumes availability from a configured route name.
   const { standingVerificationRecoveryExecutors } = await import('../freeLane/capacity.ts');
-  const pair = await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID);
+  const pair = candidate.stalled_hold
+    ? await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID, { confirmStalledMemberships: true })
+    : await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (!pair || pair.researcherWorkerId === pair.verifierWorkerId) return null;
   const db = getDb();
   const retire = async () => {
