@@ -13,7 +13,7 @@ import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { getActiveSystemCommercialDiscoveryGrant, provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { verifierAdmission } from '../server/services/research/auditAdmission.ts';
-import { advancePacket, concludeUnworkablePackets, PACKET_STALL_WINDOW_MS, repairPlanInputFor } from '../server/services/research/packetRunner.ts';
+import { advancePacket, concludeUnworkablePackets, PACKET_STALL_WINDOW_MS, readStandingVerificationRecovery, repairPlanInputFor } from '../server/services/research/packetRunner.ts';
 import { buildRepairPlan } from '../server/services/research/repair.ts';
 import { FragmentNotRetryable, NotFinished, reissueMissingVerification, retryFragment } from '../server/services/research/reissue.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
@@ -339,6 +339,29 @@ async function lapseStalledHold(orchestrationId: string) {
   expect(reservation.expiresAt <= authorityNow()).toBe(true);
   return reservation;
 }
+
+it('reads the stalled packet selector and past research lease holders without changing recovery state', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  expect(await readStandingVerificationRecovery(packet.orchestrationId)).toBeNull();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const db = getDb();
+  const writes = vi.spyOn(db, 'run');
+  const transactions = vi.spyOn(db, 'transaction');
+  expect(await readStandingVerificationRecovery(packet.orchestrationId)).toEqual({
+    workId: fixture.verify.id, fragmentId: fixture.fragment.id, selectedNext: true, stalledHold: true,
+    priorResearchWorkerIds: [fixture.nativePair.researcherWorkerId, fixture.nativePair.verifierWorkerId].sort(),
+  });
+  expect(await readStandingVerificationRecovery('orc_unrelated')).toBeNull();
+  expect(roleWitness).not.toHaveBeenCalled();
+  expect(writes).not.toHaveBeenCalled();
+  expect(transactions).not.toHaveBeenCalled();
+  expect(await getReservation(reservation.id)).toEqual(reservation);
+  expect(await getWorkItem(fixture.verify.id)).toEqual(fixture.verify);
+  expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
+  expect(await listLeases(fixture.research.id)).toEqual(fixture.leases);
+});
 
 it('readmits the stalled standing hold for one ordinary repair and preserves the original evidence', async () => {
   await freshProject();

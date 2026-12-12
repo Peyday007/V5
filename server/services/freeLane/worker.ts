@@ -3707,24 +3707,35 @@ function standingCommercialRoles(workers: readonly FreeWorker[], config: LaneCon
  * fresh reserved fragment. Reuse current native scope and fitness observations.
  * This reads no providers and never grants scope or spends a route probe.
  */
+export type StandingVerificationRoleRefusal =
+  'SCOPE_OR_STOP' | 'INDEPENDENT_ROUTES_UNAVAILABLE' | 'FITNESS_NOT_CACHED' |
+  'PROJECT_MEMBERSHIP_NOT_CACHED' | 'ROUTE_HELD' | 'FRAGMENT_CAPACITY' | 'VERIFIER_PROBE_NOT_DUE';
+
 export function standingVerificationRoleWitness(
   projectId: string,
   workers: readonly FreeWorker[],
   config: LaneConfig,
   at = Date.now(),
+  onRefusal?: (reason: StandingVerificationRoleRefusal) => void,
 ): { researcherWorkerId: string; verifierWorkerId: string } | null {
-  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || !systemCommercialDiscoveryEnabled()) return null;
+  const refuse = (reason: StandingVerificationRoleRefusal) => {
+    onRefusal?.(reason);
+    return null;
+  };
+  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || !systemCommercialDiscoveryEnabled()) return refuse('SCOPE_OR_STOP');
   const roles = standingCommercialRoles(workers, config);
   const unfit = cachedModelFitness(at);
-  if (!roles || !unfit) return null;
+  if (!roles) return refuse('INDEPENDENT_ROUTES_UNAVAILABLE');
+  if (!unfit) return refuse('FITNESS_NOT_CACHED');
   const { researcher, verifier, researchRoute, verifyRoute } = roles;
   if (!cachedWorkerProjects(researcher, at)?.includes(projectId) ||
-      !cachedWorkerProjects(verifier, at)?.includes(projectId)) return null;
+      !cachedWorkerProjects(verifier, at)?.includes(projectId)) return refuse('PROJECT_MEMBERSHIP_NOT_CACHED');
   const hold = (model: string) => routeHold(model, at);
-  if (hold(researchRoute) || hold(verifyRoute) || !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) return null;
+  if (hold(researchRoute) || hold(verifyRoute)) return refuse('ROUTE_HELD');
+  if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) return refuse('FRAGMENT_CAPACITY');
   const verifyType = 'RESEARCH_VERIFY';
   if (heldBackFor(verifyRoute, verifyType, [researchRoute, verifyRoute], unfit, hold) &&
-      !pairProbeDue(verifyRoute, verifyType, at)) return null;
+      !pairProbeDue(verifyRoute, verifyType, at)) return refuse('VERIFIER_PROBE_NOT_DUE');
   return { researcherWorkerId: researcher.workerId, verifierWorkerId: verifier.workerId };
 }
 

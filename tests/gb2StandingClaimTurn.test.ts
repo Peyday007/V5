@@ -7,7 +7,7 @@ import { createRun } from '../server/repos/runs.ts';
 import { claimWork, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
 import { ensureFreeWorkers, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
-import { controlStep, startAdaptivePool, standingVerificationRecoveryExecutors, stopAdaptivePool } from '../server/services/freeLane/capacity.ts';
+import { controlStep, startAdaptivePool, standingVerificationObservation, standingVerificationRecoveryExecutors, stopAdaptivePool } from '../server/services/freeLane/capacity.ts';
 import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
@@ -199,6 +199,7 @@ it('reads the active reserved role pair without provisioning, dispatching, or ma
   const expected = { researcherWorkerId: workers[0]!.workerId, verifierWorkerId: workers[1]!.workerId };
   expect(standingVerificationRoleWitness(reserved.projectId, workers, config)).toBeNull();
   expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toBeNull();
+  expect(standingVerificationObservation()?.outcome).toBe('POOL_UNAVAILABLE');
   const completer = vi.fn(async () => { throw new Error('The role witness does not call providers'); });
   const search = vi.fn(async () => []);
   startAdaptivePool({
@@ -218,6 +219,7 @@ it('reads the active reserved role pair without provisioning, dispatching, or ma
   expect([get.mock.calls.length, all.mock.calls.length, run.mock.calls.length]).toEqual(before);
   await expect(exact).resolves.toEqual(expected);
   await expect(ordinary).resolves.toBeNull();
+  expect(standingVerificationObservation()?.outcome).toBe('PAIR_READY');
   expect(standingVerificationRoleWitness(reserved.projectId, workers, config, Date.now() + 61_000)).toBeNull();
   vi.stubEnv('BRAIN_GB2_STOP', '1');
   expect(await standingVerificationRecoveryExecutors(reserved.projectId)).toBeNull();
@@ -331,6 +333,9 @@ it.each([
       }
       expect(routeHold(route)).not.toBeNull();
       expect(standingVerificationRoleWitness(reserved.projectId, workers, config)).toBeNull();
+      const observeRefusal = vi.fn();
+      expect(standingVerificationRoleWitness(reserved.projectId, workers, config, Date.now(), observeRefusal)).toBeNull();
+      expect(observeRefusal.mock.calls).toEqual([['ROUTE_HELD']]);
       expect((await take(0)).claimed).toBeNull();
       expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
       resetRouteHealth();

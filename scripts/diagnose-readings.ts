@@ -495,7 +495,7 @@ async function liveness(): Promise<void> {
     } catch {
       console.log('    readings unreadable');
     }
-    for (const key of ['memory', 'pools', 'checkouts', 'infraFailures', 'databaseFailures', 'eventLoop', 'stalls', 'pressure', 'statements', 'holds']) {
+    for (const key of ['memory', 'pools', 'checkouts', 'infraFailures', 'databaseFailures', 'eventLoop', 'stalls', 'pressure', 'statements', 'holds', 'standingVerification']) {
       if (readings[key] !== undefined) console.log(`    ${key}: ${JSON.stringify(readings[key]).slice(0, 1500)}`);
     }
     // Print only the bounded scheduler marker carried with planner liveness.
