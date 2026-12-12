@@ -3846,20 +3846,19 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * refusing, each was claimed, cost its model calls and two refused searches,
      * found nothing ("no readable source … none from web search", or "0
      * claim(s) offered" over encyclopedia pages), was refunded and was claimed
-     * again by the next free slot. The place is reserved here, before any
-     * await, so concurrent claims cannot all pass one reading.
+     * again by the next free slot. Refuse cheaply here when full. Reserve only
+     * after the remaining admission checks, immediately before the queue CAS.
      */
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const preferredRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
     if (!preferredRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
-    const standingFragment = systemCommercial && item.work_type === 'RESEARCH_FRAGMENT';
+    const isFragment = item.work_type === 'RESEARCH_FRAGMENT';
+    const standingFragment = systemCommercial && isFragment;
     if (standingFragment && !canResearchStanding) {
       return { ok: false, reason: 'standing research requires a reserved independent free verifier' };
     }
-    if (item.work_type === 'RESEARCH_FRAGMENT' && !fragmentSlot.held) {
-      if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) return { ok: false, reason: SEARCH_CANNOT_FEED };
-      fragmentSlot.held = true;
-      fragmentsInFlight += 1;
+    if (isFragment && !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
+      return { ok: false, reason: SEARCH_CANNOT_FEED };
     }
     /*
      * Another model takes this item only if it could take it now: its route not
@@ -3959,6 +3958,16 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     }
     // Only an item that passed every filter spends a held route's re-probe slot.
     if (admitted.ok) {
+      // Refused candidates must not reserve capacity through the ranked scan.
+      // Recheck after the awaited rules and reserve before the queue CAS so
+      // concurrent claimants cannot all use the same remaining search room.
+      if (isFragment) {
+        if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
+          return { ok: false, reason: SEARCH_CANNOT_FEED };
+        }
+        fragmentSlot.held = true;
+        fragmentsInFlight += 1;
+      }
       takeRouteProbe(defaultRoute);
       if (pairProbe) takePairProbe(defaultRoute, item.work_type);
     }
@@ -3975,6 +3984,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       limit: 1,
       leaseMs: LEASE_MS,
       admit,
+      onClaimLost: () => releaseFragmentSlot(fragmentSlot),
       onSkip: (_item, reason) => {
         declined += 1;
         // Per model: 453,012 "answers … rejected" declines (2026-11-16 20:07Z) did not say whose.

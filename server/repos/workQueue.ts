@@ -489,6 +489,8 @@ export interface ClaimInput {
    * a surface that is not you", and neither can an operator reading the logs.
    */
   onSkip?: (item: WorkItemRow, reason: string) => void;
+  /** Release a transient admission reservation if the queue compare-and-swap loses. */
+  onClaimLost?: (item: WorkItemRow) => void;
 }
 
 function eligibleFor(item: WorkItemRow, held: Set<string>): boolean {
@@ -709,7 +711,10 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
           swapAt,
         ],
       );
-      if (result.changes !== 1) continue; // somebody else won it; not an error
+      if (result.changes !== 1) {
+        input.onClaimLost?.(candidate);
+        continue; // somebody else won it; not an error
+      }
 
       const generation = candidate.lease_generation + 1;
       const attemptNumber = candidate.attempt_count + 1;
