@@ -586,3 +586,115 @@ describe('a Russell tick in progress is not read as stopped supervision (seventh
     expect((await executionLifecycle(new Date(), 0)).supervision.reason).not.toMatch(/Russell/);
   });
 });
+
+describe('idle is read from the dispatcher’s own routing decision (EXECUTION:dispatch_idle_with_executable_work#3)', () => {
+  it('reads a bin the router refuses as limited, not idle, and diagnoses an unchanged input once', async () => {
+    const { createWorker, grantMembership } = await import('../server/repos/identity.ts');
+    const { createAccount, createRoutine, bindRoutineWorker, setPolicy } = await import('../server/repos/fleet.ts');
+    const { dispatchTick } = await import('../server/services/dispatch/loop.ts');
+    const { resetNetworkBlockCache } = await import('../server/services/dispatch/candidates.ts');
+    const { watchIdle, idleInputFingerprint } = await import('../server/services/engineering/watchdog.ts');
+    const account = await createAccount({ provider: 'anthropic', name: `idle-${Math.random().toString(36).slice(2, 8)}` });
+    const worker = await createWorker({ name: `idle-worker-${Math.random().toString(36).slice(2, 8)}`, createdByType: 'SYSTEM', createdById: 'test' });
+    await grantMembership({
+      projectId,
+      principalType: 'WORKER',
+      principalId: worker.id,
+      role: 'MEMBER',
+      scopes: ['project:read', 'queue:claim', 'research:write'],
+      grantedByType: 'SYSTEM',
+      grantedById: 'test',
+    });
+    const routine = await createRoutine({
+      accountId: account.id,
+      routineRef: `trig_idle_${Math.random().toString(36).slice(2, 8)}`,
+      name: 'idle-routine',
+      tokenSecretName: 'IDLE_ROUTER_TEST_SECRET',
+    });
+    await bindRoutineWorker(routine.id, worker.id);
+    await setPolicy({ scope: 'ACCOUNT', scopeId: account.id, target: 1, actor: 'test', reason: 'one slot' });
+    process.env['IDLE_ROUTER_TEST_SECRET'] = 'not-a-real-token';
+    const realFetch = globalThis.fetch;
+    let fires = 0;
+    resetNetworkBlockCache();
+    globalThis.fetch = (async () => {
+      fires += 1;
+      return new Response(JSON.stringify({ claude_code_session_id: `cse_idle_${fires}` }), { status: 200 });
+    }) as typeof globalThis.fetch;
+    try {
+      const manifest = {
+        objective: 'Return the sha-256 of one value carried in this manifest.',
+        why: 'a bounded proof',
+        lineage: { projectId, layerId: null, goal: null, orchestrationId: null },
+        units: [{ key: 'echo', establishes: 'answered', input: 'nonce', transform: 'sha256', dependsOn: [] }],
+        acceptableSources: [],
+        excludedSources: [],
+        evidence: ['one unit result'],
+        outputs: ['the sha-256'],
+        authorizedActions: ['submit the unit result', 'complete this bin'],
+        prohibitedActions: ['anything with an external effect'],
+        budgetUnits: 1,
+        retry: { maxAttempts: 2, backoffSeconds: 30 },
+      } as unknown as BinManifest;
+      const make = async (title: string) =>
+        (
+          await createBin({
+            projectId,
+            kind: 'DETERMINISTIC_CHECK',
+            title,
+            objective: 'do the work',
+            manifest,
+            completionContract: 'DETERMINISTIC_UNITS_V1',
+            createdByType: 'SYSTEM',
+            createdById: 'test',
+            ready: true,
+            maxAttempts: 2,
+          })
+        ).id;
+      // The account's one slot is taken by a fire in flight; the second bin's only surface is at its target.
+      const firedBin = await make('first, fired');
+      expect((await dispatchTick({ burst: 1, projectIds: [projectId] })).fired).toBe(1);
+      const waiting = await make('second, behind the account target');
+      const tick = await dispatchTick({ burst: 4, projectIds: [projectId] });
+      expect(tick.fired).toBe(0);
+      expect(tick.unrouted['ACCOUNT_TARGETS_REACHED']).toBe(1);
+      // The production state: the dispatcher has deferred it for longer than its deferral is trusted.
+      await getDb().run('UPDATE bin_dispatch SET created_at = ? WHERE bin_id = ?', [new Date(Date.now() - 3 * 60 * 60_000).toISOString(), waiting]);
+      await getDb().run("DELETE FROM bin_events WHERE bin_id = ? AND event_type = 'DISPATCH_UNROUTED'", [waiting]);
+
+      const limitedReading = await idleCounts();
+      expect(limitedReading.executableBinIds).not.toContain(waiting);
+      expect(limitedReading.limited?.['ACCOUNT_TARGETS_REACHED'] ?? 0).toBeGreaterThanOrEqual(1);
+
+      // A bin the router would route now is still executable work beside idle capacity.
+      await setPolicy({ scope: 'ACCOUNT', scopeId: account.id, target: 5, actor: 'test', reason: 'room' });
+      const routable = await idleCounts();
+      expect(routable.executableBinIds).toContain(waiting);
+
+      // And an unchanged input is recorded once as an occurrence, then diagnosed rather than repeated. The first fire
+      // was never answered, so past the no-show window it holds no slot and its bin is executable again too.
+      await getDb().run("UPDATE bin_dispatch SET sent_at = ? WHERE bin_id = ? AND state = 'SENT'", [new Date(Date.now() - 20 * 60_000).toISOString(), firedBin]);
+      await getDb().run("DELETE FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'");
+      const first = await watchIdle({ continueWork: false });
+      expect(first.idle).toBe(true);
+      {
+        await getDb().run("UPDATE engineering_interventions SET created_at = ? WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'", [
+          new Date(Date.now() - 60 * 60_000).toISOString(),
+        ]);
+        const second = await watchIdle({ continueWork: false });
+        expect(second.intervened).toBe(true);
+        const rows = await getDb().all<{ task_ref: string; attempted_action: string }>(
+          "SELECT task_ref, attempted_action FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' ORDER BY created_at ASC",
+        );
+        expect(rows).toHaveLength(2);
+        expect(rows[0]!.task_ref).toBe(idleInputFingerprint(first));
+        expect(rows[1]!.task_ref).toBe(rows[0]!.task_ref);
+        expect(rows[1]!.attempted_action).toMatch(/Unchanged input since the last reading; first blocked transition: dispatch /);
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+      delete process.env['IDLE_ROUTER_TEST_SECRET'];
+      resetNetworkBlockCache();
+    }
+  });
+});
