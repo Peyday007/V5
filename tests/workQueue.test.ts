@@ -104,6 +104,28 @@ beforeEach(async () => {
 // ---------------------------------------------------------------------------
 
 describe('atomic claiming', () => {
+  it('limits a filtered native verification retry to one ranked page', async () => {
+    const workTypes = ['RESEARCH_VERIFY'];
+    for (let i = 0; i < 9; i += 1) {
+      await enqueueWork({
+        projectId: projectA, workType: 'RESEARCH_VERIFY', createdByType: 'SYSTEM', requiredScopes: ['queue:claim'],
+      });
+    }
+    const offered: string[] = [];
+    const input = {
+      workerId: workerOne, scopes: scopesFor([projectA]), workTypes, excludeResearchProducer: true, limit: 1,
+      admit: async (item: { id: string }) => {
+        offered.push(item.id);
+        return { ok: false, reason: 'Independent verifier is unavailable' };
+      },
+    };
+    expect(await claimWork({ ...input, systemCommercialFreeLane: true })).toEqual([]);
+    expect(offered).toHaveLength(8);
+    offered.length = 0;
+    expect(await claimWork(input)).toEqual([]);
+    expect(offered).toHaveLength(9);
+  });
+
   it('reaches claimable work behind a head of the queue its admit rule declines', async () => {
     // Production, 2026-11-04 20:56Z → 00:05Z: the free lane claimed nothing for three hours
     // with 34 of its own items queued, because the top eight by priority were work it must

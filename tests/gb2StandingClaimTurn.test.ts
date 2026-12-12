@@ -1,3 +1,6 @@
+import { freeLaneSkips } from '../server/services/freeLane/worker.ts';
+import { createProject } from '../server/repos/projects.ts';
+import { cancelWork } from '../server/repos/workQueue.ts';
 import { standingVerifierAdmissionReadings } from '../server/services/freeLane/worker.ts';
 import { processReadings } from '../server/services/infra/incidents.ts';
 import { setTimeout as waitForAsyncWork } from 'node:timers/promises';
@@ -369,13 +372,20 @@ it.each([
   });
 }, 30_000);
 
+it('recovers a saturated verifier window in rank order without expanding standing authority', async () => {
+  await verifyReservedFixture({
+    waitForPreferred: true, researchRoute: 'fixture-a', verifyRoute: 'fixture-b', rankedBacklog: true,
+  });
+}, 30_000);
+
 async function verifyReservedFixture({
-  waitForPreferred, researchRoute, verifyRoute, checkerGate,
+  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog,
 }: {
   waitForPreferred: boolean;
   researchRoute: string;
   verifyRoute: string;
   checkerGate?: 'held default' | 'unfit default';
+  rankedBacklog?: boolean;
 }): Promise<void> {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
@@ -504,6 +514,95 @@ async function verifyReservedFixture({
     expect(unfit.has(`${researchRoute}|RESEARCH_VERIFY`)).toBe(true);
     expect(unfit.has(`${verifyRoute}|RESEARCH_VERIFY`)).toBe(false);
   }
+  if (rankedBacklog) {
+    expect(verification).toMatchObject({ priority: 7, targetWorkerId: null, leaseGeneration: 0, attemptCount: 0 });
+    const checker = workers[1]!;
+    const foregroundSize = 60;
+    const addVerifier = async (producerWorkerId: string, priority: number, refunded = false) => {
+      const addResearch = await ordinaryResearch(projectId, layerId);
+      const producer = await addResearch(8);
+      const [lease] = await claimWork({
+        workerId: producerWorkerId, orchestrationId: producer.orchestrationId, workTypes: ['RESEARCH_FRAGMENT'],
+        scopes: [{ projectId, scopes: workType('RESEARCH_FRAGMENT').requiredScopes }],
+      });
+      expect(lease).toMatchObject({ workItemId: producer.id });
+      const proof = { ...lease!, workerId: producerWorkerId };
+      if (refunded) {
+        expect(await releaseWork(proof, 'Refunded foreground fixture')).toMatchObject({ ok: true });
+        await cancelWork(producer.id, 'Producer lease history is preserved across its replacement');
+      } else {
+        expect(await completeWork(proof, { summary: 'Foreground claims fixture' })).toMatchObject({ ok: true });
+      }
+      await updateFragment(producer.fragmentId!, { status: 'VALIDATING' });
+      const item = await enqueueWork({
+        projectId, orchestrationId: producer.orchestrationId, fragmentId: producer.fragmentId, workType: 'RESEARCH_VERIFY',
+        requiredScopes: workType('RESEARCH_VERIFY').requiredScopes, createdByType: 'SYSTEM', priority,
+      });
+      return { item, producer };
+    };
+    const { item: mixed, producer: mixedProducer } = await addVerifier(workers[0]!.workerId, 9);
+    await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', mixed.id]);
+    await recordBinEvent({
+      eventType: 'FREE_LANE_ITEM', projectId, workItemId: mixedProducer.id, workloadClass: 'RESEARCH_FRAGMENT',
+      outcome: 'SUBMITTED', reason: 'model fixture-a', measures: { servedBy: [...config.models] },
+    });
+    resetFreeLaneFitness();
+    for (let index = 0; index < foregroundSize; index += 1) {
+      await addVerifier(checker.workerId, 9, index === 0);
+    }
+    const { item: ordinary } = await addVerifier(workers[0]!.workerId, 8);
+    await insertClaims([{
+      orchestrationId: ordinary.orchestrationId!, fragmentId: ordinary.fragmentId!, passId: null, passKey: 'TARGETED',
+      claim: structure, sourceUrl: url, sourceTitle: 'Fixture text', sourcePublisher: 'Fixture',
+      evidenceExcerpt: page, evidenceLocator: 'section 1', evidenceLane: 'sub_structure',
+      sourceDate: '2026-12-01', retrievedAt: '2026-12-01', confidence: 0.8, validationState: 'SOURCED',
+      validationDetail: null, sourced: true, accepted: false, contentHash: 'higher-rank-ordinary-fixture',
+    }]);
+    const foreign = await createProject({ name: 'Unassigned verifier project', slug: 'unassigned-verifier-fixture' });
+    const unreachable = await enqueueWork({
+      projectId: foreign.id, workType: 'RESEARCH_VERIFY', requiredScopes: workType('RESEARCH_VERIFY').requiredScopes,
+      createdByType: 'SYSTEM', priority: 9,
+    });
+    resetFreeLaneMemberships();
+    const producerRefusals = () => Object.entries(freeLaneSkips())
+      .find(([reason]) => reason.startsWith(`${checker.model}: NOT_INDEPENDENT:`))?.[1] ?? 0;
+    const filteredCalls = (queries: ReadonlyArray<readonly unknown[]>) => queries.filter(([sql]) =>
+      typeof sql === 'string' && sql.includes('AND (SELECT 1 FROM work_items f JOIN work_leases l'),
+    ).length;
+    const all = vi.spyOn(getDb(), 'all');
+    const mixedBefore = producerRefusals();
+    expect((await take(1)).claimed).toBeNull();
+    expect(producerRefusals() - mixedBefore).toBe(55 + 9);
+    expect(filteredCalls(all.mock.calls)).toBe(0);
+    expect(await listLeases(mixed.id)).toEqual([]);
+    await cancelWork(mixed.id, 'Remove the fixture model refusal to isolate immutable principal refusals');
+    all.mockClear();
+    const before = producerRefusals();
+    expect(await take(1)).toMatchObject({ claimed: { workItemId: ordinary.id } });
+    expect(filteredCalls(all.mock.calls)).toBe(1);
+    all.mockRestore();
+    expect(producerRefusals() - before).toBe(56);
+    expect(await listLeases(ordinary.id)).toEqual([expect.objectContaining({ workerId: checker.workerId })]);
+    expect(await listLeases(verification!.id)).toEqual([]);
+    expect(await listLeases(unreachable.id)).toEqual([]);
+
+    const mission = await getMissionByOrchestration(reserved.orchestrationId);
+    expect(mission?.reservationId).toBeTruthy();
+    const expired = '2000-01-01T00:00:00.000Z';
+    await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [expired, mission!.reservationId]);
+    expect(await getReservation(mission!.reservationId!)).toMatchObject({ state: 'HELD', expiresAt: expired });
+
+    const routesBeforeStop = verificationRoutes.length;
+    vi.stubEnv('BRAIN_GB2_STOP', '1');
+    expect((await take(1)).claimed).toBeNull();
+    expect(await listLeases(verification!.id)).toEqual([]);
+    expect(verificationRoutes).toHaveLength(routesBeforeStop);
+    expect(standingVerifierAdmissionReadings()).toContainEqual(expect.objectContaining({
+      workItemId: verification!.id, workerId: checker.workerId, leaseGeneration: 0,
+      stage: 'REFUSED', reason: 'STANDING_AUTHORITY_UNAVAILABLE',
+    }));
+    vi.stubEnv('BRAIN_GB2_STOP', undefined);
+  }
   expect(await take(1)).toMatchObject({ ok: true, claimed: { workItemId: verification!.id } });
   expect(new Set(verificationRoutes)).toEqual(new Set([verifyRoute]));
   expect(standingVerifierAdmissionReadings().filter((reading) => reading.workItemId === verification!.id && reading.workerId === workers[1]!.workerId)).toEqual([
@@ -524,6 +623,16 @@ async function verifyReservedFixture({
   expect(claims).toHaveLength(2);
   expect(claims.every((claim) => claim.accepted)).toBe(true);
 
+  if (rankedBacklog) {
+    const remaining = await getDb().get<{ n: number | string }>(
+      "SELECT COUNT(*) AS n FROM work_items WHERE project_id = ? AND work_type = 'RESEARCH_VERIFY' AND priority = 9 AND state = 'QUEUED' AND lease_generation = 0",
+      [projectId],
+    );
+    expect(Number(remaining?.n)).toBe(60);
+    await getDb().run("UPDATE work_items SET available_at = '9999-01-01T00:00:00.000Z' WHERE project_id = ? AND work_type = ?", [
+      projectId, 'RESEARCH_VERIFY',
+    ]);
+  }
   if (checkerGate === 'held default') resetRouteHealth();
 
   // Isolate ordinary claim eligibility from the synthesis stage that the verified
