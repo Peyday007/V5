@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { getDb, outsideTransaction } from '../server/db/database.ts';
 import { createWorker } from '../server/repos/identity.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { getMissionByOrchestration } from '../server/repos/russellMissions.ts';
+import { getMissionByOrchestration, renewLiveMissionReservations, STALLED_HOLD_HOURS } from '../server/repos/russellMissions.ts';
+import { authorityNow, getReservation, readmitReservationOutcome, reserve, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { createFragments, createOrchestration, currentFragments, getOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
 import { cancelWork, claimWork, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, proveLeaseOwnership, releaseWork } from '../server/repos/workQueue.ts';
@@ -298,4 +299,148 @@ it.skipIf(testDatabaseKind !== 'postgres')('loses the generation CAS to a concur
   expect(await getWorkItem(fixture.verify.id)).toMatchObject({ state: 'LEASED', workerId: distinct.id, leaseGeneration: 1 });
   expect(await listFragments(packet.orchestrationId)).toMatchObject([{ id: fixture.fragment.id, status: 'VALIDATING' }]);
   expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
+}, 30_000);
+
+it.skipIf(testDatabaseKind !== 'postgres')('leaves the expired standing hold unchanged when a concurrent verifier wins the generation CAS', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const distinct = await createWorker({ name: 'racing-independent-fixture-worker', createdByType: 'SYSTEM', createdById: 'test' });
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  const db = getDb();
+  const originalRun = db.run.bind(db);
+  let raced = false;
+  vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+    if (!raced && sql.includes("AND state = 'QUEUED' AND attempt_count = 0 AND lease_generation = 0")) {
+      raced = true;
+      await outsideTransaction(async () => {
+        const [lease] = await fixture.take(distinct.id, 'RESEARCH_VERIFY');
+        expect(lease).toMatchObject({ workItemId: fixture.verify.id, leaseGeneration: 1 });
+      });
+    }
+    return await originalRun(sql, params);
+  });
+  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  expect(raced).toBe(true);
+  expect(await getWorkItem(fixture.verify.id)).toMatchObject({ state: 'LEASED', workerId: distinct.id, leaseGeneration: 1 });
+  expect(await listFragments(packet.orchestrationId)).toMatchObject([{ id: fixture.fragment.id, status: 'VALIDATING' }]);
+  expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
+  expect(await getReservation(reservation.id)).toEqual(reservation);
+}, 30_000);
+
+async function lapseStalledHold(orchestrationId: string) {
+  const mission = (await getMissionByOrchestration(orchestrationId))!;
+  await getDb().run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [
+    new Date(Date.now() - (STALLED_HOLD_HOURS + 1) * 3_600_000).toISOString(), orchestrationId,
+  ]);
+  await renewLiveMissionReservations(10);
+  const reservation = (await getReservation(mission.reservationId!))!;
+  expect(reservation.expiresAt <= authorityNow()).toBe(true);
+  return reservation;
+}
+
+it('readmits the stalled standing hold for one ordinary repair and preserves the original evidence', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+
+  expect(await concludeUnworkablePackets(10)).toEqual([{ orchestrationId: packet.orchestrationId, retired: 1 }]);
+  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  const attempts = await listFragments(packet.orchestrationId);
+  expect(attempts).toMatchObject([
+    { id: fixture.fragment.id, status: 'BLOCKED' },
+    { attempt: 2, parentFragmentId: fixture.fragment.id, status: 'QUEUED' },
+  ]);
+  expect(await listClaimsForFragment(attempts[1]!.id)).toEqual([]);
+  const runningPacket = await getOrchestration(packet.orchestrationId);
+  expect(runningPacket).toMatchObject({ status: 'RESEARCHING' });
+  await renewLiveMissionReservations(10);
+  expect((await getReservation(reservation.id))!.expiresAt > authorityNow()).toBe(true);
+  expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
+  expect(await listLeases(fixture.research.id)).toEqual(fixture.leases);
+});
+
+it('rolls back retirement of a stalled verifier when the standing mission slot is occupied', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const occupyingHold = await reserve({
+    goalId: reservation.goalId, kind: 'MISSION', idempotencyKey: 'fixture-occupied-stall-recovery',
+  });
+  expect(occupyingHold.ok).toBe(true);
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  await expectSweepPreserves(packet, fixture);
+  expect(roleWitness).toHaveBeenCalledOnce();
+  expect(await getReservation(reservation.id)).toEqual(reservation);
+});
+
+it.each(['STOP', 'REVOKED'])('preserves a stalled verifier under %s standing authority', async (condition) => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const grant = (await getActiveSystemCommercialDiscoveryGrant(packet.projectId))!;
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  if (condition === 'STOP') {
+    vi.stubEnv('BRAIN_GB2_STOP', '1');
+  } else {
+    expect(await revokeGoal({
+      goalId: grant.id, actorUserId: grant.createdByUserId, reason: 'fixture revoked standing authority',
+    })).toBe(true);
+  }
+  await expectSweepPreserves(packet, fixture);
+  expect(await getReservation(reservation.id)).toEqual(reservation);
+});
+
+it.skipIf(testDatabaseKind !== 'postgres')('serializes stalled recovery against a distinct readmission and publishes fresh progress with its hold', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const competing = await reserve({
+    goalId: reservation.goalId, kind: 'MISSION', idempotencyKey: 'fixture-distinct-lapsed-hold',
+  });
+  expect(competing.ok).toBe(true);
+  await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [
+    reservation.expiresAt, competing.reservation!.id,
+  ]);
+
+  const db = getDb();
+  const originalRun = db.run.bind(db);
+  let competingReadmit: Promise<string> | undefined;
+  let startCompetingLock!: () => void;
+  const competingLockReached = new Promise<void>((resolve) => { startCompetingLock = resolve; });
+  let paused = false;
+  vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+    if (paused && sql.includes('pg_advisory_xact_lock')) startCompetingLock();
+    const result = await originalRun(sql, params);
+    if (!paused && sql.includes('SELECT COALESCE(SUM(amount), 0)') && params?.[1] === reservation.id) {
+      paused = true;
+      // A second connection sees neither readmission nor replacement yet.
+      await outsideTransaction(async () => {
+        expect(await getReservation(reservation.id)).toEqual(reservation);
+        expect(await listFragments(packet.orchestrationId)).toMatchObject([{ id: fixture.fragment.id }]);
+        await renewLiveMissionReservations(10);
+      });
+      competingReadmit = outsideTransaction(() => readmitReservationOutcome(competing.reservation!.id));
+      await Promise.race([competingReadmit, competingLockReached]);
+    }
+    return result;
+  });
+
+  expect(await concludeUnworkablePackets(10)).toEqual([{ orchestrationId: packet.orchestrationId, retired: 1 }]);
+  expect(paused).toBe(true);
+  expect(await competingReadmit).toBe('REFUSED');
+  await renewLiveMissionReservations(10);
+  expect((await getReservation(reservation.id))!.expiresAt > authorityNow()).toBe(true);
+  expect((await getReservation(competing.reservation!.id))!.expiresAt <= authorityNow()).toBe(true);
+  expect(await listFragments(packet.orchestrationId)).toMatchObject([
+    { id: fixture.fragment.id, status: 'BLOCKED' },
+    { attempt: 2, parentFragmentId: fixture.fragment.id, status: 'QUEUED' },
+  ]);
 }, 30_000);

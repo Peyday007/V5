@@ -39,10 +39,10 @@
  * refuses to queue a PLANNED fragment.
  */
 import { goalDiveSql, goalIdeaSql, goalPriceSql, liveGoalOpeningIdsSql } from '../goals/goalWork.ts';
-import { getMissionByOrchestration } from '../../repos/russellMissions.ts';
+import { getMissionByOrchestration, STALLED_HOLD_HOURS } from '../../repos/russellMissions.ts';
 import { envelopeAvailable, getApprovalEnvelope, planFitsEnvelope } from './approvalEnvelope.ts';
 import { getProject } from '../../repos/projects.ts';
-import { authorityNow, getGoal, getReservation } from '../../repos/russellAuthority.ts';
+import { authorityNow, getGoal, getReservation, readmitReservation, withReservationAdmission } from '../../repos/russellAuthority.ts';
 import { dependencyKeys } from '../../domain/dependencies.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { getActiveSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
@@ -3172,13 +3172,18 @@ interface StandingVerificationCandidate {
   orchestration_id: string;
   grant_id: string;
   reservation_id: string;
+  stalled_hold: number;
 }
+
+class StandingVerificationReadmissionRefused extends Error {}
 
 async function standingVerificationCandidate(lock = false): Promise<StandingVerificationCandidate | undefined> {
   const db = getDb();
   const now = authorityNow();
+  const stalledBefore = new Date(Date.parse(now) - STALLED_HOLD_HOURS * 3_600_000).toISOString();
   return await db.get<StandingVerificationCandidate>(
-    `SELECT w.id AS work_id, f.id AS fragment_id, o.id AS orchestration_id, g.id AS grant_id, h.id AS reservation_id
+    `SELECT w.id AS work_id, f.id AS fragment_id, o.id AS orchestration_id, g.id AS grant_id, h.id AS reservation_id,
+            CASE WHEN h.expires_at <= ? AND o.updated_at < ? THEN 1 ELSE 0 END AS stalled_hold
        FROM industry_rounds r
        JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
        JOIN russell_goals g ON g.id = m.goal_id AND g.project_id = r.project_id
@@ -3189,7 +3194,8 @@ async function standingVerificationCandidate(lock = false): Promise<StandingVeri
       WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP' AND r.cash_mode_id IS NULL
         AND r.node_id IS NULL AND r.bucket_id IS NULL AND r.opportunity_id IS NULL
         AND m.state = 'RUNNING' AND g.state = 'ACTIVE'
-        AND h.kind = 'MISSION' AND h.state = 'HELD' AND h.idempotency_key = m.idempotency_key AND h.expires_at > ?
+        AND h.kind = 'MISSION' AND h.state = 'HELD' AND h.idempotency_key = m.idempotency_key
+        AND (h.expires_at > ? OR o.updated_at < ?)
         AND o.status = 'RESEARCHING' AND o.provider = 'WORKER' AND o.approval_envelope_id = 'RUSSELL_INDUSTRY_MAP_V1'
         AND o.approval_envelope_authorized_by = g.created_by_user_id
         AND f.status = 'VALIDATING' AND f.attempt = 1 AND f.attempt < f.max_repairs
@@ -3201,14 +3207,14 @@ async function standingVerificationCandidate(lock = false): Promise<StandingVeri
                            AND other.id <> w.id AND other.state IN ('QUEUED', 'LEASED'))
         AND NOT EXISTS (SELECT 1 FROM research_passes pass WHERE pass.fragment_id = f.id AND pass.pass_key = 'VERIFICATION')
         AND NOT EXISTS (SELECT 1 FROM idempotency_operations effect WHERE effect.work_item_id = w.id)
-      ORDER BY r.opened_at, r.id, w.id LIMIT 1
+      ORDER BY stalled_hold, r.opened_at, r.id, w.id LIMIT 1
       ${lock && db.dialect === 'postgres' ? 'FOR UPDATE OF r, m, g, h, o, f' : ''}`,
-    [SYSTEM_COMMERCIAL_PROJECT_ID, now, queueNow()],
+    [now, stalledBefore, SYSTEM_COMMERCIAL_PROJECT_ID, now, stalledBefore, queueNow()],
   );
 }
 
 /** Resume one dedicated bootstrap whose exact verifier is excluded by both native research leases. */
-async function retireStandingVerification(): Promise<string | null> {
+async function retireStandingVerification(): Promise<{ orchestrationId: string; advanced: boolean } | null> {
   if (!systemCommercialDiscoveryEnabled()) return null;
   const candidate = await standingVerificationCandidate();
   if (!candidate) return null;
@@ -3218,9 +3224,10 @@ async function retireStandingVerification(): Promise<string | null> {
   const pair = await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (!pair || pair.researcherWorkerId === pair.verifierWorkerId) return null;
   const db = getDb();
-  return await db.transaction(async () => {
+  const retire = async () => {
     const current = await standingVerificationCandidate(true);
-    if (!current || current.work_id !== candidate.work_id || current.fragment_id !== candidate.fragment_id) return null;
+    if (!current || current.work_id !== candidate.work_id || current.fragment_id !== candidate.fragment_id ||
+        current.grant_id !== candidate.grant_id || current.reservation_id !== candidate.reservation_id) return null;
     const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
     if (!grant || grant.id !== current.grant_id) return null;
     const holders = await db.all<{ worker_id: string }>(
@@ -3241,13 +3248,37 @@ async function retireStandingVerification(): Promise<string | null> {
     if (claims.length === 0 || claims.some((claim) => claim.accepted) ||
         plan.strategies.every((strategy) => strategy === 'MARK_UNRESOLVED')) return null;
     const reservation = await getReservation(current.reservation_id);
-    if (!reservation || reservation.expiresAt <= authorityNow()) return null;
+    if (!reservation || reservation.state !== 'HELD') return null;
+    const needsReadmission = reservation.expiresAt <= authorityNow();
+    // The hold must already have lapsed on a stalled packet before the role witness.
+    if (needsReadmission && (!candidate.stalled_hold || !current.stalled_hold)) return null;
 
     // A claim that wins after the role read changes the generation. Leave its
     // owner alone. Preserve the unjudged claims exactly for the original attempt.
     if (!(await cancelWork(current.work_id, reason, { onlyNeverLeased: true })).ok) return null;
+    // Retire and readmit atomically. Refusal rolls back the cancellation, and a
+    // verifier that won the claim above never causes a reservation write.
+    if (needsReadmission && !await readmitReservation(current.reservation_id)) {
+      throw new StandingVerificationReadmissionRefused();
+    }
     await updateFragment(fragment.id, { status: 'BLOCKED', blockedReason: reason, completedAt: queueNow() });
-    return current.orchestration_id;
+    if (needsReadmission) {
+      // Hold, ordinary replacement and its progress timestamp become visible
+      // together. Renewal must never see a revived hold on the old idle age.
+      const resumed = await advancePacket(orchestration.id);
+      if (!resumed.enqueued.some((item) => item.workType === 'RESEARCH_FRAGMENT')) {
+        throw new StandingVerificationReadmissionRefused();
+      }
+      await updateOrchestration(orchestration.id, { status: 'RESEARCHING' });
+    }
+    return { orchestrationId: current.orchestration_id, advanced: needsReadmission };
+  };
+  const retirement = candidate.stalled_hold
+    ? withReservationAdmission(candidate.grant_id, 'MISSION', retire)
+    : db.transaction(retire);
+  return retirement.catch((error: unknown) => {
+    if (error instanceof StandingVerificationReadmissionRefused) return null;
+    throw error;
   });
 }
 
@@ -3409,8 +3440,9 @@ export async function concludeUnworkablePackets(
   }
   const strandedStanding = await retireStandingVerification();
   if (strandedStanding) {
-    await advancePacket(strandedStanding);
-    out.push({ orchestrationId: strandedStanding, retired: 1 });
+    const { orchestrationId, advanced } = strandedStanding;
+    if (!advanced) await advancePacket(orchestrationId);
+    out.push({ orchestrationId, retired: 1 });
   }
   // Same tick, same owner: a live packet with nothing outstanding and no recent
   // movement is advanced too. Not reported as retirement — nothing was retired.
