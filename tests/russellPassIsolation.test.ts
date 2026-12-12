@@ -37,11 +37,23 @@ vi.mock('../server/repos/russellMissions.ts', async (importOriginal) => {
   };
 });
 
+const discovery = vi.hoisted(() => ({ waiting: null as Promise<void> | null, projectId: '' }));
+vi.mock('../server/services/cash/discovery.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../server/services/cash/discovery.ts')>();
+  return {
+    ...actual,
+    runDiscovery: async (...args: Parameters<typeof actual.runDiscovery>) => {
+      if (args[0] === discovery.projectId && discovery.waiting) await discovery.waiting;
+      return actual.runDiscovery(...args);
+    },
+  };
+});
+
 import { freshProject, teardown, type TestProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createResearchGoal } from '../server/repos/russellAuthority.ts';
-import { tick } from '../server/services/russell/loop.ts';
+import { hungRussellPasses, tick } from '../server/services/russell/loop.ts';
 
 let fixture: TestProject;
 
@@ -133,4 +145,33 @@ describe('a pass that guards the launch', () => {
       renewal.fail = false;
     }
   });
+});
+
+it('records the active project kernel phase and progress when its real pass times out', async () => {
+  vi.stubEnv('BRAIN_RUSSELL_PASS_LIMIT_MS', '1000');
+  let resume!: () => void;
+  discovery.projectId = fixture.project.id;
+  discovery.waiting = new Promise<void>((resolve) => { resume = resolve; });
+  try {
+    const report = await tick('kernel-timeout-context');
+    const failure = report.passFailures.find(({ pass }) => pass === 'project-kernels');
+    expect(failure?.error).toMatch(new RegExp(String.raw`^discovery \d+s on ${fixture.project.id} \(0/1 processed\): did not settle within 1 s`));
+    const cycle = await getDb().get<{ last_error: string | null }>('SELECT last_error FROM russell_cycle');
+    expect(cycle?.last_error).toContain(`project-kernels: ${failure?.error}`);
+    expect(hungRussellPasses()).toContain('project-kernels');
+
+    const timeoutDetail = failure!.error.split(': did not settle')[0];
+    const skipped = await tick('kernel-timeout-context');
+    const skippedFailure = skipped.passFailures.find(({ pass }) => pass === 'project-kernels');
+    expect(skippedFailure?.error).toMatch(/^skipped: its run from .* has not settled/);
+    expect(skippedFailure?.error).toContain(`; at timeout: ${timeoutDetail}`);
+    const nextCycle = await getDb().get<{ last_error: string | null }>('SELECT last_error FROM russell_cycle');
+    expect(nextCycle?.last_error).toContain(`project-kernels: ${skippedFailure?.error}`);
+  } finally {
+    resume();
+    discovery.waiting = null;
+    discovery.projectId = '';
+    vi.unstubAllEnvs();
+    await vi.waitFor(() => expect(hungRussellPasses()).not.toContain('project-kernels'));
+  }
 });

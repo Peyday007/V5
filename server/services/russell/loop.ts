@@ -972,9 +972,10 @@ export async function runPass(
   }
   const hung = hungPasses.get(name);
   if (hung) {
+    const detail = hung.timeoutDetail ? `; at timeout: ${hung.timeoutDetail}` : '';
     report.passFailures.push({
       pass: name,
-      error: `skipped: its run from ${hung} has not settled, and a pass never runs twice at once`,
+      error: (`skipped: its run from ${hung.startedAt} has not settled, and a pass never runs twice at once` + detail).slice(0, 300),
     });
     return false;
   }
@@ -984,7 +985,10 @@ export async function runPass(
     );
     return true;
   } catch (error) {
-    const detail = error instanceof PassTimedOut && timeoutContext ? `${timeoutContext()}: ` : '';
+    const timeoutDetail = error instanceof PassTimedOut ? timeoutContext?.().slice(0, 180) : undefined;
+    const pending = hungPasses.get(name);
+    if (pending && timeoutDetail) pending.timeoutDetail = timeoutDetail;
+    const detail = timeoutDetail ? `${timeoutDetail}: ` : '';
     const message = (detail + (error instanceof Error ? error.message : String(error))).slice(0, 300);
     report.passFailures.push({
       pass: name,
@@ -1008,7 +1012,7 @@ const INFRA_MARK = 'infra: ';
  * the same pass is skipped, so nothing runs twice at once.
  */
 export const RUSSELL_PASS_LIMIT_MS = 5 * 60_000;
-const hungPasses = new Map<string, string>();
+const hungPasses = new Map<string, { startedAt: string; timeoutDetail?: string }>();
 
 export class PassTimedOut extends Error {}
 
@@ -1028,7 +1032,7 @@ async function boundedPass(name: string, run: (mayBegin: () => boolean) => Promi
   try {
     const outcome = await Promise.race([work.then(() => 'DONE' as const), limit]);
     if (outcome === 'TIMED_OUT') {
-      hungPasses.set(name, started);
+      hungPasses.set(name, { startedAt: started });
       void work.catch(() => undefined).finally(() => hungPasses.delete(name));
       throw new PassTimedOut(`did not settle within ${Math.round(limitMs / 1000)} s; the tick went on without it`);
     }
@@ -2196,6 +2200,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * Failures here are contained to the project: a frontier is a reading, and
      * losing one must never stop the tick from finishing missions.
      */
+    const projectProgress = { projectId: '', phase: 'frontier', since: performance.now(), processed: 0, total: 0 };
+    const projectPhase = (phase: string) => {
+      projectProgress.phase = phase;
+      projectProgress.since = performance.now();
+    };
     await runPass(report, 'project-kernels', async () => {
       await runPass(report, 'frontier', async () => {
       for (const project of await listProjects()) {
@@ -2256,6 +2265,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
        * shortlist round (`services/feeds/run.ts`). Off until the cheap lane is
        * configured. Its own failure domain, and deferred under pressure.
        */
+      projectPhase('feeds');
       await runPass(report, 'feeds', async () => {
         if (!laneConfig()) return;
         const pulled = await pullDueFeeds();
@@ -2281,8 +2291,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
         }
       });
       // A live goal's projects first, newest first (`goalProjectsFirst`): the walk is serial and long.
+      projectPhase('project list');
       const walk = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
+      projectProgress.total = walk.length;
       for (const project of walk) {
+        projectProgress.projectId = project.id;
         // The five kernels start new questions; under database pressure they
         // wait (`db/pressure.ts`). Discovery does not stop under pressure: its
         // opening is one insert per bucket per day and its harvest files work
@@ -2292,6 +2305,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
         // advances work already in flight.
         const shedKernels = shedding(report, `discovery-and-kernels ${project.id}`);
         try {
+          projectPhase('discovery');
           const run = await runDiscovery(project.id, { sweep: !shedKernels });
           for (const failure of run.failures) {
             report.passFailures.push({ pass: `cash-discovery ${project.id}`, error: failure });
@@ -2359,6 +2373,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
            * gate and all three audit roles, and its envelope forbids contacting,
            * quoting for or hiring anyone by name.
            */
+          projectPhase('labor');
           const labor = await runLaborKernel(project.id);
           if (
             labor.opened.length > 0 ||
@@ -2415,6 +2430,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
            * machinery Cash Mode already has, so there is no second lifecycle
            * here and no second work queue.
            */
+          projectPhase('dealflow');
           const dealflow = await runDealflowKernel(project.id);
           if (
             dealflow.opened.length > 0 ||
@@ -2469,6 +2485,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
            * the machinery Cash Mode already has, so there is no second lifecycle
            * here and no second work queue.
            */
+          projectPhase('puzzle');
           const puzzle = await runPuzzleKernel(project.id);
           if (
             puzzle.opened.length > 0 ||
@@ -2538,6 +2555,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
            * that this company holds a capability: that is a person's, and there
            * is no path to it from here.
            */
+          projectPhase('manufacturing');
           const programme = await runManufacturingKernel(project.id);
           if (
             programme.opened.length > 0 ||
@@ -2587,6 +2605,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
            * gates nothing: an open need is a valid execution state and Brain
            * carries on around it.
            */
+          projectPhase('cash operations');
           const operated = await withGoalLimitsMemo(() => operate(project.id));
           for (const failure of operated.failures) {
             report.passFailures.push({ pass: `cash ${failure.step} ${project.id}`, error: failure.error });
@@ -2637,6 +2656,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
            * their research (`cash/retireListings.ts`). Derived from rows, so it
            * reaches what was filed before the rule, and idempotent.
            */
+          projectPhase('retire listings');
           const retired = await retireMarketplaceListings(project.id);
           if (
             retired.archived.length + retired.needsWithdrawn.length + retired.candidatesRejected.length +
@@ -2655,11 +2675,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
            * work physically — is stopped (`cash/retireListings.ts`), so its
            * fleet slots go to openings that can still become a sale.
            */
+          projectPhase('release research');
           await releaseUnworthyResearch(project.id, cashNow());
         } catch {
           /* retried next tick */
         }
+        projectProgress.processed++;
       }
+    }, undefined, () => {
+      const { projectId, phase, since, processed, total } = projectProgress;
+      return `${phase} ${Math.round((performance.now() - since) / 1000)}s${projectId ? ` on ${projectId} (${processed}/${total} processed)` : ''}`;
     });
 
     const industryProgress = { projectId: '', phase: 'project list', since: performance.now(), processed: 0, total: 0 };
