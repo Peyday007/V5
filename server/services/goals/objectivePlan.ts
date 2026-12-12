@@ -1903,13 +1903,18 @@ async function readInputs(
   evidence.push(...linkedEvidence);
   const answers = await objectiveAnswers(goal, read);
   evidence.push(...answers);
+  // The mapper projects an unstarted execution window onto the current clock.
+  // Its duration is the input until execution anchors a calendar deadline.
+  const relativeDeadlineDays = !goal.executionStartedAt && (goal.executionWindowDays ?? 0) > 0
+    ? goal.executionWindowDays
+    : null;
   const digest = createHash('sha256')
     .update(
       JSON.stringify({
         t: goal.title,
         i: goal.intent,
         o: goal.outcome,
-        d: goal.dueAt,
+        d: relativeDeadlineDays === null ? goal.dueAt : { daysFromExecutionStart: relativeDeadlineDays },
         p: goal.projectId,
         l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort(),
         // A link can be corrected in place under its original source reference.
