@@ -950,6 +950,8 @@ export interface RefereeSubject {
   claim?: Omit<Claim, 'intent'> | null;
   /** What the work is optimizing, in the referee's terms: the owner's outcome, or an intermediate milestone. */
   optimizes?: Subject | null;
+  /** The words `optimizes` was read from (`milestoneEvidence`), named in an OPTIMIZES_MILESTONE divergence. */
+  optimizesBecause?: string | null;
   /** The independent semantic auditor's judgment, when one was made (it read the verbatim intent, no summary). */
   semantic?: { verdict: 'FAITHFUL' | 'DIVERGES'; divergence: string | null; evaluator: string; readSummary: boolean } | null;
   /** Whether this transition needs a semantic judgment before it may be ACCEPTED (completion of owner work does). */
@@ -1015,23 +1017,47 @@ export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
 }
 
 /**
+ * The wordings that state an intermediate milestone as the work's end. There is deliberately no exemption for a score or
+ * research said to belong to a person: the recorded hold on the Detroit persona goal
+ * (FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE, 2026-12-02 01:45Z) was read from the Admin
+ * `research enforce` probe's deliberate drift purpose, not from that goal's stored words — which name no score and no
+ * research (tests/failureMemoryMilestoneSubject.test.ts reads them). An exemption would only widen what passes the
+ * referee, so the reader holds every wording it held before one was proposed (base 0202207).
+ */
+const MILESTONE_PATTERNS: ReadonlyArray<{ subject: Subject; re: RegExp }> = [
+  { subject: 'SOFTWARE_RELEASE', re: /^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/ },
+  // Queue or backlog clearance in any wording ("clear the research queue", "drain our backlog", "the queue reads zero"),
+  // but not a business's own backlog of orders or work for customers ("clear the backlog of orders").
+  { subject: 'PROGRESS', re: /\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/ },
+  // Tests, CI, a score or a benchmark.
+  { subject: 'PROGRESS', re: /\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/ },
+  // Finishing research.
+  { subject: 'RESEARCH_OUTCOME', re: /\b(?:finish|complete|close) (?:the )?research\b/ },
+];
+
+/**
  * What a piece of work says it is for, read from its own objective text: an intermediate milestone (merging, deploying,
  * clearing a queue, passing tests or a benchmark, finishing research) when that is its stated end, or null when the
- * text names an outcome (or nothing recognisable). Used where the work is dispatched, reviewed and released, so a task
- * whose aim is a proxy is detected before it is optimized.
+ * text names an outcome (or nothing recognisable) — with the phrase the reading rests on, so a refusal can say which
+ * words it read. Used where the work is dispatched, reviewed and released, so a task whose aim is a proxy is detected
+ * before it is optimized.
  */
-export function milestoneOf(text: string | null | undefined): Subject | null {
+export function milestoneEvidence(text: string | null | undefined): { subject: Subject; phrase: string } | null {
   const t = (text ?? '').toLowerCase();
   if (!t.trim()) return null;
   // The text names the owner's outcome as its end: not a milestone, whatever steps it mentions on the way.
   if (/\b(?:so that|in order to|to make|until)\b[^.]*\b(?:plan|planner|owner|outcome|production (?:works|serves|refuses)|works on production)\b/.test(t)) return null;
-  if (/^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/.test(t)) return 'SOFTWARE_RELEASE';
-  // Queue or backlog clearance in any wording ("clear the research queue", "drain our backlog", "the queue reads zero"),
-  // but not a business's own backlog of orders or work for customers ("clear the backlog of orders").
-  if (/\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/.test(t)) return 'PROGRESS';
-  if (/\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/.test(t)) return 'PROGRESS';
-  if (/\b(?:finish|complete|close) (?:the )?research\b/.test(t) && !/\bplan\b/.test(t)) return 'RESEARCH_OUTCOME';
+  for (const { subject, re } of MILESTONE_PATTERNS) {
+    if (subject === 'RESEARCH_OUTCOME' && /\bplan\b/.test(t)) continue;
+    const m = re.exec(t);
+    if (m) return { subject, phrase: m[0].trim() };
+  }
   return null;
+}
+
+/** `milestoneEvidence`'s subject alone (pure). */
+export function milestoneOf(text: string | null | undefined): Subject | null {
+  return milestoneEvidence(text)?.subject ?? null;
 }
 
 export function refereeVerdict(subject: RefereeSubject, governing: OwnerIntent | null): RefereeVerdict {
@@ -1055,7 +1081,7 @@ export function refereeVerdict(subject: RefereeSubject, governing: OwnerIntent |
   }
   // 3. What it optimizes: an intermediate milestone the owner did not ask for is a divergence even with good evidence.
   if (governing && subject.optimizes && MILESTONES.has(subject.optimizes) && !outcomeSubjects(governing).has(subject.optimizes)) {
-    add('EXECUTION', 'OPTIMIZES_MILESTONE', `the work optimizes ${subject.optimizes}, an intermediate milestone; the owner asked for: ${governing.observableOutcome.slice(0, 200)}`);
+    add('EXECUTION', 'OPTIMIZES_MILESTONE', `the work optimizes ${subject.optimizes}, an intermediate milestone${subject.optimizesBecause ? ` (read from "${subject.optimizesBecause.slice(0, 120)}")` : ''}; the owner asked for: ${governing.observableOutcome.slice(0, 200)}`);
   }
   // 4–5. Review and completion: the claim judged by the policies and the structural rubric; no proxy is evidence.
   if (subject.claim) {
