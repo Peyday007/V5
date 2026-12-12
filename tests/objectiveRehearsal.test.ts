@@ -136,6 +136,11 @@ interface Held {
   hours: number;
   volume: string;
   recurring: boolean;
+  /**
+   * Who does the work, as the card names it. A leg naming nobody is admitted to no combination (glass balls M3,
+   * `legAdmissionOf`), so each line a plan may hold names its fulfiller; the report is Brain's own spreadsheet.
+   */
+  fulfiller?: string;
 }
 
 /** The same five openings in every case: their shapes are what a plan must choose between. */
@@ -149,21 +154,25 @@ const WORLD: Held[] = [
     key: 'retainer', title: 'Monthly bookkeeping retainer for dental practices', mechanism: 'SUBCONTRACTED_FULFILMENT', industry: 'dental practices',
     payer: 'Dental practice owners', capture: 'Bill each practice a monthly retainer; a subcontracted bookkeeper does the work.', priceCents: 90_000, costCents: 45_000, capitalCents: 0, days: 30, hours: 1,
     volume: '250 independent dental practices are listed in the state dental board directory; each pays monthly.', recurring: true,
+    fulfiller: 'Ledgerline Bookkeeping (subcontracted bookkeeper)',
   },
   {
     key: 'resale', title: 'Resale of liquidated restaurant kitchen equipment', mechanism: 'SUPPLY_DEMAND_MISMATCH', industry: 'restaurant equipment',
     payer: 'Restaurant operators', capture: 'Buy a liquidated lot at auction and resell it to an opening restaurant.', priceCents: 1_400_000, costCents: 800_000, capitalCents: 800_000, days: 21, hours: 4,
     volume: '30 liquidation auctions a month are listed by the regional auctioneer; 40 restaurants open each month.', recurring: false,
+    fulfiller: 'Midstate Auction Co. (ships the lot to the buyer)',
   },
   {
     key: 'cleaning_office', title: 'Commercial office cleaning subcontract for property managers', mechanism: 'SUBCONTRACTED_FULFILMENT', industry: 'commercial cleaning',
     payer: 'Office property managers', capture: 'Win the cleaning contract and subcontract the crews.', priceCents: 250_000, costCents: 150_000, capitalCents: 0, days: 14, hours: 2,
     volume: '120 office buildings are listed in the county commercial register; each contracts cleaning.', recurring: false,
+    fulfiller: 'BrightCrew Commercial Cleaning (subcontracted crews)',
   },
   {
     key: 'cleaning_post', title: 'Post-construction cleanup for general contractors', mechanism: 'SUBCONTRACTED_FULFILMENT', industry: 'commercial cleaning',
     payer: 'General contractors', capture: 'Sell the final cleanup and subcontract a crew.', priceCents: 120_000, costCents: 60_000, capitalCents: 0, days: 10, hours: 2,
     volume: '80 general contractors are listed in the state licensing board; each needs cleanup per project.', recurring: false,
+    fulfiller: 'FinalPass Cleanup Crew (subcontractor)',
   },
 ];
 
@@ -189,6 +198,7 @@ async function freshWorld(): Promise<Map<string, Held>> {
     await updateOpportunity(o.id, {
       payer: h.payer, price_cents: h.priceCents, offer_scope: h.title, reachable_channel: 'Published business email addresses',
       buying_signal: 'Posted asking for this work', signal_observed_at: inDays(-3), peak_funding_cents: h.capitalCents, human_hours: h.hours, industry: h.industry,
+      ...(h.fulfiller ? { fulfillment_owner: h.fulfiller } : {}),
     } as never);
     await fact('price', `$${h.priceCents / 100}${h.recurring ? ' a month' : ''}`);
     await fact('timeToFirstCash', `${h.days} days`);

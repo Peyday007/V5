@@ -81,7 +81,7 @@ function planAuthority(projectId: string, action: string): ReturnType<typeof che
 import { composeBuyerMessage } from '../cash/outreach.ts';
 import { evidenceCard } from '../cash/card.ts';
 import { agreedToward, costedDeals, costPerDeal, countsNet, perDealToward } from '../cash/towardTarget.ts';
-import { sameBuyers, sameOffering } from '../cash/duplicates.ts';
+import { sameBuyers, sameOffering, type OfferingCard } from '../cash/offeringIdentity.ts';
 import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, composeGoalModel, estimatedFromArrangement, inventedDesigner, planTrace, dealsForGoal, dealsFromOffers, measuredClose, priceSupported, volumeEstablished, wilson, type ModelInput, type ModelledOpportunity, type PriceVariable } from '../cash/goalScenario.ts';
 import { contactsWithin } from '../cash/volume.ts';
 import { grounded, requiredProbabilityOf, type ContractTerms, type FinancialAcceptance, type PlanRevisionInput, type QuantitativeInference } from '../../domain/sessionPlanning.ts';
@@ -1719,11 +1719,8 @@ export function legsOf(
 }
 
 /** What a combination's legs sell to whom: the card's payer and offer, read for identity (`sameOffering`, `sameBuyers`). */
-export interface LegOffering {
+export interface LegOffering extends OfferingCard {
   opportunityId: string;
-  payer: string | null;
-  offerScope: string | null;
-  currency: string;
 }
 
 /**
@@ -1776,7 +1773,16 @@ export function combinationAdmission(
 
 /** Each modelled opening's payer and offer, as the combination gate reads them. Pure. */
 export function legOfferings(modelled: readonly Pick<ModelledOpportunity, 'opportunity'>[]): LegOffering[] {
-  return modelled.map(({ opportunity: o }) => ({ opportunityId: o.id, payer: o.payer, offerScope: o.offerScope, currency: o.currency }));
+  return modelled.map(({ opportunity: o }) => ({
+    opportunityId: o.id,
+    payer: o.payer,
+    offerScope: o.offerScope,
+    currency: o.currency,
+    // The second identities `sameOffering` reads beside the words (glass balls M2): one title, one named supplier, one price.
+    ...(o.title ? { title: o.title } : {}),
+    ...(o.fulfillmentOwner ? { fulfillmentOwner: o.fulfillmentOwner } : {}),
+    ...(o.priceCents !== null && o.priceCents !== undefined ? { priceCents: o.priceCents } : {}),
+  }));
 }
 
 /**
@@ -1959,6 +1965,12 @@ export function judgeAcceptance(input: {
    * any such member either: the pathway portfolio ranks contributions and never read the goal's limits.
    */
   const outOfEveryCombination = new Set((input.portfolio?.demand ?? []).filter((d) => !!d.refused || !!d.heldOut).map((d) => d.opportunityId));
+  /*
+   * A leg the one admission rule refuses (`LegAdmission`, glass balls M3: no channel, no price, no fulfiller, a source
+   * that does not fit, no margin) is out of every combination as well: the engine already refuses it, and a strategy
+   * or the pathways' leading combination that still names it is no fallback.
+   */
+  for (const p of pathwayRows ?? []) if (p.admission && !p.admission.admitted) outOfEveryCombination.add(p.opportunityId);
   const leadingMembers = (input.pathways?.portfolio.leading?.members ?? []).filter((id) => !outOfEveryCombination.has(id));
   /*
    * The combination gate (glass ball M3, 2026-12-05): the plan holds a combination only when every leg is admitted —
@@ -3107,7 +3119,9 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   }
   // The deliverables Brain has proved: a found opening asking for one is Brain's to perform, as a constructed design over it is.
   const delivers = (await executionFrame(target.projectId, target.currency))?.delivers ?? [];
-  const model = await composeGoalModel({ goal, target, now, arrangements, delivers });
+  // Brain's capabilities, read once: each leg's admission (`legAdmissionOf`) and the pathways read the same ones.
+  const brainCaps = await brainCapabilities(target.projectId, target.currency);
+  const model = await composeGoalModel({ goal, target, now, arrangements, delivers, capabilities: brainCaps });
   trace('composed');
   const measuredChance = await measuredPlanChance();
   // The goal's configured objective (GOAL-18-4): the likelihood its own words require governs acceptance, or none (F-04).
@@ -3608,7 +3622,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     permissionsMissing,
     rounds,
     now,
-    capabilities: await brainCapabilities(target.projectId, target.currency),
+    capabilities: brainCaps,
     // The owner fulfils only where the goal states their hours or its words offer their labour (glass balls M5).
     ownerWorks: (target.hoursCeiling ?? 0) > 0 || goalOwnerLabour({ ...goal, target: { resources: target.resources } }).offered,
   });

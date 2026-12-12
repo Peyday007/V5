@@ -43,6 +43,7 @@ import { cachedCashKnowledge, type CashKnowledge } from '../quant/knowledge.ts';
 import { acquireMarketHistory, historyEvidence, type MarketHistory } from '../quant/history.ts';
 import type { ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
 import { costedDeals } from '../cash/towardTarget.ts';
+import { admissionLacks, admissionSentence, buyerGroupTwins } from './legAdmission.ts';
 import { contactsWithin } from '../cash/volume.ts';
 import { AFTER_DELIVERY_TERMS, modelledTiming, PREPAID_TERMS } from '../cash/paymentTiming.ts';
 import { MIN_SHARE_WORTH_RESEARCHING } from './materiality.ts';
@@ -1482,6 +1483,12 @@ export function evaluateGoalPortfolio(input: {
   const demand: DemandEstimate[] = [];
   // Openings whose price nobody established: a plan cannot hold a combination that counts one (`pricedBest`).
   const unpriced = new Set<string>();
+  /*
+   * One buyer group is one leg (glass balls M2): records of one offering the compose could not fold are counted once,
+   * on the best-evidenced record (`buyerGroupTwins`, which the pathway portfolio reads over the same openings).
+   */
+  const twins = buyerGroupTwins(input.openings);
+  const titleOf = new Map(input.openings.map((one) => [one.opportunity.id, one.opportunity.title]));
   for (const card of input.openings) {
     const replied = measuredRates && applied !== 'AS_IS_FLOOR_ONLY' ? withMeasuredReply(card, measuredRates, applied) : card;
     // The market's own historical record, acquired from the research and outcomes the project holds.
@@ -1516,6 +1523,25 @@ export function evaluateGoalPortfolio(input: {
       if (!established(one.channel.perDay)) unestablished.push(`${one.channel.label} a day`);
     } else if (one.repeatable && stated === null && !(input.contactsPerDay && established(input.contactsPerDay))) unestablished.push('outreach a day');
     let refused: string | null = null;
+    /*
+     * The one admission rule (glass balls M3, `admissionLacks`): a leg with no way to its buyer, no price, nobody to do
+     * the work, a source its own evidence says does not fit, or a direct cost at or above its price is refused from
+     * every combination, so neither the demand the simulation draws, nor "best", nor any strategy built on this engine
+     * counts it. Its demand row stays, with the reason (invariant 47: the plan holds less; nothing is discarded).
+     * Production 5cbd678 (2026-12-05) drew demand for and combined cop_95f4 (no channel), cop_1fb4 (no price), cop_4648
+     * (source does not fit), cop_6f9d (cost 200 against a price of 149) and cop_8517 (channel "null").
+     *
+     * It is applied after the engine's own refusals (below, before the demand row): a more specific reason this engine
+     * already names (a loss on established figures, a limit, no performer for the owner's hours) stays the reason given.
+     */
+    const lacking = admissionLacks(one);
+    const twin = twins.get(id);
+    const admissionRefusal =
+      lacking.length > 0
+        ? admissionSentence(lacking)
+        : twin
+          ? `the same buyers paying for the same thing as "${(titleOf.get(twin) ?? twin).slice(0, 60)}" (${twin}): one buyer group, counted once on the better-evidenced record`
+          : null;
     /*
      * Every deal loses money (planningReliability round 5): an established
      * direct cost at or above an established price — signed or not — only
@@ -1707,6 +1733,8 @@ export function evaluateGoalPortfolio(input: {
         capital.amount = (floor + input.beforeProof) / 2;
       }
     }
+    // The one admission rule and one record per buyer group (above): whatever the engine's own refusals left in.
+    if (!refused && admissionRefusal) refused = admissionRefusal;
     const reach = one.channel?.perDay ?? contactsPerDay;
     const full = demandWorlds(one, 1, input.daysLeft, reach, worlds, seed);
     const revenue = full.early ? full.cash.map((c, i) => c + full.early!.cash[i]!) : full.cash;

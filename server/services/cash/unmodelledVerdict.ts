@@ -1,4 +1,5 @@
 import type { GoalPortfolio } from '../goals/portfolio.ts';
+import { ADMISSION_REFUSAL } from '../goals/legAdmission.ts';
 
 /**
  * The verdict of a goal model with no found opening to model (`composeGoalModel`).
@@ -21,11 +22,20 @@ export function unmodelledVerdict(liveCount: number, portfolio: GoalPortfolio | 
       : 'No live opportunity is far enough along to model: each one is evidence only or has no price anywhere';
   const estimates = (portfolio?.demand ?? []).filter((one) => one.opportunityId.startsWith('arr_'));
   const modelled = estimates.filter((one) => !one.refused);
+  // The old reason ("evidence only or has no price") is not every exclusion's: a stale or out-of-scope opening is left out too.
+  const none = liveCount === 0 ? 'There is no live opportunity in this project' : 'No found opening is far enough along to model';
+  /*
+   * Every constructed estimate was modelled and refused by the one admission rule (glass balls M3, 2026-12-05): a
+   * design states no way to its buyer and nobody to do the work until research names them, so none is combined. Say
+   * that, with the links they lack, rather than "evidence only or has no price", which would be false of them.
+   */
+  if (portfolio && estimates.length > 0 && modelled.length === 0 && estimates.every((one) => one.refused!.startsWith(ADMISSION_REFUSAL))) {
+    const lacks = [...new Set(estimates.flatMap((one) => one.refused!.slice(ADMISSION_REFUSAL.length).split(';').map((x) => x.trim())))].filter(Boolean);
+    return `${none}; ${estimates.length} constructed estimate(s) were modelled, and none is admitted to a combination until research establishes what each lacks: ${lacks.join('; ')}.`;
+  }
   if (!portfolio || modelled.length === 0) return `${found}.`;
   const money = (x: number) => `${currency} ${Math.round(x).toLocaleString('en-US')}`;
   const refused = estimates.length - modelled.length;
-  // The old reason ("evidence only or has no price") is not every exclusion's: a stale or out-of-scope opening is left out too.
-  const none = liveCount === 0 ? 'There is no live opportunity in this project' : 'No found opening is far enough along to model';
   const head = `${none}; ${modelled.length} constructed estimate(s) were modelled${refused ? ` (${refused} more refused)` : ''}`;
   const best = portfolio.best;
   const target = portfolio.limits.target;

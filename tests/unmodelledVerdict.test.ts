@@ -130,14 +130,20 @@ describe('a plan with no found opening to model, but constructed estimates model
     const id = await goal(600_000);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 1_000 }))!;
     expect(reading.excluded.map((one) => one.opportunityId)).toContain(held.id);
-    const estimates = reading.portfolio!.demand.filter((one) => one.opportunityId.startsWith('arr_') && !one.refused);
+    /*
+     * Changed 2026-12-05 (glass balls M3). This asserted that the estimates were combined and quoted their best
+     * combination's reach. A constructed estimate states no channel and no fulfiller until research names them, and a
+     * leg missing either is now admitted to no combination. So the estimates are still modelled (each keeps its demand
+     * row), none is combined, and the verdict says that, still never the old sentence. The reach wording is covered by
+     * the unit cases below.
+     */
+    const estimates = reading.portfolio!.demand.filter((one) => one.opportunityId.startsWith('arr_'));
     expect(estimates.length).toBeGreaterThan(0);
-    const best = reading.portfolio!.best!;
-    expect(best).not.toBeNull();
+    for (const one of estimates) expect(one.refused).toMatch(/^not admitted to any combination: .*(no way to reach the buyer|nobody named to fulfil it)/);
+    expect((reading.portfolio!.best?.members ?? []).filter((m) => m.opportunityId.startsWith('arr_'))).toEqual([]);
     expect(reading.refusal).not.toBe(OLD);
-    expect(reading.refusal).toContain(`${estimates.length} constructed estimate(s) were modelled`);
-    expect(reading.refusal).toContain(`reaches the target in ${(best.reach * 100).toFixed(1)}% of worlds, which is coverage of assumed inputs, not a probability`);
-    expect(reading.refusal).toContain(`settles a median USD ${Math.round(best.settledP50).toLocaleString('en-US')}, short of the USD 6,000 target`);
+    expect(reading.refusal).toContain(`${estimates.length} constructed estimate(s) were modelled, and none is admitted to a combination until research establishes what each lacks:`);
+    expect(reading.refusal).toMatch(/no way to reach the buyer/);
     expect(reading.summary.startsWith(reading.refusal!)).toBe(true);
   });
 });
@@ -152,6 +158,13 @@ describe('the verdict reads the portfolio\'s own numbers', () => {
     expect(unmodelledVerdict(3, portfolio({}), 'USD')).toBe(OLD);
     expect(unmodelledVerdict(3, portfolio({ demand: [estimate('arr_a', 'no price')] }), 'USD')).toBe(OLD);
     expect(unmodelledVerdict(0, null, 'USD')).toBe('There is no live opportunity in this project to build a plan from.');
+  });
+
+  it('says the estimates were modelled and refused by the admission rule, naming what they lack (glass balls M3)', () => {
+    const text = unmodelledVerdict(2, portfolio({ demand: [estimate('arr_a', 'not admitted to any combination: no way to reach the buyer; nobody named to fulfil it'), estimate('arr_b', 'not admitted to any combination: no way to reach the buyer')] }), 'USD');
+    expect(text).toBe('No found opening is far enough along to model; 2 constructed estimate(s) were modelled, and none is admitted to a combination until research establishes what each lacks: no way to reach the buyer; nobody named to fulfil it.');
+    // One refused on the engine's own ground keeps the old sentence.
+    expect(unmodelledVerdict(2, portfolio({ demand: [estimate('arr_a', 'not admitted to any combination: no way to reach the buyer'), estimate('arr_b', 'no price')] }), 'USD')).toBe(OLD);
   });
 
   it('states production goal C as it read: 6 estimates, 2 in the best combination, 0% coverage, a median 40,338 short of 50,000', () => {
