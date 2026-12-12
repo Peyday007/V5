@@ -49,6 +49,7 @@ import {
 } from '../../db/infra.ts';
 import { newId, nowIso, parseJson } from '../../repos/util.ts';
 import { sameProviderSession, sessionSpellings } from '../../domain/sessionRef.ts';
+import { standingVerificationObservation } from '../freeLane/capacity.ts';
 import { goalPlanningRuntime } from '../planning/planningMeter.ts';
 
 /** How long after a fire a session that will arrive normally has arrived. */
@@ -504,6 +505,7 @@ export function processReadings(): Record<string, unknown> {
     pendingIncidentWrites: pending.size,
     credentialless: credentiallessReading(),
     goalPlanning: goalPlanningRuntime,
+    standingVerification: standingVerificationObservation(),
   };
 }
 
