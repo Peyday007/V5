@@ -19,6 +19,7 @@
  * attempt accounting — a claim spends one, a release refunds it, a failure
  * keeps it — is unchanged, and so is the ceiling for the item's own failures.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
@@ -31,7 +32,7 @@ import {
   itemRefundsSoFar,
   modelCallFailure,
   refundedReleasesSoFar,
-  refundsFailure,
+  refundsFailedItem,
 } from '../server/services/freeLane/worker.ts';
 
 const WORK_TYPE = 'RESEARCH_FRAGMENT';
@@ -65,7 +66,8 @@ async function setup() {
   /** What the free lane's item loop decides for a failed item, and the queue call it then makes. */
   const settleFailure = async (c: Awaited<ReturnType<typeof claim>>, why: string, strikes: number, opts: { webSearchRefusing?: boolean } = {}) => {
     const k = classifyItemFailure({ ok: false, why, workType: WORK_TYPE, touched: true, webSearchRefusing: opts.webSearchRefusing ?? false, searchStarved: false });
-    const refund = refundsFailure({ ...k, strikes, releasesSoFar: await itemRefundsSoFar(c) });
+    // The loop's own decision (`refundsFailedItem`, what takeOneWith calls), not a copy of it.
+    const refund = await refundsFailedItem(c, { ...k, strikes });
     if (refund) expect((await releaseWork(proofOf(c), `free lane: ${why}`.slice(0, 300))).ok).toBe(true);
     else expect((await failWork(proofOf(c), { category: 'WORKER_ERROR', retryable: true, detail: chargedFailureDetail('m', WORK_TYPE, why) })).ok).toBe(true);
     return refund;
@@ -129,5 +131,15 @@ describe('free-lane attempt accounting (RECURRING_OPERATIONAL_FAILURE:277b2c293c
     const charged = (await leases()).filter((l) => l.outcome === 'FAILED');
     expect(charged.map((l) => l.attempt_number)).toEqual([1, 2]);
     expect(charged.length).toBeLessThanOrEqual(2);
+  });
+
+  it("takes the item loop's refund decision from refundsFailedItem, the function the tests above drive", () => {
+    // takeOneWith needs a model route and a live lane to run; this pins it to the decision the tests exercise, so the
+    // loop cannot go back to reading the ceiling some other way (refundedReleasesSoFar) while these stay green.
+    const source = readFileSync(new URL('../server/services/freeLane/worker.ts', import.meta.url), 'utf8');
+    const loop = source.slice(source.indexOf('async function takeOneWith('), source.indexOf('export async function freeLaneTick('));
+    expect(loop.length).toBeGreaterThan(0);
+    expect(loop).toMatch(/const refund = await refundsFailedItem\(one, \{/);
+    expect(loop).not.toMatch(/refundsFailure\(|refundedReleasesSoFar\(|itemRefundsSoFar\(/);
   });
 });
