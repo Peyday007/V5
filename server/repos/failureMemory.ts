@@ -15,7 +15,7 @@ import { getDb } from '../db/database.ts';
 import { newId, nowIso } from './util.ts';
 import type { FailureEventRow } from '../domain/types.ts';
 import type { EventKind, ExecutionInvestigation, FailureEventView, OpenInvestigation, FailureClass, Cycle } from '../domain/failureMemory.ts';
-import { EXECUTION_OPERATIONS } from '../domain/failureMemory.ts';
+import { AGED_ACKNOWLEDGEMENT_OPERATION, AGED_ACKNOWLEDGEMENT_PREFIX, EXECUTION_OPERATIONS } from '../domain/failureMemory.ts';
 
 export interface FailureEventInput {
   mechanismId?: string | null;
@@ -175,17 +175,32 @@ export async function priorInvestigations(goalId: string | null, failureCode: st
 export async function executionInvestigations(sinceIso: string, operations: readonly string[] = EXECUTION_OPERATIONS): Promise<ExecutionInvestigation[]> {
   if (operations.length === 0) return [];
   const marks = operations.map(() => '?').join(', ');
+  // The coordinator's execution-owned findings (`coordinator:<code>`) are execution defects whatever cycle their pass
+  // recorded them under: until the coordinator recorded them under ENGINEERING it filed them as PLANNING, and requiring
+  // ENGINEERING here left every reopened recurrence of them with no consumer.
   const rows = await getDb().all<{ operation: string; detail: string | null; n: number | string; first_at: string; last_at: string }>(
     `SELECT operation, MAX(detail) AS detail, SUM(occurrences) AS n, MIN(first_at) AS first_at, MAX(last_at) AS last_at
        FROM failure_events
-      WHERE kind = 'INVESTIGATION' AND cycle = 'ENGINEERING' AND goal_id IS NULL AND operation IN (${marks}) AND last_at >= ?
+      WHERE kind = 'INVESTIGATION' AND (cycle = 'ENGINEERING' OR operation LIKE 'coordinator:%') AND goal_id IS NULL AND operation IN (${marks}) AND last_at >= ?
       GROUP BY operation`,
     [...operations, sinceIso],
   );
+  // A goal-less finding acknowledged past its bound (`escalateAged`) has no goal-keyed consumer: read here, one row
+  // per finding code, so the improvement loop's execution-defect route turns it into corrective work.
+  if (operations === EXECUTION_OPERATIONS) {
+    const aged = await getDb().all<{ failure_code: string; detail: string | null; n: number | string; first_at: string; last_at: string }>(
+      `SELECT failure_code, MAX(detail) AS detail, SUM(occurrences) AS n, MIN(first_at) AS first_at, MAX(last_at) AS last_at
+         FROM failure_events
+        WHERE kind = 'INVESTIGATION' AND operation = ? AND goal_id IS NULL AND failure_code IS NOT NULL AND last_at >= ?
+        GROUP BY failure_code`,
+      [AGED_ACKNOWLEDGEMENT_OPERATION, sinceIso],
+    );
+    for (const a of aged) rows.push({ operation: `${AGED_ACKNOWLEDGEMENT_PREFIX}${a.failure_code}`, detail: a.detail, n: a.n, first_at: a.first_at, last_at: a.last_at });
+  }
   if (rows.length === 0) return [];
   const closes = await getDb().all<{ operation: string; kind: string; n: number | string; last_at: string }>(
     `SELECT operation, kind, COUNT(*) AS n, MAX(last_at) AS last_at FROM failure_events
-      WHERE kind IN ('RESUMED', 'VERIFIED', 'REPAIRED') AND goal_id IS NULL AND operation IN (${marks}) AND last_at >= ?
+      WHERE kind IN ('RESUMED', 'VERIFIED', 'REPAIRED', 'REOPENED') AND goal_id IS NULL AND operation IN (${marks}) AND last_at >= ?
       GROUP BY operation, kind`,
     [...operations, sinceIso],
   );
@@ -202,6 +217,8 @@ export async function executionInvestigations(sinceIso: string, operations: read
       closedAt,
       verifiedAt: of('VERIFIED')?.last_at ?? null,
       episodesClosed: Number(of('VERIFIED')?.n ?? 0) || 0,
+      reopenedAt: of('REOPENED')?.last_at ?? null,
+      reopenedCount: Number(of('REOPENED')?.n ?? 0) || 0,
     };
   });
 }

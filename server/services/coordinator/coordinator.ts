@@ -19,6 +19,7 @@
  */
 import { getDb } from '../../db/database.ts';
 import { recordEvent } from '../../repos/events.ts';
+import { correctiveRefFor, type AcknowledgedFinding, type OpenCorrectiveWork } from '../failureMemory/recurrence.ts';
 import {
   EXISTING_OWNER_CADENCE,
   STATUS_SCHEMA,
@@ -81,10 +82,11 @@ export async function coordinatorAnchor(): Promise<string | null> {
   return goal?.target_project_id ?? goal?.project_id ?? (await getDb().get<{ id: string }>('SELECT id FROM projects ORDER BY created_at LIMIT 1', []))?.id ?? null;
 }
 
-async function anchorEvents(anchor: string, type: string, sinceIso: string, limit: number): Promise<{ entity_id: string | null; payload: string; created_at: string }[]> {
+/** The anchor's events of one type, newest first; narrowed to one entity in the query when `entityId` is given, so a limit never drops that entity's rows behind other entities' rows. */
+async function anchorEvents(anchor: string, type: string, sinceIso: string, limit: number, entityId?: string): Promise<{ entity_id: string | null; payload: string; created_at: string }[]> {
   return getDb().all<{ entity_id: string | null; payload: string; created_at: string }>(
-    `SELECT entity_id, payload, created_at FROM project_events WHERE project_id = ? AND event_type = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
-    [anchor, type, sinceIso, limit],
+    `SELECT entity_id, payload, created_at FROM project_events WHERE project_id = ? AND event_type = ?${entityId === undefined ? '' : ' AND entity_id = ?'} AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
+    [anchor, type, ...(entityId === undefined ? [] : [entityId]), sinceIso, limit],
   );
 }
 
@@ -420,24 +422,160 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
 
 // ---------------------------------------------------------------------------------------------- acting
 
-/** Route one finding to its investigator through failure memory, once. Returns whether it was routed now. */
-async function routeFinding(anchor: string, f: Finding, routed: Record<string, string>): Promise<boolean> {
+/**
+ * Route one finding to its investigator through failure memory, once. Returns whether it was routed now.
+ *
+ * A finding whose episode this coordinator closed (VERIFIED) inside the recurrence window is not a fresh episode with
+ * a fresh repair: it is a recurrence, so the closure is REOPENED and the mechanism the recurrences share is
+ * investigated (`reopenOnRecurrence`). Production, 2026-12-02: EXECUTION_STARVATION and STALE_LEASE were each closed
+ * and re-routed four times in 24 h, and nothing ever counted a reopening.
+ */
+async function routeFinding(anchor: string, f: Finding, routed: Record<string, string>, nowMs: number = Date.now()): Promise<boolean> {
   if (!f.route || SHOWN_NOT_ROUTED.has(f.code)) return false;
   const entityId = `coord-finding.${f.key}`;
   if (routed[f.key]) return false; // this episode is already with its investigator
   const { reportFailure } = await import('../failureMemory/guard.ts');
-  const inv = await reportFailure(
-    { cycle: f.route.cycle === 'SHARED' ? (f.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' : 'PLANNING') : f.route.cycle, entryPoint: 'MONITORING', goalId: f.goalId, operation: `coordinator:${f.code}`, message: f.detail, failureCode: f.code, classification: f.route.classification, workRef: f.key },
-    { mechanismId: f.route.mechanismId, projectId: anchor },
-  );
+  const { RECURRENCE_WINDOW_MS, recurrenceOf, reopenOnRecurrence } = await import('../failureMemory/recurrence.ts');
+  // An execution-owned finding is an execution defect, investigated under ENGINEERING where the improvement loop's
+  // execution route reads it (`executionInvestigations`); filed as PLANNING, its reopened recurrences had no consumer.
+  const cycle = f.route.owner === 'EXECUTION' ? 'ENGINEERING' as const : f.route.cycle === 'SHARED' ? (f.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' as const : 'PLANNING' as const) : f.route.cycle;
+  const operation = `coordinator:${f.code}`;
+  // This finding's own closures, selected in the query: filtering after a shared limit would let other findings'
+  // closures crowd its own out of the window and file a real recurrence as NEW.
+  const closures = (await anchorEvents(anchor, COORDINATION_EVENTS.closed, new Date(nowMs - RECURRENCE_WINDOW_MS).toISOString(), 50, entityId))
+    .map((c) => ({ code: String(parse(c.payload)['code'] ?? ''), key: f.key, mechanismId: f.route!.mechanismId, cause: null, verifiedAt: c.created_at, workRef: f.key, goalId: f.goalId }));
+  const recurrence = recurrenceOf({ code: f.code, key: f.key, mechanismId: f.route.mechanismId, cause: null }, closures, nowMs);
+  let inv: Awaited<ReturnType<typeof reportFailure>> = null;
+  let reopened = false;
+  if (recurrence.verdict === 'REOPEN') {
+    const r = await reopenOnRecurrence({ cycle, entryPoint: 'MONITORING', goalId: f.goalId, projectId: anchor, operation, workRef: f.key, message: f.detail }, recurrence);
+    reopened = r.reopened;
+    inv = r.investigation;
+  }
+  if (!reopened) {
+    inv = await reportFailure(
+      { cycle, entryPoint: 'MONITORING', goalId: f.goalId, operation, message: f.detail, failureCode: f.code, classification: f.route.classification, workRef: f.key },
+      { mechanismId: f.route.mechanismId, projectId: anchor },
+    );
+  }
   await recordEvent({
     projectId: anchor,
     entityType: 'PROJECT',
     entityId,
     eventType: COORDINATION_EVENTS.finding,
-    payload: { schema: STATUS_SCHEMA, key: f.key, code: f.code, severity: f.severity, objectiveClass: f.objectiveClass, goalId: f.goalId, subject: f.subject, detail: f.detail, evidence: f.evidence, owner: f.owner, mechanismId: f.route.mechanismId, investigationRoute: inv?.route ?? null, nextAction: f.nextAction, resolutionCondition: f.resolutionCondition },
+    payload: { schema: STATUS_SCHEMA, key: f.key, code: f.code, severity: f.severity, objectiveClass: f.objectiveClass, goalId: f.goalId, subject: f.subject, detail: f.detail, evidence: f.evidence, owner: f.owner, mechanismId: f.route.mechanismId, investigationRoute: inv?.route ?? null, nextAction: f.nextAction, resolutionCondition: f.resolutionCondition, ...(reopened ? { reopened: true, recurrences: recurrence.recurrences, reopenedClosureAt: recurrence.prior?.verifiedAt ?? null } : {}) },
   });
   return true;
+}
+
+/**
+ * Findings the investigator ACKNOWLEDGED and nobody has corrected past their severity's bound become corrective
+ * work through failure memory (`escalateAged`, once per episode). Production, 2026-12-02: HIGH PUBLISHED_UNREFEREED had
+ * been ACKNOWLEDGED since 2026-11-28 with no corrective work. A finding is corrected when its stage moved past
+ * ACKNOWLEDGED (a repair recorded), or when corrective work for it is already open (`correctiveRefFor` over the
+ * improvement loop's open candidates) — that one is under way and is not escalated a second time.
+ */
+export function acknowledgedFindings(
+  view: Pick<CoordinatorView, 'findings'>,
+  routed: Record<string, string>,
+  openCorrective: readonly OpenCorrectiveWork[],
+): AcknowledgedFinding[] {
+  return view.findings.map((f) => ({
+    key: f.key,
+    code: f.code,
+    severity: f.severity,
+    stage: f.stage,
+    goalId: f.goalId,
+    acknowledgedAt: routed[f.key] ?? f.since,
+    correctiveRef: correctiveRefFor({ key: f.key, code: f.code, goalId: f.goalId }, openCorrective),
+  }));
+}
+
+async function escalateAgedAcknowledgements(anchor: string, view: CoordinatorView, routed: Record<string, string>, nowMs: number): Promise<string[]> {
+  const { agedAcknowledgements, escalateAged } = await import('../failureMemory/recurrence.ts');
+  if (!view.findings.some((f) => f.stage === 'ACKNOWLEDGED')) return [];
+  // The corrective work already assigned: the improvement loop's open candidates. A read that fails throws, so the pass
+  // records it as missing and escalates nothing — an unknown is never read as "nothing assigned".
+  const { listCandidates } = await import('../../repos/improvement.ts');
+  const openCorrective = (await listCandidates({ open: true })).map((c) => ({ id: c.id, weaknessKey: c.weaknessKey }));
+  const aged = agedAcknowledgements(acknowledgedFindings(view, routed, openCorrective), undefined, nowMs);
+  const out: string[] = [];
+  for (const a of aged) {
+    const f = view.findings.find((x) => x.key === a.finding.key);
+    // A goal-less finding has no goal-keyed consumer; its escalation is engineering work (`executionInvestigations`).
+    const cycle = !a.finding.goalId ? 'ENGINEERING' as const : f?.route?.cycle && f.route.cycle !== 'SHARED' ? f.route.cycle : f?.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' as const : 'PLANNING' as const;
+    if ((await escalateAged({ cycle, projectId: anchor }, a)).escalated) out.push(a.finding.key);
+  }
+  return out;
+}
+
+type OwnerIntervention = { kind: string; subject: string; detail: string };
+
+/** A held write only a person can make; anything that names a Brain owner as the next transition is not one. */
+const NEEDS_A_PERSON = /\boperator write\b|\ba person\b|\bthe owner\b|\breauth|\blog ?in\b|\bsign ?in\b/i;
+
+/**
+ * The owner-action section, completed with what the execution owner says needs a person (watchdog
+ * `executionLifecycle().ownerInterventions`): an exhausted surface recovery (REAUTH, NO_MCP), research packets whose plan
+ * only a person may approve, and work held for an operator write. Each one that needs a person is listed; one whose next
+ * transition belongs to a Brain owner is named as such, so the section never reads "none" beside a list of interventions.
+ * When the lifecycle could not be read, the section says unknown rather than none. Pure.
+ */
+export function ownerActionsWithInterventions(ownerActions: readonly string[], lifecycle: CoordinatorReadings['lifecycle'] | undefined): string[] {
+  const out = [...ownerActions];
+  if (!lifecycle) {
+    out.push("UNKNOWN: the execution owner's lifecycle reading was not available this pass, so whether anything needs a person is not known (not reported as none)");
+    return out;
+  }
+  const interventions = ((lifecycle as unknown as { ownerInterventions?: OwnerIntervention[] }).ownerInterventions ?? []).filter((i) => i && typeof i.kind === 'string');
+  const approvals = interventions.filter((i) => i.kind === 'PLAN_APPROVAL');
+  for (const i of interventions.filter((x) => x.kind === 'SURFACE_RECOVERY_EXHAUSTED')) out.push(`SURFACE_RECOVERY_EXHAUSTED ${i.subject}: ${i.detail}`);
+  if (approvals.length) {
+    out.push(`PLAN_APPROVAL: ${approvals.length} research packet(s) wait for a person to approve their plan (${approvals.slice(0, 5).map((a) => a.subject).join(', ')}${approvals.length > 5 ? ', …' : ''})`);
+  }
+  for (const i of interventions.filter((x) => x.kind === 'OPERATOR_WRITE')) {
+    out.push(NEEDS_A_PERSON.test(i.detail) ? `OPERATOR_WRITE ${i.subject}: ${i.detail}` : `not an owner action — OPERATOR_WRITE ${i.subject}: ${i.detail} (its next transition belongs to a Brain owner)`);
+  }
+  for (const i of interventions.filter((x) => !['SURFACE_RECOVERY_EXHAUSTED', 'PLAN_APPROVAL', 'OPERATOR_WRITE'].includes(x.kind))) out.push(`${i.kind} ${i.subject}: ${i.detail}`);
+  return out;
+}
+
+/** The prefix `ownerActionsWithInterventions` gives an intervention whose next transition belongs to a Brain owner. */
+const NOT_AN_OWNER_ACTION = 'not an owner action — ';
+
+/**
+ * A verified repair that a later REOPENED row of the same failure code (and goal) undid is not progress: the
+ * recurrence reopened it. Production, 2026-12-02: the report kept listing EXECUTION_STARVATION / STALE_LEASE
+ * "repair … verified" lines after each had been reopened, so recurrences read as progress. Returns the exact lines
+ * `deriveView` writes for those closures. Pure.
+ */
+export function reopenedRepairLines(failures: readonly FailureReading[]): Set<string> {
+  const reopened = failures.filter((x) => x.kind === 'REOPENED' && x.failureCode);
+  const out = new Set<string>();
+  for (const v of failures) {
+    if (v.kind !== 'VERIFIED' || !v.failureCode) continue;
+    if (!reopened.some((r) => r.failureCode === v.failureCode && (r.goalId ?? null) === (v.goalId ?? null) && r.lastAt >= v.lastAt)) continue;
+    out.add(`repair of ${v.failureCode} verified ${v.lastAt}${v.goalId ? ` on ${v.goalId}` : ''}`);
+  }
+  return out;
+}
+
+/**
+ * The coordinated view with its owner-action section completed from the execution owner's own reading. The section
+ * holds only what needs a person: an intervention whose next transition belongs to a Brain owner is kept out of it
+ * (it is in `brainOwnedInterventions`), so it can neither appear under OWNER ACTION NEEDED nor push a real owner action
+ * out of the five the report prints. Verified progress omits repairs a recurrence has since reopened. Pure.
+ */
+export function deriveCoordinatorView(readings: CoordinatorReadings): CoordinatorView & { brainOwnedInterventions: string[] } {
+  const view = deriveView(readings);
+  const all = ownerActionsWithInterventions(view.ownerActions, readings.lifecycle);
+  const undone = reopenedRepairLines(readings.failures);
+  return {
+    ...view,
+    objectives: undone.size ? view.objectives.map((o) => ({ ...o, verifiedProgress: o.verifiedProgress.filter((line) => !undone.has(line)) })) : view.objectives,
+    ownerActions: all.filter((a) => !a.startsWith(NOT_AN_OWNER_ACTION)),
+    brainOwnedInterventions: all.filter((a) => a.startsWith(NOT_AN_OWNER_ACTION)).map((a) => a.slice(NOT_AN_OWNER_ACTION.length)),
+  };
 }
 
 /**
@@ -466,6 +604,8 @@ export interface PassResult {
   routed: string[];
   resumed: string[];
   closed: string[];
+  /** Findings ACKNOWLEDGED past their bound with no corrective work, escalated to corrective work this pass. */
+  agedEscalated: string[];
   report: { noticeId: string; created: boolean } | null;
   escalations: string[];
   partial: string[];
@@ -544,24 +684,25 @@ async function escalate(anchor: string, view: CoordinatorView, cadence: Cadence,
 export async function coordinatorPass(nowMs = Date.now(), opts: { budgetMs?: number } = {}): Promise<PassResult | null> {
   const { readings, anchor, previous } = await readCoordinatorInputs(nowMs, opts.budgetMs);
   if (!anchor) return null;
-  const view = deriveView(readings);
+  const view = deriveCoordinatorView(readings);
   const routed: string[] = [];
   const resumed: string[] = [];
   const routedRead = !readings.missing.some((m) => m.startsWith('routed findings ('));
   for (const f of view.findings) {
     try {
-      if (routedRead && await routeFinding(anchor, f, readings.routed)) routed.push(f.key);
+      if (routedRead && await routeFinding(anchor, f, readings.routed, nowMs)) routed.push(f.key);
       if (await resumeAffected(anchor, f, nowMs, readings.resumptions)) resumed.push(f.key);
     } catch (error) {
       readings.missing.push(`acting on ${f.key} (${String((error as Error)?.message ?? error).slice(0, 120)})`);
     }
   }
   const closed = readings.missing.length ? [] : await closeCleared(anchor, view, readings);
+  const agedEscalated = routedRead ? await escalateAgedAcknowledgements(anchor, view, readings.routed, nowMs).catch((error) => { readings.missing.push(`aged acknowledgements (${String((error as Error)?.message ?? error).slice(0, 120)})`); return [] as string[]; }) : [];
   const report = await reportIfDue(anchor, view, readings, previous, nowMs);
   const fresh = await openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))).catch(() => readings.routed);
   const escalations = routedRead ? await escalate(anchor, view, readings.cadence, fresh) : [];
-  await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: 'coordinator.pass', eventType: COORDINATION_EVENTS.pass, payload: { findings: view.findings.length, routed: routed.length, resumed: resumed.length, closed: closed.length, report: report?.noticeId ?? null, escalations: escalations.length, partial: readings.missing.slice(0, 10) } });
-  return { at: readings.now, routed, resumed, closed, report, escalations, partial: readings.missing, view };
+  await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: 'coordinator.pass', eventType: COORDINATION_EVENTS.pass, payload: { findings: view.findings.length, routed: routed.length, resumed: resumed.length, closed: closed.length, agedEscalated: agedEscalated.length, report: report?.noticeId ?? null, escalations: escalations.length, partial: readings.missing.slice(0, 10) } });
+  return { at: readings.now, routed, resumed, closed, agedEscalated, report, escalations, partial: readings.missing, view };
 }
 
 // --------------------------------------------------------------------------------------- the tick hook
@@ -621,7 +762,7 @@ export function coordinatorTick(nowMs = Date.now()): 'STARTED' | 'IN_FLIGHT' | '
 export async function coordinatorStatus(input: { objective?: string | null; nowMs?: number } = {}) {
   const nowMs = input.nowMs ?? Date.now();
   const { readings, anchor } = await readCoordinatorInputs(nowMs);
-  const view = deriveView(readings);
+  const view = deriveCoordinatorView(readings);
   const want = (input.objective ?? '').toUpperCase();
   const objectives = want ? view.objectives.filter((o) => o.objectiveClass.startsWith(want) || (want === 'PLANNING' && o.objectiveClass === 'PLANNING_SYSTEM') || (want === 'RESEARCH' && o.objectiveClass === 'RESEARCH_SYSTEM')) : view.objectives;
   const latest = await latestReport(anchor);
@@ -635,6 +776,7 @@ export async function coordinatorStatus(input: { objective?: string | null; nowM
     pools: readings.pools,
     objectives: objectives.map((o) => ({ ...o, goals: o.goals.slice(0, 40), findings: o.findings.map(brief) })),
     ownerActions: view.ownerActions,
+    brainOwnedInterventions: view.brainOwnedInterventions,
     timelines: view.timelines,
     stagnant: view.stagnant,
     unknowns: view.unknowns,
@@ -648,7 +790,7 @@ const brief = (f: Finding) => ({ key: f.key, code: f.code, severity: f.severity,
 /** The full audit: every finding with its evidence, route and lifecycle; conflicts; ignored events; unknowns. */
 export async function coordinatorAudit(nowMs = Date.now()) {
   const { readings, anchor } = await readCoordinatorInputs(nowMs);
-  const view = deriveView(readings);
+  const view = deriveCoordinatorView(readings);
   return {
     at: view.at,
     anchorProjectId: anchor,
@@ -665,7 +807,7 @@ export async function coordinatorAudit(nowMs = Date.now()) {
 /** One finding and its whole chain: the coordinator's record, failure memory's rows for it, and any resumption. */
 export async function coordinatorFinding(key: string, nowMs = Date.now()) {
   const { readings, anchor } = await readCoordinatorInputs(nowMs);
-  const view = deriveView(readings);
+  const view = deriveCoordinatorView(readings);
   const live = view.findings.find((f) => f.key === key) ?? null;
   if (!anchor) return null;
   const record = await getDb().get<{ payload: string; created_at: string }>(`SELECT payload, created_at FROM project_events WHERE entity_type = 'PROJECT' AND entity_id = ? AND event_type = ? LIMIT 1`, [`coord-finding.${key}`, COORDINATION_EVENTS.finding]);
