@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { getDb } from '../../db/database.ts';
 import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, exhaustedIntentSql, mapBin, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
 import type { BinRow } from '../../domain/types.ts';
-import { routableNow } from '../dispatch/routable.ts';
+import { routableNow, routingSummary } from '../dispatch/routable.ts';
 import { recordIntervention } from '../../repos/engineering.ts';
 import { idleCheck } from '../../domain/engineering.ts';
 import { EXECUTION_OPERATIONS } from '../../domain/failureMemory.ts';
@@ -56,6 +56,8 @@ export interface IdleReading {
   limited?: Record<string, number>;
   /** The executable bins, sorted: the input the reading was taken over. */
   executableBinIds?: string[];
+  /** The router's reading as text a row carries: routable bins by kind/purpose, refused bins by refusal. */
+  routing?: string;
 }
 
 /**
@@ -210,6 +212,11 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   const limited: Record<string, number> = {};
   for (const one of routing?.refused ?? []) limited[one.refusal] = (limited[one.refusal] ?? 0) + 1;
   const executableIds = routing ? routing.routable : executableRows.map((row) => row.id);
+  const labels = new Map(executableRows.map((row) => [row.id, `${row.kind}/${(row as BinRow & { purpose?: string | null }).purpose ?? '—'}`]));
+  const routingText = routingSummary(
+    routing ?? { consulted: false, routable: executableIds, refused: [], surfaces: 0 },
+    (binId) => labels.get(binId) ?? 'unknown',
+  );
   return {
     executableWork: executableIds.length,
     eligibleCapacity: eligible,
@@ -217,6 +224,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
     safeTarget: capacity.target ?? eligible,
     limited,
     executableBinIds: [...executableIds].sort(),
+    routing: routingText,
   };
 }
 
@@ -253,9 +261,16 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
     if (Number(recent?.n ?? 0) === 0) {
       /*
        * The same input as the last reading is not a new occurrence (EXECUTION:dispatch_idle_with_executable_work#3:
-       * 53 recurrences on unchanged input, each asking for the tick that had already fired nothing). It is diagnosed —
-       * the first blocked transition, read from the rows — and recorded once more as that diagnosis, but not reported
-       * to failure memory again: the continuation cannot clear an input it has already been run against.
+       * 53 recurrences on unchanged input, each asking for the tick that had already fired nothing). Every row carries
+       * the router's reading (`routing`), so which stranding path it is — refusals, or bins the router would route that
+       * nothing fires — is read from the row, never argued in a comment (repair F3).
+       *
+       * After `idleCounts`, a refused bin is `limited`, not executable; so an unchanged input that still reads idle is
+       * bins the router WOULD route that the continuation already ran against and did not fire: a stranding between
+       * routing and claiming (e.g. a purpose or work type no arriving worker takes), not a wait. That is reported to
+       * failure memory once per input, with the first blocked transition and the routing evidence, so it is repaired
+       * rather than recorded as a diagnosis. Later readings of the same input only record the row. The continuation
+       * below still runs for every reading, and a tick that sends the work on records RESUMED.
        */
       const fingerprint = idleInputFingerprint(counts);
       const last = await getDb().get<{ task_ref: string | null }>(
@@ -263,30 +278,41 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
       );
       const repeated = last?.task_ref === fingerprint;
       const blocked = repeated ? await firstBlockedTransition(now).catch(() => null) : null;
+      const priorDiagnoses = repeated
+        ? Number(
+            (
+              await getDb().get<{ n: number | string }>(
+                "SELECT COUNT(*) AS n FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' AND task_ref = ? AND attempted_action LIKE '%Unchanged input since the last reading%'",
+                [fingerprint],
+              )
+            )?.n ?? 0,
+          )
+        : 0;
+      const evidence = counts.routing ? ` ${counts.routing}` : '';
+      const diagnosis = `Unchanged input since the last reading: routed but not fired; first blocked transition: ${blocked ?? 'unreadable'}.`;
       await recordIntervention({
         taskRef: fingerprint,
         kind: 'IDLE_WITH_EXECUTABLE_WORK',
         rule: 'RULE_9_KEEP_CAPACITY_FED',
-        attemptedAction: repeated
-          ? `${check.reason} Unchanged input since the last reading; first blocked transition: ${blocked ?? 'unreadable'}.`
-          : check.reason,
+        attemptedAction: repeated ? `${check.reason}${evidence} ${diagnosis}` : `${check.reason}${evidence}`,
         replacementAction: 'one dispatch tick through the existing continuation path',
         actorType: 'BRAIN',
         actorId: 'engineering:watchdog',
       });
       intervened = true;
       // And into the shared failure memory (§129, assignment section 5): an execution defect is investigated and
-      // routed like any other, not only recorded as an intervention. Coalesced per operation, never thrown. A repeated
-      // input skips only this report: the continuation below still runs, and a tick that does send its work on records
-      // RESUMED, without which the finding could never be verified cleared.
-      if (!repeated) {
+      // routed like any other, not only recorded as an intervention. Coalesced per operation, never thrown. A new input
+      // is reported as idle work; the first repeat of an input as routable work nothing fired; later repeats not at all.
+      if (!repeated || priorDiagnoses === 0) {
         const { reportFailure } = await import('../failureMemory/guard.ts');
         await reportFailure({
           cycle: 'ENGINEERING',
           entryPoint: 'MONITORING',
           goalId: null,
           operation: IDLE_OPERATION,
-          message: `Executable work beside eligible capacity with nothing running: ${check.reason}`,
+          message: repeated
+            ? `Routable work the continuation did not fire, on unchanged input: ${check.reason}${evidence} ${diagnosis}`
+            : `Executable work beside eligible capacity with nothing running: ${check.reason}${evidence}`,
           classification: null,
         });
       }

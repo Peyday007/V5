@@ -666,20 +666,26 @@ describe('idle is read from the dispatcher’s own routing decision (EXECUTION:d
       const limitedReading = await idleCounts();
       expect(limitedReading.executableBinIds).not.toContain(waiting);
       expect(limitedReading.limited?.['ACCOUNT_TARGETS_REACHED'] ?? 0).toBeGreaterThanOrEqual(1);
+      // Repair F3: the refusal is evidence the reading carries, not a claim argued in a comment.
+      expect(limitedReading.routing).toMatch(/Router: .*limited \d+ \(.*ACCOUNT_TARGETS_REACHED=\d+/);
 
       // A bin the router would route now is still executable work beside idle capacity.
       await setPolicy({ scope: 'ACCOUNT', scopeId: account.id, target: 5, actor: 'test', reason: 'room' });
       const routable = await idleCounts();
       expect(routable.executableBinIds).toContain(waiting);
+      expect(routable.routing).toMatch(/Router: routable \d+ \(DETERMINISTIC_CHECK\//);
 
       // And an unchanged input is recorded once as an occurrence, then diagnosed rather than repeated. The first fire
       // was never answered, so past the no-show window it holds no slot and its bin is executable again too.
       await getDb().run("UPDATE bin_dispatch SET sent_at = ? WHERE bin_id = ? AND state = 'SENT'", [new Date(Date.now() - 20 * 60_000).toISOString(), firedBin]);
       await getDb().run("DELETE FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'");
       await getDb().run('DELETE FROM failure_events WHERE operation = ?', [IDLE_OPERATION]);
+      const investigations = async () =>
+        Number((await getDb().get<{ n: number | string }>("SELECT COALESCE(SUM(occurrences), 0) AS n FROM failure_events WHERE operation = ? AND kind = 'INVESTIGATION'", [IDLE_OPERATION]))?.n ?? 0);
       const first = await watchIdle({ continueWork: false });
       expect(first.idle).toBe(true);
       {
+        const beforeRepeat = await investigations();
         await getDb().run("UPDATE engineering_interventions SET created_at = ? WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'", [
           new Date(Date.now() - 60 * 60_000).toISOString(),
         ]);
@@ -691,16 +697,19 @@ describe('idle is read from the dispatcher’s own routing decision (EXECUTION:d
         expect(rows).toHaveLength(2);
         expect(rows[0]!.task_ref).toBe(idleInputFingerprint(first));
         expect(rows[1]!.task_ref).toBe(rows[0]!.task_ref);
-        expect(rows[1]!.attempted_action).toMatch(/Unchanged input since the last reading; first blocked transition: dispatch /);
+        // Every row names what the router said, so the stranding path is read from production rows.
+        expect(rows[0]!.attempted_action).toMatch(/Router: routable \d+ \(DETERMINISTIC_CHECK\//);
+        // The router would route these bins and the continuation fired none: a stranding between routing and claiming,
+        // reported for repair once — never only re-recorded as a diagnosis.
+        expect(rows[1]!.attempted_action).toMatch(/Router: routable .* Unchanged input since the last reading: routed but not fired; first blocked transition: dispatch /);
+        expect(await investigations()).toBeGreaterThan(beforeRepeat);
       }
       {
-        // The repeated input is not reported again, but its continuation still runs: when that tick sends the work on,
-        // the finding records RESUMED, so the next clear reading can verify it closed.
+        // A further repeat of the same input is not reported again, but its continuation still runs: when that tick
+        // sends the work on, the finding records RESUMED, so the next clear reading can verify it closed.
         const before = await executionFindingState(IDLE_OPERATION);
         expect(before.open).toBe(true);
         expect(before.resumedAt).toBeNull();
-        const investigations = async () =>
-          Number((await getDb().get<{ n: number | string }>("SELECT COALESCE(SUM(occurrences), 0) AS n FROM failure_events WHERE operation = ? AND kind = 'INVESTIGATION'", [IDLE_OPERATION]))?.n ?? 0);
         const reported = await investigations();
         await getDb().run("UPDATE engineering_interventions SET created_at = ? WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'", [
           new Date(Date.now() - 60 * 60_000).toISOString(),
