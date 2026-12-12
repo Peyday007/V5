@@ -1751,7 +1751,18 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[]; clearedChecks?: readonly DefectRef[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
+export function revisePrompt(
+  interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[],
+  items: {
+    strategy: ObjectiveStrategy;
+    findings: CritiqueFinding[];
+    previously?: string[];
+    clearedChecks?: readonly DefectRef[];
+    priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>;
+  }[],
+  previouslyUnparsed: readonly string[] = [],
+): string {
   const codeChanges = (key: string, defects: readonly DefectRef[] = []) => defects
     .filter((defect) => defect.strategy === key && defect.by === 'CODE')
     .map(({ kind, detail }) => `[${kind}] ${detail}`)
@@ -1768,9 +1779,9 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
       'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
       'Return one complete strategy object per requested key. Keep the strategy fields alongside the key, and retain the original key exactly. Each revision will be checked and critiqued again.',
     ...items.map((i) => {
-      const fixed = codeChanges(i.strategy.key, priorRepair?.fixed);
-      const introduced = codeChanges(i.strategy.key, priorRepair?.introduced);
-      const justMentioned = new Set(fixed && introduced ? priorRepair?.fixed.map(defectKey) : []);
+      const fixed = codeChanges(i.strategy.key, i.priorRepair?.fixed);
+      const introduced = codeChanges(i.strategy.key, i.priorRepair?.introduced);
+      const justMentioned = new Set(fixed && introduced ? i.priorRepair?.fixed.map(defectKey) : []);
       const cleared = codeChanges(i.strategy.key, i.clearedChecks?.filter((defect) => !justMentioned.has(defectKey(defect))));
       return `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
         (fixed && introduced ? `\n  Prior repair changed deterministic checks: no longer failed ${fixed}; newly failed ${introduced}. Preserve the correction while resolving the new failure.` : '') +
@@ -2438,7 +2449,7 @@ async function repairLoop(
     // Earlier replies can still be repaired in another round. Reserve the
     // remaining attempt for a reply that would otherwise end this reading.
     const lastRepairChance = round === OBJECTIVE_MAX_REPAIR_ROUNDS || stalled + 1 >= OBJECTIVE_REPAIR_STALL_ROUNDS;
-    const priorRepair = iterations[iterations.length - 1]!;
+    const priorIteration = iterations[iterations.length - 1]!;
     const answer = await ask(
       model,
       log,
@@ -2453,9 +2464,10 @@ async function repairLoop(
           findings: critical(j.findings),
           previously: previously.get(j.strategy.key),
           clearedChecks: clearedCodeChecks(j.strategy.key, iterations),
+          // An unparsed reply leaves this strategy and its last checked changes intact.
+          priorRepair: iterations.findLast((iteration) => iteration.revised.includes(j.strategy.key)),
         })),
-        priorRepair.unparsed,
-        priorRepair,
+        priorIteration.unparsed,
       ),
       (text, onRefused) => {
         const body = jsonBody(text);
@@ -2730,10 +2742,16 @@ interface Seed {
   from: Map<string, { key: string; defects: DefectRef[] }>;
 }
 
-/** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. A DEGRADED reading seeds nothing. */
-function seedFromPrevious(prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean): Seed {
+/** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. */
+function seedFromPrevious(
+  prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean, checkedRepairContext: string | null,
+): Seed {
   const seed: Seed = { previous: null, strategies: [], previously: new Map(), from: new Map() };
-  if (!prev || prev.verdict === 'DEGRADED') return seed;
+  if (!prev) return seed;
+  // Only a supplied case interrupted after a completed critique carries a checked repair seed.
+  // The stored strategy is the last checked version; any uncritiqued revision is separate.
+  if (prev.verdict === 'DEGRADED' && (!checkedRepairContext ||
+      prev.decision.checkedRepairContext !== checkedRepairContext || !prev.critique.length)) return seed;
   const rows = (Array.isArray(prev.strategies) ? prev.strategies : []) as Partial<JudgedStrategy>[];
   for (const row of rows) {
     if (row?.status !== 'REJECTED' || !row.strategy || seed.strategies.length >= MAX_STRATEGIES) continue;
@@ -2934,8 +2952,13 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   if (!model) return degraded('no model lane configured');
 
+  // Bind interrupted repair to its exact evidence, interpreted constraints and governing intent.
+  const governingIntent = readingContext.provenance.governingIntent;
+  const checkedRepairContext = closedCase && governingIntent
+    ? groundingSignature(inputs.digest, interp, evidence, governingIntent, redo)
+    : null;
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
-  const seed = seedFromPrevious(previous, sources, allowOrdinal);
+  const seed = seedFromPrevious(previous, sources, allowOrdinal, checkedRepairContext);
   const carriedWriterRoutes = carried?.writerRoutes ?? seed.writerRoutes;
   if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
 
@@ -2987,7 +3010,10 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
     const what = repair.stage === 'revision' ? 'no revision was made' : `the revisions of ${repair.pending.join(', ')} were not critiqued`;
-    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
+    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, {
+      iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound },
+      ...(checkedRepairContext ? { checkedRepairContext } : {}),
+    });
   }
 
   const groundingResult = closedCase
