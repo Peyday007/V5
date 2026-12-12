@@ -714,6 +714,24 @@ describe('idle is read from the dispatcher’s own routing decision (EXECUTION:d
         await getDb().run("UPDATE engineering_interventions SET created_at = ? WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK'", [
           new Date(Date.now() - 60 * 60_000).toISOString(),
         ]);
+        // Repair F1: the free-lane coverage monitor and the improvement activation recovery write the same kind, with
+        // no input fingerprint, on their own windows. When one of them is the newest row (outside this watchdog's
+        // window), the unchanged input is still a repeat — never reported to failure memory again as a fresh failure.
+        const { recordIntervention } = await import('../server/repos/engineering.ts');
+        for (const actorId of ['free-lane:coverage', 'improvement:activation']) {
+          await recordIntervention({
+            kind: 'IDLE_WITH_EXECUTABLE_WORK',
+            rule: 'RULE_9_KEEP_CAPACITY_FED',
+            attemptedAction: `another writer (${actorId})`,
+            replacementAction: 'its own pass',
+            actorType: 'BRAIN',
+            actorId,
+          });
+        }
+        await getDb().run(
+          "UPDATE engineering_interventions SET created_at = ? WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' AND actor_id IN ('free-lane:coverage', 'improvement:activation')",
+          [new Date(Date.now() - 30 * 60_000).toISOString()],
+        );
         const third = await watchIdle();
         expect(third.intervened).toBe(true);
         expect(third.fired).toBeGreaterThan(0);

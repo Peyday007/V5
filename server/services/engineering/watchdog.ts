@@ -23,6 +23,14 @@ import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
 import { NO_SHOW_WINDOW_MS } from '../dispatch/candidates.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
+/**
+ * The rows `watchIdle` itself writes. The same kind is also written by the free-lane coverage monitor
+ * (`free-lane:coverage`), the improvement activation recovery (`improvement:activation`) and this file's per-pool
+ * `watchUtilization` — none of which carries an input fingerprint. Reading repeat detection or the record window over
+ * every writer made a foreign row the "last reading", so an unchanged input was reported to failure memory again as a
+ * fresh failure (repair F1). Each writer's window and history is its own.
+ */
+const OWN_IDLE_ROWS = "kind = 'IDLE_WITH_EXECUTABLE_WORK' AND actor_id = 'engineering:watchdog' AND task_ref IS NOT NULL";
 /** The failure-memory operation an idle-with-executable-work finding is investigated, resumed and verified under. */
 export const IDLE_OPERATION = 'dispatch_idle_with_executable_work';
 
@@ -255,7 +263,7 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
   if (check.idle) {
     const since = new Date(now.getTime() - IDLE_RECORD_WINDOW_MS).toISOString();
     const recent = await getDb().get<{ n: number | string }>(
-      "SELECT COUNT(*) AS n FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' AND created_at > ?",
+      `SELECT COUNT(*) AS n FROM engineering_interventions WHERE ${OWN_IDLE_ROWS} AND created_at > ?`,
       [since],
     );
     if (Number(recent?.n ?? 0) === 0) {
@@ -274,7 +282,7 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
        */
       const fingerprint = idleInputFingerprint(counts);
       const last = await getDb().get<{ task_ref: string | null }>(
-        "SELECT task_ref FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' ORDER BY created_at DESC LIMIT 1",
+        `SELECT task_ref FROM engineering_interventions WHERE ${OWN_IDLE_ROWS} ORDER BY created_at DESC LIMIT 1`,
       );
       const repeated = last?.task_ref === fingerprint;
       const blocked = repeated ? await firstBlockedTransition(now).catch(() => null) : null;
