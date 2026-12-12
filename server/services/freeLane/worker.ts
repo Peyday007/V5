@@ -2790,6 +2790,22 @@ export function refundedReleasesSoFar(claimed: Pick<ClaimedWork, 'leaseGeneratio
   return Math.max(0, claimed.leaseGeneration - claimed.attemptNumber);
 }
 
+/** The head of a refunded hand-back's detail whose live classification was a route outage (`releaseDetail`). */
+export const ROUTE_OUTAGE_RELEASE = 'free lane [route outage]: ';
+
+/**
+ * The detail a refunded hand-back writes on its lease row, bounded at 300 characters. Pure. Exported for tests.
+ *
+ * `releaseChargedToItem` reads that row again to decide whether the hand-back spends the item's refund ceiling.
+ * Re-classifying the stored text disagreed with the live decision whenever the outage's marker lay past the
+ * cut: a "brain_submit_claims refused: …" reason carries up to 300 characters of the error before
+ * BRAIN_UNAVAILABLE's words, so a database outage was refunded live and then counted as the item's own
+ * (review F3). The live classification is therefore written at the head of the detail, where no cut reaches it.
+ */
+export function releaseDetail(why: string, providerFailure: boolean): string {
+  return `${providerFailure ? ROUTE_OUTAGE_RELEASE : 'free lane: '}${why}`.slice(0, 300);
+}
+
 /**
  * Whether a refunded hand-back, read from its lease row's detail, was the item's own failure. Pure. Exported for tests.
  *
@@ -2803,6 +2819,7 @@ export function refundedReleasesSoFar(claimed: Pick<ClaimedWork, 'leaseGeneratio
  * Anything this lane did not write — another worker's release with its own words — is counted, as before.
  */
 export function releaseChargedToItem(detail: string | null): boolean {
+  if ((detail ?? '').startsWith(ROUTE_OUTAGE_RELEASE)) return false;
   const why = (detail ?? '').replace(/^free lane: /, '');
   if (/^(?:Brain shut down before this item was answered|claimed as Brain shut down)/.test(why)) return false;
   if (why === SYSTEM_COMMERCIAL_WORK_STOPPED) return false;
@@ -4276,7 +4293,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     if (providerFailure) routeCooled.add(key);
     else routeCooled.delete(key);
     try {
-      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) });
+      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: releaseDetail(ctx.why, providerFailure) });
     } catch {
       // Lease already gone: the queue's expiry returns it.
     }

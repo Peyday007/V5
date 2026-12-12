@@ -34,6 +34,8 @@ import {
   modelCallFailure,
   refundedReleasesSoFar,
   refundsFailedItem,
+  releaseChargedToItem,
+  releaseDetail,
 } from '../server/services/freeLane/worker.ts';
 
 const WORK_TYPE = 'RESEARCH_FRAGMENT';
@@ -69,7 +71,7 @@ async function setup() {
     const k = classifyItemFailure({ ok: false, why, workType: WORK_TYPE, touched: true, webSearchRefusing: opts.webSearchRefusing ?? false, searchStarved: false });
     // The loop's own decision (`refundsFailedItem`, what takeOneWith calls), not a copy of it.
     const refund = await refundsFailedItem(c, { ...k, strikes });
-    if (refund) expect((await releaseWork(proofOf(c), `free lane: ${why}`.slice(0, 300))).ok).toBe(true);
+    if (refund) expect((await releaseWork(proofOf(c), releaseDetail(why, k.providerFailure))).ok).toBe(true);
     else expect((await failWork(proofOf(c), { category: 'WORKER_ERROR', retryable: true, detail: chargedFailureDetail('m', WORK_TYPE, why) })).ok).toBe(true);
     return refund;
   };
@@ -132,6 +134,28 @@ describe('free-lane attempt accounting (RECURRING_OPERATIONAL_FAILURE:277b2c293c
     const charged = (await leases()).filter((l) => l.outcome === 'FAILED');
     expect(charged.map((l) => l.attempt_number)).toEqual([1, 2]);
     expect(charged.length).toBeLessThanOrEqual(2);
+  });
+
+  it('reads a refunded outage back as an outage however long its reason (review F3: the 300-character cut)', async () => {
+    const { claim, settleFailure } = await setup();
+    // A tool refusal carries up to 300 characters of the error before Brain's database words.
+    const dbOutage = `brain_submit_claims refused: ${'while writing claim rows for the fragment '.repeat(7)}The database pool had no free connection`;
+    const live = classifyItemFailure({ ok: false, why: dbOutage, workType: WORK_TYPE, touched: true, webSearchRefusing: false, searchStarved: false });
+    expect(live.providerFailure).toBe(true);
+    expect(`free lane: ${dbOutage}`.length).toBeGreaterThan(300);
+    expect(releaseChargedToItem(releaseDetail(dbOutage, true))).toBe(false);
+
+    for (let i = 0; i < MAX_REFUNDED_RELEASES; i += 1) {
+      expect(await settleFailure(await claim(), dbOutage, i + 1)).toBe(true);
+    }
+    // Refunded live as an outage, so none of those may spend the item's own ceiling when read back.
+    expect(await itemRefundsSoFar(await claim())).toBe(0);
+  });
+
+  it('writes the release detail through releaseDetail in the item loop', () => {
+    const source = readFileSync(new URL('../server/services/freeLane/worker.ts', import.meta.url), 'utf8');
+    const loop = source.slice(source.indexOf('async function takeOneWith('), source.indexOf('export async function freeLaneTick('));
+    expect(loop).toMatch(/brain_release_work', \{ \.\.\.proof\(ctx\), detail: releaseDetail\(ctx\.why, providerFailure\) \}/);
   });
 
   it("takes the item loop's refund decision from refundsFailedItem, the function the tests above drive", () => {
