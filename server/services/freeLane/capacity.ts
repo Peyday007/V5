@@ -50,6 +50,7 @@ import {
   freeLaneSkips,
   runpodEligibleFreeLaneLeases,
   standingVerificationRoleWitness,
+  type StandingVerificationFragmentCapacity,
   type StandingVerificationRoleRefusal,
   type FreeWorker,
 } from './worker.ts';
@@ -989,6 +990,8 @@ type StandingVerificationObservation = {
   at: string;
   outcome: StandingVerificationRoleRefusal | 'POOL_UNAVAILABLE' | 'CONFIG_MISMATCH' | 'SLOTS_INACTIVE' | 'PAIR_READY' |
     'PROJECT_MEMBERSHIP_NOT_ACTIVE' | 'PROJECT_MEMBERSHIP_READ_FAILED';
+  /** Exact process-local values at a capacity refusal, not a live pool counter. */
+  fragmentCapacity?: StandingVerificationFragmentCapacity;
 };
 
 let lastStandingVerificationObservation: StandingVerificationObservation | null = null;
@@ -1001,9 +1004,11 @@ export async function standingVerificationRecoveryExecutors(
   projectId: string,
   options: { confirmStalledMemberships?: boolean } = {},
 ): Promise<{ researcherWorkerId: string; verifierWorkerId: string } | null> {
-  const observe = (outcome: StandingVerificationObservation['outcome']) => {
+  const observe = (outcome: StandingVerificationObservation['outcome'], fragmentCapacity?: StandingVerificationFragmentCapacity) => {
     if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
-      lastStandingVerificationObservation = { at: new Date().toISOString(), outcome };
+      lastStandingVerificationObservation = {
+        at: new Date().toISOString(), outcome, ...(fragmentCapacity ? { fragmentCapacity } : {}),
+      };
     }
     return null;
   };
@@ -1020,9 +1025,9 @@ export async function standingVerificationRecoveryExecutors(
     });
   if (!active()) return observe('SLOTS_INACTIVE');
   const roleReading: { refusal?: StandingVerificationRoleRefusal } = {};
-  let pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), (reason) => {
+  let pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), (reason, fragmentCapacity) => {
     roleReading.refusal = reason;
-    observe(reason);
+    observe(reason, fragmentCapacity);
   });
   // A native worker may stay on one answer longer than the claim cache lives.
   // For an already-selected stalled hold, read only the two exact memberships.

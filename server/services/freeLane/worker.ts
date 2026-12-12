@@ -3711,12 +3711,17 @@ export type StandingVerificationRoleRefusal =
   'SCOPE_OR_STOP' | 'INDEPENDENT_ROUTES_UNAVAILABLE' | 'FITNESS_NOT_CACHED' |
   'PROJECT_MEMBERSHIP_NOT_CACHED' | 'ROUTE_HELD' | 'FRAGMENT_CAPACITY' | 'VERIFIER_PROBE_NOT_DUE';
 
+export interface StandingVerificationFragmentCapacity {
+  reservedFragments: number;
+  keylessFragmentLimit: number;
+}
+
 export function standingVerificationRoleWitness(
   projectId: string,
   workers: readonly FreeWorker[],
   config: LaneConfig,
   at = Date.now(),
-  onRefusal?: (reason: StandingVerificationRoleRefusal) => void,
+  onRefusal?: (reason: StandingVerificationRoleRefusal, fragmentCapacity?: StandingVerificationFragmentCapacity) => void,
   confirmedProjectWorkers: readonly string[] = [],
 ): { researcherWorkerId: string; verifierWorkerId: string } | null {
   const refuse = (reason: StandingVerificationRoleRefusal) => {
@@ -3734,7 +3739,12 @@ export function standingVerificationRoleWitness(
   if (!hasProject(researcher) || !hasProject(verifier)) return refuse('PROJECT_MEMBERSHIP_NOT_CACHED');
   const hold = (model: string) => routeHold(model, at);
   if (hold(researchRoute) || hold(verifyRoute)) return refuse('ROUTE_HELD');
-  if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) return refuse('FRAGMENT_CAPACITY');
+  const reservedFragments = fragmentsInFlight;
+  const keylessFragmentLimit = fragmentSearchRoom({});
+  if (!fragmentAdmissible(reservedFragments, keylessFragmentLimit)) {
+    onRefusal?.('FRAGMENT_CAPACITY', { reservedFragments, keylessFragmentLimit });
+    return null;
+  }
   const verifyType = 'RESEARCH_VERIFY';
   if (heldBackFor(verifyRoute, verifyType, [researchRoute, verifyRoute], unfit, hold) &&
       !pairProbeDue(verifyRoute, verifyType, at)) return refuse('VERIFIER_PROBE_NOT_DUE');
