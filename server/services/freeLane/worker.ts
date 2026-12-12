@@ -3942,45 +3942,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       // That verifier can read the result on the original route of this item.
       defaultRoute = standingVerifyRoute;
     }
-    const held = otherHold(defaultRoute);
-    if (held) return { ok: false, reason: held };
-    // The verifier cannot take this fragment, so there is no peer slot to defer to.
-    const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
-    const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleModels, unfit, otherHold);
-    if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
-      return { ok: false, reason: 'this model’s answers for this kind of work are rejected; another model takes it' };
-    }
-    /*
-     * An item this model already failed goes to another model next, when one
-     * can take it now. Production, 2026-11-24: wki_f067d73e3418427a8a3e, the
-     * RESEARCH_PLAN of a Brain-improvement packet, went to gpt-oss-120b three
-     * times running ("the model returned no usable JSON") and exhausted its
-     * attempts, while gpt-oss had submitted no plan in 24 hours and the other
-     * model was free. A retry on the model that just failed is not a repair (§15).
-     */
-    if (await failedHereBefore(item.id, defaultRoute)) {
-      const other = eligibleModels.some((model) => model !== defaultRoute && otherHold(model) === null);
-      if (other) return { ok: false, reason: 'this model already failed this item; another model takes the next attempt' };
-    }
-    /*
-     * A spent synthesis Brain reissued goes to a surface that has not failed
-     * this packet's synthesis this round — read from the failed items' own
-     * rows, so a restart does not forget it (`synthesisAvoidsSurface`). Only
-     * declined when the lane has another model to take it; otherwise a Claude
-     * routine serving the packet's bin is the other surface, or this one
-     * takes it rather than nobody.
-     */
-    if (item.work_type === 'RESEARCH_SYNTHESIZE' && eligibleModels.some((model) => model !== defaultRoute)) {
-      const { synthesisSurfacesToAvoid } = await import('../research/synthesisRecovery.ts');
-      const avoid = await synthesisSurfacesToAvoid(item);
-      if (avoid.has(defaultRoute) && eligibleModels.some((model) => !avoid.has(model))) {
-        return { ok: false, reason: 'this model already failed this packet’s synthesis; another surface takes the reissue' };
-      }
-    }
-    if (!(await freeLaneAdmits(item))) return { ok: false, reason: 'not free-lane work' };
-    let route = defaultRoute;
-    // A check is answered by a model that did not produce what it checks — the model that answers, not the slot's label.
-    if ((systemCommercial || config.models.length >= 2) && checkingRole(item)) {
+    const resolveCheckingRoute = async () => {
       const producers = await producerModels(item, config);
       /*
        * With no configured alternate, the lane's other model is one when it did not produce what this checks.
@@ -4002,9 +3964,60 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         alternate,
         alternateHeld: alternate !== null && routeHold(alternate) !== null,
       });
+      if (!('held' in decided) && producers) producersOf.set(item.id, producers);
+      return decided;
+    };
+    const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
+    if (standingVerifier) {
+      // The configured verifier's route may have produced this fragment on
+      // fallback. Gate the route that can actually check it independently.
+      const decided = await resolveCheckingRoute();
+      if ('held' in decided) return { ok: false, reason: decided.held };
+      defaultRoute = decided.route;
+    }
+    const held = otherHold(defaultRoute);
+    if (held) return { ok: false, reason: held };
+    // The verifier cannot take this fragment, so there is no peer slot to defer to.
+    const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
+    const knownProducers = standingVerifier ? producersOf.get(item.id) : undefined;
+    const eligibleRoutes = knownProducers ? eligibleModels.filter((model) => !knownProducers.has(model)) : eligibleModels;
+    const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleRoutes, unfit, otherHold);
+    if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
+      return { ok: false, reason: 'this model’s answers for this kind of work are rejected; another model takes it' };
+    }
+    /*
+     * An item this model already failed goes to another model next, when one
+     * can take it now. Production, 2026-11-24: wki_f067d73e3418427a8a3e, the
+     * RESEARCH_PLAN of a Brain-improvement packet, went to gpt-oss-120b three
+     * times running ("the model returned no usable JSON") and exhausted its
+     * attempts, while gpt-oss had submitted no plan in 24 hours and the other
+     * model was free. A retry on the model that just failed is not a repair (§15).
+     */
+    if (await failedHereBefore(item.id, defaultRoute)) {
+      const other = eligibleRoutes.some((model) => model !== defaultRoute && otherHold(model) === null);
+      if (other) return { ok: false, reason: 'this model already failed this item; another model takes the next attempt' };
+    }
+    /*
+     * A spent synthesis Brain reissued goes to a surface that has not failed
+     * this packet's synthesis this round — read from the failed items' own
+     * rows, so a restart does not forget it (`synthesisAvoidsSurface`). Only
+     * declined when the lane has another model to take it; otherwise a Claude
+     * routine serving the packet's bin is the other surface, or this one
+     * takes it rather than nobody.
+     */
+    if (item.work_type === 'RESEARCH_SYNTHESIZE' && eligibleModels.some((model) => model !== defaultRoute)) {
+      const { synthesisSurfacesToAvoid } = await import('../research/synthesisRecovery.ts');
+      const avoid = await synthesisSurfacesToAvoid(item);
+      if (avoid.has(defaultRoute) && eligibleModels.some((model) => !avoid.has(model))) {
+        return { ok: false, reason: 'this model already failed this packet’s synthesis; another surface takes the reissue' };
+      }
+    }
+    if (!(await freeLaneAdmits(item))) return { ok: false, reason: 'not free-lane work' };
+    let route = defaultRoute;
+    if (!standingVerifier && (systemCommercial || config.models.length >= 2) && checkingRole(item)) {
+      const decided = await resolveCheckingRoute();
       if ('held' in decided) return { ok: false, reason: decided.held };
       route = decided.route;
-      if (producers) producersOf.set(item.id, producers);
     }
     if (route !== worker.model) routes.set(item.id, route);
     else routes.delete(item.id);

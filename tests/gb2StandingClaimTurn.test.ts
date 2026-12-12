@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { createBin } from '../server/repos/bins.ts';
+import { recordBinEvent } from '../server/repos/bins.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
@@ -20,7 +21,7 @@ import { freshProject, teardown } from './helpers.ts';
 import { createWorker } from '../server/repos/identity.ts';
 import { getMissionByOrchestration } from '../server/repos/russellMissions.ts';
 import { getReservation, revokeGoal } from '../server/repos/russellAuthority.ts';
-import { useStandingFragmentOpportunity } from '../server/services/freeLane/worker.ts';
+import { takePairProbe, unfitNow, useStandingFragmentOpportunity } from '../server/services/freeLane/worker.ts';
 import { getActiveSystemCommercialDiscoveryGrant } from '../server/services/industry/systemCommercialAuthority.ts';
 import { readStandingVerificationRecovery } from '../server/services/research/packetRunner.ts';
 import { fragmentSearchRoom, webSearchRefusing } from '../server/services/sources/discover.ts';
@@ -354,7 +355,25 @@ function evidence(source: string, prompt: string, evidenceLane: string, finding:
 it.each([
   { waitForPreferred: true, researchRoute: 'fixture-a', verifyRoute: 'fixture-b' },
   { waitForPreferred: false, researchRoute: 'fixture-b', verifyRoute: 'fixture-a' },
-])('reserves one GB2 verifier with research on $researchRoute and verification on $verifyRoute', async ({ waitForPreferred, researchRoute, verifyRoute }) => {
+])('reserves one GB2 verifier with research on $researchRoute and verification on $verifyRoute', verifyReservedFixture);
+
+it.each([
+  { checkerGate: 'held default' as const },
+  { checkerGate: 'unfit default' as const },
+])('applies verifier gates to the independent route with $checkerGate', async ({ checkerGate }) => {
+  await verifyReservedFixture({
+    waitForPreferred: false, researchRoute: 'fixture-b', verifyRoute: 'fixture-a', checkerGate,
+  });
+}, 30_000);
+
+async function verifyReservedFixture({
+  waitForPreferred, researchRoute, verifyRoute, checkerGate,
+}: {
+  waitForPreferred: boolean;
+  researchRoute: string;
+  verifyRoute: string;
+  checkerGate?: 'held default' | 'unfit default';
+}): Promise<void> {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
   const workers = await ensureFreeWorkers(config);
@@ -428,8 +447,42 @@ it.each([
   const verification = items.find((item) => item.workType === 'RESEARCH_VERIFY');
   expect(verification).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
   expect((await take(0, true)).claimed?.workItemId).not.toBe(verification!.id);
+  if (checkerGate === 'held default') {
+    const hold = (route: string) => {
+      for (let failure = 0; failure < ROUTE_FAILURE_LIMIT; failure += 1) {
+        recordRouteOutcome(route, { ok: false, why: 'model call failed [provider availability]: fixture hold' });
+      }
+      expect(routeHold(route)).not.toBeNull();
+    };
+    // Holding the actually independent route must still prevent a lease.
+    hold(researchRoute);
+    hold(verifyRoute);
+    expect((await take(1)).claimed).toBeNull();
+    expect(await listLeases(verification!.id)).toEqual([]);
+    resetRouteHealth();
+    hold(researchRoute);
+    expect(routeHold(verifyRoute)).toBeNull();
+  }
+  if (checkerGate === 'unfit default') {
+    // Make the checker's configured route unfit and not due a probe. It will
+    // not answer this check anyway because it produced the fragment.
+    const prior = await enqueueWork({ projectId, workType: 'RESEARCH_VERIFY', createdByType: 'SYSTEM' });
+    await getDb().run("UPDATE work_items SET state = 'FAILED' WHERE id = ?", [prior.id]);
+    for (let rejected = 0; rejected < 5; rejected += 1) {
+      await recordBinEvent({
+        eventType: 'FREE_LANE_ITEM', projectId, workItemId: prior.id, workloadClass: 'RESEARCH_VERIFY',
+        outcome: 'FAILED_RETRYABLE', reason: `model ${researchRoute}: fixture's answer was rejected`,
+      });
+    }
+    resetFreeLaneFitness();
+    takePairProbe(researchRoute, 'RESEARCH_VERIFY');
+    const unfit = await unfitNow(config.models);
+    expect(unfit.has(`${researchRoute}|RESEARCH_VERIFY`)).toBe(true);
+    expect(unfit.has(`${verifyRoute}|RESEARCH_VERIFY`)).toBe(false);
+  }
   expect(await take(1)).toMatchObject({ ok: true, claimed: { workItemId: verification!.id } });
   expect(new Set(verificationRoutes)).toEqual(new Set([verifyRoute]));
+  if (checkerGate === 'held default') expect(routeHold(researchRoute)).not.toBeNull();
   const ledger = await getDb().all<{ worker_id: string; outcome: string }>(
     'SELECT worker_id, outcome FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation', [reserved.bootstrap.id],
   );
@@ -440,6 +493,8 @@ it.each([
   const claims = await listClaimsForFragment(reserved.bootstrap.fragmentId!);
   expect(claims).toHaveLength(2);
   expect(claims.every((claim) => claim.accepted)).toBe(true);
+
+  if (checkerGate === 'held default') resetRouteHealth();
 
   // Isolate ordinary claim eligibility from the synthesis stage that the verified
   // reserved packet just queued. The standing grant remains active throughout.
@@ -459,7 +514,7 @@ it.each([
     // Do not offer the same ordinary item while testing the other worker.
     await getDb().run("UPDATE work_items SET available_at = '9999-01-01T00:00:00.000Z' WHERE id = ?", [ordinary.id]);
   }
-});
+}
 
 it('uses the active native pair to resume an original verifier excluded by both research leases', async () => {
   const { reserved: { projectId, orchestrationId, bootstrap } } = await claimFixture();
