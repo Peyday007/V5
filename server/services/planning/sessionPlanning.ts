@@ -182,17 +182,29 @@ async function ownerWordsFor(goalId: string, words: string, source: GoalContract
  * A live contract recorded before §128 may carry a stand-in target or an inherited limit. On the goal's continuation
  * Brain re-establishes it with those terms null — append-only: the old version stays as history and the revisions built
  * on it are invalidated, so the planning resumes against what the owner actually set. Returns what it changed.
+ *
+ * It also restores what a live contract dropped from the stored goal: an exclusion class the goal's own words carry
+ * (`goalExclusions`) and a ban on owner physical work. A contract recorded before the goal's words were read for those
+ * kept failing CONTRACT_TERMS_SOURCED on every cycle on unchanged input (production, wst_5e3a85b8ae854e2a9cc4: WEBSITE_REPAIR
+ * and DOMAIN_SPECULATION, 99 recurrences) because nothing ever wrote the missing terms back. Restoring only narrows the
+ * contract — a contract may add an exclusion, never drop one — so no bar is lowered; a drop a person explained is kept.
  */
-export async function correctContractDrift(goalId: string): Promise<{ from: number; to: number; nulled: string[] } | null> {
+export const RESTORED_FROM_GOAL = 'restored from the stored goal (correctContractDrift)';
+export async function correctContractDrift(goalId: string): Promise<{ from: number; to: number; nulled: string[]; restored: string[] } | null> {
   const prior = await currentContract(goalId);
   if (!prior) return null;
   const { contractTermViolations } = await import('../../domain/instructionFidelity.ts');
   const explanations = (prior.explanations ?? {}) as Record<string, string>;
   const bad = contractTermViolations(prior.terms, await ownerWordsFor(goalId, prior.words, prior.source), explanations);
-  if (!bad.length) return null;
   const byLabel: Record<string, keyof ContractTerms> = { target: 'targetCents', total: 'totalSpendCapCents', 'pre-proof': 'preProofSpendCapCents', window: 'windowDays' };
   const nulled = [...new Set(bad.map((v) => byLabel[v.detail.split(' ')[1] ?? ''] ).filter((k): k is keyof ContractTerms => !!k))];
-  if (!nulled.length) return null;
+  // What the stored goal states and the contract dropped with no person's explanation (Brain's own restoration is not one).
+  const stored = await storedTerms(goalId);
+  const unexplained = (k: keyof ContractTerms) => { const why = (explanations[k] ?? '').trim(); return !why || why.startsWith(RESTORED_FROM_GOAL); };
+  const missing = unexplained('exclusions') ? (stored.exclusions ?? []).filter((x) => !prior.terms.exclusions.includes(x)) : [];
+  const physical = stored.ownerPhysicalWork === 'FORBIDDEN' && prior.terms.ownerPhysicalWork !== 'FORBIDDEN' && unexplained('ownerPhysicalWork');
+  const restored = [...missing, ...(physical ? ['ownerPhysicalWork:FORBIDDEN'] : [])];
+  if (!nulled.length && !restored.length) return null;
   const terms = { ...prior.terms } as ContractTerms;
   const why: Record<string, string> = { ...explanations };
   for (const k of nulled) {
@@ -203,9 +215,17 @@ export async function correctContractDrift(goalId: string): Promise<{ from: numb
     terms.exposureCapCents = null;
     why['exposureCapCents'] = why['totalSpendCapCents']!;
   }
+  if (missing.length) {
+    terms.exclusions = [...prior.terms.exclusions, ...missing];
+    why['exclusions'] = `${RESTORED_FROM_GOAL}: the goal's own words exclude ${missing.join(', ')}; a contract may add an exclusion, never drop one`;
+  }
+  if (physical) {
+    terms.ownerPhysicalWork = 'FORBIDDEN';
+    why['ownerPhysicalWork'] = `${RESTORED_FROM_GOAL}: the goal's own words forbid owner physical work`;
+  }
   const res = await establishContract({ goalId, words: prior.words, source: prior.source, terms, explanations: why as GoalContract['explanations'], actor: { kind: 'OPERATOR', id: 'brain:instruction-fidelity', model: null } });
-  await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'correct_contract_drift', goalId }, bad, `contract v${prior.version} → v${res.contract.version}`).catch(() => null);
-  return { from: prior.version, to: res.contract.version, nulled };
+  if (bad.length) await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'correct_contract_drift', goalId }, bad, `contract v${prior.version} → v${res.contract.version}`).catch(() => null);
+  return { from: prior.version, to: res.contract.version, nulled, restored };
 }
 
 /** The instruction-fidelity gate (§128), loaded lazily so the planning module's import graph stays as it is. */
