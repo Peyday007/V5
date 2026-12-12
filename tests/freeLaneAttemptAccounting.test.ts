@@ -30,6 +30,7 @@ import {
   classifyItemFailure,
   itemRefundsSoFar,
   modelCallFailure,
+  ownStrikesAfter,
   refundedReleasesSoFar,
   refundsFailure,
 } from '../server/services/freeLane/worker.ts';
@@ -108,6 +109,39 @@ describe('free-lane attempt accounting (RECURRING_OPERATIONAL_FAILURE:277b2c293c
     const rows = await leases();
     expect(rows.every((l) => l.attempt_number === 1 && l.outcome === 'RELEASED')).toBe(true);
     expect(rows.map((l) => l.lease_generation)).toEqual(rows.map((_, i) => i + 1));
+  });
+
+  it('does not let provider outages spend the three strikes an item has for its own misses', async () => {
+    const { item, claim, settleFailure, leases } = await setup();
+    /*
+     * The item loop's per-process strike count, as `takeOneWith` keeps it: read, advanced by
+     * `ownStrikesAfter`, kept on a refund and cleared on a charge. It used to be advanced by every
+     * refundable failure, provider outages included, so two outages made the item's next own miss strike
+     * three — charged — and two more outages did it again: ATTEMPTS_EXHAUSTED, well inside the
+     * `MAX_REFUNDED_RELEASES` ceiling, on misses the lane allows three of.
+     */
+    let strikes = 0;
+    const step = async (why: string) => {
+      const k = classifyItemFailure({ ok: false, why, workType: WORK_TYPE, touched: true, webSearchRefusing: false, searchStarved: false });
+      const next = ownStrikesAfter(strikes, k);
+      const refunded = await settleFailure(await claim(), why, next);
+      strikes = refunded ? next : 0;
+      return refunded;
+    };
+    for (let round = 0; round < 2; round += 1) {
+      expect(await step(providerOutage)).toBe(true);
+      expect(await step(providerOutage)).toBe(true);
+      expect(await step(noJson)).toBe(true); // the item's first (then second) own miss, not its third
+    }
+    const row = await getWorkItem(item.id);
+    expect(row?.state).toBe('QUEUED');
+    expect(row?.failureCategory ?? null).not.toBe('ATTEMPTS_EXHAUSTED');
+    expect(row?.attemptCount).toBe(0);
+    expect((await leases()).filter((l) => l.outcome === 'FAILED')).toEqual([]);
+
+    // The limit itself is unchanged: a third own miss is charged.
+    expect(await step(noJson)).toBe(false);
+    expect((await getWorkItem(item.id))?.attemptCount).toBe(1);
   });
 
   it("still charges the item's own repeated failures past the ceiling, attempt 1 of 2 then 2 of 2, then exhausts it", async () => {
