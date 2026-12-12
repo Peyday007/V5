@@ -35,7 +35,7 @@ import { closeNeed, raiseNeed } from '../cash/needs.ts';
 import { cardFact } from '../../repos/cashCardFacts.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
-import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
+import { estimateQuestionKey, questionKey, readNeedCondition } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions, startNeedWork } from '../cash/operate.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
@@ -548,6 +548,31 @@ export async function researchGoalPaths(input: {
           continue;
         }
         /*
+         * Another `question:` key on this field that never became research is queued for the dependent-work launcher,
+         * so asking here as well would launch two questions on one link. When its own completion condition already
+         * holds (an estimate-keyed pass: the card holds the broader fact) it is resolved by reading the row — it no
+         * longer stands for anything to research — and this pass asks the exact quantity; otherwise it is the attempt
+         * this pass waits on.
+         */
+        if (never === 'QUEUED') {
+          const queued = await getNeed(a.needId);
+          const reading = queued ? await readNeedCondition(queued) : null;
+          if (reading?.holds) {
+            if (input.dryRun) {
+              note(`${one.title.slice(0, 60)} ${field}: ${a.requestKey}'s condition holds; would settle it and ask here`);
+              continue;
+            }
+            const settled = await closeNeed({ needId: a.needId, to: 'RESOLVED', resolution: `${reading.reading} Settled before asking under ${key}.`, actorUserId: 'BRAIN', verifiedBy: 'BRAIN_READ_THE_ROW' });
+            if (settled.ok) {
+              note(`${one.title.slice(0, 60)} ${field}: ${a.requestKey} was already answered on the card; settled, asked here`);
+              continue;
+            }
+          }
+          note(`${one.title.slice(0, 60)} ${field}: queued for launch under another key (${a.requestKey}); not asked again`);
+          waiting = true;
+          break;
+        }
+        /*
          * The same question under this pass's own key — the shape production raises it in (operate.ts and every other
          * FIELD:<field> raiser use `questionKey(opening, field)`, so the 68 "Who does the work for …" needs were all
          * this case) — that never became research is not research under way either. Re-raising it would only
@@ -683,9 +708,16 @@ export function differentMethod(ask: string, asking: number, previous: string): 
  * Whether an open attempt never became research (no candidate), and whose question it is: `ELSEWHERE` under another
  * request key, `HERE` under this pass's own key, null when research was started on it. Pure. Exported for tests.
  */
-export function neverBecameResearch(attempt: { candidateId: string | null; requestKey: string | null }, key: string): 'ELSEWHERE' | 'HERE' | null {
+export function neverBecameResearch(attempt: { candidateId: string | null; requestKey: string | null }, key: string): 'ELSEWHERE' | 'QUEUED' | 'HERE' | null {
   if (attempt.candidateId !== null) return null;
-  return attempt.requestKey === key ? 'HERE' : 'ELSEWHERE';
+  if (attempt.requestKey === key) return 'HERE';
+  /*
+   * Under another `question:` key it is not "nothing launches it": `startDependentWork` (cash/operate.ts) turns every
+   * OPEN `question:` need with no candidate into research on its next tick. On an estimate-keyed pass the field's
+   * standard `question:<id>:<field>` need is exactly that, so it is the same attempt on the same link (F-13), never a
+   * reason to raise a second question beside it (reviewer finding repair-F4).
+   */
+  return attempt.requestKey?.startsWith('question:') ? 'QUEUED' : 'ELSEWHERE';
 }
 
 /** Another path's question that never became research. Pure. Exported for tests. */
