@@ -138,10 +138,10 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
     const d = e.detail as { needId?: unknown; method?: unknown };
     if (typeof d.needId === 'string' && RESEARCH_METHODS.includes(d.method as ResearchMethod)) recorded.set(d.needId, d.method as ResearchMethod);
   }
-  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
+  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null; asked: boolean }> = [];
   for (const n of needs) {
     const ending = await attemptEnding(n.candidate_id);
-    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id, asked: recorded.has(n.id) });
   }
   const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
@@ -535,6 +535,8 @@ export async function researchGoalPaths(input: {
       const openAttempts = history.attempts.filter((a) => a.state === 'OPEN');
       let waiting = false;
       let lastReason: string | null = null;
+      // The card pass's own question under this very key, never asked by any research path: adopted, not duplicated.
+      let adopted: string | null = null;
       for (const a of openAttempts) {
         /*
          * Another path's question that never became research — no candidate, its own request key — is not research
@@ -545,6 +547,18 @@ export async function researchGoalPaths(input: {
          * asks under its own key, within the same caps.
          */
         if (neverStartedElsewhere(a, key)) {
+          /*
+           * Production's shape: the card pass (cash/operate.ts) raises "Who does the work for …" under this pass's own
+           * key `question:<id>:<field>`, so the 68 never differed by key at all — they were read as this pass's own
+           * question "waiting to be asked" on every pass, though no research path had ever asked them. The same-key
+           * need is adopted as this pass's attempt (recorded below, counted in the caps) rather than withdrawn or
+           * re-raised beside itself.
+           */
+          if (a.requestKey === key) {
+            adopted = a.needId;
+            note(`${one.title.slice(0, 60)} ${field}: the card's question was never asked by any research path (${a.needId}); adopted`);
+            continue;
+          }
           note(`${one.title.slice(0, 60)} ${field}: another path's question never became research (${a.requestKey ?? a.needId}); asked here`);
           continue;
         }
@@ -573,7 +587,7 @@ export async function researchGoalPaths(input: {
         continue;
       }
       let withdrawn = true;
-      for (const a of openAttempts.filter((x) => x.requestKey === key)) {
+      for (const a of openAttempts.filter((x) => x.requestKey === key && x.needId !== adopted)) {
         const closed = await closeNeed({
           needId: a.needId,
           to: 'WITHDRAWN',
@@ -598,7 +612,9 @@ export async function researchGoalPaths(input: {
         actedHere = true;
         continue;
       }
-      const need = await raiseNeed({
+      const need = adopted
+        ? ({ ok: true, value: { id: adopted } } as const)
+        : await raiseNeed({
         projectId: input.projectId,
         opportunityId: opportunity.id,
         actorRef: 'BRAIN',
@@ -653,11 +669,12 @@ export function differentMethod(ask: string, asking: number, previous: string): 
 }
 
 /**
- * Whether an open attempt is another path's question that never became research: no candidate, and a request key
- * other than this pass's own. Pure. Exported for tests.
+ * Whether an open attempt is another path's question that never became research: no candidate, and either a request
+ * key other than this pass's own or — the shape production holds — this pass's own key on a need no research path ever
+ * recorded an attempt on (the card pass raised it). Pure. Exported for tests.
  */
-export function neverStartedElsewhere(attempt: { candidateId: string | null; requestKey: string | null }, key: string): boolean {
-  return attempt.candidateId === null && attempt.requestKey !== key;
+export function neverStartedElsewhere(attempt: { candidateId: string | null; requestKey: string | null; asked?: boolean }, key: string): boolean {
+  return attempt.candidateId === null && (attempt.requestKey !== key || attempt.asked === false);
 }
 
 /** True while a question is waiting to be asked or its research is still under way. */

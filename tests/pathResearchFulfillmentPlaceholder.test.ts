@@ -1,16 +1,15 @@
 /**
  * ORIGINATED:UNMET_NEED:field-fulfillment — 68 openings stayed blocked on "Who does the work for …" for ever.
  *
- * The cause, reproduced here: `attemptHistory` counts every unresolved need naming the same card field
- * (`blocker_key` FIELD:fulfillment) as an attempt, and `researchAlive(null)` reads a need with no research candidate as
- * "waiting to be asked". So another path's need — raised under its own request key and never turned into research —
- * made `researchGoalPaths` note "being researched (asked by another path)" on every pass and never ask the
- * fulfillment question itself, while nothing else ever asked it either.
+ * The cause, reproduced here in the shape production holds: the card pass (`cash/operate.ts`) raises one need per
+ * opening and empty load-bearing field — blockedAction `Who does the work for "<title>"`, request key
+ * `questionKey(<id>, 'fulfillment')` = `question:<id>:fulfillment`, blocker FIELD:fulfillment, no research candidate.
+ * That is this pass's own key, so `researchGoalPaths` read it as its own question "waiting to be asked"
+ * (`researchAlive(null)`) and noted "being researched" on every pass, though no research path had ever asked it.
  *
- * Now a foreign need that never started research does not stand in for research: the question is asked under this
- * pass's own key (`question:<id>:fulfillment`, FIELD:fulfillment), within the same caps, and the foreign need is left
- * as it is (its own completion condition closes it when the card field lands). A foreign need whose research is alive
- * still suppresses a second question.
+ * Now a same-key need no research path ever recorded an attempt on is adopted: this pass records its attempt on that
+ * very need (no duplicate, nothing withdrawn), within the same caps, and a later pass waits on it. A card question
+ * whose research is alive still suppresses a second question.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -21,7 +20,9 @@ import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { questionKey } from '../server/services/cash/conditions.ts';
+import { cashEventsOfKind } from '../server/repos/cashMode.ts';
+import { RESEARCH_ATTEMPT_EVENT, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -45,20 +46,24 @@ function reading(id: string): PathResearchReading {
   return { considered: [one], target: { remainingCents: 1_000_000 }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
 }
 
-/** Another path's "Who does the work" need: FIELD:fulfillment, its own request key, no research candidate. */
-async function foreignPlaceholder(id: string): Promise<string> {
+/**
+ * The card pass's "Who does the work" need exactly as `cash/operate.ts` raises it for an empty load-bearing
+ * BRAIN_RESEARCH field: `questionKey(<id>, 'fulfillment')`, FIELD:fulfillment, no research candidate.
+ */
+async function cardQuestion(id: string, title: string): Promise<string> {
   const raised = await raiseNeed({
     projectId,
     opportunityId: id,
     actorRef: 'BRAIN',
-    blockedAction: `Who does the work for "Opening ${id}"`,
-    whyItMatters: 'This card cannot be tested without it.',
+    blockedAction: `Who does the work for "${title}"`,
+    whyItMatters:
+      'This card cannot be tested without it, and it is a fact about the world rather than a decision of yours — so Brain looks it up rather than asking you.',
     recommendedPath: 'Name the operator, contractor or tool that fulfils this.',
     setupEffort: 'One bounded look.',
     nextStep: 'Name the operator, contractor or tool that fulfils this.',
     completionCondition: 'The who does the work is recorded on this card.',
     blocksState: 'EXECUTING',
-    requestKey: `goal-plan-wst_x:fulfillment-${id}`,
+    requestKey: questionKey(id, 'fulfillment'),
     blockerKey: parseBlockerKey('FIELD:fulfillment'),
   });
   if (!raised.ok) throw new Error(raised.reason);
@@ -68,29 +73,33 @@ async function foreignPlaceholder(id: string): Promise<string> {
 const fulfillmentNeeds = async (id: string) =>
   (await listNeeds({ projectId })).filter((n) => n.opportunityId === id && n.state === 'OPEN' && (n.requestKey === `question:${id}:fulfillment` || n.blockerKey === 'FIELD:fulfillment'));
 
-describe('a foreign FIELD:fulfillment need that never became research (ORIGINATED:UNMET_NEED:field-fulfillment)', () => {
-  it('does not stand in for research: the fulfillment question is asked exactly once, under its own key', async () => {
-    const id = await opening('Commercial mechanical service');
-    const placeholder = await foreignPlaceholder(id);
+describe('the card pass\'s FIELD:fulfillment question that no research path ever asked (ORIGINATED:UNMET_NEED:field-fulfillment)', () => {
+  it('is adopted and asked: one attempt recorded on that very need, no duplicate, nothing withdrawn', async () => {
+    const title = 'Vertical Mechanical Group commercial mechanical service';
+    const id = await opening(title);
+    const placeholder = await cardQuestion(id, title);
+    expect(await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).toHaveLength(0);
 
     const raised = await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false });
-    expect(raised).toHaveLength(1);
+    // Before the change this was [] — the card's own-key need read as "being researched" on every pass.
+    expect(raised).toEqual([placeholder]);
     const open = await fulfillmentNeeds(id);
-    const mine = open.filter((n) => n.requestKey === `question:${id}:fulfillment`);
-    expect(mine).toHaveLength(1);
-    expect(mine[0]!.id).toBe(raised[0]);
-    expect(mine[0]!.blockerKey).toBe('FIELD:fulfillment');
-    // The foreign need is left as it was: not closed or withdrawn by hand.
-    expect(open.map((n) => n.id)).toContain(placeholder);
+    expect(open.map((n) => n.id)).toEqual([placeholder]);
+    expect(open[0]!.blockerKey).toBe('FIELD:fulfillment');
+    const attempts = await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT);
+    expect(attempts).toHaveLength(1);
+    expect((attempts[0]!.detail as { needId?: string }).needId).toBe(placeholder);
 
-    // A second pass does not ask again: its own question is now the open attempt.
+    // A second pass does not ask again: the adopted question is now this pass's open attempt.
     expect(await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false })).toEqual([]);
-    expect((await fulfillmentNeeds(id)).filter((n) => n.requestKey === `question:${id}:fulfillment`)).toHaveLength(1);
+    expect((await fulfillmentNeeds(id)).map((n) => n.id)).toEqual([placeholder]);
+    expect(await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).toHaveLength(1);
   });
 
-  it('still waits on a foreign need whose research is alive: no duplicate research', async () => {
-    const id = await opening('Animation studio contract');
-    const placeholder = await foreignPlaceholder(id);
+  it('still waits on a card question whose research is alive: no duplicate research', async () => {
+    const title = 'Animation studio contract';
+    const id = await opening(title);
+    const placeholder = await cardQuestion(id, title);
     const idea = await createCandidate({ projectId, title: 'who does the work', statement: 'Name the provider.' });
     expect(await setNeedCandidate(placeholder, idea.id)).toBe(true);
 
