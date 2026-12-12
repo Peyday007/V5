@@ -30,13 +30,13 @@
 import { createHash } from 'node:crypto';
 import { isArrangementId } from '../cash/goalScenario.ts';
 import { cashEventsOfKind, recordCashEvent } from '../../repos/cashMode.ts';
-import { getOpportunity, listNeeds } from '../../repos/cashPortfolio.ts';
+import { getNeed, getOpportunity, listNeeds } from '../../repos/cashPortfolio.ts';
 import { closeNeed, raiseNeed } from '../cash/needs.ts';
 import { cardFact } from '../../repos/cashCardFacts.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
-import { diveOwnsItsQuestions } from '../cash/operate.ts';
+import { diveOwnsItsQuestions, startNeedWork } from '../cash/operate.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
@@ -544,9 +544,38 @@ export async function researchGoalPaths(input: {
          * It is left as it is — its own completion condition closes it when the card field lands — and this pass
          * asks under its own key, within the same caps.
          */
-        if (neverStartedElsewhere(a, key)) {
+        const never = neverBecameResearch(a, key);
+        if (never === 'ELSEWHERE') {
           note(`${one.title.slice(0, 60)} ${field}: another path's question never became research (${a.requestKey ?? a.needId}); asked here`);
           continue;
+        }
+        /*
+         * The same question under this pass's own key — the shape production raises it in (operate.ts and every other
+         * FIELD:<field> raiser use `questionKey(opening, field)`, so the 68 "Who does the work for …" needs were all
+         * this case) — that never became research is not research under way either. Re-raising it would only
+         * withdraw and re-raise the same key on every pass, so it is started here, through the one per-need launcher
+         * (`startNeedWork`) with every launch gate it applies; a refusal is noted with its reason rather than read as
+         * "being researched" for ever (tests/quant/knowledge.ts).
+         */
+        if (never === 'HERE') {
+          waiting = true;
+          if (input.dryRun) {
+            note(`${one.title.slice(0, 60)} ${field}: its question never became research; would start it`);
+            actedHere = true;
+            break;
+          }
+          const need = await getNeed(a.needId);
+          const started = need ? await startNeedWork(need, 'RESEARCH') : ({ kind: 'REFUSED', needId: a.needId, reason: 'the question is gone' } as const);
+          if (started.kind === 'ALLOCATED') {
+            actedHere = true;
+            if (!started.reused) openHere += 1;
+            note(`${one.title.slice(0, 60)} ${field}: its question never became research; started here (${started.candidateId})`);
+          } else if (started.kind === 'DIVE') {
+            note(`${one.title.slice(0, 60)} ${field}: its question never became research; the opening's deep dive owns it`);
+          } else {
+            note(`${one.title.slice(0, 60)} ${field}: its question never became research and was not started — ${started.reason.slice(0, 200)}`);
+          }
+          break;
         }
         // Asked again only when that research ended without an answer a while ago (production held 161 such questions
         // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again).
@@ -653,11 +682,17 @@ export function differentMethod(ask: string, asking: number, previous: string): 
 }
 
 /**
- * Whether an open attempt is another path's question that never became research: no candidate, and a request key
- * other than this pass's own. Pure. Exported for tests.
+ * Whether an open attempt never became research (no candidate), and whose question it is: `ELSEWHERE` under another
+ * request key, `HERE` under this pass's own key, null when research was started on it. Pure. Exported for tests.
  */
+export function neverBecameResearch(attempt: { candidateId: string | null; requestKey: string | null }, key: string): 'ELSEWHERE' | 'HERE' | null {
+  if (attempt.candidateId !== null) return null;
+  return attempt.requestKey === key ? 'HERE' : 'ELSEWHERE';
+}
+
+/** Another path's question that never became research. Pure. Exported for tests. */
 export function neverStartedElsewhere(attempt: { candidateId: string | null; requestKey: string | null }, key: string): boolean {
-  return attempt.candidateId === null && attempt.requestKey !== key;
+  return neverBecameResearch(attempt, key) === 'ELSEWHERE';
 }
 
 /** True while a question is waiting to be asked or its research is still under way. */
