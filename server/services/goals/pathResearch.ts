@@ -544,7 +544,13 @@ export async function researchGoalPaths(input: {
          * It is left as it is — its own completion condition closes it when the card field lands — and this pass
          * asks under its own key, within the same caps.
          */
-        const never = neverBecameResearch(a, key);
+        /*
+         * On an estimate-keyed pass the field's standard question (`questionKey(opening, field)`) is still this
+         * field's own question, not another path's: `startDependentWork` reads that prefix and launches it. Read as
+         * "elsewhere", it let this pass raise a second question on the same link beside it and both were launched —
+         * the same link, the same attempt (release 04, F-13). It is treated as this pass's own.
+         */
+        const never = neverBecameResearch(a, key, [questionKey(opportunity.id, field)]);
         if (never === 'ELSEWHERE') {
           note(`${one.title.slice(0, 60)} ${field}: another path's question never became research (${a.requestKey ?? a.needId}); asked here`);
           continue;
@@ -685,14 +691,22 @@ export function differentMethod(ask: string, asking: number, previous: string): 
  * Whether an open attempt never became research (no candidate), and whose question it is: `ELSEWHERE` under another
  * request key, `HERE` under this pass's own key, null when research was started on it. Pure. Exported for tests.
  */
-export function neverBecameResearch(attempt: { candidateId: string | null; requestKey: string | null }, key: string): 'ELSEWHERE' | 'HERE' | null {
+export function neverBecameResearch(
+  attempt: { candidateId: string | null; requestKey: string | null },
+  key: string,
+  sameQuestion: readonly string[] = [],
+): 'ELSEWHERE' | 'HERE' | null {
   if (attempt.candidateId !== null) return null;
-  return attempt.requestKey === key ? 'HERE' : 'ELSEWHERE';
+  return attempt.requestKey !== null && (attempt.requestKey === key || sameQuestion.includes(attempt.requestKey)) ? 'HERE' : 'ELSEWHERE';
 }
 
-/** Another path's question that never became research. Pure. Exported for tests. */
-export function neverStartedElsewhere(attempt: { candidateId: string | null; requestKey: string | null }, key: string): boolean {
-  return neverBecameResearch(attempt, key) === 'ELSEWHERE';
+/**
+ * Another path's question that never became research. `sameQuestion` names further request keys that are this
+ * field's own question (the standard `questionKey` on an estimate-keyed pass), never another path's. Pure. Exported
+ * for tests.
+ */
+export function neverStartedElsewhere(attempt: { candidateId: string | null; requestKey: string | null }, key: string, sameQuestion: readonly string[] = []): boolean {
+  return neverBecameResearch(attempt, key, sameQuestion) === 'ELSEWHERE';
 }
 
 /** True while a question is waiting to be asked or its research is still under way. */

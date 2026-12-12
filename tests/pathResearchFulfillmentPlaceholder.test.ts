@@ -21,8 +21,10 @@ import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
-import type { ConsideredOpening } from '../server/services/goals/plan.ts';
+import { recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { estimateQuestionKey, questionKey } from '../server/services/cash/conditions.ts';
+import { neverBecameResearch, neverStartedElsewhere, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import type { ChainLink, ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
 let userId = '';
@@ -96,5 +98,52 @@ describe('a foreign FIELD:fulfillment need that never became research (ORIGINATE
 
     expect(await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false })).toEqual([]);
     expect((await fulfillmentNeeds(id)).map((n) => n.id)).toEqual([placeholder]);
+  });
+});
+
+/*
+ * repair-F4: on an estimate-keyed pass (a fact is on the card but the plan still estimates the quantity), the field's
+ * standard question `question:<id>:<field>` with no candidate is the question `startDependentWork` launches. It was
+ * read as another path's (`neverStartedElsewhere`), so this pass raised a second question on the same link beside it
+ * and both were launched — the same link, the same attempt (release 04, F-13).
+ */
+describe('an estimate-keyed pass beside the field\'s own standard question that never became research (repair-F4)', () => {
+  it('reads the standard question as this field\'s own, not another path\'s', () => {
+    const standard = questionKey('opp_1', 'revenueRange');
+    const estimateKey = estimateQuestionKey('opp_1', 'revenueRange', 'price');
+    expect(neverBecameResearch({ candidateId: null, requestKey: standard }, estimateKey, [standard])).toBe('HERE');
+    expect(neverStartedElsewhere({ candidateId: null, requestKey: standard }, estimateKey, [standard])).toBe(false);
+    // Another path's key is still elsewhere, and a started one is still research.
+    expect(neverStartedElsewhere({ candidateId: null, requestKey: 'goal-plan-x' }, estimateKey, [standard])).toBe(true);
+    expect(neverBecameResearch({ candidateId: 'cnd_1', requestKey: standard }, estimateKey, [standard])).toBeNull();
+  });
+
+  it('raises no second question on the same link: the standard question is the one attempt', async () => {
+    const title = 'Shared mailer slots';
+    const id = await opening(title);
+    await recordCardFact({ projectId, opportunityId: id, field: 'revenueRange', kind: 'EVIDENCE', value: 'Market (US-wide trade price)', claimId: 'clm_us', decidedBy: 'BRAIN' });
+    const standard = await raiseNeed({
+      projectId,
+      opportunityId: id,
+      actorRef: 'BRAIN',
+      blockedAction: `What it pays for "${title}"`,
+      whyItMatters: 'This card cannot be tested without it.',
+      recommendedPath: 'Find the published price.',
+      setupEffort: 'One bounded look.',
+      nextStep: 'Find the published price.',
+      completionCondition: 'The revenueRange is recorded on this card.',
+      blocksState: 'EXECUTING',
+      requestKey: questionKey(id, 'revenueRange'),
+      blockerKey: parseBlockerKey('FIELD:revenueRange'),
+    });
+    if (!standard.ok) throw new Error(standard.reason);
+    const plan = [{ opportunityId: id, title, links: ['OFFER_AND_PRICE'] as ChainLink[], estimates: [{ name: 'price', link: 'OFFER_AND_PRICE' as ChainLink }] }];
+    const empty: PathResearchReading = { considered: [], target: { remainingCents: 1_000_000 }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
+
+    const raised = await researchGoalPaths({ reading: empty, projectId, now, dryRun: false, planOpenings: plan });
+    expect(raised).toEqual([]);
+    const onLink = async () => (await listNeeds({ projectId, states: ['OPEN'] })).filter((n) => n.opportunityId === id && (n.blockerKey === 'FIELD:revenueRange' || n.requestKey?.endsWith(':revenueRange')));
+    expect((await onLink()).map((n) => n.requestKey)).toEqual([questionKey(id, 'revenueRange')]);
+    expect((await listNeeds({ projectId })).some((n) => n.requestKey === estimateQuestionKey(id, 'revenueRange', 'price'))).toBe(false);
   });
 });
