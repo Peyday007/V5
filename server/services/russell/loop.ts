@@ -114,6 +114,7 @@ import { listOpenReopens } from '../../repos/auditReopens.ts';
 import { TERMINAL_ORCHESTRATION } from '../research/outcome.ts';
 import {
   concludeUnworkablePackets,
+  revisitStandingVerificationAfterStartup,
   reconcileArguedAuditRoles,
   reconcileTerminalPackets,
 } from '../research/packetRunner.ts';
@@ -1576,8 +1577,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * It performs no dispatch: a worker fired at an item already past its
      * ceiling spends an activation to learn what the rows already say.
      */
-    await runPass(report, 'unworkable-packets', async () => {
-      for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle)) {
+    let standingVerificationBeforePool: string | undefined;
+    await runPass(report, 'unworkable-packets', async (mayBegin) => {
+      for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle, (workId) => {
+        if (mayBegin()) standingVerificationBeforePool = workId;
+      })) {
         report.retiredPacketWork.push(entry);
       }
     });
@@ -2169,6 +2173,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
         else if (outcome.ok) report.planning.push(settled.candidateId);
       }
     });
+
+    // The early sweep can precede the delayed native pool. Recheck that same
+    // stalled verifier once in this generation, before the long project walk.
+    const startupVerifier = standingVerificationBeforePool;
+    if (startupVerifier) {
+      await runPass(report, 'standing-verification-after-startup', async (mayBegin) => {
+        const recovered = await revisitStandingVerificationAfterStartup(startupVerifier, mayBegin);
+        if (recovered) report.retiredPacketWork.push(recovered);
+      });
+    }
 
     /*
      * 1e-ii. Keep a live mission's reservation from expiring underneath it.
