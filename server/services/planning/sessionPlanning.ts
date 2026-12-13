@@ -2650,7 +2650,23 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
  * challenge is asked once per proposed stop and round. Nothing is queued while a session is still constructing
  * (no stop point yet): that work is the session's in hand.
  */
-export async function continuePlanning(goalId: string): Promise<{ continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown }> {
+export async function continuePlanning(goalId: string): Promise<ContinuePlanningResult> {
+  try {
+    return await continuePlanningPass(goalId);
+  } finally {
+    // The pass's continue_planning CHECKED/ALLOWED rows are held in memory until a flush; written here, on every return
+    // path, they reach the database when the pass completes — the stage's own last-success record every reader (watchdog,
+    // coordinator, a restarted process) reads — rather than whenever another check happens to arrive. A failed flush keeps
+    // the rows for the next one and never fails the pass.
+    await import('../../repos/failureMemory.ts')
+      .then((m) => m.flushChecks())
+      .catch((error: unknown) => console.warn(`[planning] flushing continue_planning checks for ${goalId} failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  }
+}
+
+type ContinuePlanningResult = { continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown };
+
+async function continuePlanningPass(goalId: string): Promise<ContinuePlanningResult> {
   // Instruction fidelity (§128): a contract carrying a stand-in or an inherited limit is corrected before the work resumes.
   await correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   // Research's handoff reaches planning as a recorded decision on each opening it handed over (release 04).
