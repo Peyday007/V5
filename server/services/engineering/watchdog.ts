@@ -837,9 +837,23 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const newest = (...ats: Array<string | null | undefined>): string | null =>
     ats.filter((a): a is string => typeof a === 'string' && Number.isFinite(Date.parse(a)))
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+  // What the bound judges: contracted live goals' own passes.
   const continuation = {
     at: newest(recorded?.at, ranHere[0]?.at, continuationEvent?.at),
-    goals: Math.max(Number(recorded?.goals ?? 0) || 0, ranHere.filter((r) => r.at > hourAgo).length),
+  };
+  // What the reading reports (§129): every continuation pass any process recorded, contracted or not — a count of
+  // activity, never what decides that supervision has stopped.
+  const reported = await db.get<{ at: string | null; goals: number | string }>(
+    `SELECT MAX(last_at) AS at, COUNT(DISTINCT CASE WHEN last_at > ? THEN goal_id END) AS goals FROM failure_events
+      WHERE operation = 'continue_planning'`,
+    [hourAgo],
+  ).catch(() => null);
+  const ranAnywhereHere = await import('../goals/plan.ts')
+    .then((m) => m.planningContinuationsRan())
+    .catch(() => [] as Array<{ goalId: string; at: string }>);
+  const continuationReport = {
+    at: newest(reported?.at, ranAnywhereHere[0]?.at, continuation.at),
+    goals: Math.max(Number(reported?.goals ?? 0) || 0, Number(recorded?.goals ?? 0) || 0, ranAnywhereHere.filter((r) => r.at > hourAgo).length),
   };
   // Consumption, as the consuming stage's own check counted it; and recovery, as failure memory recorded it.
   const consumed = await db.all<{ kind: string; n: number | string | null }>(
@@ -936,8 +950,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       russellLastRanAt,
       stale: problems.length > 0,
       reason: problems.length ? problems.join('; ') : 'dispatch, Russell and planning-continuation supervision all ran within their bounds',
-      planningContinuationLastAt: continuation?.at ?? null,
-      planningContinuationsLastHour: Number(continuation?.goals ?? 0),
+      planningContinuationLastAt: continuationReport.at,
+      planningContinuationsLastHour: continuationReport.goals,
     },
   };
 }
