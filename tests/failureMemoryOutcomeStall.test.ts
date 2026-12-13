@@ -156,6 +156,71 @@ describe('M-NO-OUTCOME-PROGRESS: a refused research dispatch is not re-sent as p
     expect((await svc.continuePlanning(goalId)).queued.research).toEqual([]);
   }, 300_000);
 
+  it('a stop objected to and answered without a revision is not challenged again for ever: activity without outcome ends in a named blocker', async () => {
+    // The recorded failure class itself. A stop is proposed, an independent reviewer objects, a session answers the
+    // objection and the item ends without a revision, and the same stop is proposed and challenged again. Every round
+    // records planning events (a queued continuation, a stop review, state changes) and no revision, check, review or
+    // final: "N planning event(s) in the last day but no revision, check, review or final for 108 h".
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { createWorker } = await import('../server/repos/identity.ts');
+    const { claimWork, completeWork, getWorkItem } = await import('../server/repos/workQueue.ts');
+    const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
+    const { goalId, needId } = await goalWithOneParkedQuestion({ title: 'Menu translation for restaurants', payer: 'Independent restaurants', industry: 'restaurants', offer: 'Menu translation' });
+    refuse.add(needId);
+    const fleet = await createWorker({ name: `stall-fleet-${Date.now()}`, displayName: 'Fleet', createdByType: 'HUMAN', createdById: world.userId } as never);
+    const planningEvents = async () => {
+      let n = 0;
+      for (const kind of Object.values(svc.PLANNING_EVENTS)) n += (await workstreamEventsOfKind(goalId, kind, '1970-01-01T00:00:00.000Z', 500)).length;
+      return n;
+    };
+    const outcomes = async () => {
+      let n = 0;
+      for (const kind of [svc.PLANNING_EVENTS.revision, svc.PLANNING_EVENTS.check, svc.PLANNING_EVENTS.review, svc.PLANNING_EVENTS.final]) n += (await workstreamEventsOfKind(goalId, kind, '1970-01-01T00:00:00.000Z', 500)).length;
+      return n;
+    };
+
+    let pass = await svc.continuePlanning(goalId);
+    expect(pass.continuation.status).toBe('STOP_PROPOSED');
+    const stopKey = pass.continuation.stopKey!;
+    const outcomeCount = await outcomes();
+    for (let round = 0; round < svc.MAX_UNCHANGED_STOP_ROUNDS; round += 1) {
+      // The stop is challenged; an independent reviewer objects.
+      expect(pass.continuation).toMatchObject({ status: 'STOP_PROPOSED', stopKey, stopRound: round });
+      expect(pass.continuation.actions.find((a) => a.kind === 'CHALLENGE_STOP')?.state).toMatch(/READY|WAITING/);
+      const objected = await svc.recordStopReview({ goalId, stopKey, reviewer: { kind: 'MODEL', id: `stall-reviewer-${round}/r`, model: 'claude-opus-5-5' }, verdict: 'REVISE', reasons: `round ${round}: the buyer volume can be inferred from a trade association count` });
+      expect(objected.continuation.status).toBe('ACTIVE');
+      // A session is handed the objection (recording the review queued it) and its item ends without a revision.
+      const answer = await svc.continuePlanning(goalId);
+      const answering = answer.continuation.actions.find((a) => a.kind === 'ANSWER_STOP_OBJECTION');
+      expect(answering).toMatchObject({ state: 'IN_PROGRESS', dependency: { kind: 'WORK_ITEM' } });
+      const itemId = answering!.dependency!.ref;
+      const binId = (await getWorkItem(itemId))!.binId!;
+      const [held] = await claimWork({ workerId: fleet.id, limit: 1, scopes: [{ projectId: world.projectId, scopes: ['project:read', 'queue:claim', 'queue:complete'] }], bin: { id: binId, orchestrationId: null } });
+      expect(held?.workItemId).toBe(itemId);
+      expect((await completeWork({ workItemId: held!.workItemId, workerId: fleet.id, leaseId: held!.leaseId, leaseGeneration: held!.leaseGeneration })).ok).toBe(true);
+      pass = await svc.continuePlanning(goalId);
+    }
+    // Nothing the stop rests on changed and no outcome was produced in any round.
+    expect(await outcomes()).toBe(outcomeCount);
+    expect(pass.continuation.stopKey).toBe(stopKey);
+    // Before the bound this was STOP_PROPOSED again with a fresh stop-review item, the loop with no end. Now the same stop
+    // is not challenged a third time: planning is BLOCKED and names the objection and what resumes it.
+    expect(pass.continuation.status).toBe('BLOCKED');
+    expect(pass.continuation.continues).toBe(false);
+    expect(pass.continuation.reason).toMatch(/objected to 2 time\(s\).*without a revision/);
+    expect(pass.continuation.actions.find((a) => a.kind === 'CHALLENGE_STOP')).toMatchObject({ state: 'BLOCKED', dependency: { kind: 'RESOURCE' } });
+    expect(pass.continuation.resumeWhen).toEqual([expect.stringMatching(/a revision of the plan that answers the objection/)]);
+    expect(pass.queued.stopItem).toBeNull();
+    // …and later passes add no activity: no stop-review item, no queued continuation, no state event.
+    const settled = await planningEvents();
+    for (let i = 0; i < 3; i += 1) {
+      const again = await svc.continuePlanning(goalId);
+      expect(again.continuation.status).toBe('BLOCKED');
+      expect(again.queued).toMatchObject({ item: null, stopItem: null, research: [] });
+    }
+    expect(await planningEvents()).toBe(settled);
+  }, 300_000);
+
   it('a question whose research is allocated is unaffected', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const { goalId, needId } = await goalWithOneParkedQuestion({ title: 'Inventory count for florists', payer: 'Independent florists', industry: 'florists', offer: 'A stock count' });
