@@ -2705,7 +2705,15 @@ async function continuePlanningPass(goalId: string): Promise<ContinuePlanningRes
   // A review dispatch held because the referee could not judge is retried once it can (independent audit, finding 4).
   if (c.facts.reviewHeldOutage && c.facts.revisionId) await retryHeldReview(goalId, c.facts.revisionId).catch((e) => console.warn('[planning] retry of a held review failed:', (e as Error).message));
   // A goal with no revision yet has no stop point, and still has work: constructing its first revision (CONSTRUCT_PLAN).
-  if ((!c.facts.stopPoint && c.facts.revisionId) || !c.projectId) return { continuation: strip(c), queued };
+  if ((!c.facts.stopPoint && c.facts.revisionId) || !c.projectId) {
+    // The pass still ran, and its MONITORING checks are its own record of that: every path a pass completes on leaves
+    // them, so a contracted goal whose session is still constructing is read as continued by every process and every
+    // restart, not only once an hour when the terms check next falls due (EXECUTION:supervision_stale, recurring on
+    // unchanged input and clearing by itself on that hourly check). Its STATE event is written only on a change, so it
+    // cannot be that record.
+    if (c.projectId) await memory.planningMonitoring(goalId, c.projectId, c);
+    return { continuation: strip(c), queued };
+  }
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
   const { enqueueWork, cancelWork } = await import('../../repos/workQueue.ts');
