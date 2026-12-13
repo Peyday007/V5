@@ -5,11 +5,11 @@ import { standingVerifierAdmissionReadings, standingVerifierTurnReadings } from 
 import { processReadings } from '../server/services/infra/incidents.ts';
 import { setTimeout as waitForAsyncWork } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { getDb } from '../server/db/database.ts';
-import { createBin } from '../server/repos/bins.ts';
-import { recordBinEvent } from '../server/repos/bins.ts';
+import { binForOrchestration, createBin, recordBinEvent } from '../server/repos/bins.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
-import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, listPasses, updateFragment } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { claimWork, type ClaimInput, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
@@ -23,7 +23,7 @@ import { advancePacket, concludeUnworkablePackets } from '../server/services/res
 import { judgeCandidate } from '../server/services/russell/planning.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 import { resetSearchState, SEARCH_OUTAGE_FRAGMENTS, webSearch } from '../server/services/sources/discover.ts';
-import { freshProject, teardown } from './helpers.ts';
+import { freshProject, teardown, testDatabaseKind } from './helpers.ts';
 import { createWorker } from '../server/repos/identity.ts';
 import { getMissionByOrchestration } from '../server/repos/russellMissions.ts';
 import { getReservation, revokeGoal } from '../server/repos/russellAuthority.ts';
@@ -451,7 +451,28 @@ async function verifyReservedFixture({
   let refund = true;
   const extractionRoutes: string[] = [];
   const verificationRoutes: string[] = [];
-  const complete: Completer = async (_config, route, _system, prompt) => {
+  let previousId: string | null = null;
+  if (testDatabaseKind === 'sqlite' && waitForPreferred) {
+    // Put the untouched older attempt beside the native worker fixture. All
+    // new claims and verification on attempt 2 still use the ordinary worker entry.
+    const [current] = await listFragments(reserved.orchestrationId);
+    await getDb().run('UPDATE research_fragments SET attempt = 2 WHERE id = ?', [current!.id]);
+    const [previous] = await createFragments([{ ...current!, attempt: 1, status: 'BLOCKED' }]);
+    previousId = previous!.id;
+    await getDb().run('UPDATE research_fragments SET parent_fragment_id = ? WHERE id = ?', [previousId, current!.id]);
+    await insertClaims([{
+      orchestrationId: reserved.orchestrationId, fragmentId: previousId, passId: null, passKey: 'TARGETED',
+      claim: structure, sourceUrl: url, sourceTitle: 'Older fixture evidence', sourcePublisher: 'Fixture',
+      evidenceExcerpt: page, evidenceLocator: 'section 1', evidenceLane: 'sub_structure',
+      sourceDate: '2026-12-01', retrievedAt: '2026-12-01', confidence: 0.8, validationState: 'SOURCED',
+      validationDetail: null, sourced: true, accepted: false, contentHash: 'older-fixture',
+    }]);
+  }
+  const complete: Completer = async (_config, route, _system, prompt, options) => {
+    if (previousId) {
+      options?.onServed?.(route);
+      options?.onReportedModels?.([`reported-${route}`]);
+    }
     if (prompt.includes('Name up to')) return JSON.stringify({ urls: [url] });
     if (prompt.includes('Extract the material claims')) {
       if (refund) return '';
@@ -850,6 +871,90 @@ async function verifyReservedFixture({
   const claims = await listClaimsForFragment(reserved.bootstrap.fragmentId!);
   expect(claims).toHaveLength(2);
   expect(claims.every((claim) => claim.accepted)).toBe(true);
+  if (previousId) {
+    const bin = await binForOrchestration(reserved.orchestrationId);
+    // A stored receipt with the right work id but another identity is not evidence for this pass.
+    await recordBinEvent({
+      eventType: 'FREE_LANE_ITEM', binId: bin!.id, projectId: reserved.projectId, workItemId: verification!.id,
+      workerId: workers[0]!.workerId, sessionRef: 'fixture-other-session', outcome: 'SUBMITTED',
+      reason: 'model unrelated-receipt', measures: { servedBy: ['unrelated-receipt'] },
+    });
+    expect(await getDb().get(
+      'SELECT id FROM bin_events WHERE bin_id = ? AND work_item_id = ? AND session_ref = ?',
+      [bin!.id, verification!.id, 'fixture-other-session'],
+    )).toMatchObject({ id: expect.any(String) });
+    const passes = await listPasses(reserved.orchestrationId);
+    const researchPass = passes.find((pass) => pass.fragmentId === reserved.bootstrap.fragmentId &&
+      pass.passKey === 'TARGETED' && pass.status === 'COMPLETE')!;
+    const verifierPass = passes.find((pass) => pass.fragmentId === reserved.bootstrap.fragmentId &&
+      pass.passKey === 'VERIFICATION' && pass.status === 'COMPLETE')!;
+    expect(researchPass.executorWorkerId).toBe(workers[0]!.workerId);
+    expect(verifierPass.executorWorkerId).toBe(workers[1]!.workerId);
+    expect(verifierPass.executorWorkerId).not.toBe(researchPass.executorWorkerId);
+    const nativeReceipts = await getDb().all<{ id: string; work_item_id: string; at: string }>(
+      "SELECT id, work_item_id, at FROM bin_events WHERE bin_id = ? AND event_type = 'FREE_LANE_ITEM' AND outcome = 'SUBMITTED' AND session_ref <> ?",
+      [bin!.id, 'fixture-other-session'],
+    );
+    const researchReceipt = nativeReceipts.find((receipt) => receipt.work_item_id === reserved.bootstrap.id)!;
+    const verifierReceipt = nativeReceipts.find((receipt) => receipt.work_item_id === verification!.id)!;
+    // Correct worker and item still cannot bind another session to this pass.
+    await recordBinEvent({
+      eventType: 'FREE_LANE_ITEM', binId: bin!.id, projectId: reserved.projectId, workItemId: verification!.id,
+      workerId: verifierPass.executorWorkerId, sessionRef: 'fixture-wrong-session', outcome: 'SUBMITTED',
+      reason: 'model wrong-session-receipt', measures: { servedBy: ['wrong-session-receipt'] },
+    });
+    expect(await getDb().get(
+      'SELECT id FROM bin_events WHERE bin_id = ? AND work_item_id = ? AND session_ref = ?',
+      [bin!.id, verification!.id, 'fixture-wrong-session'],
+    )).toMatchObject({ id: expect.any(String) });
+    // A later generation can reuse the exact worker and deterministic session.
+    // Its submitted receipt cannot prove the model used by the original pass.
+    const nextClaimAt = new Date(Date.parse(verifierReceipt.at) + 1_000).toISOString();
+    const nextEndedAt = new Date(Date.parse(verifierReceipt.at) + 2_000).toISOString();
+    await getDb().run(
+      `INSERT INTO work_leases (id, work_item_id, project_id, attempt_number, lease_generation,
+         worker_id, credential_id, claimed_at, expires_at, ended_at, outcome)
+       SELECT 'fixture-replayed-lease', work_item_id, project_id, attempt_number + 1, lease_generation + 1,
+         worker_id, credential_id, ?, expires_at, ?, 'SUCCEEDED'
+         FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation DESC LIMIT 1`,
+      [nextClaimAt, nextEndedAt, verification!.id],
+    );
+    await recordBinEvent({
+      eventType: 'FREE_LANE_ITEM', binId: bin!.id, projectId: reserved.projectId, workItemId: verification!.id,
+      workerId: verifierPass.executorWorkerId, sessionRef: verifierPass.executorSessionRef, outcome: 'SUBMITTED',
+      reason: 'model replayed-generation', measures: { reportedModels: ['replayed-generation'] },
+    });
+    expect((await getDb().run(
+      "UPDATE bin_events SET at = ? WHERE bin_id = ? AND work_item_id = ? AND reason = 'model replayed-generation'",
+      [nextEndedAt, bin!.id, verification!.id],
+    )).changes).toBe(1);
+    const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((row) => row.file)!.file;
+    const report = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/packet-report.ts', '--orchestration', reserved.orchestrationId], {
+      env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file, BRAIN_STORAGE_PROVIDER: 'local' },
+      encoding: 'utf8', timeout: 15_000,
+    });
+    expect(report).toContain(`attempt 1 ${previousId} BLOCKED parent — · claims 1 stored, 0 accepted`);
+    expect(report).toContain(`attempt 2 ${reserved.bootstrap.fragmentId} ACCEPTED parent ${previousId} · claims 2 stored, 2 accepted`);
+    expect(report.split('\n')).toContainEqual(expect.stringMatching(
+      new RegExp(`RESEARCH_FRAGMENT .*worker=${workers[0]!.workerId} .*asked=${researchRoute} served=\\[${researchRoute}\\] reported=\\[reported-${researchRoute}\\]`),
+    ));
+    expect(report.split('\n')).toContainEqual(expect.stringMatching(
+      new RegExp(`RESEARCH_VERIFY .*worker=${workers[1]!.workerId} .*asked=${verifyRoute} served=\\[${verifyRoute}\\] reported=\\[reported-${verifyRoute}\\]`),
+    ));
+    expect(report).toContain('STANDING EVIDENCE ATTEMPTS (2)');
+    expect(report.split('\n')).toContain(
+      `    RESEARCH_FRAGMENT pass=${researchPass.id} item=${reserved.bootstrap.id} worker=${workers[0]!.workerId}` +
+      ` completed=${researchPass.completedAt} receipt=${researchReceipt.id} asked=${researchRoute} served=[${researchRoute}] reported=[reported-${researchRoute}]`,
+    );
+    expect(report.split('\n')).toContain(
+      `    RESEARCH_VERIFY pass=${verifierPass.id} item=${verification!.id} worker=${workers[1]!.workerId}` +
+      ` completed=${verifierPass.completedAt} receipt=${verifierReceipt.id} asked=${verifyRoute} served=[${verifyRoute}] reported=[reported-${verifyRoute}]`,
+    );
+    expect(report).not.toContain('replayed-generation');
+    expect(report).not.toContain('wrong-session-receipt');
+    expect(report).not.toContain('unrelated-receipt');
+    expect((await listClaimsForFragment(previousId)).map((claim) => claim.accepted)).toEqual([false]);
+  }
 
   if (rankedBacklog) {
     const remaining = await getDb().get<{ n: number | string }>(
