@@ -2676,7 +2676,42 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     reviewHeldOutage: !!reviewHold?.outage,
     defects: instructionHeld ?? refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
   };
-  return { ...planningContinuationOf(facts), facts, projectId, authorPrincipal };
+  return { ...unansweredObjectionHolds(planningContinuationOf(facts), stopReviews), facts, projectId, authorPrincipal };
+}
+
+/*
+ * M-NO-OUTCOME-PROGRESS (STAGNATION), the stop-challenge loop. An independent reviewer objects to a proposed stop
+ * (REVISE); the objection is queued to a session (ANSWER_STOP_OBJECTION); the session's item ends with nothing changed —
+ * no new revision, no new opening, no new evidence — so the objection is exhausted on unchanged inputs. The stop key is
+ * a digest of the revision and the exhausted work, so it is the *same* stop, and the pure derivation proposes it again
+ * for the next round: a new challenge item, another REVISE, another objection item, another exhausted answer, for ever.
+ * Every turn records PLANNING_STOP_REVIEW and PLANNING_CONTINUATION events (QUEUED, STATE) and none records a revision,
+ * check, review or final — activity without outcome (production: 9 planning events a day, no outcome for 108 h, on
+ * NO_PLAN findings whose stop was objected to). Re-proposing an identical stop to a fresh reviewer after its objection
+ * went unanswered is retrying the same approach on the same evidence (§15, invariant 16).
+ *
+ * So the stop is not challenged again: planning is BLOCKED on the objection with its evidence, and resumes the moment
+ * its inputs change — a revision (new stop key), a new opening, new evidence or a goal term makes new work. Nothing is
+ * forced into success (no STOPPED without an independent PASS) and no evidence bar or review is lowered: an objection
+ * that stands is never stepped past. A challenge already dispatched for this round is left to finish.
+ */
+export function unansweredObjectionHolds(c: PlanningContinuation, stopReviews: ContinuationFacts['stopReviews']): PlanningContinuation {
+  if (c.status !== 'STOP_PROPOSED' || !c.stopKey) return c;
+  const answered = c.actions.find((a) => a.kind === 'ANSWER_STOP_OBJECTION' && a.state === 'EXHAUSTED');
+  const challenge = c.actions.find((a) => a.kind === 'CHALLENGE_STOP');
+  if (!answered || !challenge || challenge.state !== 'READY') return c;
+  const objection = stopReviews.filter((r) => r.stopKey === c.stopKey && r.independent && r.verdict === 'REVISE').pop();
+  const by = objection?.reviewer ?? answered.subject;
+  const resumeWhen = `a revision that answers independent reviewer ${by}'s objection (${(objection?.reasons ?? answered.resolves).slice(0, 200)}), or new evidence, a new opening or a changed goal term that changes what is useful`;
+  const held = { ...challenge, state: 'BLOCKED' as const, why: `the stop was objected to by independent reviewer ${by} and the objection was answered with nothing changed (${answered.why.slice(0, 200)}); challenging the identical stop again is not progress`, dependency: { kind: 'RESOURCE' as const, ref: c.stopKey, resumeWhen } };
+  return {
+    ...c,
+    status: 'BLOCKED',
+    continues: false,
+    reason: `the proposed stop was objected to by independent reviewer ${by} and nothing changed since: planning waits on a revision that answers the objection, never on another challenge of the same stop`,
+    actions: c.actions.map((a) => (a === challenge ? held : a)),
+    resumeWhen: [resumeWhen],
+  };
 }
 
 /**
