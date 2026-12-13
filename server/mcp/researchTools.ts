@@ -2860,6 +2860,12 @@ const submitSynthesisTool: McpTool = {
     // A filed report is the whole of what this item asks for.
     if (value['filed'] === true) {
       await finishOwnItem({ principal, item, proof, requestId, summary: 'synthesis filed' });
+      // The native worker stops on this response. Use the same continuation as
+      // explicit completion so the first audit does not wait for the idle sweep.
+      if (value['auditable'] === true) {
+        const { advanceAfter } = await import('./tools.ts');
+        await advanceAfter(item);
+      }
     }
 
     return {
