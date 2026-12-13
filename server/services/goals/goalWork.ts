@@ -28,7 +28,8 @@ import { getDb } from '../../db/database.ts';
  * `candidate_id`) for every candidate, and the tick's judge pass died on it
  * ("judge-unjudged: canceling statement due to statement timeout", production
  * 03:30Z), so no idea — the goal's included — was judged on that tick. As
- * `IN (SELECT …)` each set is computed once per statement on both dialects.
+ * `IN (SELECT …)` each set is computed once per bulk statement on both dialects.
+ * The exact-packet caller can bound those sets to its few candidate rows.
  */
 
 /**
@@ -124,12 +125,14 @@ export function goalProjectsFirst<T extends { id: string; createdAt: string }>(p
  * untargeted backlog discovery. Every live goal's linked research is now goal
  * work, in every order that already puts goal work first. No parameters.
  */
-export function liveGoalCandidateIdsSql(): string {
+export function liveGoalCandidateIdsSql(candidate?: string): string {
   const live = goalLinksLiveSql(LIVE_GOAL_IDS_SQL);
   return (
     `SELECT gl.ref FROM workstream_links gl WHERE ${live} AND gl.kind = 'CANDIDATE' AND gl.ref IS NOT NULL` +
+    candidateMatchSql('gl.ref', candidate) +
     ` UNION SELECT gm.candidate_id FROM workstream_links gl JOIN russell_missions gm ON gm.id = gl.ref` +
-    ` WHERE ${live} AND gl.kind = 'MISSION' AND gm.candidate_id IS NOT NULL`
+    ` WHERE ${live} AND gl.kind = 'MISSION' AND gm.candidate_id IS NOT NULL` +
+    candidateMatchSql('gm.candidate_id', candidate)
   );
 }
 
@@ -218,6 +221,10 @@ const livePacketsTtlMs = () => {
   return Number.isFinite(configured) && configured >= 0 ? configured : process.env.VITEST ? 0 : 15_000;
 };
 
+function candidateMatchSql(column: string, candidate?: string): string {
+  return candidate === undefined ? '' : ` AND ${column} = ${candidate}`;
+}
+
 /** Forget the cached live-goal packet ids (a test, or a caller that has just linked research and wants its tier now). */
 export function forgetLiveGoalPackets(): void {
   livePackets = null;
@@ -241,9 +248,10 @@ export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: s
 /**
  * Identifies the ideas owned by live goals, including open free-form evidence questions.
  * @param c SQL alias for the candidate row.
+ * @param pointLookup Narrow membership sets when the caller already bounds the candidate.
  * @returns A parameter-free SQL predicate for that row.
  */
-export function goalIdeaSql(c: string): string {
+export function goalIdeaSql(c: string, pointLookup = false): string {
   /*
    * Only a live goal's project (fresh batch fm1126b, 2026-11-26): the clauses
    * below named ideas by how they were made, never by whether the goal behind
@@ -252,23 +260,24 @@ export function goalIdeaSql(c: string): string {
    * live goals' first ideas waited behind them. A paused or cancelled goal's
    * ideas drop to the ordinary order, as `LIVE_GOAL_IDS_SQL` already says.
    */
+  const candidate = pointLookup ? `${c}.id` : undefined;
   return `((${c}.project_id IN (${LIVE_GOAL_PROJECT_IDS_SQL}) AND (${c}.id IN (SELECT gr.candidate_id FROM cash_discovery_rounds gr
-                      WHERE gr.bucket_id LIKE 'goal-%' AND gr.candidate_id IS NOT NULL)
+                      WHERE gr.bucket_id LIKE 'goal-%' AND gr.candidate_id IS NOT NULL${candidateMatchSql('gr.candidate_id', candidate)})
     OR ${c}.id IN (SELECT gop.candidate_id FROM cash_opportunities gop
                      JOIN cash_discovery_rounds gr2 ON gr2.id = gop.discovery_round_id
-                    WHERE gr2.bucket_id LIKE 'goal-%' AND gop.candidate_id IS NOT NULL)
+                    WHERE gr2.bucket_id LIKE 'goal-%' AND gop.candidate_id IS NOT NULL${candidateMatchSql('gop.candidate_id', candidate)})
     OR ${c}.id IN (SELECT gn.candidate_id FROM cash_needs gn
                      JOIN cash_opportunities gop3 ON gop3.id = gn.opportunity_id
                      JOIN cash_discovery_rounds gr3 ON gr3.id = gop3.discovery_round_id
-                    WHERE gr3.bucket_id LIKE 'goal-%' AND gn.state = 'OPEN' AND gn.candidate_id IS NOT NULL)
+                    WHERE gr3.bucket_id LIKE 'goal-%' AND gn.state = 'OPEN' AND gn.candidate_id IS NOT NULL${candidateMatchSql('gn.candidate_id', candidate)})
     OR ${c}.id IN (SELECT gp.candidate_id FROM cash_needs gp
                     WHERE gp.state = 'OPEN' AND gp.candidate_id IS NOT NULL
-                      AND (gp.request_key LIKE '${GOAL_PRICE_KEY_PREFIX}-%' OR ${planQuestionSql('gp')}))
-    OR ${goalDiveSql(c)}
+                      AND (gp.request_key LIKE '${GOAL_PRICE_KEY_PREFIX}-%' OR ${planQuestionSql('gp')})${candidateMatchSql('gp.candidate_id', candidate)})
+    OR ${goalDiveSql(c, pointLookup)}
     OR ${c}.id IN (SELECT gn4.candidate_id FROM cash_needs gn4
                     WHERE gn4.state = 'OPEN' AND gn4.candidate_id IS NOT NULL
-                      AND gn4.opportunity_id IN (${liveGoalOpeningIdsSql()}))
-    OR ${c}.id IN (${liveGoalCandidateIdsSql()}))) OR ${objectiveQuestionSql(c)})`;
+                      AND gn4.opportunity_id IN (${liveGoalOpeningIdsSql()})${candidateMatchSql('gn4.candidate_id', candidate)})
+    OR ${c}.id IN (${liveGoalCandidateIdsSql(candidate)}))) OR ${objectiveQuestionSql(c, pointLookup)})`;
 }
 
 /**
@@ -276,7 +285,7 @@ export function goalIdeaSql(c: string): string {
  * @param c SQL alias for the candidate row.
  * @returns A parameter-free SQL predicate for that row.
  */
-export function objectiveQuestionSql(c: string): string {
+export function objectiveQuestionSql(c: string, pointLookup = false): string {
   // Match the exact scope emitted by sendNeeds. A project can have several objectives,
   // so a paused objective's question must not inherit another objective's priority.
   const scope = `('Every answer in causal graph goal:' || objective.id || ':objective ')`;
@@ -286,7 +295,7 @@ export function objectiveQuestionSql(c: string): string {
      WHERE n.state = 'OPEN' AND n.candidate_id IS NOT NULL AND n.request_key LIKE 'causal-%'
        AND objective.target_metric IS NULL AND TRIM(objective.intent) <> ''
        AND objective.archived_at IS NULL AND objective.cancelled_at IS NULL AND objective.paused_at IS NULL
-       AND substr(n.blocked_action, 1, length(${scope})) = ${scope}
+       AND substr(n.blocked_action, 1, length(${scope})) = ${scope}${candidateMatchSql('n.candidate_id', pointLookup ? `${c}.id` : undefined)}
   ))`;
 }
 
@@ -305,9 +314,9 @@ export async function isLiveObjectiveQuestion(projectId: string, candidateId: st
  * on ("research first: the deep dive … establishes or refutes the buyer,
  * price and demand each route proposal assumed"). No parameters.
  */
-export function goalDiveSql(c: string): string {
+export function goalDiveSql(c: string, pointLookup = false): string {
   return `${c}.id IN (SELECT gd.candidate_id FROM cash_opportunities gd
-                      WHERE gd.candidate_id IS NOT NULL AND gd.id IN (${liveGoalOpeningIdsSql()}))`;
+                      WHERE gd.candidate_id IS NOT NULL AND gd.id IN (${liveGoalOpeningIdsSql()})${candidateMatchSql('gd.candidate_id', pointLookup ? `${c}.id` : undefined)})`;
 }
 
 /** A boolean SQL expression: this idea is one of a goal's own search rounds (`goal-…` bucket). No parameters. */

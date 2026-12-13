@@ -114,17 +114,23 @@ describe('a live goal’s linked research', () => {
     const direct = await createCandidate({ title: 'the goal’s question', statement: 'who buys this recurring service', projectId: t.project.id });
     const viaMission = await createCandidate({ title: 'the goal’s other question', statement: 'what such buyers pay a month', projectId: t.project.id });
     await link(goal, 'CANDIDATE', direct.id);
-    await link(goal, 'MISSION', await mission(await packet('priced'), viaMission.id));
+    const missionPacket = await packet('priced');
+    await link(goal, 'MISSION', await mission(missionPacket, viaMission.id));
+    const backlogPacket = await packet('unrelated');
+    await mission(backlogPacket, backlog.id);
 
     const tier = async (id: string) =>
       Number((await getDb().get<{ k: number }>(`SELECT ${goalFirstSql('c')} AS k FROM russell_candidates c WHERE c.id = ?`, [id]))!.k);
     expect(await tier(backlog.id)).toBe(4);
     expect(await tier(direct.id)).toBe(3);
     expect(await tier(viaMission.id)).toBe(3);
+    expect(await servesGoalSearch(missionPacket)).toBe(true);
+    expect(await servesGoalSearch(backlogPacket)).toBe(false);
 
     expect(await pauseGoal(goal, 'not now')).toBe(true);
     expect(await tier(direct.id)).toBe(4);
     expect(await tier(viaMission.id)).toBe(4);
+    expect(await servesGoalSearch(missionPacket)).toBe(false);
   });
 
   it('is claimed from the shared queue ahead of untargeted backlog at the same priority', async () => {
