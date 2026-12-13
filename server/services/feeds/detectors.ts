@@ -279,6 +279,14 @@ function detectConcentratedHiring(
  *
  * No family is removed: every title v1 could group, v2 can group too, except
  * where v1 was matching a prefix of a different word.
+ *
+ * What this does not address: two of the five recorded misses, 'Field Service
+ * Engineer' (Intuitive) and 'Senior Product Designer - Travel & Hospitality'
+ * (Truelogic Software), were already classifiable in v1 (ENGINEERING, DESIGN)
+ * and v2 reads the same families. Their miss is the group size or a recognised
+ * detection in another family, which only the feed rows can settle; v2 keeps
+ * them exactly when v1 would, apart from counting one role posted for several
+ * clients once (`titleKeyV2`).
  */
 export const JOB_FAMILIES_V2: readonly { key: string; words: RegExp; deliverable: DeliverableKind | null }[] = [
   { key: 'SALES', words: /\b(sales|account executives?|business development|bdrs?|sdrs?)\b/, deliverable: null },

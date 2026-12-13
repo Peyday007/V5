@@ -54,9 +54,10 @@ describe('CONCENTRATED_HIRING@1 recorded misses', () => {
     expect(jobFamily('Compliance Engineer')?.key).toBe('ENGINEERING');
   });
 
-  it('v2 reads a family for every one of the five', () => {
+  it('v2 reads a family for every one of the five; only the three TRM Labs families differ from v1', () => {
     const families = RECORDED.map((one) => jobFamilyV2(one.title)?.key ?? null);
     expect(families).toEqual(['COMPLIANCE', 'SUPPORT', 'COMPLIANCE', 'ENGINEERING', 'DESIGN']);
+    expect(RECORDED.map((one) => jobFamily(one.title)?.key ?? null)).toEqual([null, null, 'ENGINEERING', 'ENGINEERING', 'DESIGN']);
     for (const one of RECORDED) expect(titleKeyV2(one.title)).not.toBe('');
   });
 
@@ -69,6 +70,60 @@ describe('CONCENTRATED_HIRING@1 recorded misses', () => {
     expect(v2[0]!.groupKey).toBe('trm labs|COMPLIANCE');
     expect(v2[0]!.memberIds.sort()).toEqual(['fi_1138380', 'fi_1138647', 'fi_fx-aml']);
     expect(v2[0]!.sourceUrls).toContain(`${RO}/remote-solutions-architect-onchain-compliance-emea-trm-labs-1138647`);
+  });
+});
+
+/**
+ * The Intuitive and Truelogic Software misses are NOT addressed by v2. Both
+ * titles were already classifiable in v1 (ENGINEERING, DESIGN) and v2 reads the
+ * same families, so their miss is the group size — fewer than HIRING_MIN_TITLES
+ * distinct titles from that employer in that family inside the window — or a
+ * recognised detection in another family; which one cannot be settled without
+ * Brain's feed rows. These tests pin what each version actually does with them,
+ * so no claim of coverage rests on classification alone.
+ */
+describe('CONCENTRATED_HIRING v2 and the two recorded misses it does not change', () => {
+  const intuitive = RECORDED[3]!;
+  const truelogic = RECORDED[4]!;
+
+  it('alone, neither v1 nor v2 keeps them: the rule needs three distinct titles per employer and family', () => {
+    for (const one of [intuitive, truelogic]) {
+      expect(jobFamilyV2(one.title)?.key).toBe(jobFamily(one.title)?.key);
+      expect(CONCENTRATED_HIRING.detect([one], now)).toEqual([]);
+      expect(CONCENTRATED_HIRING_V2.detect([one], now)).toEqual([]);
+    }
+    expect(CONCENTRATED_HIRING.detect(RECORDED, now)).toEqual([]);
+    expect(CONCENTRATED_HIRING_V2.detect(RECORDED, now)).toEqual([]);
+  });
+
+  it('beside two other distinct titles from the same employer and family, v1 and v2 both keep them alike', () => {
+    // Fixtures: two further titles per employer, in the recorded item's family.
+    const records = [
+      intuitive,
+      post('fx-i1', 'Firmware Engineer', 'Intuitive', '2026-12-02'),
+      post('fx-i2', 'Software Engineer', 'Intuitive', '2026-12-05'),
+      truelogic,
+      post('fx-t1', 'UX Designer', 'Truelogic Software', '2026-12-02'),
+      post('fx-t2', 'Graphic Designer', 'Truelogic Software', '2026-12-05'),
+    ];
+    for (const detector of [CONCENTRATED_HIRING, CONCENTRATED_HIRING_V2]) {
+      const kept = detector.detect(records, now).map((one) => [one.groupKey, [...one.memberIds].sort()]);
+      expect(kept.sort()).toEqual([
+        ['intuitive|ENGINEERING', ['fi_1138340', 'fi_fx-i1', 'fi_fx-i2']],
+        ['truelogic software|DESIGN', ['fi_1138334', 'fi_fx-t1', 'fi_fx-t2']],
+      ]);
+    }
+  });
+
+  it('v2 does not count one Truelogic role posted for three clients as three titles, where v1 does', () => {
+    // Fixture: the recorded role, posted for two further clients.
+    const clients = [
+      truelogic,
+      post('fx-c1', 'Senior Product Designer - Fintech', 'Truelogic Software', '2026-12-05'),
+      post('fx-c2', 'Senior Product Designer - Healthcare', 'Truelogic Software', '2026-12-06'),
+    ];
+    expect(CONCENTRATED_HIRING.detect(clients, now)).toHaveLength(1);
+    expect(CONCENTRATED_HIRING_V2.detect(clients, now)).toEqual([]);
   });
 });
 
