@@ -669,15 +669,24 @@ export const GOAL_PRIORITY_BOOST = 2;
 /**
  * Whether a packet is an approved goal's own research: a goal round's question
  * (constructed or lens), or a question about an opening a goal round found.
+ * Point lookup narrows the shared goal predicate to this packet's candidates;
+ * all existing goal membership rules and the linked-packet fallback still apply.
  */
 export async function servesGoalSearch(orchestrationId: string): Promise<boolean> {
   try {
+    // This packet lookup already bounds the mission and candidate. Probing its
+    // candidate directly avoids rebuilding every goal's candidate sets for
+    // each new member of the research packet.
     const row = await getDb().get<{ one: number }>(
-      `SELECT 1 AS one FROM russell_missions m JOIN russell_candidates c ON c.id = m.candidate_id
-        WHERE m.orchestration_id = ? AND (${goalIdeaSql('c')}
+      `WITH packet_candidates AS MATERIALIZED (
+          SELECT c.id, c.project_id, m.orchestration_id
+            FROM russell_missions m JOIN russell_candidates c ON c.id = m.candidate_id
+           WHERE m.orchestration_id = ?
+        )
+        SELECT 1 AS one FROM packet_candidates c WHERE (${goalIdeaSql('c', true)}
           OR EXISTS (
             SELECT 1 FROM cash_opportunities vop JOIN cash_discovery_rounds vr ON vr.id = vop.discovery_round_id
-             WHERE vr.bucket_id LIKE 'goal-%' AND vop.validation_orchestration_id = m.orchestration_id))
+             WHERE vr.bucket_id LIKE 'goal-%' AND vop.validation_orchestration_id = c.orchestration_id))
         LIMIT 1`,
       [orchestrationId],
     );
