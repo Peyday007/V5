@@ -2653,7 +2653,42 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     reviewHeldOutage: !!reviewHold?.outage,
     defects: instructionHeld ?? refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
   };
-  return { ...planningContinuationOf(facts), facts, projectId, authorPrincipal };
+  return { ...unansweredObjectionHolds(planningContinuationOf(facts), stopReviews), facts, projectId, authorPrincipal };
+}
+
+/*
+ * M-NO-OUTCOME-PROGRESS (STAGNATION), the stop-challenge loop. An independent reviewer objects to a proposed stop
+ * (REVISE); the objection is queued to a session (ANSWER_STOP_OBJECTION); the session's item ends with nothing changed —
+ * no new revision, no new opening, no new evidence — so the objection is exhausted on unchanged inputs. The stop key is
+ * a digest of the revision and the exhausted work, so it is the *same* stop, and the pure derivation proposes it again
+ * for the next round: a new challenge item, another REVISE, another objection item, another exhausted answer, for ever.
+ * Every turn records PLANNING_STOP_REVIEW and PLANNING_CONTINUATION events (STATE, QUEUED) and none records a revision,
+ * check, review or final — activity without outcome (production: 9 planning events a day, no outcome for 108 h, on a
+ * NO_PLAN finding). Re-proposing an identical stop to a fresh reviewer after its objection went unanswered is retrying
+ * the same approach on the same evidence (§15, invariant 16).
+ *
+ * So the stop is not challenged again: planning is BLOCKED on the objection with its evidence, and resumes the moment
+ * its inputs change — a revision (new stop key), a new opening, new evidence or a goal term makes new work. Nothing is
+ * forced into success (no STOPPED without an independent PASS) and no evidence bar or review is lowered: an objection
+ * that stands is never stepped past. A challenge already dispatched for this round is left to finish.
+ */
+export function unansweredObjectionHolds(c: PlanningContinuation, stopReviews: ContinuationFacts['stopReviews']): PlanningContinuation {
+  if (c.status !== 'STOP_PROPOSED' || !c.stopKey) return c;
+  const answered = c.actions.find((a) => a.kind === 'ANSWER_STOP_OBJECTION' && a.state === 'EXHAUSTED');
+  const challenge = c.actions.find((a) => a.kind === 'CHALLENGE_STOP');
+  if (!answered || !challenge || challenge.state !== 'READY') return c;
+  const objection = stopReviews.filter((r) => r.stopKey === c.stopKey && r.independent && r.verdict === 'REVISE').pop();
+  const by = objection?.reviewer ?? answered.subject;
+  const resumeWhen = `a revision that answers independent reviewer ${by}'s objection (${(objection?.reasons ?? answered.resolves).slice(0, 200)}), or new evidence, a new opening or a changed goal term that changes what is useful`;
+  const held = { ...challenge, state: 'BLOCKED' as const, why: `the stop was objected to by independent reviewer ${by} and the objection was answered with nothing changed (${answered.why.slice(0, 200)}); challenging the identical stop again is not progress`, dependency: { kind: 'RESOURCE' as const, ref: c.stopKey, resumeWhen } };
+  return {
+    ...c,
+    status: 'BLOCKED',
+    continues: false,
+    reason: `the proposed stop was objected to by independent reviewer ${by} and nothing changed since: planning waits on a revision that answers the objection, never on another challenge of the same stop`,
+    actions: c.actions.map((a) => (a === challenge ? held : a)),
+    resumeWhen: [resumeWhen],
+  };
 }
 
 /**
@@ -2701,10 +2736,9 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const readyResearch = c.actions.filter((x) => x.kind === 'RESEARCH_QUESTION' && x.state === 'READY');
   const researchGov = readyResearch.length ? await (await fidelity()).governing().catch(() => null) : null;
   const researchHeld = readyResearch.length ? await refereeHold(goalId, 'dispatch_research', 'EXECUTION', { kind: 'TASK', ref: `research-dispatch:${goalId}:${digestOf(readyResearch.map((a) => a.key).sort()).slice(0, 16)}`, carries: researchGov ? { intentId: researchGov.intentId, version: researchGov.version, digest: researchGov.digest } : null, optimizes: 'PLAN_CONSTRUCTION' }) : null;
-  // Activity is not progress: a dispatch counts only when it started research, or is a refusal not already on record.
-  const { refusedResearchDispatches, needVersion } = await import('../research/researchOperation.ts');
-  const refusedBefore = new Set([...refusedResearchDispatches(await events(goalId, PLANNING_EVENTS.continuation))].map(([id, r]) => `${id}|${r.needVersion ?? ''}`));
-  let researchMoved = false;
+  // A refused dispatch is recorded with the need version it was judged on; that recorded attempt exhausts the question
+  // (`settle`), so an unchanged refused need is never dispatched again and a changed one is a new question.
+  const { needVersion } = await import('../research/researchOperation.ts');
   for (const a of researchHeld ? [] : readyResearch) {
     const need = await getNeed(a.subject);
     if (!need) continue;
@@ -2712,7 +2746,6 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
     // The version the refusal was judged on is recorded with it, so the next pass knows whether it still holds.
     const judged = r.kind === 'REFUSED' ? await getNeed(need.id) : null;
     queued.research.push({ key: a.key, needId: need.id, outcome: r.kind, ...(r.kind === 'REFUSED' ? { reason: r.reason, needVersion: needVersion(judged ?? need) } : {}), ...(r.kind === 'ALLOCATED' ? { candidateId: r.candidateId } : {}) });
-    if (r.kind === 'DIVE' || (r.kind === 'ALLOCATED' && !r.reused) || (r.kind === 'REFUSED' && !refusedBefore.has(`${need.id}|${needVersion(judged ?? need)}`))) researchMoved = true;
   }
 
   // The session's own work: one item per set of ready actions, keyed by them.
@@ -2780,7 +2813,7 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   }
 
   const fresh = queued.research.length > 0 || queued.item?.created || queued.stopItem?.created || queued.cancelled.length > 0;
-  if (researchMoved || itemRecord) {
+  if (queued.research.length || itemRecord) {
     await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.continuation, summary: `Planning continues after ${c.facts.stopPoint}: ${work.length} session action(s), ${queued.research.length} question(s) sent to research`, detail: { phase: 'QUEUED', ...(itemRecord ?? {}), research: queued.research }, actorRef: 'brain:session-planning' });
   }
   const after = fresh ? await planningContinuation(goalId) : c;
