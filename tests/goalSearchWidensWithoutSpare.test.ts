@@ -21,6 +21,25 @@ vi.mock('../server/services/cash/researchRoom.ts', async (importOriginal) => {
   return { ...real, cashSpareSurfaces: async () => 0 };
 });
 
+// Pass-through spies: review F2 — the zero-spare top-up must not run the whole widening for every short goal.
+const widenSpies = vi.hoisted(() => ({ paths: [] as number[], routes: [] as number[] }));
+vi.mock('../server/services/goals/pathResearch.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../server/services/goals/pathResearch.ts')>();
+  return { ...real, researchGoalPaths: (...args: Parameters<typeof real.researchGoalPaths>) => { widenSpies.paths.push(Date.now()); return real.researchGoalPaths(...args); } };
+});
+vi.mock('../server/services/goals/routeProposal.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../server/services/goals/routeProposal.ts')>();
+  return {
+    ...real,
+    armRouteProposal: (...args: Parameters<typeof real.armRouteProposal>) => {
+      // The retry-only ask runs on every pass by design; only the widening's own ask is counted.
+      const retryOnly = (args[4] as { retryOnly?: boolean } | undefined)?.retryOnly === true;
+      if (!retryOnly) widenSpies.routes.push(Date.now());
+      return real.armRouteProposal(...args);
+    },
+  };
+});
+
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
@@ -102,6 +121,23 @@ describe('a short goal keeps searching with no spare research surface (CAPABILIT
     // Before the fix the top-up asked only with a spare surface: zero here, so nothing opened.
     expect(topUp.asked).toBeGreaterThanOrEqual(1);
     expect((await mine()).length).toBeGreaterThan(before);
+  });
+
+  it('with no spare surface the top-up opens only a lens round, not the whole widening (review F2, §63)', async () => {
+    const start = Date.now();
+    await pass(start);
+    widenSpies.paths.length = 0;
+    widenSpies.routes.length = 0;
+    const roundsBefore = await mine();
+    const topUp = await pass(start + 6 * MIN);
+    // Still searching: one lens round opened at the base cap.
+    expect(topUp.read).toBe(0);
+    expect(topUp.asked).toBe(1);
+    const added = (await mine()).filter((r) => !roundsBefore.some((b) => b.id === r.id));
+    expect(lens(added)).toHaveLength(added.length);
+    // But no path research, no route proposal and no construction ran for this goal in the top-up.
+    expect(widenSpies.paths).toHaveLength(0);
+    expect(widenSpies.routes).toHaveLength(0);
   });
 
   it('after a restart (no reading held in process) the search keeps opening rounds, through the re-read and the top-up after it', async () => {
