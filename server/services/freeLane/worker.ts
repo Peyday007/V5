@@ -3947,7 +3947,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const canResearchStanding = standingRoles?.researcher.workerId === worker.workerId;
   const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
-  const admit = async (item: WorkItemRow) => {
+  const admit = async (item: WorkItemRow, noteProducerRefusal: () => void) => {
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
     const observe = (decision: StandingVerifierAdmissionDecision, route?: string) => {
@@ -4087,7 +4087,10 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     if (owner) owners.set(item.id, owner.binId);
     session = sessionFor(worker, item);
     const admitted = await auditAdmission({ workerId: worker.workerId, routineId: null, accountId: null, sessionRef: session })(item);
-    if (!admitted.ok) observe({ stage: 'REFUSED', reason: 'PRODUCER_PRINCIPAL' }, route);
+    if (!admitted.ok && item.work_type === 'RESEARCH_VERIFY') {
+      noteProducerRefusal();
+      observe({ stage: 'REFUSED', reason: 'PRODUCER_PRINCIPAL' }, route);
+    }
     if (admitted.ok && systemCommercial) {
       const grantId = await systemCommercialWorkGrant(item.orchestration_id);
       if (!grantId) return refuse(SYSTEM_COMMERCIAL_WORK_STOPPED, 'STANDING_AUTHORITY_UNAVAILABLE', route);
@@ -4114,7 +4117,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   };
   const ask = async (types: FreeLaneWorkType[], orchestrationId: string | null): Promise<ClaimedWork | undefined> => {
     let declined = 0;
-    const claimed = await claimWork({
+    let producerRefusals = 0;
+    const noteProducerRefusal = () => { producerRefusals += 1; };
+    const scan = (excludeResearchProducer = false) => claimWork({
       workerId: worker.workerId,
       systemCommercialFreeLane: true,
       scopes,
@@ -4122,7 +4127,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       orchestrationId,
       limit: 1,
       leaseMs: LEASE_MS,
-      admit,
+      excludeResearchProducer,
+      admit: (item) => admit(item, noteProducerRefusal),
       onClaimLost: () => releaseFragmentSlot(fragmentSlot),
       onSkip: (_item, reason) => {
         declined += 1;
@@ -4131,7 +4137,16 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
       },
     });
-    if (claimed[0]) return claimed[0];
+    const [claimed] = await scan();
+    if (claimed) return claimed;
+    // A full window of immutable lineage refusals can hide a verifier across
+    // every ordinary packet fallback. Repeat the same rank over eligible
+    // principals once, only for that saturated class and worker.
+    if (orchestrationId === null && types.length === 1 && types[0] === 'RESEARCH_VERIFY' &&
+        producerRefusals === CLAIM_WINDOW && declined === CLAIM_WINDOW) {
+      const [independent] = await scan(true);
+      if (independent) return independent;
+    }
     // A window the lane declined end to end may hide claimable rows of the same
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
