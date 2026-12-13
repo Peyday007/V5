@@ -1,7 +1,7 @@
 import { freeLaneSkips } from '../server/services/freeLane/worker.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { cancelWork } from '../server/repos/workQueue.ts';
-import { standingVerifierAdmissionReadings } from '../server/services/freeLane/worker.ts';
+import { standingVerifierAdmissionReadings, standingVerifierTurnReadings } from '../server/services/freeLane/worker.ts';
 import { processReadings } from '../server/services/infra/incidents.ts';
 import { setTimeout as waitForAsyncWork } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -117,6 +117,10 @@ it('bounds a standing claim turn while preserving the ordinary queue and exact f
     const ordinaryTurn = await takeOne(input);
     expect(ordinaryTurn.claimed).toMatchObject({ projectId, leaseGeneration: 1 });
     expect(ordinary.map((item) => item.id)).toContain(ordinaryTurn.claimed!.workItemId);
+    expect(standingVerifierTurnReadings()).toContainEqual(expect.objectContaining({
+      workerIndex: 0, spillover: false,
+      latest: expect.objectContaining({ standingScope: true, canAskVerify: false, askedVerify: false, claimedType: 'RESEARCH_FRAGMENT' }),
+    }));
     expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
     release();
     await latePacket;
@@ -569,7 +573,20 @@ async function verifyReservedFixture({
     const filteredCalls = (queries: ReadonlyArray<readonly unknown[]>) => queries.filter(([sql]) =>
       typeof sql === 'string' && sql.includes('AND (SELECT 1 FROM work_items f JOIN work_leases l'),
     ).length;
-    const all = vi.spyOn(getDb(), 'all');
+    const db = getDb();
+    const readAll = db.all.bind(db);
+    const all = vi.spyOn(db, 'all');
+    const checkerMeter = () => standingVerifierTurnReadings().find((reading) => reading.workerIndex === 1 && !reading.spillover);
+    const failedBefore = checkerMeter()?.failuresBeforeVerify ?? 0;
+    all.mockImplementation((sql, params) => sql.includes('SELECT work_type, MAX(priority) AS top FROM work_items')
+      ? Promise.reject(new Error('Fixture waiting-type read failed')) : readAll(sql, params));
+    await expect(take(1)).rejects.toThrow('Fixture waiting-type read failed');
+    expect(checkerMeter()).toMatchObject({
+      failuresBeforeVerify: failedBefore + 1, lastFailureBeforeVerify: 'WAITING_TYPES',
+      latest: { standingScope: true, askedVerify: false, claimedType: null },
+    });
+    all.mockImplementation(readAll);
+    all.mockClear();
     const mixedBefore = producerRefusals();
     expect((await take(1)).claimed).toBeNull();
     expect(producerRefusals() - mixedBefore).toBe(55 + 9);
@@ -578,7 +595,19 @@ async function verifyReservedFixture({
     await cancelWork(mixed.id, 'Remove the fixture model refusal to isolate immutable principal refusals');
     all.mockClear();
     const before = producerRefusals();
+    const beforeScan = checkerMeter()!;
     expect(await take(1)).toMatchObject({ claimed: { workItemId: ordinary.id } });
+    const callCount = all.mock.calls.length;
+    expect(checkerMeter()).toMatchObject({
+      verifyScans: beforeScan.verifyScans + 2,
+      verifyScansCompleted: beforeScan.verifyScansCompleted + 2,
+      standingScopedVerifyScans: beforeScan.standingScopedVerifyScans + 2,
+      filteredVerifyScans: beforeScan.filteredVerifyScans + 1,
+      verifierOffers: beforeScan.verifierOffers + 57,
+      standingVerifierOffers: beforeScan.standingVerifierOffers,
+      latest: { standingScope: true, canAskVerify: true, waitingVerifyPriority: 9, askedVerify: true, claimedType: 'RESEARCH_VERIFY' },
+    });
+    expect(all.mock.calls).toHaveLength(callCount);
     expect(filteredCalls(all.mock.calls)).toBe(1);
     all.mockRestore();
     expect(producerRefusals() - before).toBe(56);

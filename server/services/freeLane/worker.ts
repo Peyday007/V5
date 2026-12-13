@@ -3414,6 +3414,64 @@ export function standingVerifierAdmissionReadings(): StandingVerifierAdmissionRe
   return [...standingVerifierReadings.values()].reverse();
 }
 
+// Four process-lifetime entries: each native worker's own and spillover turn.
+// The latest turn may be in flight; cumulative counts also capture overlapping turns.
+type VerifierTurnStage = 'SCOPE' | 'FITNESS' | 'WAITING_TYPES' | 'ALLOCATION' | 'ASK' | 'FINISHED';
+interface VerifierTurn {
+  at: string;
+  stage: VerifierTurnStage;
+  standingScope: boolean | null;
+  waitingVerifyPriority: number | null;
+  canAskVerify: boolean | null;
+  askedVerify: boolean;
+  claimedType: string | null;
+}
+interface VerifierTurnMeter {
+  workerIndex: number;
+  spillover: boolean;
+  turns: number;
+  verifyScans: number;
+  verifyScansCompleted: number;
+  standingScopedVerifyScans: number;
+  filteredVerifyScans: number;
+  verifierOffers: number;
+  standingVerifierOffers: number;
+  otherClaimsBeforeVerify: number;
+  failuresBeforeVerify: number;
+  lastFailureBeforeVerify: VerifierTurnStage | null;
+  latest: VerifierTurn;
+}
+const verifierTurnMeters = new Map<number, VerifierTurnMeter>();
+
+function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: VerifierTurn } | undefined {
+  const workerIndex = input.index;
+  if (workerIndex !== 0 && workerIndex !== 1) return undefined;
+  const spillover = input.spillover === true;
+  const key = workerIndex * 2 + Number(spillover);
+  const turn: VerifierTurn = {
+    at: new Date().toISOString(),
+    stage: 'SCOPE',
+    standingScope: null,
+    waitingVerifyPriority: null,
+    canAskVerify: null,
+    askedVerify: false,
+    claimedType: null,
+  };
+  const meter = verifierTurnMeters.get(key) ?? {
+    workerIndex, spillover, turns: 0, verifyScans: 0, verifyScansCompleted: 0,
+    standingScopedVerifyScans: 0, filteredVerifyScans: 0, verifierOffers: 0, standingVerifierOffers: 0,
+    otherClaimsBeforeVerify: 0, failuresBeforeVerify: 0, lastFailureBeforeVerify: null, latest: turn,
+  };
+  meter.turns += 1;
+  meter.latest = turn;
+  verifierTurnMeters.set(key, meter);
+  return { meter, turn };
+}
+
+export function standingVerifierTurnReadings(): VerifierTurnMeter[] {
+  return [...verifierTurnMeters.values()].map((meter) => ({ ...meter, latest: { ...meter.latest } }));
+}
+
 /* ------------------------------------------------------------------------- */
 /* Route health: which cause, and which route to stop sending items to        */
 /* ------------------------------------------------------------------------- */
@@ -3780,8 +3838,17 @@ function releaseFragmentSlot(slot: FragmentSlot): void {
 
 export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const slot: FragmentSlot = { held: false };
+  const reading = startVerifierTurn(input);
   try {
-    return await takeOneWith(input, slot);
+    const result = await takeOneWith(input, slot, reading);
+    if (reading) reading.turn.stage = 'FINISHED';
+    return result;
+  } catch (error) {
+    if (reading && !reading.turn.askedVerify && !reading.turn.claimedType) {
+      reading.meter.failuresBeforeVerify += 1;
+      reading.meter.lastFailureBeforeVerify = reading.turn.stage;
+    }
+    throw error;
   } finally {
     releaseFragmentSlot(slot);
   }
@@ -3925,11 +3992,14 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
 
 const SYSTEM_COMMERCIAL_WORK_STOPPED = 'System commercial discovery authority ended before the next provider action.';
 
-async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
+async function takeOneWith(
+  input: TakeInput, fragmentSlot: FragmentSlot, reading: ReturnType<typeof startVerifierTurn>,
+): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
   const projectIds = await projectsFor(worker);
+  if (reading) reading.turn.standingScope = projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (projectIds.length === 0) return { claimed: null, ok: false, ms: 0 };
   let session = '';
   let one: ClaimedWork | undefined;
@@ -3945,11 +4015,16 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   // A refunded lease still excludes its worker from verifying this fragment.
   const standingRoles = standingCommercialRoles(workers, config);
   const canResearchStanding = standingRoles?.researcher.workerId === worker.workerId;
+  if (reading) reading.turn.stage = 'FITNESS';
   const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
   const admit = async (item: WorkItemRow, noteProducerRefusal: () => void) => {
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
+    if (reading && item.work_type === 'RESEARCH_VERIFY') {
+      reading.meter.verifierOffers += 1;
+      if (standingVerifier) reading.meter.standingVerifierOffers += 1;
+    }
     const observe = (decision: StandingVerifierAdmissionDecision, route?: string) => {
       if (standingVerifier) noteStandingVerifierAdmission(item, worker.workerId, input.spillover === true, decision, route);
     };
@@ -4119,7 +4194,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     let declined = 0;
     let producerRefusals = 0;
     const noteProducerRefusal = () => { producerRefusals += 1; };
-    const scan = (excludeResearchProducer = false) => claimWork({
+    const claim = (excludeResearchProducer: boolean) => claimWork({
       workerId: worker.workerId,
       systemCommercialFreeLane: true,
       scopes,
@@ -4137,6 +4212,21 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
       },
     });
+    const scan = async (excludeResearchProducer = false) => {
+      const verifying = types.includes('RESEARCH_VERIFY');
+      if (reading) {
+        reading.turn.stage = 'ASK';
+        if (verifying) {
+          reading.turn.askedVerify = true;
+          reading.meter.verifyScans += 1;
+          if (reading.turn.standingScope) reading.meter.standingScopedVerifyScans += 1;
+          if (excludeResearchProducer) reading.meter.filteredVerifyScans += 1;
+        }
+      }
+      const result = await claim(excludeResearchProducer);
+      if (reading && verifying) reading.meter.verifyScansCompleted += 1;
+      return result;
+    };
     const [claimed] = await scan();
     if (claimed) return claimed;
     // A full window of immutable lineage refusals can hide a verifier across
@@ -4159,7 +4249,12 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     return undefined;
   };
   // Only types that have claimable rows are asked for: each ask is a bounded scan.
+  if (reading) reading.turn.stage = 'WAITING_TYPES';
   const waiting = await waitingTypes(projectIds);
+  if (reading) {
+    reading.turn.waitingVerifyPriority = waiting.get('RESEARCH_VERIFY') ?? null;
+    reading.turn.stage = 'ALLOCATION';
+  }
   // Under a research allocation that steps a purpose, the packets are asked in
   // the order it gives before the ordinary priority scan, so the decision moves
   // the free lane's compute and not only bins (RES-07, review F1).
@@ -4173,6 +4268,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
+  if (reading) reading.turn.canAskVerify = asks.some((types) => types.includes('RESEARCH_VERIFY'));
   if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
       waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT')) &&
       fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
@@ -4191,6 +4287,12 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     if (one) break;
   }
   if (!one) return { claimed: null, ok: false, ms: 0 };
+  if (reading) {
+    reading.turn.claimedType = one.workType;
+    if (reading.turn.canAskVerify && reading.turn.waitingVerifyPriority !== null && !reading.turn.askedVerify) {
+      reading.meter.otherClaimsBeforeVerify += 1;
+    }
+  }
   // The reservation was for a fragment; another kind of item does not hold it while it is worked.
   if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(fragmentSlot);
   const started = Date.now();
