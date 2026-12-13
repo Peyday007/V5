@@ -48,7 +48,7 @@ import {
   recordSnapshot,
   releaseGoalHold,
   restateGoalHold,
-  setLiveBinPriority,
+  setLiveBinPriorities,
 } from '../../repos/goals.ts';
 import { assembleGoals, type GoalView } from './model.ts';
 import { rankGoals } from './priority.ts';
@@ -509,9 +509,10 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
   }
   report.researchApplied = application;
   options?.onPhase?.('update-bin-priorities');
+  const changed = await setLiveBinPriorities(target);
   const changedPerGoal = new Map<string, string[]>();
   for (const [binId, { priority, goalId }] of target) {
-    if (await setLiveBinPriority(binId, priority)) {
+    if (changed.has(binId)) {
       report.reprioritized.push({ binId, goalId, priority });
       const list = changedPerGoal.get(goalId);
       if (list) list.push(binId);
