@@ -21,6 +21,7 @@ import { recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/regis
 import { auditSample, reconsiderDeferred, runFunnel, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
 import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
 import { marketCodeIn } from '../../domain/commercialKnowledge.ts';
+import { routeGoalOf, SUPERSEDED_PREFIX } from '../../domain/routeOrigin.ts';
 
 export const FUNNEL_EVENT = 'RESEARCH_FUNNEL_PASS';
 /** A pass the instruction referee held before dispatch (the reason is in its detail). */
@@ -69,12 +70,17 @@ type OpeningRow = OpportunityRow & {
   peakFundingCents: number | null;
   /** The currency its price and costs are stated in: what the unit-economics reading reads figures in. */
   currency: string | null;
+  /** Why it was archived: a `SUPERSEDED_PREFIX` reason is a scout its research replaced, not a refutation. */
+  archivedReason: string | null;
+  /** Its origin record (`route:<goalId>:<key>` for a goal's route or scout). */
+  externalRecordId: string | null;
 };
 
 async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
   const rows = await getDb().all<Record<string, unknown>>(
     `SELECT id, title, state, mechanism, industry, source, source_claim_id, duplicate_of_id, created_at, payer, price_cents, expires_at,
-            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents, currency
+            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents, currency,
+            archived_reason, external_record_id
        FROM cash_opportunities WHERE project_id = ? ORDER BY created_at DESC LIMIT 2000`,
     [projectId],
   );
@@ -99,6 +105,8 @@ async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
     paymentTerms: text(r['payment_terms']),
     peakFundingCents: r['peak_funding_cents'] === null || r['peak_funding_cents'] === undefined ? null : n(r['peak_funding_cents']),
     currency: text(r['currency']),
+    archivedReason: text(r['archived_reason']),
+    externalRecordId: text(r['external_record_id']),
   }));
 }
 
@@ -742,14 +750,41 @@ function screeningShare(outcomes: readonly ScreeningOutcome[]): number | null {
   return useful.length >= 3 ? useful.filter((o) => !o.familiar).length / useful.length : null;
 }
 
+type OutcomeOpening = Pick<OpportunityRow, 'id' | 'state' | 'source' | 'mechanism'> & {
+  createdAt?: string;
+  archivedReason?: string | null;
+  externalRecordId?: string | null;
+};
+
+/** Whether an opening was archived because a grounded route replaced it — not refuted (`knowledge/discovery.ts` refutedReason). */
+function superseded(o: OutcomeOpening): boolean {
+  return o.state === 'ARCHIVED' && (o.archivedReason ?? '').trim().startsWith(SUPERSEDED_PREFIX);
+}
+
+/**
+ * The outcome of a scout a grounded route superseded: its research is what the goal's next routes were built from, so
+ * it is judged by them. USEFUL when any later, non-superseded opening of the same goal reached planning; WASTED only
+ * when every one of them ended; PENDING while one is still open or none is found.
+ */
+function supersededOutcome(scout: OutcomeOpening, opps: readonly OutcomeOpening[]): 'USEFUL' | 'WASTED' | 'PENDING' {
+  const goal = routeGoalOf(scout);
+  if (!goal) return 'PENDING';
+  const after = scout.createdAt ?? '';
+  const successors = opps.filter((o) => o.id !== scout.id && !superseded(o) && routeGoalOf(o) === goal && (o.createdAt ?? '') >= after);
+  if (successors.some((o) => READY.has(o.state))) return 'USEFUL';
+  if (successors.length > 0 && successors.every((o) => ENDED.has(o.state))) return 'WASTED';
+  return 'PENDING';
+}
+
 /**
  * What became of each discovery a past pass decided about — the measurement screening is judged by. Advanced and
- * now ready: USEFUL. Advanced and ended without reaching planning: WASTED. Audited and now ready: MISSED. Audited
- * and decided again (still rejected) after the audit: CONFIRMED. Anything else: PENDING.
+ * now ready: USEFUL. Advanced and ended without reaching planning: WASTED — except a scout a grounded route
+ * superseded, which is judged by the routes its research produced (`supersededOutcome`). Audited and now ready:
+ * MISSED. Audited and decided again (still rejected) after the audit: CONFIRMED. Anything else: PENDING.
  */
 export function outcomesOf(
   passes: readonly FunnelPassRecord[],
-  opps: ReadonlyArray<Pick<OpportunityRow, 'id' | 'state' | 'source' | 'mechanism'>>,
+  opps: readonly OutcomeOpening[],
   decisions: readonly DecisionRow[],
   needs: readonly NeedRow[],
   medianMinutes: number | null,
@@ -767,7 +802,7 @@ export function outcomesOf(
     };
     for (const a of p.advanced) {
       const o = state.get(a.id);
-      const outcome = o && READY.has(o.state) ? 'USEFUL' : o && ENDED.has(o.state) ? 'WASTED' : 'PENDING';
+      const outcome = o && READY.has(o.state) ? 'USEFUL' : o && superseded(o) ? supersededOutcome(o, opps) : o && ENDED.has(o.state) ? 'WASTED' : 'PENDING';
       out.set(a.id, { ...base(a.id), decision: 'ADVANCE', outcome });
     }
     for (const id of p.ready) out.set(id, { ...base(id), decision: 'READY', outcome: 'USEFUL' });
