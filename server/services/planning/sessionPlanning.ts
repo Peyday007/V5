@@ -2535,32 +2535,6 @@ export async function retireUnboundVerifications(goalId: string): Promise<string
   return cancelled;
 }
 
-/** The version of a need a research dispatch was judged on: a change to any of these makes it a different question. */
-export function needVersion(need: { state: string; occurrence: number; updatedAt: string; candidateId: string | null }): string {
-  return `${need.state}|${need.occurrence}|${need.updatedAt}|${need.candidateId ?? ''}`;
-}
-
-type RefusedDispatch = { needVersion: string | null; at: string };
-
-/** Each need's latest research dispatch recorded by a continuation, when that dispatch was REFUSED. */
-function refusedResearchDispatches(records: { detail: Record<string, unknown>; createdAt: string }[]): Map<string, RefusedDispatch> {
-  const latest = new Map<string, RefusedDispatch | null>();
-  for (const e of records) {
-    if (e.detail['phase'] !== 'QUEUED' || !Array.isArray(e.detail['research'])) continue;
-    for (const r of e.detail['research'] as { needId?: unknown; outcome?: unknown; needVersion?: unknown }[]) {
-      if (typeof r.needId !== 'string') continue;
-      latest.set(r.needId, r.outcome === 'REFUSED' ? { needVersion: typeof r.needVersion === 'string' ? r.needVersion : null, at: e.createdAt } : null);
-    }
-  }
-  return new Map([...latest].flatMap(([k, v]) => (v ? [[k, v] as const] : [])));
-}
-
-/** Whether a recorded refusal still describes the need: it has not changed since it was refused. */
-function refusalStillHolds(refused: RefusedDispatch, need: { state: string; occurrence: number; updatedAt: string; candidateId: string | null }): boolean {
-  // A refusal recorded before the version was stamped holds while the need was last written no later than the refusal.
-  return refused.needVersion !== null ? refused.needVersion === needVersion(need) : need.updatedAt <= refused.at;
-}
-
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
 export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
@@ -2616,6 +2590,9 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
   const { getNeed } = await import('../../repos/cashPortfolio.ts');
   const { researchAlive, MAX_ASKINGS } = await import('../goals/pathResearch.ts');
   const continuationEvents = await events(goalId, PLANNING_EVENTS.continuation);
+  // What a refused research dispatch still means is the research owner's judgement (`researchOperation.ts`); planning only
+  // records the continuation events it reads. Loaded on demand, as every research module here is.
+  const { refusedResearchDispatches, refusalStillHolds } = await import('../research/researchOperation.ts');
   // M-NO-OUTCOME-PROGRESS (STAGNATION): a parked question whose last dispatch the research owner REFUSED, on a need that
   // has not changed since, is exhausted by that recorded attempt (`settle`) and never re-sent — re-sending it is refused
   // again and only adds activity. A need that changed after the refusal (reopened, re-asked) is a different question:
@@ -2725,6 +2702,7 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const researchGov = readyResearch.length ? await (await fidelity()).governing().catch(() => null) : null;
   const researchHeld = readyResearch.length ? await refereeHold(goalId, 'dispatch_research', 'EXECUTION', { kind: 'TASK', ref: `research-dispatch:${goalId}:${digestOf(readyResearch.map((a) => a.key).sort()).slice(0, 16)}`, carries: researchGov ? { intentId: researchGov.intentId, version: researchGov.version, digest: researchGov.digest } : null, optimizes: 'PLAN_CONSTRUCTION' }) : null;
   // Activity is not progress: a dispatch counts only when it started research, or is a refusal not already on record.
+  const { refusedResearchDispatches, needVersion } = await import('../research/researchOperation.ts');
   const refusedBefore = new Set([...refusedResearchDispatches(await events(goalId, PLANNING_EVENTS.continuation))].map(([id, r]) => `${id}|${r.needVersion ?? ''}`));
   let researchMoved = false;
   for (const a of researchHeld ? [] : readyResearch) {
