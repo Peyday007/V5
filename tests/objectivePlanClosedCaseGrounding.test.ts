@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
+import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
+import { insertIntent } from '../server/repos/intents.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream } from '../server/repos/register.ts';
 import type { Completer } from '../server/services/cheap/lane.ts';
@@ -646,6 +648,138 @@ describe('explicit supplied ordinal schedule redo', () => {
       expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ strategy: 'S1' })], introduced: [] }),
     ]);
   });
+
+  it.each(['complete', 'new revision', 'unavailable', 'writer overlap', 'unknown critic',
+    'unknown draft writer', 'changed inputs', 'changed governing intent',
+    'later distinct critic', 'later overlapping critic', 'later unknown critic', 'later unknown writer'] as const)(
+    'resumes a frozen structural revision only through a fresh, independent review (%s)', async (result) => {
+      const { project } = await freshProject();
+      const goal = await createWorkstream({ projectId: project.id, title: 'Supplied schedule re-critique',
+        intent: base, purpose: 'CAPABILITY', createdByUserId: null });
+      const gate = await import('../server/services/intent/gate.ts');
+      await gate.seedOwnerIntents();
+      onTestFinished(gate.forgetIntentCache);
+      const now = new Date('2026-12-10T12:01:00.000Z');
+      const due = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+      let mode: 'initial' | 'retry' | 'regular' = 'initial';
+      let writes = 0;
+      const routes: string[] = [];
+      let frozenPrompt: string | undefined;
+      const followUp = result.startsWith('later ');
+      const finalCheck = 'Record each checked packet before sealing.';
+      const completer: Completer = async (_config, model, _system, prompt, options) => {
+        routes.push(model);
+        options?.onServed?.(model);
+        const laterWriter = mode === 'retry' && followUp && model === 'writer';
+        const laterCritic = mode === 'retry' && followUp && model !== 'writer' && writes >= 3;
+        if (!(mode === 'retry' && result === 'unknown critic') &&
+            !(mode === 'initial' && model === 'writer' && writes === 1 && result === 'unknown draft writer') &&
+            !(laterWriter && result === 'later unknown writer') && !(laterCritic && result === 'later unknown critic')) {
+          const reported = laterWriter || (laterCritic && result === 'later overlapping critic') ? 'fixture/later-writer'
+            : mode === 'retry' && result === 'writer overlap' ? 'fixture/writer' : `fixture/${model}`;
+          options?.onReportedModels?.([reported]);
+        }
+        if (model === 'writer') {
+          writes += 1;
+          const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+          const strategy = { ...leading, key: 'S1', obligations: laterWriter ? [totals, finalCheck] : [totals],
+            assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }],
+          };
+          if (writes === 1) strategy.steps = strategy.steps.map((step) => step.id === '3' ? { ...step, dependsOn: ['missing'] } : step);
+          return JSON.stringify({ strategies: [strategy] });
+        }
+        if (mode === 'initial' && writes === 2) {
+          frozenPrompt = prompt;
+          throw new Error('critic unavailable');
+        }
+        if (mode === 'retry' && !laterCritic) {
+          expect(prompt).toBe(frozenPrompt);
+          if (result === 'unavailable') throw new Error('still unavailable');
+          if (followUp) return JSON.stringify({
+            findings: [{ strategy: 'S1', kind: 'UNHANDLED_OBLIGATION', severity: 'CRITICAL', detail: 'The packet check is missing from the schedule.' }],
+            deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: 'Name the packet check.' } },
+          });
+        }
+        return JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+      };
+      const model = laneObjectiveModel({ config: { url: 'http://unused.local', key: null, models: ['writer', 'critic'],
+        alternateModel: 'critic-alt', dailyBudget: 1, timeoutMs: 1000 }, completer });
+      const options = { model, construction: false, revision: 'a'.repeat(40) };
+      expect(await advanceObjectivePlans(now, options)).toMatchObject({ goalId: goal.id, verdict: 'DEGRADED' });
+      const first = (await latestObjectiveReading(goal.id))!;
+      expect(first.decision.failedRound).toMatchObject({ stage: 're-critique', round: 2 });
+      expect(first.decision.checkedRepairContext).toEqual(expect.any(String));
+      expect(routes).toEqual(['writer', 'critic', 'writer', 'critic', 'critic-alt']);
+      expect(first.strategies[0]).toMatchObject({ status: 'REJECTED', uncritiquedRevision: { key: 'S1' } });
+      routes.length = 0;
+      expect(await advanceObjectivePlans(new Date(due.getTime() - 1), options)).toMatchObject({ read: 0 });
+      expect(routes).toEqual([]);
+      if (result === 'changed inputs' || result === 'changed governing intent' || result === 'unknown draft writer') {
+        if (result === 'changed inputs') {
+          await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', ['A different outcome is requested', goal.id]);
+        } else if (result === 'changed governing intent') {
+          const governing = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
+          await insertIntent(nextIntentVersion({ ...governing, verbatim: `${governing.verbatim}\nInclude the source of each fixture check.`,
+            sourceLocator: 'local test fixture', createdAt: new Date().toISOString() }, governing));
+          gate.forgetIntentCache();
+        }
+        mode = 'regular';
+        expect(await advanceObjectivePlans(due, options)).toMatchObject({ goalId: goal.id });
+        // With the same context, the normal path starts by checking the previously judged draft.
+        expect(routes).toContain('writer');
+        expect((await latestObjectiveReading(goal.id))?.decision).not.toHaveProperty('structuralCritiqueRetry');
+        return;
+      }
+      mode = 'retry';
+      const accepted = result === 'complete' || result === 'new revision' || result === 'later distinct critic';
+      const retry = result === 'new revision' ? { ...options, revision: 'b'.repeat(40) } : options;
+      expect(await advanceObjectivePlans(due, retry)).toMatchObject({ goalId: goal.id, verdict: accepted ? 'PLAN_READY' : 'DEGRADED' });
+      const next = (await latestObjectiveReading(goal.id))!;
+      expect(next.decision.structuralCritiqueRetry).toEqual({ predecessor: first.id, round: 2 });
+      const frozen = (first.strategies[0] as { uncritiquedRevision: { obligations: string[] } }).uncritiquedRevision;
+      if (followUp) {
+        expect(routes).toEqual(accepted ? ['critic', 'writer', 'critic'] : ['critic', 'writer', 'critic', 'critic-alt']);
+        expect(next.calls.frozenDraftWriter).toEqual({ servedModel: 'writer', reportedModels: ['fixture/writer'] });
+        const writer = (next.calls.attempts as Record<string, unknown>[]).find((attempt) => attempt.role === 'REVISER');
+        expect(writer).toMatchObject({ servedModel: 'writer', outcome: 'ANSWERED' });
+        expect(writer?.reportedModels).toEqual(result === 'later unknown writer' ? undefined : ['fixture/later-writer']);
+        if (accepted) {
+          expect(next.strategies[0]).toMatchObject({ strategy: { ...frozen, obligations: [...frozen.obligations, finalCheck] },
+            deliverableReview: { basis: { modelIdentityDistinct: true, writerRoutes: { reportedModels: ['fixture/writer', 'fixture/later-writer'] } } },
+          });
+        } else {
+          expect(next.chosenStrategy).toBeNull();
+          expect(next.decision.failedRound).toMatchObject({ stage: 're-critique', round: 3 });
+          expect(next.strategies[0]).toMatchObject({ status: 'REJECTED', strategy: frozen,
+            uncritiquedRevision: { obligations: [...frozen.obligations, finalCheck] },
+          });
+          expect(next.error).toContain(result === 'later overlapping critic' ? 'reported critic model matches' : 'concrete critic and resumed writer identities');
+        }
+        return;
+      }
+      expect(routes).toEqual(accepted ? ['critic'] : ['critic', 'critic-alt']);
+      if (accepted) {
+        expect(next.decision.provenance).toMatchObject({ codeRevision: retry.revision });
+        expect(next.calls.frozenDraftWriter).toEqual({ servedModel: 'writer', reportedModels: ['fixture/writer'] });
+        expect(next.decision.iterations).toEqual([...(first.decision.iterations as unknown[]), expect.objectContaining({ round: 2, fixed: [expect.objectContaining({ kind: 'MISSING_DEPENDENCY' })] })]);
+        expect(next.strategies[0]).toMatchObject({
+          strategy: frozen,
+          deliverableReview: { basis: { modelIdentityDistinct: true, critic: { reportedModels: ['fixture/critic'] } } },
+        });
+      } else {
+        expect(next.chosenStrategy).toBeNull();
+        expect(next.strategies).toEqual(first.strategies);
+        expect(next.critique).toEqual(first.critique);
+        if (result === 'writer overlap') expect(next.error).toContain('reported critic model matches');
+        if (result === 'unknown critic') expect(next.error).toContain('concrete critic and resumed writer identities');
+        mode = 'regular';
+        routes.length = 0;
+        await advanceObjectivePlans(new Date(due.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), options);
+        expect(routes).toContain('writer');
+        expect((await latestObjectiveReading(goal.id))?.decision).not.toHaveProperty('structuralCritiqueRetry');
+      }
+    },
+  );
 
   it.each(['distinct', 'critic ID missing', 'writer ID missing', 'overlap'] as const)(
     'records the final checked candidate, rendered evidence and model identities (%s)',
