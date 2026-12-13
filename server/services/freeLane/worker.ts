@@ -3997,11 +3997,14 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
   }
 }
 
-// A missed spillover can ask the already-held standing project for one verifier page.
+// Reuse one bounded standing verifier page for preferred and spillover turns.
 // Concurrent slots share the scope-refresh cadence per native worker.
 const standingVerifierFallbacks = new Map<number, { workerId: string; nextAt: number; active: boolean }>();
 
-async function offerStandingVerifierAfterMiss(
+// A preference needs an ordinary verifier claim since the last preference.
+let ordinaryVerifierCredit: string | null = null;
+
+async function offerStandingVerifier(
   index: number, workerId: string, offer: () => Promise<ClaimedWork | undefined>,
 ): Promise<ClaimedWork | undefined> {
   if (index !== 0 && index !== 1) return undefined;
@@ -4320,13 +4323,33 @@ async function takeOneWith(
       }
       if (one) break;
     }
+    const nativeVerifier = !input.spillover && index === 1 &&
+      standingRoles?.verifier.workerId === worker.workerId && types[0] === 'RESEARCH_VERIFY';
+    const mayPreferStanding = nativeVerifier && standingScope && systemCommercialDiscoveryEnabled();
+    if (nativeVerifier && !mayPreferStanding) ordinaryVerifierCredit = null;
+    if (mayPreferStanding && ordinaryVerifierCredit === worker.workerId) {
+      one = await offerStandingVerifier(index, worker.workerId, async () => {
+        ordinaryVerifierCredit = null;
+        try {
+          return await ask(types, null, true);
+        } finally {
+          // An ordinary claim from a concurrent slot during this offer does
+          // not use up the ordinary turn due after the standing offer.
+          if (ordinaryVerifierCredit === worker.workerId) ordinaryVerifierCredit = null;
+        }
+      });
+      if (one) break;
+    }
     one = await ask(types, null);
+    if (one && mayPreferStanding && one.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) {
+      ordinaryVerifierCredit = worker.workerId;
+    }
     if (one) break;
   }
   // Normal turns and every allocated, ranked and packet ask on spillover get
   // their existing opportunity before this standing-only fallback.
   if (!one && input.spillover && standingScope && waiting.has('RESEARCH_VERIFY') && systemCommercialDiscoveryEnabled()) {
-    one = await offerStandingVerifierAfterMiss(index, worker.workerId, () => ask(['RESEARCH_VERIFY'], null, true));
+    one = await offerStandingVerifier(index, worker.workerId, () => ask(['RESEARCH_VERIFY'], null, true));
   }
   if (!one) return { claimed: null, ok: false, ms: 0 };
   if (reading) {

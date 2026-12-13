@@ -423,8 +423,14 @@ it('gives an independent spillover verifier one scoped turn after both ordinary 
   });
 }, 30_000);
 
+it('gives the native verifier a standing turn between ordinary verifier claims', async () => {
+  await verifyReservedFixture({
+    waitForPreferred: true, researchRoute: 'fixture-a', verifyRoute: 'fixture-b', nativeStandingTurn: true,
+  });
+}, 30_000);
+
 async function verifyReservedFixture({
-  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog,
+  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog, nativeStandingTurn,
 }: {
   waitForPreferred: boolean;
   researchRoute: string;
@@ -432,6 +438,7 @@ async function verifyReservedFixture({
   checkerGate?: 'held default' | 'unfit default';
   rankedBacklog?: boolean;
   scopedBacklog?: boolean;
+  nativeStandingTurn?: boolean;
 }): Promise<void> {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
@@ -695,6 +702,63 @@ async function verifyReservedFixture({
         queries.mockRestore();
       }
     }
+  }
+  if (nativeStandingTurn) {
+    expect(verification).toMatchObject({ priority: 7, leaseGeneration: 0 });
+    const checker = workers[1]!;
+    const ordinary = [];
+    for (let count = 0; count < 3; count += 1) {
+      const addResearch = await ordinaryResearch(projectId, layerId);
+      const producer = await addResearch(8);
+      const [lease] = await claimWork({
+        workerId: workers[0]!.workerId, orchestrationId: producer.orchestrationId,
+        workTypes: ['RESEARCH_FRAGMENT'], scopes: [{ projectId, scopes: workType('RESEARCH_FRAGMENT').requiredScopes }],
+      });
+      expect(lease).toMatchObject({ workItemId: producer.id });
+      expect(await completeWork({ ...lease!, workerId: workers[0]!.workerId }, { summary: 'Producer fixture' }))
+        .toMatchObject({ ok: true });
+      ordinary.push(await enqueueWork({
+        projectId, orchestrationId: producer.orchestrationId, fragmentId: producer.fragmentId,
+        workType: 'RESEARCH_VERIFY', requiredScopes: workType('RESEARCH_VERIFY').requiredScopes,
+        createdByType: 'SYSTEM', priority: 9,
+      }));
+    }
+    await liveGoalWorkItemClause();
+    const standingScans = () => standingVerifierTurnReadings()
+      .find((reading) => reading.workerIndex === 1 && !reading.spillover)?.standingOnlyVerifyScans ?? 0;
+    const scansBefore = standingScans();
+    vi.stubEnv('BRAIN_GB2_STOP', '1');
+    expect((await take(1)).claimed).toMatchObject({ workItemId: ordinary[0]!.id });
+    expect(standingScans()).toBe(scansBefore);
+    expect(await listLeases(verification!.id)).toEqual([]);
+    vi.stubEnv('BRAIN_GB2_STOP', undefined);
+
+    expect((await take(1)).claimed).toMatchObject({ workItemId: ordinary[1]!.id });
+    expect(await listLeases(verification!.id)).toEqual([]);
+    const db = getDb();
+    const queries = vi.spyOn(db, 'all');
+    try {
+      expect(await take(1)).toMatchObject({ ok: true, claimed: { workItemId: verification!.id } });
+      const scoped = queries.mock.calls.filter(([sql, params]) => /SELECT work_items\.\*\s+FROM \(/.test(sql) &&
+        params?.includes(reserved.projectId) && !params.includes(projectId));
+      expect(scoped).toHaveLength(1);
+      expect(scoped[0]![0]).toContain('LIMIT 8');
+      expect(standingScans()).toBe(scansBefore + 1);
+      expect(await listLeases(verification!.id)).toEqual([expect.objectContaining({
+        workerId: checker.workerId, outcome: 'SUCCEEDED',
+      })]);
+
+      const clock = performance.now.bind(performance);
+      vi.spyOn(performance, 'now').mockImplementation(() => clock() + 120_000);
+      expect((await take(1)).claimed).toMatchObject({ workItemId: ordinary[2]!.id });
+      expect(standingScans()).toBe(scansBefore + 1);
+    } finally {
+      queries.mockRestore();
+    }
+    const claims = await listClaimsForFragment(reserved.bootstrap.fragmentId!);
+    expect(claims.length).toBe(2);
+    expect(claims.every((claim) => claim.accepted)).toBe(true);
+    return;
   }
   if (scopedBacklog) {
     const takeWithRoles = take;
