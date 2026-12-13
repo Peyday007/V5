@@ -71,17 +71,22 @@ interface OrdinaryPlanningTurn {
   targetedFailureIsInfra?: boolean;
 }
 
+interface PlanningPassReceipt {
+  startedAt: string;
+  workSettledAt: string | null;
+  guardEndedAt: string | null;
+  guardEndedWithWorkInFlight: boolean | null;
+  objectiveRelief?: { startedAt: string; settledAt: string | null };
+  ordinaryTurn?: OrdinaryPlanningTurn;
+}
+
 /** Latest process-local planner activity, carried by the existing liveness record. */
 export const goalPlanningRuntime: {
   readonly russell: ReturnType<typeof russellTickReading>;
   checkpoint: PlanningCheckpoint | null;
   startupAdmission?: ObjectiveStartupAdmission;
-  pass: {
-    startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
-    guardEndedWithWorkInFlight: boolean | null;
-    objectiveRelief?: { startedAt: string; settledAt: string | null };
-    ordinaryTurn?: OrdinaryPlanningTurn;
-  } | null;
+  pass: PlanningPassReceipt | null;
+  previousPass?: Readonly<PlanningPassReceipt>;
   lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
   lastObjective: {
     at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;

@@ -439,6 +439,61 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     }
   });
 
+  it('keeps one previous guard and relief receipt when the next ordinary pass starts', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let releaseTargeted!: () => void;
+    const targetedGate = new Promise<void>((resolve) => { releaseTargeted = resolve; });
+    let targets = 0;
+    const run = createGoalPlanningPass(
+      async () => {
+        targets += 1;
+        if (targets === 1) await targetedGate;
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => ({ read: 1, goalId: 'wst_due', verdict: null, skipped: null }),
+    );
+    const report = { passFailures: [] as { pass: string; error: string }[] };
+    let original: Promise<void> | undefined;
+    try {
+      startGoalPlans(report, (options, mayBegin) => (original = run(options, mayBegin)));
+      await vi.advanceTimersByTimeAsync(GOAL_PLANS_PASS_LIMIT_MS);
+      expect(startGoalPlans(report, run, 'RELIEF_ONLY')).toBe(true);
+      await settleGoalPlans();
+      await vi.advanceTimersByTimeAsync(80_665);
+      releaseTargeted();
+      await original;
+      await vi.advanceTimersByTimeAsync(0);
+      const completed = goalPlanningRuntime.pass;
+      expect(completed).toMatchObject({
+        guardEndedWithWorkInFlight: true,
+        guardEndedAt: expect.any(String),
+        workSettledAt: expect.any(String),
+        objectiveRelief: { startedAt: expect.any(String), settledAt: expect.any(String) },
+      });
+      const saved = structuredClone(completed);
+
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      const replacement = goalPlanningRuntime.pass;
+      expect(replacement).not.toBe(completed);
+      expect(JSON.parse(JSON.stringify(processReadings()))).toMatchObject({
+        goalPlanning: { previousPass: saved },
+      });
+      expect(goalPlanningRuntime.previousPass).toEqual(saved);
+
+      await vi.advanceTimersByTimeAsync(1);
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      expect(goalPlanningRuntime.previousPass).toEqual(replacement);
+      expect(goalPlanningRuntime.previousPass).not.toEqual(saved);
+    } finally {
+      releaseTargeted();
+      await original;
+      await settleGoalPlans();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([true, false])('admits one healthy objective turn beside timed-out targeted work (relief settles first: %s)', async (reliefFirst) => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     let releaseTargeted!: () => void;
