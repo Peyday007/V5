@@ -9,8 +9,11 @@
  * is a revision, check, review or final. After this change the unanswered objection is a named BLOCKED dependency, every
  * later pass records nothing, and a changed input resumes the work (second describe).
  *
- * The first describe pins the refused-dispatch behaviour already on base: a refusal is recorded once with the need
- * version it was judged on, exhausts the question on that version, and a changed need is dispatched again.
+ * The reproduction is the second describe. On the base this repair started from (4e4c05c) it fails on the recorded
+ * failure signature itself — another stop challenge and more PLANNING_* events written while no revision, check, review
+ * or final is — and it passes after the change. The first describe is a regression pin, not the reproduction: base
+ * already refused a dispatch once and exhausted it (a reviewer showed its passes 2-4 pass there); it pins that, and the
+ * one part base lacked — a need changed after the refusal is a different question and is dispatched again.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -117,7 +120,7 @@ async function queuedEvents(goalId: string) {
   return (await workstreamEventsOfKind(goalId, svc.PLANNING_EVENTS.continuation, '1970-01-01T00:00:00.000Z', 500)).filter((e) => e.detail['phase'] === 'QUEUED');
 }
 
-describe('M-NO-OUTCOME-PROGRESS: a refused research dispatch is not re-sent as planning activity', () => {
+describe('regression pin (behaviour base already has, plus re-dispatch of a changed need): a refused research dispatch is not re-sent', () => {
   it('a question the research owner refuses is exhausted, records no further activity, and leaves a challenged stop; a changed need is dispatched again', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const { goalId, needId } = await goalWithOneParkedQuestion({ title: 'Grant paperwork for nurseries', payer: 'Plant nurseries', industry: 'nurseries', offer: 'Grant paperwork' });
@@ -169,9 +172,20 @@ describe('M-NO-OUTCOME-PROGRESS: a refused research dispatch is not re-sent as p
   }, 300_000);
 });
 
-async function planningEventCount(goalId: string): Promise<number> {
+/** The planning events of a goal, by id. */
+async function planningEvents(goalId: string): Promise<{ id: string; kind: string; phase: unknown; status: unknown }[]> {
   const { getDb } = await import('../server/db/database.ts');
-  const row = await getDb().get<{ n: number }>(`SELECT COUNT(*) AS n FROM workstream_events WHERE workstream_id = ? AND kind LIKE 'PLANNING_%'`, [goalId]);
+  const rows = await getDb().all<{ id: string; kind: string; detail: unknown }>(`SELECT id, kind, detail FROM workstream_events WHERE workstream_id = ? AND kind LIKE 'PLANNING_%'`, [goalId]);
+  return rows.map((r) => {
+    const d = (typeof r.detail === 'string' ? JSON.parse(r.detail || '{}') : (r.detail ?? {})) as Record<string, unknown>;
+    return { id: r.id, kind: r.kind, phase: d['phase'], status: d['status'] };
+  });
+}
+
+/** The events that ARE progress (revision, check, review, final) — what STAGNATION reads as absent. */
+async function outcomeEventCount(goalId: string): Promise<number> {
+  const { getDb } = await import('../server/db/database.ts');
+  const row = await getDb().get<{ n: number }>(`SELECT COUNT(*) AS n FROM workstream_events WHERE workstream_id = ? AND kind IN ('PLANNING_REVISION', 'PLANNING_CHECK', 'PLANNING_REVIEW', 'PLANNING_FINAL')`, [goalId]);
   return Number(row?.n ?? 0);
 }
 
@@ -214,7 +228,23 @@ describe('M-NO-OUTCOME-PROGRESS: an objected stop answered with nothing changed 
     await getDb().run(`UPDATE work_items SET state = 'SUCCEEDED', updated_at = ? WHERE id = ?`, [new Date().toISOString(), answer!.dependency!.ref]);
 
     const challengesBefore = (await stopChallenges(goalId)).length;
-    const held = await svc.continuePlanning(goalId);
+    const seen = new Set((await planningEvents(goalId)).map((e) => e.id));
+    const outcomes = await outcomeEventCount(goalId);
+    const revisionsBefore = (await svc.revisions(goalId)).length;
+
+    // The recorded failure signature, checked first and with nothing but rows: four passes over the unchanged goal
+    // (the coordinator's STAGNATION window) produce no revision, check, review or final, so they may write no new
+    // challenge of the identical stop and at most one planning event — the single state change the first pass records.
+    // Base fails here: the passes re-proposed the stop and kept writing events that are activity, not progress.
+    const passes = [];
+    for (let i = 0; i < 4; i += 1) passes.push(await svc.continuePlanning(goalId));
+    expect(await outcomeEventCount(goalId)).toBe(outcomes);
+    expect((await svc.revisions(goalId)).length).toBe(revisionsBefore);
+    const written = (await planningEvents(goalId)).filter((e) => !seen.has(e.id));
+    expect({ challenges: (await stopChallenges(goalId)).length, written: written.map((e) => `${e.kind}:${e.phase}:${e.status}`) })
+      .toEqual({ challenges: challengesBefore, written: ['PLANNING_CONTINUATION:STATE:BLOCKED'] });
+
+    const held = passes[0]!;
     // Not the same stop proposed to a fresh reviewer: a named blocker carrying the objection, resumable by a revision.
     expect(held.continuation.status).toBe('BLOCKED');
     expect(held.continuation.continues).toBe(false);
@@ -230,15 +260,11 @@ describe('M-NO-OUTCOME-PROGRESS: an objected stop answered with nothing changed 
     // Nothing is forced into success: the stop was never upheld.
     expect(held.continuation.status).not.toBe('STOPPED');
 
-    // Every later pass is silent: no new challenge, no planning event — no activity that is not progress.
-    const events = await planningEventCount(goalId);
-    for (let i = 0; i < 3; i += 1) {
-      const again = await svc.continuePlanning(goalId);
+    // Every later pass is silent and says the same thing: blocked, nothing queued.
+    for (const again of passes.slice(1)) {
       expect(again.continuation.status).toBe('BLOCKED');
       expect(again.queued).toMatchObject({ item: null, stopItem: null, research: [], cancelled: [] });
     }
-    expect(await planningEventCount(goalId)).toBe(events);
-    expect((await stopChallenges(goalId)).length).toBe(challengesBefore);
 
     // An input changes (the question is asked a different way): the work resumes on its own.
     await getDb().run('UPDATE cash_needs SET next_step = ?, updated_at = ? WHERE id = ?', ['read the trade association directory', new Date(Date.now() + 1000).toISOString(), needId]);
