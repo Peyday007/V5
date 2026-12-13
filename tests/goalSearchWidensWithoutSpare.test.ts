@@ -104,15 +104,27 @@ describe('a short goal keeps searching with no spare research surface (CAPABILIT
     expect((await mine()).length).toBeGreaterThan(before);
   });
 
-  it('after a restart (no reading held in process) the next pass still opens a round', async () => {
+  it('after a restart (no reading held in process) the search keeps opening rounds, through the re-read and the top-up after it', async () => {
     const start = Date.now();
     await pass(start);
     const { forgetGoalReadings } = await import('../server/services/goals/plan.ts');
     forgetGoalReadings();
     const before = (await mine()).length;
     // A restart forgets what the inputs were, so the plan is re-read once its floor passes, and the read widens.
-    await pass(start + 6 * MIN);
+    const reread = await pass(start + 6 * MIN);
+    expect(reread.read).toBeGreaterThanOrEqual(1);
     expect((await mine()).length).toBeGreaterThan(before);
+    // The re-read holds a reading again; the next pass is not due for one (inside the refresh), so it is the
+    // top-up that must keep the short goal searching with the fleet still busy — the path production starved.
+    // That re-read filled the live cap; let those rounds settle barren a cool-off ago, so neither the cap nor a
+    // cool-off refuses and only the fleet being busy stands between the goal and its next round.
+    await settle(ROUND_COOL_OFF_MS + MIN);
+    expect(await open()).toHaveLength(0);
+    const afterReread = (await mine()).length;
+    const topUp = await pass(start + 12 * MIN);
+    expect(topUp.read).toBe(0);
+    expect(topUp.asked).toBeGreaterThanOrEqual(1);
+    expect((await mine()).length).toBeGreaterThan(afterReread);
   });
 
   it('the live cap still refuses: a goal whose cap is held opens nothing more', async () => {
