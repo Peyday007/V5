@@ -89,6 +89,23 @@ describe('the market of a goal’s industry construction', () => {
     expect(evidence.actors).toEqual([]);
   });
 
+  it.each([
+    ['Build a partnership between last-mile couriers in Metro Detroit and FedEx.', false],
+    ['Operate last-mile delivery in Metro Detroit and grand rapids.', true],
+  ])('distinguishes a joined actor from a second locality in "%s"', (text, multipleMarkets) => {
+    const objective = interpretObjective({ title: 'Delivery business', intent: text, dueAt: null, outcome: null });
+    const evidence = assembleEvidence({
+      text,
+      industry: 'last-mile delivery',
+      geography: objective.geography,
+      map: evidenceFromMap([], []),
+      recorded: [],
+      operatorNamed: true,
+    });
+    expect(evidence.facts.length === 0).toBe(multipleMarkets);
+    expect(evidence.provenance.some((line) => line.includes('the objective names multiple markets'))).toBe(multipleMarkets);
+  });
+
   it('uses the goal’s own Nairobi evidence and excludes Detroit findings through goalConstruction', async () => {
     const { project } = await freshProject();
     try {

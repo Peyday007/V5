@@ -218,6 +218,8 @@ export interface ReferencePack {
   id: string;
   tags: RegExp;
   marketAliases?: readonly string[];
+  /** Known distinct local markets that the broader market-code reader cannot distinguish. */
+  distinctLocalities?: readonly string[];
   build: () => IndustryEvidence;
 }
 
@@ -226,6 +228,7 @@ export const REFERENCE_PACKS: ReferencePack[] = [
     id: 'last-mile-delivery',
     tags: /\b(last[- ]mile|final[- ]mile|courier|parcel|local delivery|delivery (?:business|company|service)|logistics)\b/i,
     marketAliases: ['detroit', 'greater detroit'],
+    distinctLocalities: ['grand rapids'],
     build: lastMileDelivery,
   },
 ];

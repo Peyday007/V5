@@ -39,7 +39,7 @@ import type { IndustryNode, OpportunityConstraint } from '../../../domain/types.
 import { geoLabel, marketCodesIn } from '../../../domain/commercialKnowledge.ts';
 import type { Workstream } from '../../../domain/register.ts';
 import { constructIndustry, type Construction, type ConstructionGoal } from './construction.ts';
-import { interpretIntent, readJoinedGeography, type IntentOverrides } from './intent.ts';
+import { interpretIntent, hasJoinedLocality, type IntentOverrides } from './intent.ts';
 import { referenceFor } from './references.ts';
 import { EQUIPMENT_WORDS } from '../../../domain/construction.ts';
 import { daysLeftOf } from '../../../domain/executionWindow.ts';
@@ -153,9 +153,8 @@ export function assembleEvidence(input: { text: string; industry: string | null;
   const place = input.geography ?? (reference ? /\bin\s+([^,.;!?]+)/i.exec(input.text)?.[1] : null);
   const locality = place?.trim().toLowerCase();
   const sameLocality = locality && (locality === reference?.geography?.toLowerCase() || pack?.marketAliases?.includes(locality));
-  const joinedLocality = sameLocality ? readJoinedGeography(input.text)?.toLowerCase() : undefined;
-  const multipleMarkets = markets.length > 1 || Boolean(joinedLocality &&
-    joinedLocality !== reference?.geography?.toLowerCase() && !pack?.marketAliases?.includes(joinedLocality));
+  const multipleMarkets = markets.length > 1 || Boolean(sameLocality &&
+    hasJoinedLocality(input.text, pack?.distinctLocalities ?? []));
   const marketLabel = markets.length === 1 ? geoLabel(markets[0]!) : null;
   const geography = input.geography ?? (sameLocality ? reference?.geography : marketLabel) ?? null;
   // A country or state match cannot establish the same local market. The pack
