@@ -54,9 +54,10 @@ describe('CONCENTRATED_HIRING@1 recorded misses', () => {
     expect(jobFamily('Compliance Engineer')?.key).toBe('ENGINEERING');
   });
 
-  it('v2 reads a family for every one of the five', () => {
+  it('v2 reads a family for every one of the five; only the two v1 could not read gain one', () => {
     const families = RECORDED.map((one) => jobFamilyV2(one.title)?.key ?? null);
     expect(families).toEqual(['ENGINEERING', 'SUPPORT', 'ENGINEERING', 'ENGINEERING', 'DESIGN']);
+    expect(RECORDED.map((one) => jobFamily(one.title)?.key ?? null)).toEqual([null, null, 'ENGINEERING', 'ENGINEERING', 'DESIGN']);
     for (const one of RECORDED) expect(titleKeyV2(one.title)).not.toBe('');
   });
 
@@ -81,6 +82,80 @@ describe('CONCENTRATED_HIRING@1 recorded misses', () => {
     expect(CONCENTRATED_HIRING.detect(records, now)).toEqual([]);
     const v2 = CONCENTRATED_HIRING_V2.detect(records, now);
     expect(v2.map((one) => one.groupKey)).toEqual(['trm labs|COMPLIANCE']);
+  });
+});
+
+/**
+ * The Intuitive and Truelogic Software misses are NOT addressed by v2. Both
+ * titles were already classifiable in v1 (ENGINEERING, DESIGN), v2 reads the
+ * same families and the same title keys, so their miss is the group size —
+ * fewer than HIRING_MIN_TITLES distinct titles from that employer in that family
+ * inside the window — or a recognised detection in another family; which one
+ * cannot be settled without Brain's feed rows. These tests pin what each version
+ * actually does with them, so no claim of coverage rests on classification alone.
+ */
+describe('CONCENTRATED_HIRING v2 and the two recorded misses it does not change', () => {
+  const intuitive = RECORDED[3]!;
+  const truelogic = RECORDED[4]!;
+
+  it('v2 reads them exactly as v1 does: same family, same distinct-title key', () => {
+    for (const one of [intuitive, truelogic]) {
+      expect(jobFamilyV2(one.title)?.key).toBe(jobFamily(one.title)?.key);
+      expect(titleKeyV2(one.title)).toBe(titleKey(one.title));
+    }
+  });
+
+  it('alone, neither v1 nor v2 keeps them: the rule needs three distinct titles per employer and family', () => {
+    for (const one of [intuitive, truelogic]) {
+      expect(CONCENTRATED_HIRING.detect([one], now)).toEqual([]);
+      expect(CONCENTRATED_HIRING_V2.detect([one], now)).toEqual([]);
+    }
+    expect(CONCENTRATED_HIRING.detect(RECORDED, now)).toEqual([]);
+    expect(CONCENTRATED_HIRING_V2.detect(RECORDED, now)).toEqual([]);
+  });
+
+  it('beside two other distinct titles from the same employer and family, v1 and v2 both keep them alike', () => {
+    // Fixtures: two further titles per employer, in the recorded item's family.
+    const records = [
+      intuitive,
+      post('fx-i1', 'Firmware Engineer', 'Intuitive', '2026-12-02'),
+      post('fx-i2', 'Software Engineer', 'Intuitive', '2026-12-05'),
+      truelogic,
+      post('fx-t1', 'UX Designer', 'Truelogic Software', '2026-12-02'),
+      post('fx-t2', 'Graphic Designer', 'Truelogic Software', '2026-12-05'),
+    ];
+    for (const detector of [CONCENTRATED_HIRING, CONCENTRATED_HIRING_V2]) {
+      const kept = detector.detect(records, now).map((one) => [one.groupKey, [...one.memberIds].sort()]);
+      expect(kept.sort()).toEqual([
+        ['intuitive|ENGINEERING', ['fi_1138340', 'fi_fx-i1', 'fi_fx-i2']],
+        ['truelogic software|DESIGN', ['fi_1138334', 'fi_fx-t1', 'fi_fx-t2']],
+      ]);
+    }
+  });
+
+  it('beside one other title, neither keeps them: v2 does not lower the bar to catch them', () => {
+    // Fixtures: one further title per employer, in the recorded item's family.
+    const records = [
+      intuitive,
+      post('fx-i1', 'Firmware Engineer', 'Intuitive', '2026-12-02'),
+      truelogic,
+      post('fx-t1', 'UX Designer', 'Truelogic Software', '2026-12-02'),
+    ];
+    expect(CONCENTRATED_HIRING.detect(records, now)).toEqual([]);
+    expect(CONCENTRATED_HIRING_V2.detect(records, now)).toEqual([]);
+  });
+
+  it('the recorded Truelogic role posted for three clients is three titles in both versions', () => {
+    // Fixture: the recorded role, posted for two further clients. A client suffix is not a region.
+    const clients = [
+      truelogic,
+      post('fx-c1', 'Senior Product Designer - Fintech', 'Truelogic Software', '2026-12-05'),
+      post('fx-c2', 'Senior Product Designer - Healthcare', 'Truelogic Software', '2026-12-06'),
+    ];
+    const v1 = CONCENTRATED_HIRING.detect(clients, now);
+    const v2 = CONCENTRATED_HIRING_V2.detect(clients, now);
+    expect(v1).toHaveLength(1);
+    expect(v2.map((one) => [one.groupKey, [...one.memberIds].sort()])).toEqual(v1.map((one) => [one.groupKey, [...one.memberIds].sort()]));
   });
 });
 
