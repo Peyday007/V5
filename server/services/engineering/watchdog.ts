@@ -791,12 +791,37 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
 
   // The planning continuation, read from rows so any process (and any restart) reads the same answer: every
   // `continuePlanning` runs the failure-memory ASSIGNMENT check under operation `continue_planning`.
+  //
+  // Those rows are a side effect of the pass, not its own record: `noteCheck` holds a check's counts in memory and
+  // writes them only when a later check arrives a minute after the last flush, so a continuation that ran read as
+  // lapsed while its evidence sat in this process's buffer, and the next flush "recovered" it (EXECUTION:
+  // supervision_stale, 147 recurrences on unchanged input, every one cleared by itself). The reading is therefore
+  // never behind this process's own buffer, and the continuation's last success is the newest of everything the pass
+  // itself leaves: the failure-memory rows, the passes this process ran, and the goal's own PLANNING_CONTINUATION
+  // event. The bound and the contracted-goal condition are unchanged: a continuation with none of these inside the
+  // bound is still a stopped one.
+  const { flushChecks } = await import('../../repos/failureMemory.ts');
+  await flushChecks().catch(() => 0);
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString();
-  const continuation = await db.get<{ at: string | null; goals: number | string }>(
+  const recorded = await db.get<{ at: string | null; goals: number | string }>(
     `SELECT MAX(last_at) AS at, COUNT(DISTINCT CASE WHEN last_at > ? THEN goal_id END) AS goals FROM failure_events
       WHERE operation = 'continue_planning'`,
     [hourAgo],
   ).catch(() => null);
+  const ranHere = await import('../goals/plan.ts')
+    .then((m) => m.planningContinuationsRan())
+    .catch(() => [] as Array<{ goalId: string; at: string }>);
+  const continuationEvent = await db.get<{ at: string | null }>(
+    `SELECT MAX(e.created_at) AS at FROM workstream_events e JOIN workstreams w ON w.id = e.workstream_id
+      WHERE e.kind = 'PLANNING_CONTINUATION' AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL`,
+  ).catch(() => null);
+  const newest = (...ats: Array<string | null | undefined>): string | null =>
+    ats.filter((a): a is string => typeof a === 'string' && Number.isFinite(Date.parse(a)))
+      .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+  const continuation = {
+    at: newest(recorded?.at, ranHere[0]?.at, continuationEvent?.at),
+    goals: Math.max(Number(recorded?.goals ?? 0) || 0, ranHere.filter((r) => r.at > hourAgo).length),
+  };
   // Consumption, as the consuming stage's own check counted it; and recovery, as failure memory recorded it.
   const consumed = await db.all<{ kind: string; n: number | string | null }>(
     `SELECT kind, SUM(occurrences) AS n FROM failure_events WHERE last_at > ? AND check_id = 'ACCEPTED_EVIDENCE_CONSUMED' AND kind IN ('CHECKED', 'ALLOWED', 'DETECTED') GROUP BY kind`,
