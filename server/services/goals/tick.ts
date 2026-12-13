@@ -149,19 +149,26 @@ const failure = (error: unknown): { error: string } => ({ error: error instanceo
  * the reconsideration pass can read; then calibration; then reconsideration.
  * One failing pass never stops the others or the tick.
  */
-async function runMemoryPasses(passes: MemoryPasses, now: number): Promise<GoalTickReport['memory']> {
+async function runMemoryPasses(
+  passes: MemoryPasses,
+  now: number,
+  onPhase?: (phase: string) => void,
+): Promise<GoalTickReport['memory']> {
+  onPhase?.('reconcile-memory:record-decisions');
   let decisions: GoalTickReport['memory']['decisions'];
   try {
     decisions = await passes.decisions();
   } catch (error) {
     decisions = failure(error);
   }
+  onPhase?.('reconcile-memory:calibrate');
   let calibration: GoalTickReport['memory']['calibration'];
   try {
     calibration = await passes.calibration(now);
   } catch (error) {
     calibration = failure(error);
   }
+  onPhase?.('reconcile-memory:reconsider-facts');
   let reconsidered: GoalTickReport['memory']['reconsidered'];
   try {
     reconsidered = await passes.reconsider(now);
@@ -559,8 +566,11 @@ export async function advanceGoals(options?: { now?: string; memory?: Partial<Me
   options?.onPhase?.('reconcile-register');
   report.register = await reconcileRegisterIfDue();
   const now = options?.now ? Date.parse(options.now) : Date.now();
-  options?.onPhase?.('reconcile-memory');
-  report.memory = await runMemoryPasses({ ...PRODUCTION_MEMORY, ...(options?.memory ?? {}) }, Number.isFinite(now) ? now : Date.now());
+  report.memory = await runMemoryPasses(
+    { ...PRODUCTION_MEMORY, ...(options?.memory ?? {}) },
+    Number.isFinite(now) ? now : Date.now(),
+    options?.onPhase,
+  );
 
   return report;
 }
