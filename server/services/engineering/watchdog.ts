@@ -797,19 +797,21 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   // lapsed while its evidence sat in this process's buffer, and the next flush "recovered" it (EXECUTION:
   // supervision_stale, 147 recurrences on unchanged input, every one cleared by itself). The reading is therefore
   // never behind this process's own buffer, and the continuation's last success is the newest of everything the pass
-  // itself leaves: the failure-memory rows, the passes this process ran, and the goal's own PLANNING_CONTINUATION
-  // event. The bound and the contracted-goal condition are unchanged: a continuation with none of these inside the
+  // itself leaves: the failure-memory rows (never a RECOVERY row: that is the pass failing), the passes this process
+  // completed, and the goal's own PLANNING_CONTINUATION event. The bound and the contracted-goal condition are unchanged: a continuation with none of these inside the
   // bound is still a stopped one.
   const { flushChecks } = await import('../../repos/failureMemory.ts');
   await flushChecks().catch(() => 0);
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString();
   const recorded = await db.get<{ at: string | null; goals: number | string }>(
     `SELECT MAX(last_at) AS at, COUNT(DISTINCT CASE WHEN last_at > ? THEN goal_id END) AS goals FROM failure_events
-      WHERE operation = 'continue_planning'`,
+      WHERE operation = 'continue_planning' AND entry_point <> 'RECOVERY'`,
     [hourAgo],
   ).catch(() => null);
-  const ranHere = await import('../goals/plan.ts')
-    .then((m) => m.planningContinuationsRan())
+  // A continuation that threw is not a success: its caller records it under entry point RECOVERY (goals/plan.ts
+  // continueSessionPlanning), and the passes this process counts are the ones that returned, not the ones attempted.
+  const ranHere = await import('../planning/sessionPlanning.ts')
+    .then((m) => m.planningContinuationsSucceeded())
     .catch(() => [] as Array<{ goalId: string; at: string }>);
   const continuationEvent = await db.get<{ at: string | null }>(
     `SELECT MAX(e.created_at) AS at FROM workstream_events e JOIN workstreams w ON w.id = e.workstream_id

@@ -2652,7 +2652,11 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
  */
 export async function continuePlanning(goalId: string): Promise<ContinuePlanningResult> {
   try {
-    return await continuePlanningPass(goalId);
+    const result = await continuePlanningPass(goalId);
+    // Only a pass that returned is a success: one that threw is recorded by its caller as a RECOVERY failure, and
+    // supervision reads the age of the last success, never the last attempt.
+    succeededContinuations.set(goalId, Date.now());
+    return result;
   } finally {
     // The pass's continue_planning CHECKED/ALLOWED rows are held in memory until a flush; written here, on every return
     // path, they reach the database when the pass completes — the stage's own last-success record every reader (watchdog,
@@ -2662,6 +2666,15 @@ export async function continuePlanning(goalId: string): Promise<ContinuePlanning
       .then((m) => m.flushChecks())
       .catch((error: unknown) => console.warn(`[planning] flushing continue_planning checks for ${goalId} failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   }
+}
+
+const succeededContinuations = new Map<string, number>();
+
+/** The planning continuations this process completed without throwing, newest first: the pass's own last success. */
+export function planningContinuationsSucceeded(): Array<{ goalId: string; at: string }> {
+  return [...succeededContinuations.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([goalId, at]) => ({ goalId, at: new Date(at).toISOString() }));
 }
 
 type ContinuePlanningResult = { continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown };

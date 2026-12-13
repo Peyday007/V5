@@ -60,4 +60,14 @@ describe('supervision reads the planning continuation it ran, not the flush of i
     expect(reading.supervision.stale).toBe(true);
     expect(reading.supervision.reason).toMatch(/no planning continuation since \S+ with \d+ contracted live goal\(s\)/);
   });
+
+  it('a continuation that threw is not a success: its RECOVERY record does not clear a lapse', async () => {
+    const goalId = await contractedGoal();
+    // Exactly what goals/plan.ts continueSessionPlanning records when continuePlanning throws.
+    const { reportFailure } = await import('../server/services/failureMemory/guard.ts');
+    await reportFailure({ cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId, operation: 'continue_planning', message: 'synthetic: continuation threw' });
+    const reading = await executionLifecycle(new Date(), 0);
+    expect(reading.supervision.stale).toBe(true);
+    expect(reading.supervision.reason).toMatch(LAPSED);
+  });
 });
