@@ -2010,8 +2010,22 @@ interface CallLog {
   /** Within this reading, which critic route last recovered a timeout or observed writer overlap. */
   preferAlternateCritic?: boolean;
   carriedWriterRoutes?: WriterRoutes;
+  /** The observed writer of the exact stored structural draft being re-critiqued. */
+  frozenDraftWriter?: { servedModel: string; reportedModels: string[] };
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
   attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; reportedModels?: string[]; refusalCategory?: AnswerRefusal }[];
+}
+
+/** Later writers in a resumed reading must also report the concrete model that produced their draft. */
+function concreteWriter(attempt: NonNullable<CallLog['attempts']>[number]) {
+  const servedModel = attempt.servedModel;
+  const reportedModels = (Array.isArray(attempt.reportedModels) ? attempt.reportedModels : [])
+    .map(concreteReportedModel).filter((name) => name !== undefined);
+  return typeof servedModel === 'string' && servedModel.trim() && reportedModels.length ? { servedModel, reportedModels } : null;
+}
+
+function answeredWriters(log: CallLog) {
+  return (log.attempts ?? []).filter(({ role, outcome }) => role !== 'CRITIC' && outcome === 'ANSWERED');
 }
 
 /** Whole-reading exclusion, including the writer routes behind carried candidates. */
@@ -2095,6 +2109,14 @@ async function ask<T>(
         onServed: (name) => { servedModel = name; },
         onReportedModels: (names) => { reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined); },
       });
+      if (role === 'CRITIC' && log.frozenDraftWriter) {
+        const writers = writerRoutesFrom(log.attempts, log.carriedWriterRoutes);
+        if (!servedModel || !reportedModels.length || writers.incomplete ||
+            !answeredWriters(log).every(concreteWriter) || writers.labels.includes(servedModel) ||
+            reportedModels.some((name) => writers.reportedModels?.includes(name))) {
+          throw new Error('independent critique unavailable: concrete critic and resumed writer identities are not distinct and complete');
+        }
+      }
     } catch (error) {
       record('FAILED');
       reason = String((error as Error)?.message ?? error).slice(0, 160);
@@ -2182,12 +2204,14 @@ function deliverableReviewBasis(
   if (critic?.role !== 'CRITIC' || critic.outcome !== 'ANSWERED') return null;
   const { ms, requestedModel, servedModel, reportedModels } = critic;
   const writerRoutes = writerRoutesFrom(attempts, log.carriedWriterRoutes);
-  const writers = attempts.filter(({ role, outcome }) => role !== 'CRITIC' && outcome === 'ANSWERED');
+  const writers = answeredWriters(log);
   const sharedModel = reportedModels?.some((name) => writerRoutes.reportedModels?.includes(name));
   // Carried records retain the union of reported identities, but cannot tell
   // us whether each individual writer attempt reported a concrete model.
   const identitiesKnown = !!servedModel && !writerRoutes.labels.includes(servedModel) && !writerRoutes.incomplete &&
-    !log.carriedWriterRoutes && !!reportedModels?.length && writers.length > 0 && writers.every((writer) => !!writer.reportedModels?.length);
+    !!reportedModels?.length && (log.frozenDraftWriter
+      ? writers.every(concreteWriter)
+      : !log.carriedWriterRoutes && writers.length > 0 && writers.every((writer) => !!writer.reportedModels?.length));
   return {
     evidenceDigest: groundingSignature(briefLines(interp, evidence).join('\n')),
     critic: { ms, requestedModel, servedModel, reportedModels },
@@ -2448,17 +2472,19 @@ async function repairLoop(
   previously: ReadonlyMap<string, string[]>,
   initialTiming: Pick<RepairIteration, 'elapsedMs' | 'critiqueMs'>,
   closedCase: boolean,
+  resumedIterations?: RepairIteration[],
 ): Promise<RepairOutcome> {
-  const iterations: RepairIteration[] = [{ round: 1, ...initialTiming, revised: [], unparsed: [], found: confirmedDefects(judged), fixed: [], introduced: [] }];
-  const lastRound = new Map(judged.map((j) => [j.strategy.key, 1]));
+  const iterations: RepairIteration[] = resumedIterations ?? [{ round: 1, ...initialTiming, revised: [], unparsed: [], found: confirmedDefects(judged), fixed: [], introduced: [] }];
+  let round = iterations.at(-1)!.round;
+  const lastRound = new Map(judged.map((j) => [j.strategy.key, round]));
   const label = (key: string) => (lastRound.get(key) === 1 ? 'first critique' : `critique round ${lastRound.get(key)}`);
   // Rejected on its own confirmed defects from the last critique it had — never on an outage or a refused answer.
   const rejectOnLast = (j: JudgedStrategy) => {
     j.status = 'REJECTED';
     j.rejectedBecause = critical(j.findings).map((f) => `[${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail} (${f.by === 'CODE' ? 'code' : 'critic'}, ${label(j.strategy.key)})`);
   };
-  let round = 1;
   let stalled = 0;
+  for (let i = iterations.length - 1; i > 0 && iterations[i]!.fixed.length === 0; i--) stalled += 1;
   let stopped: RepairIteration['stopped'] = 'NO_CRITICAL';
   for (;;) {
     const toRevise = judged.filter((j) => critical(j.findings).length > 0);
@@ -2774,6 +2800,33 @@ function pendingGroundingReview(reading: Pick<ObjectiveReadingRecord, 'decision'
 }
 
 
+/** Revalidate the frozen structural draft of a supplied schedule, never its acceptance. */
+function pendingStructuralCritique(
+  previous: ObjectiveReadingRecord, checkedContext: string | null, sources: StrategySources,
+) {
+  if (previous.verdict !== 'DEGRADED' || previous.decision.suppliedOrdinalRedo !== true ||
+      !checkedContext || previous.decision.checkedRepairContext !== checkedContext ||
+      previous.decision.structuralCritiqueRetry || previous.strategies.length !== 1 || !previous.critique.length) return null;
+  const failed = previous.decision.failedRound as { stage?: string; round?: number } | undefined;
+  const unavailable = previous.decision.unavailable as Partial<ModelUnavailable> | undefined;
+  const iterations = previous.decision.iterations as RepairIteration[] | undefined;
+  const round = failed?.round;
+  if (failed?.stage !== 're-critique' || unavailable?.role !== 'CRITIC' || round === undefined ||
+      !Number.isSafeInteger(round) || round < 2 || round > OBJECTIVE_MAX_REPAIR_ROUNDS ||
+      !Array.isArray(iterations) || iterations.length !== round - 1 ||
+      iterations.at(-1)?.round !== round - 1 || iterations.at(-1)?.stopped) return null;
+  const checked = previous.strategies[0] as JudgedStrategy | undefined;
+  const draft = parseStrategy(checked?.uncritiquedRevision, sources, 'S1', true);
+  if (checked?.status !== 'REJECTED' || checked.strategy?.key !== 'S1' || !draft ||
+      groundingSignature(draft) !== groundingSignature(checked.uncritiquedRevision)) return null;
+  const attempts = Array.isArray(previous.calls.attempts) ? previous.calls.attempts as NonNullable<CallLog['attempts']> : [];
+  // In a single-strategy re-critique the last answered reviser produced the stored draft.
+  const revision = attempts.findLast((attempt) => attempt?.role === 'REVISER' && attempt.outcome === 'ANSWERED');
+  const writer = revision && concreteWriter(revision);
+  const writerRoutes = writerRoutesFrom(attempts, previous.calls.carriedWriterRoutes);
+  return !writer || writerRoutes.incomplete ? null : { previous, checked, draft, round, iterations, writerRoutes, writer };
+}
+
 interface Seed {
   previous: { id: string; readingKey: string; verdict: ObjectiveVerdict } | null;
   strategies: ObjectiveStrategy[];
@@ -3001,12 +3054,17 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     : null;
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
   const seed = seedFromPrevious(previous, sources, allowOrdinal, checkedRepairContext);
-  const carriedWriterRoutes = carried?.writerRoutes ?? seed.writerRoutes;
+  const resume = schedulerTurn && redo && previous &&
+    now.getTime() - Date.parse(previous.createdAt) >= OBJECTIVE_DEGRADED_RETRY_MS
+    ? pendingStructuralCritique(previous, checkedRepairContext, sources) : null;
+  const carriedWriterRoutes = resume?.writerRoutes ?? carried?.writerRoutes ?? seed.writerRoutes;
   if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
+  if (resume) log.frozenDraftWriter = resume.writer;
+  const resumedContext = resume ? { structuralCritiqueRetry: { predecessor: resume.previous.id, round: resume.round } } : {};
 
   // 2. Generate at most twice. A supplied single-schedule redo needs one candidate for independent critique.
   const candidateFloor = redo ? 1 : OBJECTIVE_MIN_STRATEGIES;
-  let strategies: ObjectiveStrategy[] = carried?.strategies ?? seed.strategies;
+  let strategies: ObjectiveStrategy[] = resume ? [resume.draft] : carried?.strategies ?? seed.strategies;
   let generationUnavailable: ModelUnavailable | null = null;
   let redoFeedback: string | undefined;
   for (let round = 0; round < 2 && strategies.length < candidateFloor; round++) {
@@ -3037,23 +3095,39 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const critiqueStarted = performance.now();
   const first = await critique(model, log, deadline, interp, evidence, strategies, closedCase && 'per-strategy');
   const initialTiming = { elapsedMs: Math.round(performance.now() - readingStarted), critiqueMs: Math.round(performance.now() - critiqueStarted) };
+  if (!first.ok && resume) {
+    return degraded(`${unavailableText(first.unavailable, 'the resumed re-critique')}: the revision was not critiqued, so no plan is judged`,
+      [resume.checked], resume.previous.critique, first.unavailable, {
+        ...resumedContext, iterations: resume.iterations, checkedRepairContext,
+        failedRound: { stage: 're-critique', round: resume.round, ...initialTiming },
+      });
+  }
   if (!first.ok)
     return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable, { failedRound: { stage: 'initial-critique', round: 1, ...initialTiming } });
-  const rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[] = [{ round: 1, findings: [...first.findings.values()].flat(), refuted: [...first.refuted.values()].flat() }];
+  const rounds = resume ? [...resume.previous.critique] as Parameters<typeof repairLoop>[7] : [];
+  rounds.push({ round: resume?.round ?? 1, findings: [...first.findings.values()].flat(), refuted: [...first.refuted.values()].flat() });
 
   // 4. Repair: revise what is critical, critique the revisions, and go on while rounds fix something (`repairLoop`).
   const judged: JudgedStrategy[] = strategies.map((s) => ({
-    strategy: s, original: null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [],
+    strategy: s, original: resume?.checked.original ?? resume?.checked.strategy ?? null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [],
     rejectedBecause: [], refuted: first.refuted.get(s.key) ?? [],
     ...(closedCase ? { deliverableReview: first.deliverableReviews.get(s.key) ?? null } : {}),
   }));
-  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously, initialTiming, closedCase);
+  let resumedIterations: RepairIteration[] | undefined;
+  if (resume) {
+    const found = confirmedDefects(judged);
+    resumedIterations = [...resume.iterations, {
+      round: resume.round, ...initialTiming, revised: [resume.draft.key], unparsed: [], found,
+      ...defectDiff(resume.iterations.at(-1)!.found, found),
+    }];
+  }
+  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously, initialTiming, closedCase, resumedIterations);
   const iterations = repair.iterations;
-  const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
+  const acrossReadings = !resume && seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
     const what = repair.stage === 'revision' ? 'no revision was made' : `the revisions of ${repair.pending.join(', ')} were not critiqued`;
     return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, {
-      iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound },
+      ...resumedContext, iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound },
       ...(checkedRepairContext ? { checkedRepairContext } : {}),
     });
   }
@@ -3098,7 +3172,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     chosen: decision.chosen,
     strategies: judged,
     critique: rounds,
-    decision: { ...decision, ...readingContext, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(closedCaseGrounding ? { closedCaseGrounding } : {}), ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
+    decision: { ...decision, ...readingContext, ...resumedContext, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(closedCaseGrounding ? { closedCaseGrounding } : {}), ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
     log,
     error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
   });
