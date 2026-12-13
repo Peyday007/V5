@@ -800,21 +800,40 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   // itself leaves: the failure-memory rows, the passes this process ran, and the goal's own PLANNING_CONTINUATION
   // event. The bound and the contracted-goal condition are unchanged: a continuation with none of these inside the
   // bound is still a stopped one.
+  //
+  // Every source is read for the goals the bound supervises — contracted live goals — and no other: a continuation of
+  // an uncontracted (starter) goal, or of a paused or archived one, is not evidence that a contracted goal's
+  // continuation still runs. The cross-process record is the pass's own ASSIGNMENT and MONITORING checks, which every
+  // path a pass completes on leaves and `continuePlanning` flushes when it returns; a RECOVERY row is a pass that
+  // failed, not one that ran. The goal's PLANNING_CONTINUATION event is written only when its state changes, and this
+  // process's buffer and the passes it ran are this process's alone: they can only bring the reading forward.
   const { flushChecks } = await import('../../repos/failureMemory.ts');
   await flushChecks().catch(() => 0);
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString();
-  const recorded = await db.get<{ at: string | null; goals: number | string }>(
-    `SELECT MAX(last_at) AS at, COUNT(DISTINCT CASE WHEN last_at > ? THEN goal_id END) AS goals FROM failure_events
-      WHERE operation = 'continue_planning'`,
-    [hourAgo],
-  ).catch(() => null);
+  const contractedLive = await db.all<{ id: string }>(
+    `SELECT DISTINCT w.id AS id FROM workstreams w JOIN workstream_events e ON e.workstream_id = w.id
+      WHERE e.kind = 'PLANNING_CONTRACT' AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL`,
+  ).catch(() => [] as Array<{ id: string }>);
+  const contractedIds = contractedLive.map((r) => r.id);
+  const inContracted = (column: string) => (contractedIds.length ? `${column} IN (${contractedIds.map(() => '?').join(', ')})` : '1 = 0');
+  const recorded = contractedIds.length
+    ? await db.get<{ at: string | null; goals: number | string }>(
+        `SELECT MAX(last_at) AS at, COUNT(DISTINCT CASE WHEN last_at > ? THEN goal_id END) AS goals FROM failure_events
+          WHERE operation = 'continue_planning' AND entry_point IN ('ASSIGNMENT', 'MONITORING')
+            AND kind IN ('CHECKED', 'ALLOWED', 'DETECTED', 'PREVENTED') AND ${inContracted('goal_id')}`,
+        [hourAgo, ...contractedIds],
+      ).catch(() => null)
+    : null;
+  const contractedSet = new Set(contractedIds);
   const ranHere = await import('../goals/plan.ts')
-    .then((m) => m.planningContinuationsRan())
+    .then((m) => m.planningContinuationsRan().filter((r) => contractedSet.has(r.goalId)))
     .catch(() => [] as Array<{ goalId: string; at: string }>);
-  const continuationEvent = await db.get<{ at: string | null }>(
-    `SELECT MAX(e.created_at) AS at FROM workstream_events e JOIN workstreams w ON w.id = e.workstream_id
-      WHERE e.kind = 'PLANNING_CONTINUATION' AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL`,
-  ).catch(() => null);
+  const continuationEvent = contractedIds.length
+    ? await db.get<{ at: string | null }>(
+        `SELECT MAX(created_at) AS at FROM workstream_events WHERE kind = 'PLANNING_CONTINUATION' AND ${inContracted('workstream_id')}`,
+        contractedIds,
+      ).catch(() => null)
+    : null;
   const newest = (...ats: Array<string | null | undefined>): string | null =>
     ats.filter((a): a is string => typeof a === 'string' && Number.isFinite(Date.parse(a)))
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
@@ -861,12 +880,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   });
 
   // Supervision of the planning glass ball's recovery pass, only where a live goal is contracted to it.
-  const contracted = await db.get<{ n: number | string }>(
-    `SELECT COUNT(DISTINCT e.workstream_id) AS n FROM workstream_events e JOIN workstreams w ON w.id = e.workstream_id
-      WHERE e.kind = 'PLANNING_CONTRACT' AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL`,
-  ).catch(() => null);
-  if (Number(contracted?.n ?? 0) > 0 && lag(continuation?.at ?? null) > PLANNING_CONTINUATION_LAPSE_MS) {
-    problems.push(`no planning continuation since ${continuation?.at ?? 'ever'} with ${Number(contracted?.n)} contracted live goal(s)`);
+  if (contractedIds.length > 0 && lag(continuation.at) > PLANNING_CONTINUATION_LAPSE_MS) {
+    problems.push(`no planning continuation since ${continuation.at ?? 'ever'} with ${contractedIds.length} contracted live goal(s)`);
   }
   return {
     readAt: iso,
