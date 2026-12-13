@@ -438,6 +438,8 @@ export interface ClaimInput {
   credentialId?: string | null;
   /** Server-side free-lane caller only. External connectors cannot claim this project. */
   systemCommercialFreeLane?: true;
+  /** One filtered native verifier page after a full window of producer-principal refusals. */
+  excludeResearchProducer?: boolean;
   /** Live membership, read this request. Never anything the caller sent. */
   scopes: ClaimScope[];
   workTypes?: string[];
@@ -521,6 +523,13 @@ export const CLAIMABLE_SQL = `( (state = 'QUEUED' AND available_at <= ?)
        OR (state = 'LEASED' AND lease_expires_at <= ?) )
       AND attempt_count < max_attempts`;
 
+/** Any prior fragment lease counts, even a refunded one. Only static SQL references are accepted here. */
+export function researchProducerLeaseSql(fragment: '?' | 'work_items.fragment_id'): string {
+  return `SELECT 1 FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+           WHERE f.fragment_id = ${fragment} AND f.work_type = 'RESEARCH_FRAGMENT' AND l.worker_id = ?
+           LIMIT 1`;
+}
+
 export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
   const db = getDb();
   const limit = Math.min(MAX_CLAIM_BATCH, Math.max(1, input.limit ?? 1));
@@ -554,7 +563,10 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
    */
   const seen: string[] = [];
   const tier = await liveGoalWorkItemClause();
-  for (let round = 0; round < 3 && claimed.length < limit; round += 1) {
+  const filterResearchProducer = input.systemCommercialFreeLane && input.excludeResearchProducer &&
+    input.workTypes?.length === 1 && input.workTypes[0] === 'RESEARCH_VERIFY';
+  const maxPages = filterResearchProducer ? 1 : 3;
+  for (let round = 0; round < maxPages && claimed.length < limit; round += 1) {
     const now = queueNow();
     // The tier's placeholders come first: it is in the select list, ahead of the WHERE.
     const params: SqlParam[] = [...tier.params, now, now, ...projectIds];
@@ -562,6 +574,12 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
     if (input.workTypes && input.workTypes.length > 0) {
       typeClause = ` AND work_type IN (${input.workTypes.map(() => '?').join(', ')})`;
       params.push(...input.workTypes);
+    }
+    if (filterResearchProducer) {
+      // The scalar LIMIT keeps the lookup on each ready candidate's existing fragment/lease
+      // indexes rather than building a history-wide producer set. The final admit rule still runs.
+      typeClause += ` AND (${researchProducerLeaseSql('work_items.fragment_id')}) IS NULL`;
+      params.push(input.workerId);
     }
     if (input.orchestrationId) {
       typeClause += ' AND orchestration_id = ?';
