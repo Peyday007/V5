@@ -923,7 +923,7 @@ export async function finishNeedContinuation(id: string, note: string): Promise<
     `UPDATE cash_needs
         SET continued_at = ?, continuation_note = ?, continuation_claimed_at = NULL,
             updated_at = ?
-      WHERE id = ? AND continued_at IS NULL`,
+      WHERE id = ? AND continued_at IS NULL AND state IN ('RESOLVED', 'WITHDRAWN')`,
     [at, note, at, id],
   );
 }
@@ -950,7 +950,7 @@ export async function deferNeedContinuation(input: {
     `UPDATE cash_needs
         SET continuation_claimed_at = NULL, continuation_not_before = ?,
             continuation_note = ?, updated_at = ?
-      WHERE id = ? AND continued_at IS NULL`,
+      WHERE id = ? AND continued_at IS NULL AND state IN ('RESOLVED', 'WITHDRAWN')`,
     [next, input.note, at, input.id],
   );
 }
@@ -985,10 +985,19 @@ export async function replaceNeedCandidate(id: string, from: string, to: string)
   return result.changes === 1;
 }
 
-/** What the continuation did. Written once, by whoever claimed it. */
+/**
+ * What the continuation did. Written once, by whoever claimed it.
+ *
+ * Continuation bookkeeping belongs to a settled need only, like the claim that
+ * precedes it. An OPEN need's `updated_at` is part of the version research
+ * dispatch was judged on (`needVersion`, `researchOperation.ts`), so a note
+ * written onto an OPEN need would make an unchanged, refused question look new
+ * and re-dispatch it — activity, not progress (M-NO-OUTCOME-PROGRESS). The
+ * guard is in the statement, so no caller can do it by mistake.
+ */
 export async function recordNeedContinuation(id: string, note: string): Promise<void> {
   await getDb().run(
-    'UPDATE cash_needs SET continuation_note = ?, updated_at = ? WHERE id = ?',
+    `UPDATE cash_needs SET continuation_note = ?, updated_at = ? WHERE id = ? AND state IN ('RESOLVED', 'WITHDRAWN')`,
     [note, portfolioNow(), id],
   );
 }
