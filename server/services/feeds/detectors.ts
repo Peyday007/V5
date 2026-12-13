@@ -180,64 +180,174 @@ export const CONCENTRATED_HIRING: Detector = {
   sources: ['remoteok', 'remotive'],
   lookbackMs: HIRING_WINDOW_MS,
   detect(records, now) {
-    const from = now.getTime() - HIRING_WINDOW_MS;
-    const groups = new Map<string, { name: string; family: (typeof JOB_FAMILIES)[number]; byTitle: Map<string, DetectorRecord[]> }>();
-    for (const record of records) {
-      if (!this.sources.includes(record.source)) continue;
-      const entity = employerKey(record.organization);
-      if (!entity) continue; // an unnamed employer is never grouped
-      const at = record.publishedAt ? Date.parse(record.publishedAt) : NaN;
-      if (!Number.isFinite(at) || at < from || at > now.getTime() + DAY) continue; // undated or stale
-      const family = jobFamily(record.title);
-      if (!family) continue;
-      const title = titleKey(record.title);
-      if (!title) continue;
-      const key = `${entity}|${family.key}`;
-      const group = groups.get(key) ?? { name: record.organization!.trim(), family, byTitle: new Map() };
-      // The display name is the spelling most members use, then the alphabetically
-      // first — never whichever row the database happened to return first.
-      const names = [...[...group.byTitle.values()].flat(), record].map((one) => one.organization!.trim());
-      const counts = new Map<string, number>();
-      for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-      group.name = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]![0];
-      const same = group.byTitle.get(title) ?? [];
-      same.push(record);
-      group.byTitle.set(title, same);
-      groups.set(key, group);
+    return detectConcentratedHiring(this, records, now, jobFamily, titleKey, []);
+  },
+};
+
+type HiringFamily = { key: string; deliverable: DeliverableKind | null };
+
+/**
+ * The concentrated-hiring grouping, shared by every version of the rule. A
+ * version differs only in how it reads a title's family and its distinct-title
+ * key; the threshold (HIRING_MIN_TITLES), the window and the employer key are
+ * the same for all of them.
+ */
+function detectConcentratedHiring(
+  detector: Pick<Detector, 'sources'>,
+  records: readonly DetectorRecord[],
+  now: Date,
+  familyOf: (title: string) => HiringFamily | null,
+  keyOf: (title: string) => string,
+  extraQualifiers: readonly string[],
+): DetectedSignal[] {
+  const from = now.getTime() - HIRING_WINDOW_MS;
+  const groups = new Map<string, { name: string; family: HiringFamily; byTitle: Map<string, DetectorRecord[]> }>();
+  for (const record of records) {
+    if (!detector.sources.includes(record.source)) continue;
+    const entity = employerKey(record.organization);
+    if (!entity) continue; // an unnamed employer is never grouped
+    const at = record.publishedAt ? Date.parse(record.publishedAt) : NaN;
+    if (!Number.isFinite(at) || at < from || at > now.getTime() + DAY) continue; // undated or stale
+    const family = familyOf(record.title);
+    if (!family) continue;
+    const title = keyOf(record.title);
+    if (!title) continue;
+    const key = `${entity}|${family.key}`;
+    const group = groups.get(key) ?? { name: record.organization!.trim(), family, byTitle: new Map() };
+    // The display name is the spelling most members use, then the alphabetically
+    // first — never whichever row the database happened to return first.
+    const names = [...[...group.byTitle.values()].flat(), record].map((one) => one.organization!.trim());
+    const counts = new Map<string, number>();
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    group.name = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]![0];
+    const same = group.byTitle.get(title) ?? [];
+    same.push(record);
+    group.byTitle.set(title, same);
+    groups.set(key, group);
+  }
+  const out: DetectedSignal[] = [];
+  for (const [key, group] of groups) {
+    if (group.byTitle.size < HIRING_MIN_TITLES) continue;
+    const members = [...group.byTitle.values()].flat();
+    const dates = members.map((one) => Date.parse(one.publishedAt!)).sort((a, b) => a - b);
+    const sources = new Set(members.map((one) => one.source));
+    const mirrors = members.length - group.byTitle.size;
+    const qualifiers = [
+      'counts distinct job titles, not vacancies — the source publishes titles, not headcount',
+      'a job post shows hiring; it does not show the employer would pay for outside work',
+    ];
+    if (mirrors > 0) qualifiers.push(`${mirrors} repost(s) or mirror(s) of a title already counted were not counted again`);
+    if (sources.size > 1) qualifiers.push(`seen on ${sources.size} job boards; the same title across boards counts once`);
+    qualifiers.push(...extraQualifiers);
+    const deliverable = group.family.deliverable;
+    out.push({
+      groupKey: key,
+      label: `${group.byTitle.size} distinct ${group.family.key.toLowerCase()} job titles from one employer within ${Math.max(1, Math.ceil((dates[dates.length - 1]! - dates[0]!) / DAY))} day(s)`,
+      entityKey: key.split('|')[0]!,
+      entityName: group.name,
+      category: group.family.key,
+      windowFrom: new Date(dates[0]!).toISOString(),
+      windowTo: new Date(dates[dates.length - 1]!).toISOString(),
+      memberIds: members.map((one) => one.id),
+      memberTitles: [...group.byTitle.values()].map((same) => same[0]!.title),
+      sourceUrls: [...new Set(members.map((one) => one.url))],
+      qualifiers,
+      hypothesis: deliverable
+        ? `A team adding ${group.family.key.toLowerCase()} roles this quickly may buy bounded ${DELIVERABLE_LABEL[deliverable]} work while it hires. Not established.`
+        : null,
+      deliverable,
+    });
+  }
+  return out;
+}
+
+/**
+ * Job families as CONCENTRATED_HIRING v2 reads them. Three causes of v1's
+ * recorded misses (DETECTOR_MISSES:CONCENTRATED_HIRING@1) are removed here:
+ *
+ *   * v1's words carry a word boundary only at the start, so a word prefix
+ *     misfiles a title ('Taxonomy' as FINANCE via 'tax', 'Webinar' as
+ *     ENGINEERING via 'web', 'Brand Ambassador' as DESIGN). Every word here is
+ *     bounded at both ends.
+ *   * v1 is first-match-wins with ENGINEERING ahead of SALES and SUPPORT, so
+ *     'Sales Engineer' and 'Customer Success Engineer' read as ENGINEERING.
+ *     The phrases that name the function (sales, customer success) come first.
+ *   * v1 has no family for compliance, risk or legal work, customer experience
+ *     or architects, so 'Solutions Architect, Onchain Compliance' and
+ *     'Customer Experience Specialist' were dropped before grouping and could
+ *     never be kept. Those words are read here.
+ *
+ * No family is removed: every title v1 could group, v2 can group too, except
+ * where v1 was matching a prefix of a different word.
+ */
+export const JOB_FAMILIES_V2: readonly { key: string; words: RegExp; deliverable: DeliverableKind | null }[] = [
+  { key: 'SALES', words: /\b(sales|account executives?|business development|bdrs?|sdrs?)\b/, deliverable: null },
+  { key: 'SUPPORT', words: /\b(support|customer success|customer service|customer experience|cx|help ?desk)\b/, deliverable: null },
+  { key: 'COMPLIANCE', words: /\b(compliance|risk|legal|counsel|paralegal|attorneys?|lawyers?|aml|kyc|regulatory|privacy)\b/, deliverable: null },
+  { key: 'DATA', words: /\b(data|analytics|analysts?|bi|business intelligence|etl|machine learning|ml|statistics|statisticians?|statistical)\b/, deliverable: 'DATASET' },
+  { key: 'DESIGN', words: /\b(designs?|designers?|ux|ui|graphics?|illustrators?|illustration|creative)\b/, deliverable: 'GRAPHIC' },
+  { key: 'WRITING', words: /\b(writers?|writing|copywriters?|copywriting|content|editors?|editorial|documentation)\b/, deliverable: 'DOCUMENT' },
+  { key: 'MARKETING', words: /\b(marketing|marketers?|seo|growth|social media|campaigns?|demand gen|demand generation|brand)\b/, deliverable: 'DOCUMENT' },
+  { key: 'FINANCE', words: /\b(accountants?|accounting|bookkeepers?|bookkeeping|finance|financial|payroll|controllers?|fp&a|tax|taxes)(?![a-z])/, deliverable: 'SPREADSHEET' },
+  { key: 'OPERATIONS', words: /\b(operations|ops coordinator|administrators?|administration|administrative|assistants?|coordinators?|project managers?|program managers?)\b/, deliverable: 'SPREADSHEET' },
+  { key: 'ENGINEERING', words: /\b(engineers?|engineering|developers?|programmers?|software|frontend|front end|backend|back end|full ?stack|devops|sre|mobile|ios|android|web|architects?)\b/, deliverable: 'CODE' },
+];
+
+export function jobFamilyV2(title: string): (typeof JOB_FAMILIES_V2)[number] | null {
+  const lower = title.toLowerCase();
+  return JOB_FAMILIES_V2.find((family) => family.words.test(lower)) ?? null;
+}
+
+/** Region words a board appends to one role posted for several markets. */
+const REGION_WORDS = new Set([
+  'emea', 'apac', 'latam', 'amer', 'amers', 'americas', 'europe', 'eu', 'us', 'usa', 'uk', 'na', 'north america', 'anz', 'dach', 'nordics', 'global', 'worldwide', 'asia', 'africa', 'mena',
+]);
+
+/**
+ * A distinct-title key as CONCENTRATED_HIRING v2 counts it. v1's `titleKey`
+ * keeps a trailing region or client qualifier ('… - EMEA', '… - Travel &
+ * Hospitality'), so one role posted for three regions or clients counts as three
+ * distinct titles and meets the threshold on its own. v2 drops a trailing
+ * qualifier set off by a spaced dash or a bar, and a trailing comma segment
+ * that is only a region, then applies `titleKey`. A specialisation after a
+ * comma ('Software Engineer, Payments') is kept: it is a different role.
+ */
+export function titleKeyV2(title: string): string {
+  let base = title.trim();
+  for (;;) {
+    const dashed = base.match(/^(.*\S)\s+[-\u2013\u2014|]\s+[^-\u2013\u2014|]+$/);
+    if (dashed && dashed[1]!.trim()) {
+      base = dashed[1]!.trim();
+      continue;
     }
-    const out: DetectedSignal[] = [];
-    for (const [key, group] of groups) {
-      if (group.byTitle.size < HIRING_MIN_TITLES) continue;
-      const members = [...group.byTitle.values()].flat();
-      const dates = members.map((one) => Date.parse(one.publishedAt!)).sort((a, b) => a - b);
-      const sources = new Set(members.map((one) => one.source));
-      const mirrors = members.length - group.byTitle.size;
-      const qualifiers = [
-        'counts distinct job titles, not vacancies — the source publishes titles, not headcount',
-        'a job post shows hiring; it does not show the employer would pay for outside work',
-      ];
-      if (mirrors > 0) qualifiers.push(`${mirrors} repost(s) or mirror(s) of a title already counted were not counted again`);
-      if (sources.size > 1) qualifiers.push(`seen on ${sources.size} job boards; the same title across boards counts once`);
-      const deliverable = group.family.deliverable;
-      out.push({
-        groupKey: key,
-        label: `${group.byTitle.size} distinct ${group.family.key.toLowerCase()} job titles from one employer within ${Math.max(1, Math.ceil((dates[dates.length - 1]! - dates[0]!) / DAY))} day(s)`,
-        entityKey: key.split('|')[0]!,
-        entityName: group.name,
-        category: group.family.key,
-        windowFrom: new Date(dates[0]!).toISOString(),
-        windowTo: new Date(dates[dates.length - 1]!).toISOString(),
-        memberIds: members.map((one) => one.id),
-        memberTitles: [...group.byTitle.values()].map((same) => same[0]!.title),
-        sourceUrls: [...new Set(members.map((one) => one.url))],
-        qualifiers,
-        hypothesis: deliverable
-          ? `A team adding ${group.family.key.toLowerCase()} roles this quickly may buy bounded ${DELIVERABLE_LABEL[deliverable]} work while it hires. Not established.`
-          : null,
-        deliverable,
-      });
+    const comma = base.match(/^(.*\S)\s*,\s*([^,]+)$/);
+    if (comma && REGION_WORDS.has(comma[2]!.trim().toLowerCase().replace(/[^a-z ]+/g, '').trim())) {
+      base = comma[1]!.trim();
+      continue;
     }
-    return out;
+    break;
+  }
+  return titleKey(base);
+}
+
+/**
+ * CONCENTRATED_HIRING, version 2 (SHADOW). The same grouping, threshold, window
+ * and employer key as v1; only the family classifier (`jobFamilyV2`) and the
+ * distinct-title key (`titleKeyV2`) differ. It records readings beside v1 and
+ * earns ACTIVE only from its own verified output; v1 stays installed and keeps
+ * its rows.
+ */
+export const CONCENTRATED_HIRING_V2: Detector = {
+  id: 'CONCENTRATED_HIRING',
+  version: 2,
+  label: 'Concentrated hiring: several distinct job titles in one family from one employer (bounded families, regional reposts counted once)',
+  mode: 'SHADOW',
+  sources: ['remoteok', 'remotive'],
+  lookbackMs: HIRING_WINDOW_MS,
+  detect(records, now) {
+    return detectConcentratedHiring(this, records, now, jobFamilyV2, titleKeyV2, [
+      'one role posted for several regions or clients (a trailing "- EMEA", "- <client>") counts as one title',
+    ]);
   },
 };
 
@@ -1156,7 +1266,7 @@ export const RULE_EFFECTIVE_SOON_V7: Detector = {
  * in SHADOW); no model output installs, edits or promotes a rule at run time.
  * `proposeRuleRepair` is how a rule's repeated misses become that objective.
  */
-export const DETECTORS: readonly Detector[] = [CONCENTRATED_HIRING, REPEATED_DEMAND, RULE_EFFECTIVE_SOON_V7];
+export const DETECTORS: readonly Detector[] = [CONCENTRATED_HIRING, CONCENTRATED_HIRING_V2, REPEATED_DEMAND, RULE_EFFECTIVE_SOON_V7];
 
 // ---------------------------------------------------------------------------
 // SHADOW before ACTIVE: readings, promotion and rollback, from rows
