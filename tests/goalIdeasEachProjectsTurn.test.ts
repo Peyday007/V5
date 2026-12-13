@@ -112,10 +112,14 @@ describe('a fresh goal beside an older goal’s backlog', () => {
 
     const { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql, objectiveQuestionSql } = await import('../server/services/goals/goalWork.ts');
     const rank = async (id: string) => {
-      const row = await getDb().get<{ objective: number | boolean; owned: number | boolean; tier: number }>(
-        `SELECT ${objectiveQuestionSql('c')} AS objective, ${goalIdeaSql('c')} AS owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
+      // point_owned reads the same membership through the enqueue caller's
+      // narrow scope. It must agree with the bulk classification for each idea.
+      const row = await getDb().get<{ objective: number | boolean; owned: number | boolean; point_owned: number | boolean; tier: number }>(
+        `SELECT ${objectiveQuestionSql('c')} AS objective, ${goalIdeaSql('c')} AS owned,
+                ${goalIdeaSql('c', true)} AS point_owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
         [id],
       );
+      expect(Boolean(row?.point_owned)).toBe(Boolean(row?.owned));
       return { objective: Boolean(row?.objective), owned: Boolean(row?.owned), tier: Number(row?.tier) };
     };
     expect(await rank(delivery.ref)).toEqual({ objective: true, owned: true, tier: 3 });

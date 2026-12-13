@@ -3364,6 +3364,121 @@ export function freeLaneSkips(): Record<string, number> {
   return Object.fromEntries([...skipTally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10));
 }
 
+type StandingVerifierAdmissionRefusal =
+  | 'OTHER_ROLE'
+  | 'NO_AUTHORIZED_ROUTE'
+  | 'NO_INDEPENDENT_MODEL'
+  | 'INDEPENDENT_ALTERNATE_HELD'
+  | 'ROUTE_HELD_OR_COOLING'
+  | 'MODEL_FITNESS'
+  | 'PREVIOUS_MODEL_FAILURE'
+  | 'NOT_FREE_LANE_WORK'
+  | 'PRODUCER_PRINCIPAL'
+  | 'STANDING_AUTHORITY_UNAVAILABLE';
+
+type StandingVerifierAdmissionDecision =
+  | { stage: 'OFFERED' | 'PASSED_ADMISSION' }
+  | { stage: 'REFUSED'; reason: StandingVerifierAdmissionRefusal };
+
+type StandingVerifierAdmissionReading = StandingVerifierAdmissionDecision & {
+  workItemId: string;
+  leaseGeneration: number;
+  workerId: string;
+  spillover: boolean;
+  at: string;
+  route?: string;
+};
+
+// Latest native observation per standing verifier and worker, so one slot cannot hide the other.
+// Absence can mean the item never reached admission, eviction, or process restart.
+const STANDING_VERIFIER_READING_LIMIT = 32;
+const standingVerifierReadings = new Map<string, StandingVerifierAdmissionReading>();
+
+function noteStandingVerifierAdmission(
+  item: WorkItemRow, workerId: string, spillover: boolean, decision: StandingVerifierAdmissionDecision, route?: string,
+): void {
+  const key = `${item.id}|${workerId}`;
+  if ((standingVerifierReadings.get(key)?.leaseGeneration ?? -1) > item.lease_generation) return;
+  standingVerifierReadings.delete(key);
+  standingVerifierReadings.set(key, {
+    ...decision, workItemId: item.id, leaseGeneration: item.lease_generation,
+    workerId, spillover, route, at: new Date().toISOString(),
+  });
+  if (standingVerifierReadings.size > STANDING_VERIFIER_READING_LIMIT) {
+    const oldest = standingVerifierReadings.keys().next();
+    if (!oldest.done) standingVerifierReadings.delete(oldest.value);
+  }
+}
+
+export function standingVerifierAdmissionReadings(): StandingVerifierAdmissionReading[] {
+  return [...standingVerifierReadings.values()].reverse();
+}
+
+// Four process-lifetime entries: each native worker's own and spillover turn.
+// The latest turn may be in flight; cumulative counts also capture overlapping turns.
+type VerifierTurnStage = 'SCOPE' | 'FITNESS' | 'WAITING_TYPES' | 'ALLOCATION' | 'ASK' | 'FINISHED';
+interface VerifierTurn {
+  at: string;
+  stage: VerifierTurnStage;
+  standingScope: boolean | null;
+  waitingVerifyPriority: number | null;
+  canAskVerify: boolean | null;
+  askedVerify: boolean;
+  claimedType: string | null;
+}
+interface VerifierTurnMeter {
+  workerIndex: number;
+  spillover: boolean;
+  turns: number;
+  verifyScans: number;
+  verifyScansCompleted: number;
+  standingScopedVerifyScans: number;
+  filteredVerifyScans: number;
+  standingOnlyVerifyScans: number;
+  standingOnlyVerifyReads: { cacheMiss: number; empty: number; rows: number; transientFailure: number };
+  verifierOffers: number;
+  standingVerifierOffers: number;
+  otherClaimsBeforeVerify: number;
+  failuresBeforeVerify: number;
+  lastFailureBeforeVerify: VerifierTurnStage | null;
+  latest: VerifierTurn;
+}
+const verifierTurnMeters = new Map<number, VerifierTurnMeter>();
+
+function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: VerifierTurn } | undefined {
+  const workerIndex = input.index;
+  if (workerIndex !== 0 && workerIndex !== 1) return undefined;
+  const spillover = input.spillover === true;
+  const key = workerIndex * 2 + Number(spillover);
+  const turn: VerifierTurn = {
+    at: new Date().toISOString(),
+    stage: 'SCOPE',
+    standingScope: null,
+    waitingVerifyPriority: null,
+    canAskVerify: null,
+    askedVerify: false,
+    claimedType: null,
+  };
+  const meter = verifierTurnMeters.get(key) ?? {
+    workerIndex, spillover, turns: 0, verifyScans: 0, verifyScansCompleted: 0,
+    standingScopedVerifyScans: 0, filteredVerifyScans: 0, standingOnlyVerifyScans: 0,
+    standingOnlyVerifyReads: { cacheMiss: 0, empty: 0, rows: 0, transientFailure: 0 }, verifierOffers: 0, standingVerifierOffers: 0,
+    otherClaimsBeforeVerify: 0, failuresBeforeVerify: 0, lastFailureBeforeVerify: null, latest: turn,
+  };
+  meter.turns += 1;
+  meter.latest = turn;
+  verifierTurnMeters.set(key, meter);
+  return { meter, turn };
+}
+
+export function standingVerifierTurnReadings(): VerifierTurnMeter[] {
+  return [...verifierTurnMeters.values()].map((meter) => ({
+    ...meter,
+    standingOnlyVerifyReads: { ...meter.standingOnlyVerifyReads },
+    latest: { ...meter.latest },
+  }));
+}
+
 /* ------------------------------------------------------------------------- */
 /* Route health: which cause, and which route to stop sending items to        */
 /* ------------------------------------------------------------------------- */
@@ -3730,8 +3845,17 @@ function releaseFragmentSlot(slot: FragmentSlot): void {
 
 export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const slot: FragmentSlot = { held: false };
+  const reading = startVerifierTurn(input);
   try {
-    return await takeOneWith(input, slot);
+    const result = await takeOneWith(input, slot, reading);
+    if (reading) reading.turn.stage = 'FINISHED';
+    return result;
+  } catch (error) {
+    if (reading && !reading.turn.askedVerify && !reading.turn.claimedType) {
+      reading.meter.failuresBeforeVerify += 1;
+      reading.meter.lastFailureBeforeVerify = reading.turn.stage;
+    }
+    throw error;
   } finally {
     releaseFragmentSlot(slot);
   }
@@ -3873,13 +3997,39 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
   }
 }
 
+// Reuse one bounded standing verifier page for preferred and spillover turns.
+// Concurrent slots share the scope-refresh cadence per native worker.
+const standingVerifierFallbacks = new Map<number, { workerId: string; nextAt: number; active: boolean }>();
+
+// A preference needs an ordinary verifier claim since the last preference.
+let ordinaryVerifierCredit: string | null = null;
+
+async function offerStandingVerifier(
+  index: number, workerId: string, offer: () => Promise<ClaimedWork | undefined>,
+): Promise<ClaimedWork | undefined> {
+  if (index !== 0 && index !== 1) return undefined;
+  const now = performance.now();
+  const prior = standingVerifierFallbacks.get(index);
+  if (prior?.workerId === workerId && (prior.active || now < prior.nextAt)) return undefined;
+  const current = { workerId, nextAt: now + FREE_LANE_SCOPE_REFRESH_MS, active: true };
+  standingVerifierFallbacks.set(index, current);
+  try {
+    return await offer();
+  } finally {
+    current.active = false;
+  }
+}
+
 const SYSTEM_COMMERCIAL_WORK_STOPPED = 'System commercial discovery authority ended before the next provider action.';
 
-async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
+async function takeOneWith(
+  input: TakeInput, fragmentSlot: FragmentSlot, reading: ReturnType<typeof startVerifierTurn>,
+): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
   const projectIds = await projectsFor(worker);
+  if (reading) reading.turn.standingScope = projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (projectIds.length === 0) return { claimed: null, ok: false, ms: 0 };
   let session = '';
   let one: ClaimedWork | undefined;
@@ -3895,11 +4045,27 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   // A refunded lease still excludes its worker from verifying this fragment.
   const standingRoles = standingCommercialRoles(workers, config);
   const canResearchStanding = standingRoles?.researcher.workerId === worker.workerId;
+  if (reading) reading.turn.stage = 'FITNESS';
   const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
-  const admit = async (item: WorkItemRow) => {
+  const standingScope = scopes.find(({ projectId }) => projectId === SYSTEM_COMMERCIAL_PROJECT_ID);
+  const admit = async (item: WorkItemRow, noteProducerRefusal: () => void) => {
+    const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
+    const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
+    if (reading && item.work_type === 'RESEARCH_VERIFY') {
+      reading.meter.verifierOffers += 1;
+      if (standingVerifier) reading.meter.standingVerifierOffers += 1;
+    }
+    const observe = (decision: StandingVerifierAdmissionDecision, route?: string) => {
+      if (standingVerifier) noteStandingVerifierAdmission(item, worker.workerId, input.spillover === true, decision, route);
+    };
+    const refuse = (reason: string, witness: StandingVerifierAdmissionRefusal, route?: string) => {
+      observe({ stage: 'REFUSED', reason: witness }, route);
+      return { ok: false as const, reason };
+    };
+    observe({ stage: 'OFFERED' });
     if (!input.spillover && workerFor(workers, item) !== index) {
-      return { ok: false, reason: 'the other free worker takes this role' };
+      return refuse('the other free worker takes this role', 'OTHER_ROLE');
     }
     /*
      * A fragment is started only while web search can feed it. Production, 24 h
@@ -3911,9 +4077,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * again by the next free slot. Refuse cheaply here when full. Reserve only
      * after the remaining admission checks, immediately before the queue CAS.
      */
-    const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const preferredRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
-    if (!preferredRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
+    if (!preferredRoute) return refuse('no authorized free model route for system commercial discovery', 'NO_AUTHORIZED_ROUTE');
     const isFragment = item.work_type === 'RESEARCH_FRAGMENT';
     const standingFragment = systemCommercial && isFragment;
     if (standingFragment && !canResearchStanding) {
@@ -3942,13 +4107,50 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       // That verifier can read the result on the original route of this item.
       defaultRoute = standingVerifyRoute;
     }
+    const resolveCheckingRoute = async () => {
+      const producers = await producerModels(item, config);
+      /*
+       * With no configured alternate, the lane's other model is one when it did not produce what this checks.
+       * Since `verifierAdmission`, the worker that researched a fragment may not check it, so a fragment the GPU
+       * slot's worker found while its fallback answered can only be checked by the other worker — and that worker's
+       * own model is the producer. Routing that check to the GPU, when the GPU itself answers, keeps both the
+       * principal and the model different from the producer's; without it the check waited for a routine.
+       */
+      const alternate = systemCommercial
+        ? [config.alternateModel, ...config.models.map((model) => systemCommercialFreeLaneRoute(config, model))]
+          .find((model): model is string => Boolean(model && !isRunpodSlot(model) && model !== defaultRoute && !producers?.has(model))) ?? null
+        : config.alternateModel ??
+          config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
+          null;
+      const alternateHeld = alternate !== null && routeHold(alternate) !== null;
+      const decided = checkingRoute({
+        slot: defaultRoute,
+        served: systemCommercial ? defaultRoute : servedRoute(config, worker.model).model,
+        producers,
+        alternate,
+        alternateHeld,
+      });
+      if (!('held' in decided) && producers) producersOf.set(item.id, producers);
+      return { ...decided, alternate, alternateHeld };
+    };
+    if (standingVerifier) {
+      // The configured verifier's route may have produced this fragment on
+      // fallback. Gate the route that can actually check it independently.
+      const decided = await resolveCheckingRoute();
+      if ('held' in decided) {
+        return refuse(decided.held, decided.alternateHeld ? 'INDEPENDENT_ALTERNATE_HELD' : 'NO_INDEPENDENT_MODEL', decided.alternate ?? undefined);
+      }
+      defaultRoute = decided.route;
+    }
     const held = otherHold(defaultRoute);
-    if (held) return { ok: false, reason: held };
+    if (held) return refuse(held, 'ROUTE_HELD_OR_COOLING', defaultRoute);
     // The verifier cannot take this fragment, so there is no peer slot to defer to.
     const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
-    const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleModels, unfit, otherHold);
+    const knownProducers = standingVerifier ? producersOf.get(item.id) : undefined;
+    const eligibleRoutes = knownProducers ? eligibleModels.filter((model) => !knownProducers.has(model)) : eligibleModels;
+    const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleRoutes, unfit, otherHold);
     if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
-      return { ok: false, reason: 'this model’s answers for this kind of work are rejected; another model takes it' };
+      return refuse('this model’s answers for this kind of work are rejected; another model takes it', 'MODEL_FITNESS', defaultRoute);
     }
     /*
      * An item this model already failed goes to another model next, when one
@@ -3959,8 +4161,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * model was free. A retry on the model that just failed is not a repair (§15).
      */
     if (await failedHereBefore(item.id, defaultRoute)) {
-      const other = eligibleModels.some((model) => model !== defaultRoute && otherHold(model) === null);
-      if (other) return { ok: false, reason: 'this model already failed this item; another model takes the next attempt' };
+      const other = eligibleRoutes.some((model) => model !== defaultRoute && otherHold(model) === null);
+      if (other) return refuse('this model already failed this item; another model takes the next attempt', 'PREVIOUS_MODEL_FAILURE', defaultRoute);
     }
     /*
      * A spent synthesis Brain reissued goes to a surface that has not failed
@@ -3977,34 +4179,12 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         return { ok: false, reason: 'this model already failed this packet’s synthesis; another surface takes the reissue' };
       }
     }
-    if (!(await freeLaneAdmits(item))) return { ok: false, reason: 'not free-lane work' };
+    if (!(await freeLaneAdmits(item))) return refuse('not free-lane work', 'NOT_FREE_LANE_WORK', defaultRoute);
     let route = defaultRoute;
-    // A check is answered by a model that did not produce what it checks — the model that answers, not the slot's label.
-    if ((systemCommercial || config.models.length >= 2) && checkingRole(item)) {
-      const producers = await producerModels(item, config);
-      /*
-       * With no configured alternate, the lane's other model is one when it did not produce what this checks.
-       * Since `verifierAdmission`, the worker that researched a fragment may not check it, so a fragment the GPU
-       * slot's worker found while its fallback answered can only be checked by the other worker — and that worker's
-       * own model is the producer. Routing that check to the GPU, when the GPU itself answers, keeps both the
-       * principal and the model different from the producer's; without it the check waited for a routine.
-       */
-      const alternate = systemCommercial
-        ? [config.alternateModel, ...config.models.map((model) => systemCommercialFreeLaneRoute(config, model))]
-          .find((model): model is string => Boolean(model && !isRunpodSlot(model) && model !== defaultRoute && !producers?.has(model))) ?? null
-        : config.alternateModel ??
-          config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
-          null;
-      const decided = checkingRoute({
-        slot: defaultRoute,
-        served: systemCommercial ? defaultRoute : servedRoute(config, worker.model).model,
-        producers,
-        alternate,
-        alternateHeld: alternate !== null && routeHold(alternate) !== null,
-      });
+    if (!standingVerifier && (systemCommercial || config.models.length >= 2) && checkingRole(item)) {
+      const decided = await resolveCheckingRoute();
       if ('held' in decided) return { ok: false, reason: decided.held };
       route = decided.route;
-      if (producers) producersOf.set(item.id, producers);
     }
     if (route !== worker.model) routes.set(item.id, route);
     else routes.delete(item.id);
@@ -4013,9 +4193,13 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     if (owner) owners.set(item.id, owner.binId);
     session = sessionFor(worker, item);
     const admitted = await auditAdmission({ workerId: worker.workerId, routineId: null, accountId: null, sessionRef: session })(item);
+    if (!admitted.ok && item.work_type === 'RESEARCH_VERIFY') {
+      noteProducerRefusal();
+      observe({ stage: 'REFUSED', reason: 'PRODUCER_PRINCIPAL' }, route);
+    }
     if (admitted.ok && systemCommercial) {
       const grantId = await systemCommercialWorkGrant(item.orchestration_id);
-      if (!grantId) return { ok: false, reason: SYSTEM_COMMERCIAL_WORK_STOPPED };
+      if (!grantId) return refuse(SYSTEM_COMMERCIAL_WORK_STOPPED, 'STANDING_AUTHORITY_UNAVAILABLE', route);
       systemCommercialGrants.set(item.id, grantId);
     }
     // Only an item that passed every filter spends a held route's re-probe slot.
@@ -4033,20 +4217,36 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       }
       takeRouteProbe(defaultRoute);
       if (pairProbe) takePairProbe(defaultRoute, item.work_type);
+      observe({ stage: 'PASSED_ADMISSION' }, route);
     }
     return admitted;
   };
-  const ask = async (types: FreeLaneWorkType[], orchestrationId: string | null): Promise<ClaimedWork | undefined> => {
+  const ask = async (
+    types: FreeLaneWorkType[], orchestrationId: string | null, standingMode?: 'spillover' | 'preferred',
+  ): Promise<ClaimedWork | undefined> => {
+    const standingOnly = standingMode !== undefined;
     let declined = 0;
-    const claimed = await claimWork({
+    let producerRefusals = 0;
+    const noteProducerRefusal = () => { producerRefusals += 1; };
+    const claim = (excludeResearchProducer: boolean) => claimWork({
       workerId: worker.workerId,
       systemCommercialFreeLane: true,
-      scopes,
+      scopes: standingOnly && standingScope ? [standingScope] : scopes,
       workTypes: [...types],
       orchestrationId,
       limit: 1,
       leaseMs: LEASE_MS,
-      admit,
+      excludeResearchProducer,
+      ...(standingOnly ? {
+        standingVerifierFallback: true,
+        onStandingVerifierRead: (outcome) => {
+          if (reading) reading.meter.standingOnlyVerifyReads[outcome] += 1;
+        },
+      } : {}),
+      ...(standingMode === 'preferred' ? { onStandingVerifierTransientReadFailure: () => {
+        if (reading) reading.meter.standingOnlyVerifyReads.transientFailure += 1;
+      } } : {}),
+      admit: (item) => admit(item, noteProducerRefusal),
       onClaimLost: () => releaseFragmentSlot(fragmentSlot),
       onSkip: (_item, reason) => {
         declined += 1;
@@ -4055,7 +4255,32 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
       },
     });
-    if (claimed[0]) return claimed[0];
+    const scan = async (excludeResearchProducer = false) => {
+      const verifying = types.includes('RESEARCH_VERIFY');
+      if (reading) {
+        reading.turn.stage = 'ASK';
+        if (verifying) {
+          reading.turn.askedVerify = true;
+          reading.meter.verifyScans += 1;
+          if (reading.turn.standingScope) reading.meter.standingScopedVerifyScans += 1;
+          if (excludeResearchProducer) reading.meter.filteredVerifyScans += 1;
+          if (standingOnly) reading.meter.standingOnlyVerifyScans += 1;
+        }
+      }
+      const result = await claim(excludeResearchProducer);
+      if (reading && verifying) reading.meter.verifyScansCompleted += 1;
+      return result;
+    };
+    const [claimed] = await scan(standingOnly);
+    if (claimed || standingOnly) return claimed;
+    // A full window of immutable lineage refusals can hide a verifier across
+    // every ordinary packet fallback. Repeat the same rank over eligible
+    // principals once, only for that saturated class and worker.
+    if (orchestrationId === null && types.length === 1 && types[0] === 'RESEARCH_VERIFY' &&
+        producerRefusals === CLAIM_WINDOW && declined === CLAIM_WINDOW) {
+      const [independent] = await scan(true);
+      if (independent) return independent;
+    }
     // A window the lane declined end to end may hide claimable rows of the same
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
@@ -4068,7 +4293,12 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     return undefined;
   };
   // Only types that have claimable rows are asked for: each ask is a bounded scan.
+  if (reading) reading.turn.stage = 'WAITING_TYPES';
   const waiting = await waitingTypes(projectIds);
+  if (reading) {
+    reading.turn.waitingVerifyPriority = waiting.get('RESEARCH_VERIFY') ?? null;
+    reading.turn.stage = 'ALLOCATION';
+  }
   // Under a research allocation that steps a purpose, the packets are asked in
   // the order it gives before the ordinary priority scan, so the decision moves
   // the free lane's compute and not only bins (RES-07, review F1).
@@ -4082,6 +4312,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
+  if (reading) reading.turn.canAskVerify = asks.some((types) => types.includes('RESEARCH_VERIFY'));
   if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
       waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT')) &&
       fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
@@ -4096,10 +4327,41 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       }
       if (one) break;
     }
+    const nativeVerifier = !input.spillover && index === 1 &&
+      standingRoles?.verifier.workerId === worker.workerId && types[0] === 'RESEARCH_VERIFY';
+    const mayPreferStanding = nativeVerifier && standingScope && systemCommercialDiscoveryEnabled();
+    if (nativeVerifier && !mayPreferStanding) ordinaryVerifierCredit = null;
+    if (mayPreferStanding && ordinaryVerifierCredit === worker.workerId) {
+      one = await offerStandingVerifier(index, worker.workerId, async () => {
+        ordinaryVerifierCredit = null;
+        try {
+          return await ask(types, null, 'preferred');
+        } finally {
+          // An ordinary claim from a concurrent slot during this offer does
+          // not use up the ordinary turn due after the standing offer.
+          if (ordinaryVerifierCredit === worker.workerId) ordinaryVerifierCredit = null;
+        }
+      });
+      if (one) break;
+    }
     one = await ask(types, null);
+    if (one && mayPreferStanding && one.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) {
+      ordinaryVerifierCredit = worker.workerId;
+    }
     if (one) break;
   }
+  // Normal turns and every allocated, ranked and packet ask on spillover get
+  // their existing opportunity before this standing-only fallback.
+  if (!one && input.spillover && standingScope && waiting.has('RESEARCH_VERIFY') && systemCommercialDiscoveryEnabled()) {
+    one = await offerStandingVerifier(index, worker.workerId, () => ask(['RESEARCH_VERIFY'], null, 'spillover'));
+  }
   if (!one) return { claimed: null, ok: false, ms: 0 };
+  if (reading) {
+    reading.turn.claimedType = one.workType;
+    if (reading.turn.canAskVerify && reading.turn.waitingVerifyPriority !== null && !reading.turn.askedVerify) {
+      reading.meter.otherClaimsBeforeVerify += 1;
+    }
+  }
   // The reservation was for a fragment; another kind of item does not hold it while it is worked.
   if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(fragmentSlot);
   const started = Date.now();

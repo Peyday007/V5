@@ -55,11 +55,12 @@
  * is work that is safe to perform more than once.
  */
 import { getDb } from '../db/database.ts';
+import { classifyInfraFailure } from '../db/infra.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { recordEvent } from './events.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso, parseJson, toJson } from './util.ts';
-import { liveGoalWorkItemClause } from '../services/goals/goalWork.ts';
+import { cachedLiveGoalWorkItemClause, liveGoalWorkItemClause } from '../services/goals/goalWork.ts';
 import type {
   ActorType,
   ClaimedWork,
@@ -438,6 +439,14 @@ export interface ClaimInput {
   credentialId?: string | null;
   /** Server-side free-lane caller only. External connectors cannot claim this project. */
   systemCommercialFreeLane?: true;
+  /** One filtered native verifier page after a full window of producer-principal refusals. */
+  excludeResearchProducer?: boolean;
+  /** An extra already-scoped native verifier page after the spillover turn found no work. */
+  standingVerifierFallback?: true;
+  /** Aggregate observation of the bounded standing-only rank read. */
+  onStandingVerifierRead?: (outcome: 'cacheMiss' | 'empty' | 'rows') => void;
+  /** Optional native preference only: record a classified failure before offering any candidate. */
+  onStandingVerifierTransientReadFailure?: () => void;
   /** Live membership, read this request. Never anything the caller sent. */
   scopes: ClaimScope[];
   workTypes?: string[];
@@ -521,6 +530,13 @@ export const CLAIMABLE_SQL = `( (state = 'QUEUED' AND available_at <= ?)
        OR (state = 'LEASED' AND lease_expires_at <= ?) )
       AND attempt_count < max_attempts`;
 
+/** Any prior fragment lease counts, even a refunded one. Only static SQL references are accepted here. */
+export function researchProducerLeaseSql(fragment: '?' | 'work_items.fragment_id'): string {
+  return `SELECT 1 FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+           WHERE f.fragment_id = ${fragment} AND f.work_type = 'RESEARCH_FRAGMENT' AND l.worker_id = ?
+           LIMIT 1`;
+}
+
 export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
   const db = getDb();
   const limit = Math.min(MAX_CLAIM_BATCH, Math.max(1, input.limit ?? 1));
@@ -553,8 +569,20 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
    * of the queue cannot hide claimable work behind it.
    */
   const seen: string[] = [];
-  const tier = await liveGoalWorkItemClause();
-  for (let round = 0; round < 3 && claimed.length < limit; round += 1) {
+  const filterResearchProducer = input.systemCommercialFreeLane && input.excludeResearchProducer &&
+    input.workTypes?.length === 1 && input.workTypes[0] === 'RESEARCH_VERIFY';
+  if (input.standingVerifierFallback &&
+      (!filterResearchProducer || input.credentialId || !input.admit || limit !== 1 ||
+        projectIds.length !== 1 || projectIds[0] !== SYSTEM_COMMERCIAL_PROJECT_ID)) {
+    return [];
+  }
+  const tier = input.standingVerifierFallback ? cachedLiveGoalWorkItemClause() : await liveGoalWorkItemClause();
+  if (!tier) {
+    input.onStandingVerifierRead?.('cacheMiss');
+    return [];
+  }
+  const maxPages = filterResearchProducer ? 1 : 3;
+  for (let round = 0; round < maxPages && claimed.length < limit; round += 1) {
     const now = queueNow();
     // The tier's placeholders come first: it is in the select list, ahead of the WHERE.
     const params: SqlParam[] = [...tier.params, now, now, ...projectIds];
@@ -562,6 +590,12 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
     if (input.workTypes && input.workTypes.length > 0) {
       typeClause = ` AND work_type IN (${input.workTypes.map(() => '?').join(', ')})`;
       params.push(...input.workTypes);
+    }
+    if (filterResearchProducer) {
+      // The scalar LIMIT keeps the lookup on each ready candidate's existing fragment/lease
+      // indexes rather than building a history-wide producer set. The final admit rule still runs.
+      typeClause += ` AND (${researchProducerLeaseSql('work_items.fragment_id')}) IS NULL`;
+      params.push(input.workerId);
     }
     if (input.orchestrationId) {
       typeClause += ' AND orchestration_id = ?';
@@ -633,7 +667,18 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
          JOIN work_items ON work_items.id = turns.id
         ORDER BY turns.priority DESC, turns.claim_tier, turns.project_turn, turns.available_at, turns.created_at, turns.id`,
       params,
-    );
+    ).catch((error: unknown) => {
+      // A rejected SELECT has not attempted a lease. Never fall through on
+      // admission or write errors, where retrying may duplicate ownership.
+      if (!input.standingVerifierFallback || !input.onStandingVerifierTransientReadFailure ||
+          !classifyInfraFailure(error)) throw error;
+      input.onStandingVerifierTransientReadFailure();
+      return null;
+    });
+    if (candidates === null) return claimed;
+    if (input.standingVerifierFallback) {
+      input.onStandingVerifierRead?.(candidates.length === 0 ? 'empty' : 'rows');
+    }
     if (candidates.length === 0) break;
     for (const candidate of candidates) seen.push(candidate.id);
 

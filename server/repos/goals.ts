@@ -241,22 +241,38 @@ export async function allHeldBins(): Promise<Bin[]> {
   return rows.map(mapBin);
 }
 
+// Keep the update below SQL parameter limits and return only changed IDs.
+const PRIORITY_UPDATE_BATCH_SIZE = 128;
+
 /**
- * Move a live bin's priority, only when it differs.
- *
- * Never above 8 and never touching a bin at 9, which is where a conversation
- * turn lives: somebody talking to Russell now outranks any goal's background
- * work, and a goal allocation that could overtake them would be a person
- * waiting on Brain's own backlog.
+ * Move live bins' priorities only when the current priority differs.
+ * A conversation at priority 9 stays above every goal's background work.
  */
-export async function setLiveBinPriority(binId: string, priority: number): Promise<boolean> {
-  const bounded = Math.min(8, Math.max(0, Math.trunc(priority)));
-  const result = await getDb().run(
-    `UPDATE bins SET priority = ?, updated_at = ?
-      WHERE id = ? AND priority <> ? AND priority < 9 AND state IN ${LIVE_BIN_STATES}`,
-    [bounded, nowIso(), binId, bounded],
-  );
-  return result.changes > 0;
+export async function setLiveBinPriorities(targets: ReadonlyMap<string, { priority: number }>): Promise<Set<string>> {
+  const binsByPriority = new Map<number, string[]>();
+  for (const [id, { priority }] of targets) {
+    const bounded = Math.min(8, Math.max(0, Math.trunc(priority)));
+    const group = binsByPriority.get(bounded);
+    if (group) group.push(id);
+    else binsByPriority.set(bounded, [id]);
+  }
+
+  const changed = new Set<string>();
+  const db = getDb();
+  for (const [priority, binIds] of binsByPriority) {
+    for (let start = 0; start < binIds.length; start += PRIORITY_UPDATE_BATCH_SIZE) {
+      const batch = binIds.slice(start, start + PRIORITY_UPDATE_BATCH_SIZE);
+      const rows = await db.all<{ id: string }>(
+        `UPDATE bins SET priority = ?, updated_at = ?
+          WHERE id IN (${batch.map(() => '?').join(', ')})
+            AND priority <> ? AND priority < 9 AND state IN ${LIVE_BIN_STATES}
+          RETURNING id`,
+        [priority, nowIso(), ...batch, priority],
+      );
+      for (const row of rows) changed.add(row.id);
+    }
+  }
+  return changed;
 }
 
 // ---------------------------------------------------------------------------

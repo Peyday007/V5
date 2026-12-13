@@ -50,6 +50,7 @@ import {
 import { newId, nowIso, parseJson } from '../../repos/util.ts';
 import { sameProviderSession, sessionSpellings } from '../../domain/sessionRef.ts';
 import { standingVerificationObservation } from '../freeLane/capacity.ts';
+import { standingVerifierAdmissionReadings, standingVerifierTurnReadings } from '../freeLane/worker.ts';
 import { goalPlanningRuntime } from '../planning/planningMeter.ts';
 
 /** How long after a fire a session that will arrive normally has arrived. */
@@ -506,6 +507,8 @@ export function processReadings(): Record<string, unknown> {
     credentialless: credentiallessReading(),
     goalPlanning: goalPlanningRuntime,
     standingVerification: standingVerificationObservation(),
+    standingVerifierAdmission: standingVerifierAdmissionReadings(),
+    standingVerifierTurns: standingVerifierTurnReadings(),
   };
 }
 

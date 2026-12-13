@@ -127,7 +127,7 @@ import { loadLibrary, loadStancePrior, recordExploration } from './reasoning/lea
 import { implementedFormats } from '../puzzle/formats/index.ts';
 import { readTimelines, type TimelineReading } from './timelines.ts';
 import { changeTitle } from './stepTitle.ts';
-import { internalKeyIn, planIntegrity, type ArrangementStage, type PlanIntegrityViolation, type StepCostSource, type UnscheduledReason } from '../../domain/planIntegrity.ts';
+import { internalKeyIn, planIntegrity, stepLabelKey, type ArrangementStage, type PlanIntegrityViolation, type StepCostSource, type UnscheduledReason } from '../../domain/planIntegrity.ts';
 import { integrityInput, leadIdsOf, leadOf, type PlanLead } from './planIntegrityInput.ts';
 import { committeeInputOf, committeeOf, defectIteration, readingDefectKeys, storedDefectKeys, variantDefectsScorer, type CommitteeContext, type CommitteeReading, type DefectIteration } from './committee.ts';
 import { armSpecialistReview, committeeContextOf } from './committeeSpecialists.ts';
@@ -5292,13 +5292,23 @@ export function planSteps(input: {
   const currency = input.capital?.currency ?? 'USD';
   /** A sale as its whole transaction when its opening is a known member: offer, fulfilment, collection (`openingSteps`). */
   let chained = false;
+  const openingOrdinals = new Map<string, number>();
+  const chainOpening = new Map<PlanStep, number>();
+  const buildOpeningSteps = (...args: Parameters<typeof openingSteps>): PlanStep[] => {
+    const id = openingOfMember(args[0].id);
+    const ordinal = openingOrdinals.get(id) ?? openingOrdinals.size + 1;
+    openingOrdinals.set(id, ordinal);
+    const chain = openingSteps(...args);
+    for (const step of chain) chainOpening.set(step, ordinal);
+    return chain;
+  };
   const sellSteps = (sale: MarketTest, detail: string, kill: string, execution: string[]): PlanStep[] => {
     const offer = saleStep(steps.length + 1, sale, detail, kill, execution, inventory);
     const member = input.members?.get(sale.opportunityId);
     if (!member) return [offer];
     chained = true;
     const { order: _order, dependsOn: _dependsOn, ...rest } = offer;
-    return openingSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, rest, steps.length + 1);
+    return buildOpeningSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, rest, steps.length + 1);
   };
   if (input.adoption.source === 'RECONSTRUCTED' && r) {
     const members = membersOf(r.best, input.titles ?? new Map<string, string>());
@@ -5380,13 +5390,11 @@ export function planSteps(input: {
     const known = chain.filter((m): m is OpeningChainMember => m !== null);
     if (known.length === memberIds.length && known.length > 0) {
       const saleOf = new Map(input.sales.map((one) => [one.opportunityId, one]));
-      const labels = new Set(steps.map((one) => one.label));
-      const unique = (label: string, n: number) => (labels.has(label) ? `${label} (opening ${n})` : label);
-      for (const [at, m] of known.entries()) {
+      for (const m of known) {
         const sale = saleOf.get(m.id);
         const title = m.title.slice(0, 80);
         const of = known.length > 1 ? `, one of the plan's ${known.length} openings${named},` : '';
-        const chainSteps = openingSteps(
+        const chainSteps = buildOpeningSteps(
           m,
           { currency, daysLeft: input.daysLeft ?? null, send, collect, sellDay, ...(inventory ? { capabilities: inventory } : {}) },
           {
@@ -5405,12 +5413,7 @@ export function planSteps(input: {
           },
           steps.length + 1,
         );
-        // Two members titled alike are two transactions, never one label twice (NO_DUPLICATE_STEPS).
-        for (const one of chainSteps) {
-          const label = unique(one.label, at + 1);
-          labels.add(label);
-          steps.push({ ...one, label });
-        }
+        steps.push(...chainSteps);
       }
     } else {
       const sellOrder = steps.length + 1;
@@ -5468,8 +5471,6 @@ export function planSteps(input: {
      * reliability, 2026-11-22: such a sale stood as one step, with no opening
      * named so the rule could not see it, no price and no delivery or collection.
      */
-    // Read in order (STEPS_SCHEDULED): a sale that starts now is not listed after a step that starts later.
-    inDayOrder(steps);
   } else {
     // Only a sale of a member of the selected strategy is a step of it (STEPS_BELONG_TO_PLAN); with no lead named, every sale is the plan.
     const lead = new Set((input.lead ?? []).map(openingOfMember));
@@ -5563,14 +5564,15 @@ export function planSteps(input: {
       const member = sells && !beside ? soleChainMember(input.members ?? null, input.lead ?? null) : null;
       if (member) {
         const { order: _order, dependsOn: _dependsOn, ...rest } = establish;
-        steps.push(...openingSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, { ...rest, label: `Sell "${member.title.slice(0, 80)}"` }, steps.length + 1));
+        steps.push(...buildOpeningSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, { ...rest, label: `Sell "${member.title.slice(0, 80)}"` }, steps.length + 1));
         chained = true;
       } else steps.push(establish);
     }
     steps.push(...built);
-    // A sale's chain runs from day 0 to its collection: read in day order, each step still naming the one it follows (STEPS_SCHEDULED).
-    if (chained) inDayOrder(steps);
   }
+  distinguishTransactionLabels(steps, chainOpening);
+  // Read in day order while preserving each transaction's dependencies.
+  if ((input.adoption.source === 'RECONSTRUCTED' && r) || chained) inDayOrder(steps);
   /*
    * The capital the plan deploys, against what the goal allows (transfer test,
    * 2026-11-19, goal wst_4f0c312400e1425dab2e: two steps and none of the
@@ -5598,6 +5600,31 @@ export function planSteps(input: {
   const seller = lacking.length > 0 ? steps.find((one) => one.stage?.stage === 'OFFER' || one.stage?.stage === 'REACH') : undefined;
   if (seller) seller.detail = `${seller.detail} Not yet a whole transaction: the plan holds no step to ${lacking.join(' or ')} for what it sells; ${lacking.length > 1 ? 'they are' : 'it is'} established before a buyer is asked to pay.`;
   return steps;
+}
+
+/** Distinguish like-titled transactions only when every collision has a different known opening. */
+function distinguishTransactionLabels(steps: PlanStep[], chainOpening: ReadonlyMap<PlanStep, number>): void {
+  if (chainOpening.size === 0) return;
+  const groups = new Map<string, PlanStep[]>();
+  for (const step of steps) {
+    const label = stepLabelKey(step.label);
+    const group = groups.get(label);
+    if (group) group.push(step);
+    else groups.set(label, [step]);
+  }
+  const used = new Set(groups.keys());
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const ordinals = new Set(group.map((step) => chainOpening.get(step)));
+    if (ordinals.has(undefined) || ordinals.size !== group.length) continue;
+    for (const step of group.slice(1)) {
+      const label = `${step.label} (opening ${chainOpening.get(step)})`;
+      let distinct = label;
+      for (let n = 2; used.has(stepLabelKey(distinct)); n += 1) distinct = `${label} #${n}`;
+      used.add(stepLabelKey(distinct));
+      step.label = distinct;
+    }
+  }
 }
 
 /** The stages of an arrangement's own steps that establish a link of the chain: a goal step for that link beside them repeats them. */
@@ -7599,9 +7626,9 @@ const lastContinuation = new Map<string, number>();
  * landed, new evidence), and a stop waits for its independent challenge. Only goals a planning session contracted;
  * a failure here is logged and never thrown into the pass.
  */
-async function continueSessionPlanning(goalId: string, now: Date): Promise<'NOT_DUE' | 'NOT_PLANNED' | 'RAN'> {
-  if (now.getTime() - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
-  lastContinuation.set(goalId, now.getTime());
+async function continueSessionPlanning(goalId: string, now: Date, enteredAt: number): Promise<'NOT_DUE' | 'NOT_PLANNED' | 'RAN'> {
+  if (enteredAt - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
+  lastContinuation.set(goalId, enteredAt);
   const planned = await getDb().get<{ id: string }>(`SELECT id FROM workstream_events WHERE workstream_id = ? AND kind = 'PLANNING_CONTRACT' LIMIT 1`, [goalId]);
   // A starter goal (no numerical target) has no other planning path: Brain's money planner does not apply to it, so
   // without a contract it was never planned unless a person opened a session (release 04 production evaluation,
@@ -7682,6 +7709,10 @@ export async function advanceGoalPlans(
    * goals it just read, never the ones it has not.
    */
   const { onPhase, mayBegin = () => true } = options;
+  const passStarted = performance.now();
+  // Use the elapsed time when each continuation starts. The pass's as-of time
+  // still governs deadline checks and forecast inputs.
+  const continuationEnteredAt = () => now.getTime() + Math.floor(performance.now() - passStarted);
   const empty = { read: 0, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
   if (!mayBegin()) return empty;
   onPhase?.('LOAD_TARGETS');
@@ -7734,7 +7765,7 @@ export async function advanceGoalPlans(
     for (const one of starters) {
       if (!mayBegin()) break;
       onPhase?.('CONTINUE_STARTER', one.id);
-      await continueSessionPlanning(one.id, now).catch((error: unknown) => ownFailure(one.id, error));
+      await continueSessionPlanning(one.id, now, continuationEnteredAt()).catch((error: unknown) => ownFailure(one.id, error));
     }
   }
   // The planning session's continuation, on its own clock, for every live goal before any plan read: a held search
@@ -7749,7 +7780,7 @@ export async function advanceGoalPlans(
       if (due !== null && Date.parse(due) <= now.getTime()) continue;
       if (!mayBegin()) break;
       onPhase?.('CONTINUE_TARGET', row.id);
-      await continueSessionPlanning(row.id, now).catch((error: unknown) => ownFailure(row.id, error));
+      await continueSessionPlanning(row.id, now, continuationEnteredAt()).catch((error: unknown) => ownFailure(row.id, error));
     }
   }
   let read = 0;
@@ -7774,7 +7805,7 @@ export async function advanceGoalPlans(
       if (continued >= THROTTLED_CONTINUATIONS) break;
       if (!mayBegin()) break;
       onPhase?.('CONTINUE_TARGET', row.id);
-      if ((await continueSessionPlanning(row.id, now).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
+      if ((await continueSessionPlanning(row.id, now, continuationEnteredAt()).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
     }
   }
   for (const row of goals) {

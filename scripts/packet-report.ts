@@ -141,9 +141,9 @@ export async function reportStandingEvidenceLineage(
   // Event type/time alone would scan the whole lane.
   const receipts = recorded.length === 0 ? [] : await getDb().all<{
     id: string; work_item_id: string; worker_id: string | null; session_ref: string | null;
-    at: string; reason: string | null; measures: string;
+    at: string; reason: string | null; measures: string; lease_id: string | null; lease_generation: number | null;
   }>(
-    `SELECT e.id, e.work_item_id, e.worker_id, e.session_ref, e.at, e.reason, e.measures FROM bin_events e
+    `SELECT e.id, e.work_item_id, e.worker_id, e.session_ref, e.at, e.reason, e.measures, e.lease_id, e.lease_generation FROM bin_events e
       WHERE e.bin_id IN (SELECT b.id FROM bins b WHERE b.orchestration_id = ? AND b.project_id = ?)
         AND e.project_id = ? AND e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED'
         AND e.work_item_id IN (
@@ -152,6 +152,17 @@ export async function reportStandingEvidenceLineage(
         )
       ORDER BY e.at, e.id`,
     [packet.id, packet.projectId, packet.projectId, packet.id],
+  );
+  const leases = receipts.length === 0 ? [] : await getDb().all<{
+    id: string; work_item_id: string; worker_id: string; lease_generation: number;
+    claimed_at: string; ended_at: string | null; outcome: string | null;
+  }>(
+    `SELECT l.id, l.work_item_id, l.worker_id, l.lease_generation, l.claimed_at, l.ended_at, l.outcome
+       FROM work_leases l JOIN work_items w ON w.id = l.work_item_id
+      WHERE w.orchestration_id = ? AND w.project_id = ? AND l.project_id = w.project_id
+        AND w.work_type IN ('RESEARCH_FRAGMENT', 'RESEARCH_VERIFY')
+      ORDER BY l.work_item_id, l.lease_generation`,
+    [packet.id, packet.projectId],
   );
   console.log('');
   console.log(`STANDING EVIDENCE ATTEMPTS (${attempts.length})`);
@@ -163,13 +174,24 @@ export async function reportStandingEvidenceLineage(
       const role = pass.passKey === 'VERIFICATION' ? 'RESEARCH_VERIFY' : 'RESEARCH_FRAGMENT';
       const linked = operations.find((operation) => operation.state === 'SUCCEEDED' && operation.resultRef === pass.id);
       const item = items.find((work) => work.id === linked?.workItemId && work.fragmentId === fragment.id && work.workType === role);
-      const native = receipts.filter((event) => item && event.work_item_id === item.id && pass.executorWorkerId &&
-        event.worker_id === pass.executorWorkerId && pass.executorSessionRef && event.session_ref === pass.executorSessionRef &&
-        pass.completedAt && event.at >= pass.completedAt);
+      const lease = leases.find((row) => row.work_item_id === item?.id && row.lease_generation === linked?.leaseGeneration);
+      const nextClaim = lease && leases.find((row) =>
+        row.work_item_id === lease.work_item_id && row.lease_generation > lease.lease_generation);
+      // Native sessions are reused for this role. Historical receipts lack an
+      // explicit generation, so only the successful operation's lease window
+      // can tie a receipt to its pass. A receipt at the next claim is ambiguous.
+      const native = receipts.filter((event) => lease?.outcome === 'SUCCEEDED' && lease.ended_at && pass.completedAt &&
+        pass.completedAt >= lease.claimed_at && pass.completedAt <= lease.ended_at &&
+        pass.executorWorkerId === lease.worker_id && pass.executorSessionRef &&
+        event.work_item_id === lease.work_item_id && event.worker_id === lease.worker_id &&
+        event.session_ref === pass.executorSessionRef && event.at >= lease.ended_at &&
+        (!nextClaim || event.at < nextClaim.claimed_at) &&
+        (event.lease_id === null || event.lease_id === lease.id) &&
+        (event.lease_generation === null || event.lease_generation === lease.lease_generation));
       const lineage = `    ${role} pass=${pass.id} item=${item?.id ?? '—'} worker=${pass.executorWorkerId ?? '—'}` +
         ` completed=${pass.completedAt ?? '—'}`;
-      if (native.length === 0) console.log(`${lineage} · no linked native submission receipt`);
-      for (const event of native) {
+      if (native.length !== 1) console.log(`${lineage} · no linked native submission receipt`);
+      for (const event of native.length === 1 ? native : []) {
         const measures = parseJson<Record<string, unknown> | null>(event.measures, null);
         const asked = /^model (.+)$/.exec(event.reason ?? '')?.[1];
         console.log(`${lineage} receipt=${event.id} asked=${trim(asked, 160)}` +
@@ -396,6 +418,53 @@ async function main(): Promise<void> {
         `      ${item.workType} ${item.id} ${item.state} attempt ${item.attemptCount}/${item.maxAttempts}` +
           ` updated ${item.updatedAt}` +
           (item.cancelledReason ? ` — ${item.cancelledReason}` : item.resultSummary ? ` — ${item.resultSummary}` : ' — (no reason recorded)'),
+      );
+    }
+  }
+
+  if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    for (const item of [...live, ...ended].filter((work) => work.workType === 'RESEARCH_VERIFY')) {
+      const latest = await getDb().get<{
+        lease_generation: number; worker_id: string; claimed_at: string; last_heartbeat_at: string | null;
+        heartbeat_count: number; expires_at: string; ended_at: string | null; outcome: string | null;
+      }>(
+        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome
+           FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation DESC LIMIT 1`,
+        [item.id],
+      );
+      console.log(
+        `      verifier lease ${item.id} item generation ${item.leaseGeneration}` +
+          ` · item heartbeat ${item.heartbeatAt ?? '—'} expires ${item.leaseExpiresAt ?? '—'}`,
+      );
+      console.log(latest
+        ? `        latest lease generation ${latest.lease_generation} worker ${latest.worker_id} claimed ${latest.claimed_at}` +
+          ` · heartbeat ${latest.last_heartbeat_at ?? '—'} count ${latest.heartbeat_count} expires ${latest.expires_at}` +
+          ` · ended ${latest.ended_at ?? '—'} outcome ${latest.outcome ?? '—'}`
+        : '        no recorded lease');
+      console.log(
+        `      verifier admission ${item.id} priority ${item.priority} available ${item.availableAt}` +
+          ` · target worker ${item.targetWorkerId ?? '—'} required scopes ${item.requiredScopes.join(', ') || '—'}`,
+      );
+      const maxWorkers = 8;
+      // Match the verifier's same-fragment producer rule. Refunded attempts
+      // still count. Validate the fragment belongs to this displayed packet.
+      const producers = item.fragmentId ? await getDb().all<{ worker_id: string; name: string | null }>(
+        `SELECT DISTINCT l.worker_id,
+                CASE WHEN w.name IN ('free-lane-a', 'free-lane-b') THEN w.name END AS name
+           FROM work_items r JOIN work_leases l ON l.work_item_id = r.id
+           JOIN research_fragments f ON f.id = r.fragment_id
+           LEFT JOIN workers w ON w.id = l.worker_id
+          WHERE r.fragment_id = ? AND r.work_type = 'RESEARCH_FRAGMENT'
+            AND f.orchestration_id = ? AND f.project_id = ?
+          ORDER BY l.worker_id LIMIT ?`,
+        [item.fragmentId, packet.id, packet.projectId, maxWorkers + 1],
+      ) : [];
+      const workers = producers.slice(0, maxWorkers).map(({ worker_id, name }) =>
+        name ? `${worker_id} (${name})` : worker_id,
+      );
+      console.log(`      verifier producer lineage ${item.id} fragment ${item.fragmentId ?? '—'}` +
+        ` · prior research lease workers ${workers.join(', ') || (item.fragmentId ? 'none recorded for this packet fragment' : 'unknown (no fragment)')}` +
+        (producers.length > maxWorkers ? ` (truncated; first ${maxWorkers})` : ''),
       );
     }
   }
