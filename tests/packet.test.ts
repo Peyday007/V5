@@ -2809,7 +2809,7 @@ describe('the audit passes', () => {
     return (await getOrchestration(orchestration.id))!;
   }
 
-  it.each(['native', 'claimed retry', 'transient advance', 'idle fallback', 'synthesis replay', 'overlapping advances'])('queues PRIMARY after lane-short synthesis with an expired HELD mission via %s', async (route) => {
+  it.each(['native', 'claimed retry', 'transient advance', 'idle fallback', 'synthesis replay', 'overlapping advances', 'leased synthesis replay', 'reassigned synthesis replay'])('queues PRIMARY after lane-short synthesis with an expired HELD mission via %s', async (route) => {
     const orchestration = await makeOrchestration();
     const actor = await createUser({ email: 'lane-short-audit@example.test', displayName: 'Audit fixture owner', password: 'auditable fixture passphrase' });
     const goal = await createGoal({ projectId: project.id, ownerUserId: actor.id, createdByUserId: actor.id,
@@ -2853,6 +2853,17 @@ describe('the audit passes', () => {
     }
     const db = getDb();
     const readAll = db.all.bind(db);
+    const interruptCompletion = route === 'leased synthesis replay' || route === 'reassigned synthesis replay';
+    let interrupted = 0;
+    const runWrite = db.run.bind(db);
+    const writes = vi.spyOn(db, 'run').mockImplementation((sql, params) => {
+      if (interruptCompletion && sql.includes('INSERT INTO idempotency_operations') &&
+          params?.[3] === 'queue.complete' && params?.[9] === synth.workItemId) {
+        interrupted += 1;
+        return Promise.reject(new Error('Fixture interruption before completing the synthesis lease'));
+      }
+      return runWrite(sql, params);
+    });
     let failedReads = 0;
     const leaveForRecovery = route === 'idle fallback' || route === 'synthesis replay' || route === 'overlapping advances';
     const synthesisArgs = { ...proof(synth),
@@ -2877,10 +2888,12 @@ describe('the audit passes', () => {
     } finally {
       logged.mockRestore();
       reads.mockRestore();
+      writes.mockRestore();
     }
     expect(failedReads).toBe(leaveForRecovery || route === 'transient advance' ? 1 : 0);
     expect(await getOrchestration(orchestration.id)).toMatchObject({ status: 'AUDITING', documentId: expect.any(String) });
-    expect(await getWorkItem(synth.workItemId)).toMatchObject({ state: 'SUCCEEDED' });
+    expect(interrupted).toBe(interruptCompletion ? 1 : 0);
+    expect(await getWorkItem(synth.workItemId)).toMatchObject({ state: interruptCompletion ? 'LEASED' : 'SUCCEEDED' });
     const queuedAudit = async () => (await listWorkItemsForOrchestration(orchestration.id)).filter((work) => work.workType === 'RESEARCH_AUDIT');
     if (route === 'idle fallback') {
       expect(await advanceIdlePackets(1)).toEqual([]);
@@ -2889,6 +2902,29 @@ describe('the audit passes', () => {
       await db.run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [stalled, orchestration.id]);
       expect(await advanceIdlePackets(1)).toEqual([{ orchestrationId: orchestration.id, from: 'AUDITING', to: 'AUDITING' }]);
       expect(await advanceIdlePackets(1)).toEqual([]);
+    }
+    if (interruptCompletion) {
+      expect(await queuedAudit()).toEqual([]);
+      if (route === 'reassigned synthesis replay') {
+        expect(await releaseWork({ ...synth, workerId }, 'Fixture lease handed back')).toMatchObject({ ok: true });
+        const [replacement] = await claimWork({
+          workerId: verifierId, scopes: [{ projectId: project.id, scopes: FULL }],
+          orchestrationId: orchestration.id, workTypes: ['RESEARCH_SYNTHESIZE'],
+        });
+        expect(replacement).toMatchObject({ workItemId: synth.workItemId, leaseGeneration: synth.leaseGeneration + 1 });
+        expect(await call('brain_submit_synthesis', synthesisArgs)).toEqual({
+          workItemId: synth.workItemId, state: 'ALREADY_RECORDED', recordedAt: expect.any(String),
+        });
+        expect(await getWorkItem(synth.workItemId)).toMatchObject({
+          state: 'LEASED', workerId: verifierId, leaseId: replacement!.leaseId, leaseGeneration: replacement!.leaseGeneration,
+        });
+        expect(await queuedAudit()).toEqual([]);
+        return;
+      }
+      expect(await call('brain_submit_synthesis', synthesisArgs)).toEqual({
+        workItemId: synth.workItemId, state: 'ALREADY_RECORDED', recordedAt: expect.any(String),
+      });
+      expect(await getWorkItem(synth.workItemId)).toMatchObject({ state: 'SUCCEEDED', leaseGeneration: synth.leaseGeneration });
     }
     if (route === 'synthesis replay') {
       expect(await queuedAudit()).toEqual([]);
