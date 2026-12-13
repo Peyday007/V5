@@ -277,13 +277,19 @@ function detectConcentratedHiring(
  *     'Customer Experience Specialist' were dropped before grouping and could
  *     never be kept. Those words are read here.
  *
+ * COMPLIANCE is read last, after ENGINEERING: it names a subject, not a
+ * profession, so it only claims a title no other family claims ('Compliance
+ * Officer', 'Legal Counsel', 'AML Investigator'). An engineer who works on
+ * compliance or risk ('Compliance Engineer', 'Risk Engineer') stays in the
+ * ENGINEERING group v1 put them in, and an architect of a compliance product
+ * joins that group too.
+ *
  * No family is removed: every title v1 could group, v2 can group too, except
  * where v1 was matching a prefix of a different word.
  */
 export const JOB_FAMILIES_V2: readonly { key: string; words: RegExp; deliverable: DeliverableKind | null }[] = [
   { key: 'SALES', words: /\b(sales|account executives?|business development|bdrs?|sdrs?)\b/, deliverable: null },
   { key: 'SUPPORT', words: /\b(support|customer success|customer service|customer experience|cx|help ?desk)\b/, deliverable: null },
-  { key: 'COMPLIANCE', words: /\b(compliance|risk|legal|counsel|paralegal|attorneys?|lawyers?|aml|kyc|regulatory|privacy)\b/, deliverable: null },
   { key: 'DATA', words: /\b(data|analytics|analysts?|bi|business intelligence|etl|machine learning|ml|statistics|statisticians?|statistical)\b/, deliverable: 'DATASET' },
   { key: 'DESIGN', words: /\b(designs?|designers?|ux|ui|graphics?|illustrators?|illustration|creative)\b/, deliverable: 'GRAPHIC' },
   { key: 'WRITING', words: /\b(writers?|writing|copywriters?|copywriting|content|editors?|editorial|documentation)\b/, deliverable: 'DOCUMENT' },
@@ -291,6 +297,7 @@ export const JOB_FAMILIES_V2: readonly { key: string; words: RegExp; deliverable
   { key: 'FINANCE', words: /\b(accountants?|accounting|bookkeepers?|bookkeeping|finance|financial|payroll|controllers?|fp&a|tax|taxes)(?![a-z])/, deliverable: 'SPREADSHEET' },
   { key: 'OPERATIONS', words: /\b(operations|ops coordinator|administrators?|administration|administrative|assistants?|coordinators?|project managers?|program managers?)\b/, deliverable: 'SPREADSHEET' },
   { key: 'ENGINEERING', words: /\b(engineers?|engineering|developers?|programmers?|software|frontend|front end|backend|back end|full ?stack|devops|sre|mobile|ios|android|web|architects?)\b/, deliverable: 'CODE' },
+  { key: 'COMPLIANCE', words: /\b(compliance|risk|legal|counsel|paralegal|attorneys?|lawyers?|aml|kyc|regulatory|privacy)\b/, deliverable: null },
 ];
 
 export function jobFamilyV2(title: string): (typeof JOB_FAMILIES_V2)[number] | null {
@@ -305,29 +312,31 @@ const REGION_WORDS = new Set([
 
 /**
  * A distinct-title key as CONCENTRATED_HIRING v2 counts it. v1's `titleKey`
- * keeps a trailing region or client qualifier ('… - EMEA', '… - Travel &
- * Hospitality'), so one role posted for three regions or clients counts as three
- * distinct titles and meets the threshold on its own. v2 drops a trailing
- * qualifier set off by a spaced dash or a bar, and a trailing comma segment
- * that is only a region, then applies `titleKey`. A specialisation after a
- * comma ('Software Engineer, Payments') is kept: it is a different role.
+ * keeps a trailing region qualifier ('… - EMEA', '…, US'), so one role posted
+ * for three regions counts as three distinct titles and meets the threshold on
+ * its own. v2 drops a trailing segment — set off by a spaced dash, a bar or a
+ * comma — only when that segment is a region, then applies `titleKey`. Any
+ * other trailing segment is kept, whichever separator sets it off: a team, a
+ * product or a client ('Software Engineer - Payments', 'Software Engineer,
+ * Infrastructure', 'Product Designer - Travel & Hospitality') names a
+ * different role, and collapsing them would hide genuine multi-team hiring.
  */
 export function titleKeyV2(title: string): string {
   let base = title.trim();
   for (;;) {
-    const dashed = base.match(/^(.*\S)\s+[-\u2013\u2014|]\s+[^-\u2013\u2014|]+$/);
-    if (dashed && dashed[1]!.trim()) {
-      base = dashed[1]!.trim();
-      continue;
-    }
-    const comma = base.match(/^(.*\S)\s*,\s*([^,]+)$/);
-    if (comma && REGION_WORDS.has(comma[2]!.trim().toLowerCase().replace(/[^a-z ]+/g, '').trim())) {
-      base = comma[1]!.trim();
+    // The last separator in the title, whichever kind it is ('… - Payments, EMEA' ends in ', EMEA').
+    const trailing = base.match(/^(.*\S)(?:\s+[-\u2013\u2014|]\s+|\s*,\s*)([^,\u2013\u2014|]+?)\s*$/);
+    if (trailing && trailing[1]!.trim() && isRegion(trailing[2]!)) {
+      base = trailing[1]!.trim();
       continue;
     }
     break;
   }
   return titleKey(base);
+}
+
+function isRegion(segment: string): boolean {
+  return REGION_WORDS.has(segment.trim().toLowerCase().replace(/[^a-z ]+/g, '').trim());
 }
 
 /**
@@ -346,7 +355,7 @@ export const CONCENTRATED_HIRING_V2: Detector = {
   lookbackMs: HIRING_WINDOW_MS,
   detect(records, now) {
     return detectConcentratedHiring(this, records, now, jobFamilyV2, titleKeyV2, [
-      'one role posted for several regions or clients (a trailing "- EMEA", "- <client>") counts as one title',
+      'one role posted for several regions (a trailing "- EMEA" or ", US") counts as one title; a team, product or client suffix is a different title',
     ]);
   },
 };

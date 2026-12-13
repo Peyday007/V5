@@ -56,19 +56,31 @@ describe('CONCENTRATED_HIRING@1 recorded misses', () => {
 
   it('v2 reads a family for every one of the five', () => {
     const families = RECORDED.map((one) => jobFamilyV2(one.title)?.key ?? null);
-    expect(families).toEqual(['COMPLIANCE', 'SUPPORT', 'COMPLIANCE', 'ENGINEERING', 'DESIGN']);
+    expect(families).toEqual(['ENGINEERING', 'SUPPORT', 'ENGINEERING', 'ENGINEERING', 'DESIGN']);
     for (const one of RECORDED) expect(titleKeyV2(one.title)).not.toBe('');
   });
 
-  it('v2 keeps a TRM Labs compliance group v1 drops', () => {
-    // Fixture: a third TRM Labs compliance title beside the two recorded ones.
-    const records = [...RECORDED, post('fx-aml', 'AML Investigator', 'TRM Labs', '2026-12-05')];
+  it('v2 keeps a TRM Labs engineering group v1 drops, because v1 cannot read the architect title', () => {
+    // Fixture: a third TRM Labs engineering title beside the two recorded ones.
+    const records = [...RECORDED, post('fx-be', 'Backend Engineer', 'TRM Labs', '2026-12-05')];
     expect(CONCENTRATED_HIRING.detect(records, now)).toEqual([]);
     const v2 = CONCENTRATED_HIRING_V2.detect(records, now);
     expect(v2).toHaveLength(1);
-    expect(v2[0]!.groupKey).toBe('trm labs|COMPLIANCE');
-    expect(v2[0]!.memberIds.sort()).toEqual(['fi_1138380', 'fi_1138647', 'fi_fx-aml']);
+    expect(v2[0]!.groupKey).toBe('trm labs|ENGINEERING');
+    expect(v2[0]!.memberIds.sort()).toEqual(['fi_1138380', 'fi_1138647', 'fi_fx-be']);
     expect(v2[0]!.sourceUrls).toContain(`${RO}/remote-solutions-architect-onchain-compliance-emea-trm-labs-1138647`);
+  });
+
+  it('v2 still keeps a compliance group of titles no other family claims', () => {
+    // Fixture: three TRM Labs titles that name only compliance, risk or legal work.
+    const records = [
+      post('fx-c1', 'AML Investigator', 'TRM Labs', '2026-12-02'),
+      post('fx-c2', 'Compliance Officer', 'TRM Labs', '2026-12-03'),
+      post('fx-c3', 'Legal Counsel', 'TRM Labs', '2026-12-04'),
+    ];
+    expect(CONCENTRATED_HIRING.detect(records, now)).toEqual([]);
+    const v2 = CONCENTRATED_HIRING_V2.detect(records, now);
+    expect(v2.map((one) => one.groupKey)).toEqual(['trm labs|COMPLIANCE']);
   });
 });
 
@@ -87,10 +99,13 @@ describe('CONCENTRATED_HIRING v2 counts one role posted for several regions or c
     expect(CONCENTRATED_HIRING_V2.detect(regional, now)).toEqual([]);
   });
 
-  it('strips a client qualifier but keeps a specialisation after a comma', () => {
-    expect(titleKeyV2('Senior Product Designer - Travel & Hospitality')).toBe('product designer');
+  it('strips only a region, after a dash, a bar or a comma, and keeps any other qualifier', () => {
     expect(titleKeyV2('Solutions Architect, Onchain Compliance - EMEA')).toBe('solutions architect onchain compliance');
+    expect(titleKeyV2('Software Engineer - Payments, EMEA')).toBe(titleKeyV2('Software Engineer - Payments'));
+    expect(titleKeyV2('Software Engineer | APAC')).toBe(titleKeyV2('Software Engineer'));
+    expect(titleKeyV2('Senior Product Designer - Travel & Hospitality')).toBe(titleKey('Senior Product Designer - Travel & Hospitality'));
     expect(titleKeyV2('Software Engineer, Payments')).not.toBe(titleKeyV2('Software Engineer, Infrastructure'));
+    expect(titleKeyV2('Software Engineer - Payments')).not.toBe(titleKeyV2('Software Engineer - Infrastructure'));
   });
 });
 
@@ -131,5 +146,43 @@ describe('CONCENTRATED_HIRING v2 is a SHADOW version beside v1, and no bar moved
   it('two distinct titles stay below the threshold in v2', () => {
     const two = [post('fx-a', 'Compliance Analyst', 'Acme', '2026-12-02'), post('fx-b', 'Risk Officer', 'Acme', '2026-12-03')];
     expect(CONCENTRATED_HIRING_V2.detect(two, now)).toEqual([]);
+  });
+});
+
+describe('CONCENTRATED_HIRING v2 keeps engineers in ENGINEERING and teams as distinct titles (review finding F3)', () => {
+  it.each(['Compliance Engineer', 'Risk Engineer', 'Privacy Engineer', 'Legal Engineer', 'Regulatory Software Engineer'])(
+    '%s reads as ENGINEERING in v2, as in v1',
+    (title) => {
+      expect(jobFamily(title)?.key).toBe('ENGINEERING');
+      expect(jobFamilyV2(title)?.key).toBe('ENGINEERING');
+    },
+  );
+
+  it('a compliance or risk engineer joins the employer ENGINEERING group in v2 exactly as in v1', () => {
+    // Fixture: three engineering titles at one employer, two of them on compliance or risk.
+    const records = [
+      post('fx-e1', 'Compliance Engineer', 'Acme', '2026-12-02'),
+      post('fx-e2', 'Risk Engineer', 'Acme', '2026-12-03'),
+      post('fx-e3', 'Backend Engineer', 'Acme', '2026-12-04'),
+    ];
+    const v1 = CONCENTRATED_HIRING.detect(records, now);
+    const v2 = CONCENTRATED_HIRING_V2.detect(records, now);
+    expect(v1.map((one) => one.groupKey)).toEqual(['acme|ENGINEERING']);
+    expect(v2.map((one) => one.groupKey)).toEqual(['acme|ENGINEERING']);
+    expect(v2[0]!.memberIds.sort()).toEqual(v1[0]!.memberIds.sort());
+  });
+
+  it('one role hired for three teams is three distinct titles in v2, as in v1, and is detected', () => {
+    // Fixture: genuine multi-team hiring, each team set off by a spaced dash.
+    const records = [
+      post('fx-t1', 'Software Engineer - Payments', 'Acme', '2026-12-02'),
+      post('fx-t2', 'Software Engineer - Infrastructure', 'Acme', '2026-12-03'),
+      post('fx-t3', 'Software Engineer - Platform', 'Acme', '2026-12-04'),
+    ];
+    expect(new Set(records.map((one) => titleKeyV2(one.title))).size).toBe(3);
+    expect(CONCENTRATED_HIRING.detect(records, now)).toHaveLength(1);
+    const v2 = CONCENTRATED_HIRING_V2.detect(records, now);
+    expect(v2).toHaveLength(1);
+    expect(v2[0]!.memberTitles).toHaveLength(3);
   });
 });
