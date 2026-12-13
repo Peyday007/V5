@@ -781,6 +781,14 @@ function supersededOutcome(scout: OutcomeOpening, opps: readonly OutcomeOpening[
  * now ready: USEFUL. Advanced and ended without reaching planning: WASTED — except a scout a grounded route
  * superseded, which is judged by the routes its research produced (`supersededOutcome`). Audited and now ready:
  * MISSED. Audited and decided again (still rejected) after the audit: CONFIRMED. Anything else: PENDING.
+ *
+ * Ownership, recorded so the deviation is explicit: the RESEARCH:WASTED weakness on "Brain direction to scout for a
+ * goal" names `server/services/cash/discovery.ts` as the owner of the behaviour, but that module creates and
+ * archives openings and never computes a funnel outcome. This function is the producer of the USEFUL / WASTED /
+ * MISSED / CONFIRMED measurement the weakness was read from, so the superseded-scout rule lives here and nowhere
+ * else; the archive reason it reads (`SUPERSEDED_PREFIX`, `domain/routeOrigin.ts`) is written where a grounded route
+ * replaces a scout (`services/knowledge/discovery.ts`, `services/goals/routeProposal.ts`).
+ * Regression: `tests/researchScoutSupersededOutcome.test.ts`.
  */
 export function outcomesOf(
   passes: readonly FunnelPassRecord[],
