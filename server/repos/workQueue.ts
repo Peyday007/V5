@@ -442,6 +442,8 @@ export interface ClaimInput {
   excludeResearchProducer?: boolean;
   /** An extra already-scoped native verifier page after the spillover turn found no work. */
   standingVerifierFallback?: true;
+  /** Aggregate observation of the bounded standing-only rank read. */
+  onStandingVerifierRead?: (outcome: 'cacheMiss' | 'empty' | 'rows') => void;
   /** Live membership, read this request. Never anything the caller sent. */
   scopes: ClaimScope[];
   workTypes?: string[];
@@ -572,7 +574,10 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
     return [];
   }
   const tier = input.standingVerifierFallback ? cachedLiveGoalWorkItemClause() : await liveGoalWorkItemClause();
-  if (!tier) return [];
+  if (!tier) {
+    input.onStandingVerifierRead?.('cacheMiss');
+    return [];
+  }
   const maxPages = filterResearchProducer ? 1 : 3;
   for (let round = 0; round < maxPages && claimed.length < limit; round += 1) {
     const now = queueNow();
@@ -660,6 +665,9 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
         ORDER BY turns.priority DESC, turns.claim_tier, turns.project_turn, turns.available_at, turns.created_at, turns.id`,
       params,
     );
+    if (input.standingVerifierFallback) {
+      input.onStandingVerifierRead?.(candidates.length === 0 ? 'empty' : 'rows');
+    }
     if (candidates.length === 0) break;
     for (const candidate of candidates) seen.push(candidate.id);
 

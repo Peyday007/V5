@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
+import { createWorker } from '../server/repos/identity.ts';
+import { createFragments, createOrchestration } from '../server/repos/research.ts';
+import { createRun } from '../server/repos/runs.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { cancelWork, claimWork, enqueueWork, getWorkItem, heartbeatWork, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig } from '../server/services/cheap/lane.ts';
@@ -19,7 +22,7 @@ afterEach(async () => {
 
 it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease evidence across first claim, heartbeat and refunded release', async () => {
   vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
-  await freshProject();
+  const fixture = await freshProject();
   const authority = (await provisionSystemCommercialDiscoveryAuthority())!;
   const projectId = authority.projectId;
   const [round] = (await runIndustryKernel(projectId)).opened;
@@ -31,7 +34,7 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   const orchestrationId = launched.mission!.orchestrationId!;
   const [bootstrap] = await listWorkItemsForOrchestration(orchestrationId);
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
-  const [verifier] = await ensureFreeWorkers(config);
+  const [verifier, replacementProducer] = await ensureFreeWorkers(config);
   const workerId = verifier!.workerId;
   // Exercise the queue ledger without starting an adaptive pool that can claim the fixture concurrently.
   const queued = await enqueueWork({
@@ -40,7 +43,7 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
     requiredScopes: [...workType('RESEARCH_VERIFY').requiredScopes],
   });
   const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((row) => row.file)!.file;
-  const read = () => execFileSync(process.execPath, ['--import', 'tsx', 'scripts/packet-report.ts', '--orchestration', orchestrationId], {
+  const read = (packetId = orchestrationId) => execFileSync(process.execPath, ['--import', 'tsx', 'scripts/packet-report.ts', '--orchestration', packetId], {
     env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file, BRAIN_STORAGE_PROVIDER: 'local' },
     encoding: 'utf8', timeout: 15_000,
   });
@@ -87,4 +90,71 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   expect(fenced).toContain(`verifier lease ${item.id} item generation 2 · item heartbeat — expires —`);
   expect(fenced).toContain(`latest lease generation 1 worker ${workerId}`);
   expect(fenced).toContain('outcome RELEASED');
+  expect(fenced).toContain(
+    `verifier producer lineage ${queued.id} fragment ${queued.fragmentId} · prior research lease workers none recorded for this packet fragment`,
+  );
+
+  const layerId = launched.mission!.layerId;
+  if (!layerId) throw new Error('Standing fixture mission is missing its layer');
+  const [replacement, unrelated] = await createFragments(['replacement', 'unrelated'].map((fragmentKey, index) => ({
+    orchestrationId, projectId, layerId, fragmentIndex: index + 2, fragmentKey,
+    question: 'Fixture only', requiredEvidence: [], acceptableSourceTypes: [], excludedSourceTypes: [],
+    completionCriteria: [], dependsOn: [], minIndependentSources: 1,
+  })));
+  const replacementVerifier = await enqueueWork({
+    projectId, orchestrationId, fragmentId: replacement!.id, workType: 'RESEARCH_VERIFY', createdByType: 'SYSTEM',
+  });
+  const researchScopes = [{ projectId, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes] }];
+  // The older fragment's verifier lease above must not be mistaken for a producer lease.
+  const claimResearch = async (fragmentId: string, producer: string) => {
+    const work = await enqueueWork({
+      projectId, orchestrationId, fragmentId, workType: 'RESEARCH_FRAGMENT', createdByType: 'SYSTEM',
+      targetWorkerId: producer, priority: 9,
+    });
+    const [claimed] = await claimWork({
+      workerId: producer, systemCommercialFreeLane: true, orchestrationId, workTypes: ['RESEARCH_FRAGMENT'],
+      scopes: researchScopes,
+    });
+    expect(claimed?.workItemId).toBe(work.id);
+    return { ...claimed!, workerId: producer };
+  };
+  const oldProducer = await createWorker({
+    name: 'private-fixture-handle', displayName: 'Private Fixture Name',
+    createdByType: 'SYSTEM', createdById: 'fixture',
+  });
+  const oldResearch = await claimResearch(queued.fragmentId!, oldProducer.id);
+  expect(await releaseWork(oldResearch, 'PRIVATE_OLD_RESEARCH')).toMatchObject({ ok: true });
+  await claimResearch(unrelated!.id, replacementProducer!.workerId);
+  const reportBeforeReplacement = read();
+  expect(reportBeforeReplacement).toContain(
+    `verifier producer lineage ${replacementVerifier.id} fragment ${replacement!.id} · prior research lease workers none recorded for this packet fragment`,
+  );
+
+  // A distinct worker's refunded research lease is enough to exclude that worker.
+  const replacementResearch = await claimResearch(replacement!.id, replacementProducer!.workerId);
+  expect(await releaseWork(replacementResearch, 'PRIVATE_REPLACEMENT_RESEARCH')).toMatchObject({ ok: true });
+  const final = read();
+  const lineFor = (id: string) => final.split('\n').find((line) => line.includes(`verifier producer lineage ${id} `))?.trim();
+  expect(lineFor(queued.id)).toBe(
+    `verifier producer lineage ${queued.id} fragment ${queued.fragmentId} · prior research lease workers ${oldProducer.id}`,
+  );
+  expect(lineFor(replacementVerifier.id)).toBe(
+    `verifier producer lineage ${replacementVerifier.id} fragment ${replacement!.id} · prior research lease workers ${replacementProducer!.workerId} (free-lane-b)`,
+  );
+  expect(final.split('\n').filter((line) => line.includes('verifier producer lineage'))).toHaveLength(2);
+  expect(final).not.toContain('PRIVATE_REPLACEMENT_RESEARCH');
+  expect(final).not.toContain('private-fixture-handle');
+  expect(final).not.toContain('Private Fixture Name');
+
+  const ordinary = { projectId: fixture.project.id, layerId: (await fixture.layerByName('Monetization Logic')).id };
+  const run = await createRun({ ...ordinary, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'Fixture only' });
+  const ordinaryPacket = await createOrchestration({
+    ...ordinary, runId: run.id, title: 'Fixture only', assignment: 'Fixture only', provider: 'WORKER',
+  });
+  const ordinaryVerifier = await enqueueWork({
+    projectId: ordinary.projectId, orchestrationId: ordinaryPacket.id, workType: 'RESEARCH_VERIFY', createdByType: 'SYSTEM',
+  });
+  const ordinaryReport = read(ordinaryPacket.id);
+  expect(ordinaryReport).toContain(`RESEARCH_VERIFY ${ordinaryVerifier.id} QUEUED`);
+  expect(ordinaryReport).not.toContain('verifier producer lineage');
 }, 30_000);
