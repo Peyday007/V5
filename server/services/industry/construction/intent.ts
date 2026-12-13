@@ -157,9 +157,19 @@ export function readIndustry(text: string): string | null {
   return phrase || null;
 }
 
+const GEOGRAPHY_PHRASE = /\bin\s+((?:Metro\s+|Greater\s+|Downtown\s+)?[A-Z][A-Za-z.]+(?:[\s-][A-Z][A-Za-z.]+){0,3})/;
+
 export function readGeography(text: string): string | null {
-  const m = /\bin\s+((?:Metro\s+|Greater\s+|Downtown\s+)?[A-Z][A-Za-z.]+(?:[\s-][A-Z][A-Za-z.]+){0,3})/.exec(text);
+  const m = GEOGRAPHY_PHRASE.exec(text);
   return m ? m[1]!.trim().replace(/\.+$/, '') : null;
+}
+
+/** Match a known second locality; a proper noun alone does not identify a market. */
+export function hasJoinedLocality(text: string, supportedLocalities: readonly string[]): boolean {
+  const primary = GEOGRAPHY_PHRASE.exec(text);
+  if (!primary) return false;
+  const joined = /^\s+(?:and|or)\s+([^,.!?;]+)/i.exec(text.slice(primary.index + primary[0].length))?.[1]?.trim().toLowerCase();
+  return joined !== undefined && supportedLocalities.includes(joined);
 }
 
 function has(text: string, pattern: RegExp): boolean {
