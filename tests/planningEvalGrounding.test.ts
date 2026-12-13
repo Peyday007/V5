@@ -8,13 +8,15 @@ import { freshProject, testDatabaseKind } from './helpers.ts';
 
 it.skipIf(testDatabaseKind !== 'sqlite')('reports bounded stored grounding outcomes in the existing objective-only read', async () => {
   await freshProject();
+  const producerCodeRevision = 'a'.repeat(40);
+  const servingRevision = 'b'.repeat(40);
   const cases = {
-    rejected: { closedCaseGrounding: {
+    rejected: { provenance: { codeRevision: producerCodeRevision }, schedulerTurn: 'REGULAR', closedCaseGrounding: {
       outcome: 'REVIEW_NOT_ACCEPTED', round: 6, elapsedMs: 3200, revisionMs: 1200, critiqueMs: 1700,
       review: { verdict: 'INCOMPLETE', detail: 'unpublished-review-text', outputQuotes: ['unpublished-quote'] },
       rejectedDraft: { totalFindings: 11, totalRefuted: 0, findings: ['unpublished-finding'], refuted: [] },
     } },
-    retry: { closedCaseGroundingRetry: {
+    retry: { provenance: { codeRevision: 'invalid-revision' }, closedCaseGroundingRetry: {
       outcome: 'INPUT_OR_DRAFT_MISMATCH', round: 2, elapsedMs: 0, predecessor: 'unpublished-predecessor',
       pending: { revised: 'unpublished-pending-draft' },
     } },
@@ -32,7 +34,8 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports bounded stored grounding outco
   const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((one) => one.file)!.file;
   const output = execFileSync(process.execPath,
     ['--import', 'tsx', 'scripts/planningEval.ts', 'read', '--run', 'grounding', '--objective-only'],
-    { env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file }, encoding: 'utf8', timeout: 15_000 });
+    { env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file, BRAIN_REVISION: servingRevision },
+      encoding: 'utf8', timeout: 15_000 });
   const result = (kase: string) => {
     const prefix = `EVAL_OBJECTIVE ${kase} `;
     return JSON.parse(output.split('\n').find((line) => line.startsWith(prefix))!.slice(prefix.length));
@@ -45,4 +48,8 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports bounded stored grounding outco
   expect(result('legacy')).not.toHaveProperty('closedCaseGrounding');
   expect(result('legacy')).not.toHaveProperty('closedCaseGroundingRetry');
   expect(output).not.toContain('unpublished-');
+  expect(output).toContain(`SERVING_REVISION ${servingRevision}`);
+  expect(result('rejected').producerCodeRevision).toBe(producerCodeRevision);
+  expect(result('retry').producerCodeRevision).toBeNull();
+  expect(result('legacy').producerCodeRevision).toBeNull();
 });
