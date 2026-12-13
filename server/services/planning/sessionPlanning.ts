@@ -2561,6 +2561,42 @@ function refusalStillHolds(refused: RefusedDispatch, need: { state: string; occu
   return refused.needVersion !== null ? refused.needVersion === needVersion(need) : need.updatedAt <= refused.at;
 }
 
+/**
+ * How many independent objections to one unchanged stop are answered before it is challenged no more. A stop's key is its
+ * revision and its exhausted work, so the same key after an objection means the answer produced no revision and changed
+ * nothing the stop rests on. Like `versionPolicy.maxAutoRedos` (§5), the automatic loop is bounded at 2.
+ */
+export const MAX_UNCHANGED_STOP_ROUNDS = 2;
+
+/**
+ * M-NO-OUTCOME-PROGRESS (STAGNATION): the stop challenge is bounded. Before this bound a stop that an independent reviewer
+ * objected to was handed to a session (ANSWER_STOP_OBJECTION). When the session ended without a revision, the same stop
+ * was proposed again and challenged again, with no limit: every round recorded a stop review, a queued continuation and
+ * two state changes, and produced no revision, check, review or final. That is the "N planning events in the last day
+ * but no revision … for 108 h" the coordinator reports. Once MAX_UNCHANGED_STOP_ROUNDS objections to the same stop
+ * have each been answered without changing it, the stop is not challenged again. Planning is BLOCKED and names the
+ * objection and what resumes it. It is not forced into STOPPED, which an objection denies, and it is not left looping.
+ * A new revision or any changed opening, question or term is a new stop key, and that resumes it.
+ */
+function boundStopChallenges(c: PlanningContinuation, facts: ContinuationFacts): PlanningContinuation {
+  if (c.status !== 'STOP_PROPOSED' || !c.stopKey || c.stopRound < MAX_UNCHANGED_STOP_ROUNDS) return c;
+  const challenge = c.actions.find((a) => a.kind === 'CHALLENGE_STOP');
+  // A challenge already dispatched is waited on: its reviewer may still uphold the stop.
+  if (!challenge || challenge.state !== 'READY') return c;
+  const objections = facts.stopReviews.filter((r) => r.stopKey === c.stopKey && r.independent && r.verdict === 'REVISE');
+  const last = objections[objections.length - 1];
+  const resumeWhen = `a revision of the plan that answers the objection${last ? ` of ${last.reviewer}` : ''}, or a changed opening, question or goal term (any of which is a new stop)`;
+  const why = `the same stop was objected to ${objections.length} time(s) by independent reviewers and each objection was answered without a revision or any change it rests on; challenging it again repeats a strategy that made no outcome progress`;
+  return {
+    ...c,
+    status: 'BLOCKED',
+    continues: false,
+    reason: `${why}${last ? `. The last objection: ${last.reasons.slice(0, 240)}` : ''}`,
+    actions: c.actions.map((a) => (a === challenge ? { ...a, state: 'BLOCKED' as const, why, dependency: { kind: 'RESOURCE' as const, ref: facts.revisionId ?? c.stopKey!, resumeWhen } } : a)),
+    resumeWhen: [resumeWhen],
+  };
+}
+
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
 export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
@@ -2676,7 +2712,7 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     reviewHeldOutage: !!reviewHold?.outage,
     defects: instructionHeld ?? refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
   };
-  return { ...planningContinuationOf(facts), facts, projectId, authorPrincipal };
+  return { ...boundStopChallenges(planningContinuationOf(facts), facts), facts, projectId, authorPrincipal };
 }
 
 /**
