@@ -110,14 +110,14 @@ describe('CONCENTRATED_HIRING v2 does not misfile word prefixes or compound titl
 });
 
 describe('CONCENTRATED_HIRING v2 is a SHADOW version beside v1, and no bar moved', () => {
-  it('v2 starts in SHADOW; v1 stays installed, ACTIVE, version 1', () => {
+  it('v2 starts in SHADOW; v1 stays installed, ACTIVE, version 1, the one installed version of its id', () => {
     expect(CONCENTRATED_HIRING_V2.id).toBe('CONCENTRATED_HIRING');
     expect(CONCENTRATED_HIRING_V2.version).toBe(2);
     expect(CONCENTRATED_HIRING_V2.mode).toBe('SHADOW');
     expect(CONCENTRATED_HIRING.version).toBe(1);
     expect(CONCENTRATED_HIRING.mode).toBe('ACTIVE');
     expect(DETECTORS).toContain(CONCENTRATED_HIRING);
-    expect(DETECTORS).toContain(CONCENTRATED_HIRING_V2);
+    expect(DETECTORS.filter((one) => one.id === 'CONCENTRATED_HIRING')).toEqual([CONCENTRATED_HIRING]);
   });
 
   it('threshold, window, sources and v1 families are unchanged', () => {
