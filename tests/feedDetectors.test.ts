@@ -118,7 +118,12 @@ describe('in the feed path', () => {
     // A restart finds the same detection and reports nothing new.
     const again = await runDetectors({ now });
     expect(again[0]).toMatchObject({ signals: 1, created: 0, extended: 0, covered: 0, filed: 0 });
-    expect((await getDb().all('SELECT id FROM feed_detections')).length).toBe(1);
+    expect((await getDb().all("SELECT id FROM feed_detections WHERE rule_id = 'CONCENTRATED_HIRING' AND rule_version = 1")).length).toBe(1);
+    // v2 runs beside v1 in SHADOW: its own row for the same group, which covers and files nothing.
+    expect(await getDb().all("SELECT rule_version, mode FROM feed_detections WHERE rule_id = 'CONCENTRATED_HIRING' ORDER BY rule_version")).toEqual([
+      { rule_version: 1, mode: 'ACTIVE' },
+      { rule_version: 2, mode: 'SHADOW' },
+    ]);
 
     const asked: string[] = [];
     const completer: Completer = async (_c, _m, _s, prompt) => {
@@ -144,7 +149,7 @@ describe('in the feed path', () => {
     await insertFeedItems('remotive', [{ externalId: '9', url: 'https://remotive.test/9', title: 'Machine Learning Engineer', body: null, organization: 'Acme', publishedAt: daysAgo(0) }]);
     const later = await runDetectors({ now });
     expect(later[0]).toMatchObject({ created: 0, extended: 1, covered: 1 });
-    const row = await getDb().get<{ member_ids: string }>('SELECT member_ids FROM feed_detections');
+    const row = await getDb().get<{ member_ids: string }>("SELECT member_ids FROM feed_detections WHERE rule_id = 'CONCENTRATED_HIRING' AND rule_version = 1");
     expect(JSON.parse(row!.member_ids)).toHaveLength(4);
   });
 });

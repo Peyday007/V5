@@ -9,6 +9,9 @@
  * and could never keep them. Any other title below is a fixture, named as one.
  */
 import { describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import { insertFeedItems } from '../server/repos/feeds.ts';
 import {
   CONCENTRATED_HIRING,
   CONCENTRATED_HIRING_V2,
@@ -18,6 +21,8 @@ import {
   JOB_FAMILIES,
   jobFamily,
   jobFamilyV2,
+  ruleReading,
+  runDetectors,
   titleKey,
   titleKeyV2,
   type DetectorRecord,
@@ -200,14 +205,13 @@ describe('CONCENTRATED_HIRING v2 does not misfile word prefixes or compound titl
 });
 
 describe('CONCENTRATED_HIRING v2 is a SHADOW version beside v1, and no bar moved', () => {
-  it('v2 starts in SHADOW; v1 stays installed, ACTIVE, version 1, the one installed version of its id', () => {
+  it('v2 starts in SHADOW and is installed beside v1, which stays installed, ACTIVE, version 1', () => {
     expect(CONCENTRATED_HIRING_V2.id).toBe('CONCENTRATED_HIRING');
     expect(CONCENTRATED_HIRING_V2.version).toBe(2);
     expect(CONCENTRATED_HIRING_V2.mode).toBe('SHADOW');
     expect(CONCENTRATED_HIRING.version).toBe(1);
     expect(CONCENTRATED_HIRING.mode).toBe('ACTIVE');
-    expect(DETECTORS).toContain(CONCENTRATED_HIRING);
-    expect(DETECTORS.filter((one) => one.id === 'CONCENTRATED_HIRING')).toEqual([CONCENTRATED_HIRING]);
+    expect(DETECTORS.filter((one) => one.id === 'CONCENTRATED_HIRING')).toEqual([CONCENTRATED_HIRING, CONCENTRATED_HIRING_V2]);
   });
 
   it('threshold, window, sources and v1 families are unchanged', () => {
@@ -259,5 +263,64 @@ describe('CONCENTRATED_HIRING v2 keeps engineers in ENGINEERING and teams as dis
     const v2 = CONCENTRATED_HIRING_V2.detect(records, now);
     expect(v2).toHaveLength(1);
     expect(v2[0]!.memberTitles).toHaveLength(3);
+  });
+});
+
+describe('CONCENTRATED_HIRING v2 runs in production beside v1 (review finding F1)', () => {
+  const live = new Date();
+  const ago = (days: number) => new Date(live.getTime() - days * 86_400_000).toISOString();
+
+  async function seed(): Promise<Map<string, string>> {
+    const items = [
+      // A group both versions keep: three DATA titles from one employer.
+      ['acme-1', 'Data Analyst', 'Acme', 1],
+      ['acme-2', 'Analytics Engineer', 'Acme', 3],
+      ['acme-3', 'BI Developer', 'Acme', 6],
+      // The recorded TRM Labs failure class: v1 reads no family for the architect title, so only v2 reaches three.
+      ['trm-1', 'Solutions Architect, Onchain Compliance - EMEA', 'TRM Labs', 2],
+      ['trm-2', 'Compliance Engineer', 'TRM Labs', 4],
+      ['trm-3', 'Backend Engineer', 'TRM Labs', 5],
+    ] as const;
+    await insertFeedItems('remoteok', items.map(([id, title, org, d]) => ({ externalId: id, url: `https://remoteok.test/${id}`, title, body: null, organization: org, publishedAt: ago(d) })));
+    const rows = await getDb().all<{ id: string; external_id: string }>("SELECT id, external_id FROM feed_items WHERE source = 'remoteok'");
+    return new Map(rows.map((row) => [row.external_id, row.id]));
+  }
+
+  it('one runDetectors pass writes v2 rows in SHADOW, separate from v1 rows, and v2 covers nothing', async () => {
+    await freshProject();
+    const ids = await seed();
+    const reports = await runDetectors({ now: live, rules: ['CONCENTRATED_HIRING'] });
+    expect(reports.map((one) => [one.rule, one.mode])).toEqual([['CONCENTRATED_HIRING@1', 'ACTIVE'], ['CONCENTRATED_HIRING@2', 'SHADOW']]);
+    expect(reports[0]).toMatchObject({ signals: 1, created: 1, covered: 3 });
+    expect(reports[1]).toMatchObject({ signals: 2, created: 2, covered: 0, filed: 0 });
+
+    const rows = await getDb().all<{ rule_version: number; group_key: string; mode: string; member_ids: string }>(
+      "SELECT rule_version, group_key, mode, member_ids FROM feed_detections WHERE rule_id = 'CONCENTRATED_HIRING' ORDER BY rule_version, group_key",
+    );
+    expect(rows.map((row) => [Number(row.rule_version), row.group_key.split('|').slice(0, 2).join('|'), row.mode])).toEqual([
+      [1, 'acme|DATA', 'ACTIVE'],
+      [2, 'acme|DATA', 'SHADOW'],
+      [2, 'trm labs|ENGINEERING', 'SHADOW'],
+    ]);
+    const trm = rows.find((row) => row.group_key.startsWith('trm labs|'))!;
+    expect((JSON.parse(trm.member_ids) as string[]).sort()).toEqual([ids.get('trm-1'), ids.get('trm-2'), ids.get('trm-3')].sort());
+
+    // Coverage is v1's alone: a SHADOW version never takes items away from the free screen.
+    const covered = await getDb().all<{ item_id: string }>('SELECT DISTINCT item_id FROM feed_item_coverage');
+    expect(covered.map((row) => row.item_id).sort()).toEqual([ids.get('acme-1'), ids.get('acme-2'), ids.get('acme-3')].sort());
+  });
+
+  it('each version reads only its own rows, and a second pass extends neither into the other', async () => {
+    await freshProject();
+    await seed();
+    await runDetectors({ now: live, rules: ['CONCENTRATED_HIRING'] });
+    const again = await runDetectors({ now: live, rules: ['CONCENTRATED_HIRING'] });
+    expect(again.map((one) => [one.rule, one.created, one.extended])).toEqual([['CONCENTRATED_HIRING@1', 0, 0], ['CONCENTRATED_HIRING@2', 0, 0]]);
+    expect((await getDb().all("SELECT id FROM feed_detections WHERE rule_id = 'CONCENTRATED_HIRING'")).length).toBe(3);
+
+    const v1 = await ruleReading(CONCENTRATED_HIRING, live);
+    const v2 = await ruleReading(CONCENTRATED_HIRING_V2, live);
+    expect(v1).toMatchObject({ rule: 'CONCENTRATED_HIRING@1', detections: 1, members: 3 });
+    expect(v2).toMatchObject({ rule: 'CONCENTRATED_HIRING@2', detections: 2, members: 6 });
   });
 });

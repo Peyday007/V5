@@ -354,7 +354,9 @@ function isRegion(segment: string): boolean {
  * and employer key as v1; only the family classifier (`jobFamilyV2`) and the
  * distinct-title key (`titleKeyV2`) differ. It records readings beside v1 and
  * earns ACTIVE only from its own verified output; v1 stays installed and keeps
- * its rows. It is not in DETECTORS yet (one installed version per rule id).
+ * its rows. Both are in DETECTORS: every row and reading is keyed by
+ * (rule_id, rule_version), so the two versions never read or extend each
+ * other's detections.
  */
 export const CONCENTRATED_HIRING_V2: Detector = {
   id: 'CONCENTRATED_HIRING',
@@ -1284,10 +1286,14 @@ export const RULE_EFFECTIVE_SOON_V7: Detector = {
  * A model may propose a rule only as a Factory objective (reviewed code, starting
  * in SHADOW); no model output installs, edits or promotes a rule at run time.
  * `proposeRuleRepair` is how a rule's repeated misses become that objective.
- * CONCENTRATED_HIRING_V2 (SHADOW) is exported but not yet installed: one version per rule id is
- * installed at a time, and v1 is the ACTIVE version, so installing v2 beside it is a separate change.
+ * Two versions of one rule may be installed together: feed_detections, coverage
+ * and `ruleReading` are all keyed by (rule_id, rule_version), so each version
+ * records and is judged on its own rows. CONCENTRATED_HIRING v1 stays ACTIVE
+ * and keeps covering what it covers; v2 runs beside it in SHADOW, so its own
+ * readings — not this list — decide whether it earns ACTIVE. What must stay
+ * unique is the (id, version) pair.
  */
-export const DETECTORS: readonly Detector[] = [CONCENTRATED_HIRING, REPEATED_DEMAND, RULE_EFFECTIVE_SOON_V7];
+export const DETECTORS: readonly Detector[] = [CONCENTRATED_HIRING, CONCENTRATED_HIRING_V2, REPEATED_DEMAND, RULE_EFFECTIVE_SOON_V7];
 
 // ---------------------------------------------------------------------------
 // SHADOW before ACTIVE: readings, promotion and rollback, from rows
