@@ -5,11 +5,16 @@
  *
  * Production held five open "Access for …" needs, grouped by the self-model as
  * one missing resource. Three (a TCGPlayer and a StubHub resale quote, a
- * broker's registration fee) are the classes `payerQuestionUnanswerable`
- * already rules out: nobody in them would pay Brain, so there is nobody to
- * establish a channel to. The GitHub bounty's own accepted claim names its
- * channel ("run through HackerOne (hackerone.com/github)"). The Safe Music
- * contract opening names a buyer and keeps its question.
+ * broker's registration fee) are the classes `noPartyToReach` rules out:
+ * nobody in them would pay Brain, so there is nobody to establish a channel
+ * to. The GitHub bounty's own accepted claim names its channel ("run through
+ * HackerOne (hackerone.com/github)"). The Safe Music contract opening names a
+ * buyer and keeps its question.
+ *
+ * The payer-for-v change (6e96597), which withheld the *payer* question with
+ * the same classifier, was reverted. The access rule is a separate, later
+ * improvement and stays, but the payer question is asked of these signals
+ * again. The last describe block holds both halves together.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -155,6 +160,46 @@ describe('the recorded failure class: access asked of a signal with nobody to re
     expect(withdrawn.map((one) => one.requestKey)).toEqual([key]);
     expect(withdrawn[0]!.resolution).toContain('Nothing was established');
     expect(await listNeeds({ projectId, states: ['RESOLVED'] })).toEqual([]);
+  });
+});
+
+describe('after the payer-for-v revert, the access rule withholds access only', () => {
+  it('still asks the resale quotes and the registration fee their payer, and records no payer skip', async () => {
+    const ids = [(await signal(TCG)).id, (await signal(STUBHUB)).id, (await signal(COPART)).id];
+    const gaps = await reconcileDiscoverableGaps(projectId);
+    for (const id of ids) {
+      expect(gaps.filter((one) => one.opportunityId === id && one.field === 'payer')).toHaveLength(1);
+      expect(gaps.filter((one) => one.opportunityId === id && one.field === 'access')).toEqual([]);
+    }
+    const skipped = await cashEventsOfKindInProject(projectId, QUESTION_SKIPPED_EVENT);
+    expect(skipped.filter((event) => (event.detail as { field: string }).field === 'payer')).toEqual([]);
+    expect(signalQuestionsUnanswerable({ title: TCG, payer: null })?.fields).toEqual(['access']);
+  });
+
+  it('leaves a payer question open on a ruled-out signal and launches it', async () => {
+    const tcg = await signal(TCG);
+    const key = questionKey(tcg.id, 'payer');
+    const raised = await raiseNeed({
+      projectId,
+      opportunityId: tcg.id,
+      actorRef: 'BRAIN',
+      blockedAction: `Payer for "${tcg.title}"`,
+      whyItMatters: 'Raised before the access rule ran.',
+      recommendedPath: 'Name the person or role who can approve payment.',
+      setupEffort: 'One bounded look.',
+      nextStep: 'Name the person or role who can approve payment.',
+      completionCondition: 'The payer is recorded on this card.',
+      blocksState: 'EXECUTING',
+      requestKey: key,
+      blockerKey: parseBlockerKey('FIELD:payer'),
+    });
+    expect(raised.ok).toBe(true);
+    if (!raised.ok) return;
+    await reconcileDiscoverableGaps(projectId);
+    expect((await listNeeds({ projectId, states: ['WITHDRAWN'] })).some((one) => one.requestKey === key)).toBe(false);
+    const need = (await listNeeds({ projectId, states: ['OPEN'] })).find((one) => one.requestKey === key);
+    expect(need).toBeDefined();
+    expect((await startNeedWork(need!, 'RESEARCH')).kind).not.toBe('REFUSED');
   });
 });
 
