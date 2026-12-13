@@ -7863,20 +7863,25 @@ export async function advanceGoalPlans(
           await recordFloorWidening(id, floor, more);
           continue;
         }
-        // Not due for a re-read; top the search up if the fleet has room for it — never past the deadline (C-10).
+        /*
+         * Not due for a re-read; top the search up — never past the deadline (C-10). A goal short of its plan keeps
+         * searching at its base live cap whether or not the fleet has spare surfaces: spare only raises the cap
+         * (`widenGoalSearch`). Production, 2026-12-13 (CAPABILITY:GOAL_PLAN.OPENINGS.SEARCH_WIDENS, 0 of 20): the
+         * top-up widened only with a spare surface, so a short goal not due for a re-read — inputs unchanged, a
+         * NOT_SUPPORTED goal skipped on the clock, a failed read held back — opened no round while the fleet was busy.
+         * The live cap, each lens's cool-off and the discovery gate still decide inside the openers.
+         */
         const toppedUp = lastTopUp.get(id) ?? 0;
         const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
         if (held?.needsMoreOpenings && !pastDue && now.getTime() - toppedUp >= GOAL_TOP_UP_MS) {
           const spare = await cashSpareSurfaces(held.target.projectId);
           if (!mayBegin()) break;
           lastTopUp.set(id, now.getTime());
-          if (spare > 0) {
-            onPhase?.('WIDEN_SEARCH', id);
-            const more = await widenGoalSearch(id, held, now, spare);
-            asked += more.asked;
-            constructed += more.constructed;
-            researched += more.researched;
-          }
+          onPhase?.('WIDEN_SEARCH', id);
+          const more = await widenGoalSearch(id, held, now, Math.max(0, spare));
+          asked += more.asked;
+          constructed += more.constructed;
+          researched += more.researched;
         }
         continue;
       }
