@@ -2663,21 +2663,42 @@ async function advanceOnce(orchestrationId: string): Promise<AdvanceResult> {
       }
       return await faultedOut({ orchestration, what: `${role.toLowerCase()} audit` });
     }
-    enqueued.push(
-      await enqueueResearchItem({
+    const db = getDb();
+    const queued = await db.transaction(async () => {
+      // Completion, submission replay and the idle sweep can all advance the
+      // same packet. Serialize the final role check and enqueue on its row.
+      const current = await db.get<{ status: string; document_id: string | null }>(
+        `SELECT status, document_id FROM research_orchestrations WHERE id = ?
+           ${db.dialect === 'postgres' ? 'FOR UPDATE' : ''}`,
+        [orchestrationId],
+      );
+      if (!current || current.status !== orchestration.status || current.document_id !== orchestration.documentId ||
+          await auditRoundStartedAt(orchestrationId) !== auditRoundFrom ||
+          await auditRoleSubmitted(orchestration, role)) return null;
+      const currentItems = await itemsFor(orchestration);
+      if (stillRunning(currentItems, auditItem) ||
+          (alreadyCreated(currentItems, auditItem) && !(await mayReplace(currentItems, auditItem, 'RESEARCH_AUDIT')))) {
+        return null;
+      }
+      const item = await enqueueResearchItem({
         orchestration,
         type: 'RESEARCH_AUDIT',
         payload: { role },
         priority: 8,
-      }),
-    );
-    if (orchestration.status !== 'AUDITING') {
-      await updateOrchestration(orchestration.id, {
-        status: 'AUDITING',
-        currentPass: 'AUDIT',
-        ...(orchestration.status === 'NEEDS_HUMAN' ? { failureReason: null, completedAt: null } : {}),
       });
-    }
+      if (orchestration.status !== 'AUDITING') {
+        await updateOrchestration(orchestration.id, {
+          status: 'AUDITING',
+          currentPass: 'AUDIT',
+          ...(orchestration.status === 'NEEDS_HUMAN' ? { failureReason: null, completedAt: null } : {}),
+        });
+      }
+      return item;
+    });
+    // The competing transition is now visible. Recompute without the lock so
+    // the outer empty-queue guard cannot park a packet on a stale decision.
+    if (!queued) return await advanceOnce(orchestrationId);
+    enqueued.push(queued);
     return { orchestrationId, status: 'AUDITING', enqueued, waitingOn: null };
   }
 
