@@ -254,8 +254,13 @@ export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: s
     livePackets = { at: Date.now(), ids: ids.length > LIVE_PACKETS_MAX_BOUND ? null : ids };
     if (livePackets.ids === null) console.warn(`[goal-work] live goals reach more than ${LIVE_PACKETS_MAX_BOUND} packets; the claim tier falls back to its sub-select`);
   }
-  const ids = livePackets.ids;
-  if (ids === null) return { sql: liveGoalWorkItemSql(), params: [] };
+  return cachedLiveGoalWorkItemClause() ?? { sql: liveGoalWorkItemSql(), params: [] };
+}
+
+/** Reuse the bounded rank snapshot already read by a ranked scan, without another fleet read. */
+export function cachedLiveGoalWorkItemClause(): { sql: string; params: string[] } | null {
+  const ids = livePackets?.ids;
+  if (!ids) return null;
   if (ids.length === 0) return { sql: '(1 = 0)', params: [] };
   return { sql: `(orchestration_id IS NOT NULL AND orchestration_id IN (${ids.map(() => '?').join(', ')}))`, params: ids };
 }

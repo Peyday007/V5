@@ -382,18 +382,28 @@ it('recovers a saturated verifier window in rank order without expanding standin
   });
 }, 30_000);
 
+it('gives an independent spillover verifier one scoped turn after both ordinary rank windows miss', async () => {
+  await verifyReservedFixture({
+    waitForPreferred: true, researchRoute: 'fixture-b', verifyRoute: 'fixture-a',
+    rankedBacklog: true, scopedBacklog: true,
+  });
+}, 30_000);
+
 async function verifyReservedFixture({
-  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog,
+  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog,
 }: {
   waitForPreferred: boolean;
   researchRoute: string;
   verifyRoute: string;
   checkerGate?: 'held default' | 'unfit default';
   rankedBacklog?: boolean;
+  scopedBacklog?: boolean;
 }): Promise<void> {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
-  const workers = await ensureFreeWorkers(config);
+  const nativeWorkers = await ensureFreeWorkers(config);
+  // A replacement fragment can have been produced by the other principal.
+  const workers = scopedBacklog ? [...nativeWorkers].reverse() : nativeWorkers;
   let nowOffset = 0;
   const now = Date.now.bind(Date);
   vi.spyOn(Date, 'now').mockImplementation(() => now() + nowOffset);
@@ -424,8 +434,8 @@ async function verifyReservedFixture({
     return '{}';
   };
   const noSearch = async () => [];
-  const take = (index: number, spillover = false, lane = config) => takeOne({
-    worker: workers[index]!, workers, index, config: lane, spillover, completer: complete,
+  let take = (index: number, spillover = false, lane = config, orderedWorkers = workers) => takeOne({
+    worker: orderedWorkers[index]!, workers: orderedWorkers, index, config: lane, spillover, completer: complete,
     fetchSource: readSource, search: noSearch, systemCommercialIo: { fetchSource: readSource, search: noSearch },
   });
 
@@ -631,13 +641,83 @@ async function verifyReservedFixture({
       stage: 'REFUSED', reason: 'STANDING_AUTHORITY_UNAVAILABLE',
     }));
     vi.stubEnv('BRAIN_GB2_STOP', undefined);
+    if (scopedBacklog) {
+      for (let index = 0; index < 8; index += 1) {
+        const { producer } = await addVerifier(workers[0]!.workerId, 8);
+        await recordBinEvent({
+          eventType: 'FREE_LANE_ITEM', projectId, workItemId: producer.id, workloadClass: 'RESEARCH_FRAGMENT',
+          outcome: 'SUBMITTED', reason: 'model fixture-b', measures: { servedBy: [...config.models] },
+        });
+      }
+      resetFreeLaneFitness();
+      const beforeRankMiss = checkerMeter()!;
+      const queries = vi.spyOn(db, 'all');
+      try {
+        expect((await take(1)).claimed).toBeNull();
+        expect(filteredCalls(queries.mock.calls)).toBe(1);
+        expect(checkerMeter()).toMatchObject({ standingVerifierOffers: beforeRankMiss.standingVerifierOffers });
+        expect(await listLeases(verification!.id)).toEqual([]);
+      } finally {
+        queries.mockRestore();
+      }
+    }
+  }
+  if (scopedBacklog) {
+    const takeWithRoles = take;
+    take = async () => {
+      take = takeWithRoles;
+      const spill = () => takeWithRoles(0, true, config, nativeWorkers);
+      expect((await spill()).claimed).toMatchObject({ workType: 'RESEARCH_FRAGMENT', projectId });
+      expect(await listLeases(verification!.id)).toEqual([]);
+      const db = getDb();
+      const later = '9999-01-01T00:00:00.000Z';
+      const deferOtherFixtureWork = () => db.run(`UPDATE work_items SET available_at = ? WHERE project_id IN (?, ?)
+        AND work_type <> 'RESEARCH_VERIFY' AND state = 'QUEUED'`, [later, projectId, reserved.projectId]);
+      await deferOtherFixtureWork();
+      const queries = vi.spyOn(db, 'all');
+      const scopedScans = () => queries.mock.calls.filter(([sql, params]) => /SELECT work_items\.\*\s+FROM \(/.test(sql) &&
+        params?.includes(reserved.projectId) && !params.includes(projectId));
+      const tierReads = () => queries.mock.calls.filter(([sql]) => sql.includes('live_packets LIMIT')).length;
+      const standingScans = () => standingVerifierTurnReadings()
+        .find((reading) => reading.workerIndex === 0 && reading.spillover)?.standingOnlyVerifyScans ?? 0;
+      const initialStandingScans = standingScans();
+      try {
+        const routesBeforeStop = verificationRoutes.length;
+        vi.stubEnv('BRAIN_GB2_STOP', '1');
+        expect((await spill()).claimed).toBeNull();
+        expect(scopedScans()).toHaveLength(0);
+        expect(verificationRoutes).toHaveLength(routesBeforeStop);
+        expect(await listLeases(verification!.id)).toEqual([]);
+        const existingTierReads = tierReads();
+        vi.stubEnv('BRAIN_GB2_STOP', undefined);
+
+        queries.mockClear();
+        const observed = await spill();
+        expect(observed).toMatchObject({ ok: true, claimed: { workItemId: verification!.id } });
+        expect(scopedScans()).toHaveLength(1);
+        expect(scopedScans()[0]![0]).toContain('LIMIT 8');
+        expect(standingScans()).toBe(initialStandingScans + 1);
+        expect(tierReads()).toBe(existingTierReads);
+        expect(await listLeases(verification!.id)).toEqual([
+          expect.objectContaining({ workerId: nativeWorkers[0]!.workerId, outcome: 'SUCCEEDED' }),
+        ]);
+        await deferOtherFixtureWork();
+        queries.mockClear();
+        expect((await spill()).claimed).toBeNull();
+        expect(scopedScans()).toHaveLength(0);
+        expect(standingScans()).toBe(initialStandingScans + 1);
+        return observed;
+      } finally {
+        queries.mockRestore();
+      }
+    };
   }
   expect(await take(1)).toMatchObject({ ok: true, claimed: { workItemId: verification!.id } });
   expect(new Set(verificationRoutes)).toEqual(new Set([verifyRoute]));
   expect(standingVerifierAdmissionReadings().filter((reading) => reading.workItemId === verification!.id && reading.workerId === workers[1]!.workerId)).toEqual([
     expect.objectContaining({
       workItemId: verification!.id, workerId: workers[1]!.workerId, leaseGeneration: 0,
-      stage: 'PASSED_ADMISSION', route: verifyRoute, spillover: false,
+      stage: 'PASSED_ADMISSION', route: verifyRoute, spillover: scopedBacklog === true,
     }),
   ]);
   if (checkerGate === 'held default') expect(routeHold(researchRoute)).not.toBeNull();

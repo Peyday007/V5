@@ -59,7 +59,7 @@ import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts
 import { recordEvent } from './events.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso, parseJson, toJson } from './util.ts';
-import { liveGoalWorkItemClause } from '../services/goals/goalWork.ts';
+import { cachedLiveGoalWorkItemClause, liveGoalWorkItemClause } from '../services/goals/goalWork.ts';
 import type {
   ActorType,
   ClaimedWork,
@@ -440,6 +440,8 @@ export interface ClaimInput {
   systemCommercialFreeLane?: true;
   /** One filtered native verifier page after a full window of producer-principal refusals. */
   excludeResearchProducer?: boolean;
+  /** An extra already-scoped native verifier page after the spillover turn found no work. */
+  standingVerifierFallback?: true;
   /** Live membership, read this request. Never anything the caller sent. */
   scopes: ClaimScope[];
   workTypes?: string[];
@@ -562,9 +564,15 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
    * of the queue cannot hide claimable work behind it.
    */
   const seen: string[] = [];
-  const tier = await liveGoalWorkItemClause();
   const filterResearchProducer = input.systemCommercialFreeLane && input.excludeResearchProducer &&
     input.workTypes?.length === 1 && input.workTypes[0] === 'RESEARCH_VERIFY';
+  if (input.standingVerifierFallback &&
+      (!filterResearchProducer || input.credentialId || !input.admit || limit !== 1 ||
+        projectIds.length !== 1 || projectIds[0] !== SYSTEM_COMMERCIAL_PROJECT_ID)) {
+    return [];
+  }
+  const tier = input.standingVerifierFallback ? cachedLiveGoalWorkItemClause() : await liveGoalWorkItemClause();
+  if (!tier) return [];
   const maxPages = filterResearchProducer ? 1 : 3;
   for (let round = 0; round < maxPages && claimed.length < limit; round += 1) {
     const now = queueNow();

@@ -3434,6 +3434,7 @@ interface VerifierTurnMeter {
   verifyScansCompleted: number;
   standingScopedVerifyScans: number;
   filteredVerifyScans: number;
+  standingOnlyVerifyScans: number;
   verifierOffers: number;
   standingVerifierOffers: number;
   otherClaimsBeforeVerify: number;
@@ -3459,7 +3460,7 @@ function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: 
   };
   const meter = verifierTurnMeters.get(key) ?? {
     workerIndex, spillover, turns: 0, verifyScans: 0, verifyScansCompleted: 0,
-    standingScopedVerifyScans: 0, filteredVerifyScans: 0, verifierOffers: 0, standingVerifierOffers: 0,
+    standingScopedVerifyScans: 0, filteredVerifyScans: 0, standingOnlyVerifyScans: 0, verifierOffers: 0, standingVerifierOffers: 0,
     otherClaimsBeforeVerify: 0, failuresBeforeVerify: 0, lastFailureBeforeVerify: null, latest: turn,
   };
   meter.turns += 1;
@@ -3990,6 +3991,26 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
   }
 }
 
+// A missed spillover can ask the already-held standing project for one verifier page.
+// Concurrent slots share the scope-refresh cadence per native worker.
+const standingVerifierFallbacks = new Map<number, { workerId: string; nextAt: number; active: boolean }>();
+
+async function offerStandingVerifierAfterMiss(
+  index: number, workerId: string, offer: () => Promise<ClaimedWork | undefined>,
+): Promise<ClaimedWork | undefined> {
+  if (index !== 0 && index !== 1) return undefined;
+  const now = performance.now();
+  const prior = standingVerifierFallbacks.get(index);
+  if (prior?.workerId === workerId && (prior.active || now < prior.nextAt)) return undefined;
+  const current = { workerId, nextAt: now + FREE_LANE_SCOPE_REFRESH_MS, active: true };
+  standingVerifierFallbacks.set(index, current);
+  try {
+    return await offer();
+  } finally {
+    current.active = false;
+  }
+}
+
 const SYSTEM_COMMERCIAL_WORK_STOPPED = 'System commercial discovery authority ended before the next provider action.';
 
 async function takeOneWith(
@@ -4018,6 +4039,7 @@ async function takeOneWith(
   if (reading) reading.turn.stage = 'FITNESS';
   const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
+  const standingScope = scopes.find(({ projectId }) => projectId === SYSTEM_COMMERCIAL_PROJECT_ID);
   const admit = async (item: WorkItemRow, noteProducerRefusal: () => void) => {
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
@@ -4190,19 +4212,22 @@ async function takeOneWith(
     }
     return admitted;
   };
-  const ask = async (types: FreeLaneWorkType[], orchestrationId: string | null): Promise<ClaimedWork | undefined> => {
+  const ask = async (
+    types: FreeLaneWorkType[], orchestrationId: string | null, standingOnly = false,
+  ): Promise<ClaimedWork | undefined> => {
     let declined = 0;
     let producerRefusals = 0;
     const noteProducerRefusal = () => { producerRefusals += 1; };
     const claim = (excludeResearchProducer: boolean) => claimWork({
       workerId: worker.workerId,
       systemCommercialFreeLane: true,
-      scopes,
+      scopes: standingOnly && standingScope ? [standingScope] : scopes,
       workTypes: [...types],
       orchestrationId,
       limit: 1,
       leaseMs: LEASE_MS,
       excludeResearchProducer,
+      ...(standingOnly ? { standingVerifierFallback: true } : {}),
       admit: (item) => admit(item, noteProducerRefusal),
       onClaimLost: () => releaseFragmentSlot(fragmentSlot),
       onSkip: (_item, reason) => {
@@ -4221,14 +4246,15 @@ async function takeOneWith(
           reading.meter.verifyScans += 1;
           if (reading.turn.standingScope) reading.meter.standingScopedVerifyScans += 1;
           if (excludeResearchProducer) reading.meter.filteredVerifyScans += 1;
+          if (standingOnly) reading.meter.standingOnlyVerifyScans += 1;
         }
       }
       const result = await claim(excludeResearchProducer);
       if (reading && verifying) reading.meter.verifyScansCompleted += 1;
       return result;
     };
-    const [claimed] = await scan();
-    if (claimed) return claimed;
+    const [claimed] = await scan(standingOnly);
+    if (claimed || standingOnly) return claimed;
     // A full window of immutable lineage refusals can hide a verifier across
     // every ordinary packet fallback. Repeat the same rank over eligible
     // principals once, only for that saturated class and worker.
@@ -4285,6 +4311,11 @@ async function takeOneWith(
     }
     one = await ask(types, null);
     if (one) break;
+  }
+  // Normal turns and every allocated, ranked and packet ask on spillover get
+  // their existing opportunity before this standing-only fallback.
+  if (!one && input.spillover && standingScope && waiting.has('RESEARCH_VERIFY') && systemCommercialDiscoveryEnabled()) {
+    one = await offerStandingVerifierAfterMiss(index, worker.workerId, () => ask(['RESEARCH_VERIFY'], null, true));
   }
   if (!one) return { claimed: null, ok: false, ms: 0 };
   if (reading) {
