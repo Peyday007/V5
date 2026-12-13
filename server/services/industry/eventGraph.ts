@@ -739,6 +739,7 @@ export const EVENT_GRAPH_SYNC_PAGE = 500;
 interface StoredDetection {
   id: string;
   rule_id: string;
+  rule_version: number | string;
   group_key: string;
   label: string;
   entity_key: string | null;
@@ -958,10 +959,10 @@ export function syncEventGraph(now: Date = new Date()): Promise<EventGraphSync> 
       const cursor = held.cursor;
       const rows = await getDb().all<StoredDetection>(
         cursor
-          ? `SELECT id, rule_id, group_key, label, entity_key, category, window_from, window_to, member_ids, source_urls, mode, updated_at
+          ? `SELECT id, rule_id, rule_version, group_key, label, entity_key, category, window_from, window_to, member_ids, source_urls, mode, updated_at
                FROM feed_detections WHERE updated_at > ? OR (updated_at = ? AND id > ?)
               ORDER BY updated_at, id LIMIT ${EVENT_GRAPH_SYNC_PAGE}`
-          : `SELECT id, rule_id, group_key, label, entity_key, category, window_from, window_to, member_ids, source_urls, mode, updated_at
+          : `SELECT id, rule_id, rule_version, group_key, label, entity_key, category, window_from, window_to, member_ids, source_urls, mode, updated_at
                FROM feed_detections ORDER BY updated_at, id LIMIT ${EVENT_GRAPH_SYNC_PAGE}`,
         cursor ? [cursor.updatedAt, cursor.updatedAt, cursor.id] : [],
       );
@@ -969,13 +970,18 @@ export function syncEventGraph(now: Date = new Date()): Promise<EventGraphSync> 
       const sources = await sourcesOf(rows.flatMap((row) => parsedList(row.member_ids)));
       for (const row of rows) {
         read += 1;
-        const factId = `detection:${row.rule_id}|${row.group_key}`;
+        // Keyed by (rule_id, rule_version, group_key), the row's own identity
+        // (`127_feed_detections.sql`): two versions of one rule emit the same
+        // group_key for a group both detect, and a SHADOW version's row must
+        // never remove the ACTIVE version's fact — each version owns its own.
+        const ruleKey = `${row.rule_id}@${row.rule_version}|${row.group_key}`;
+        const factId = `detection:${ruleKey}`;
         const memberIds = parsedList(row.member_ids);
         const fact =
           row.mode === 'ACTIVE' && memberIds.length > 0
             ? factFromDetection(
                 {
-                  groupKey: `${row.rule_id}|${row.group_key}`,
+                  groupKey: ruleKey,
                   label: row.label,
                   entityKey: row.entity_key,
                   entityName: row.entity_key,
