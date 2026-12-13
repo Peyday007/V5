@@ -6,16 +6,20 @@
  * same 404 with the same body as one that does not exist (invariant 23); and a
  * member who may read but not write a project cannot pause its goals.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createUser, createWorker, grantMembership } from '../server/repos/identity.ts';
 import { attachContext, newRequestId } from '../server/services/identity/context.ts';
 import { goalsRouter } from '../server/routes/goals.ts';
-import { createWorkstream } from '../server/repos/register.ts';
+import { archiveWorkstream, createWorkstream, linkWorkstream, recordWorkstreamEvent } from '../server/repos/register.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { recordSnapshot } from '../server/repos/goals.ts';
+import { assembleGoals, ownerKeyOf } from '../server/services/goals/model.ts';
 import type { Principal, ProjectRole } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -176,6 +180,63 @@ describe('the goals door', () => {
     current = human('VIEWER');
     expect((await call('GET', `/api/goals/${goal.id}`)).status).toBe(200);
     expect((await call('POST', `/api/goals/${goal.id}/pause`, { reason: 'x' })).status).toBe(404);
+  });
+
+  it('reads the owned goal without resolving unrelated work and preserves its global rank and dependency reading', async () => {
+    const goal = await goalIn(projectId, 'Owned detail');
+    const peer = await goalIn(projectId, 'Same owner cohort');
+    const parent = await goalIn(otherProjectId, 'Private prerequisite');
+    const readable = await createProject({ name: 'Readable related project' });
+    const reader = human('VIEWER');
+    current = { ...reader, memberships: [...reader.memberships, { ...reader.memberships[0]!, id: 'mem-related', projectId: readable.id }] };
+    const visibleParent = await goalIn(readable.id, 'Visible prerequisite');
+    const child = await goalIn(readable.id, 'Visible dependent');
+    const hiddenChild = await goalIn(otherProjectId, 'Private dependent');
+    const idea = await createCandidate({ projectId: otherProjectId, title: 'Only unrelated', statement: 'Find another result.' });
+    for (let i = 0; i < 6; i += 1) {
+      const unrelated = await goalIn(otherProjectId, `Unrelated work ${i}`);
+      await linkWorkstream({ workstreamId: unrelated.id, kind: 'CANDIDATE', ref: idea.id, relation: 'PURSUES', recordedBy: 'BRAIN' });
+    }
+    for (const [workstreamId, ref] of [
+      [goal.id, parent.id], [goal.id, visibleParent.id], [peer.id, parent.id], [child.id, goal.id], [hiddenChild.id, goal.id],
+    ] as const) {
+      await linkWorkstream({ workstreamId, kind: 'WORKSTREAM', ref, relation: 'DEPENDS_ON', recordedBy: 'BRAIN' });
+    }
+    await recordWorkstreamEvent({ workstreamId: goal.id, kind: 'TEST', summary: 'An existing history entry.', actorRef: 'test' });
+    await recordSnapshot({ workstreamId: goal.id, ownerKey: ownerKeyOf(goal), rank: 1, previousRank: 2, criterion: 'TIE', reason: 'A prior move.' });
+
+    const statements = vi.spyOn(getDb(), 'all');
+    let full;
+    let detail;
+    try {
+      full = (await assembleGoals({ projectIds: [projectId, readable.id], includeArchived: true, onlyArchivedGoal: goal.id }))
+        .goals.find((one) => one.id === goal.id);
+      const priorReads = statements.mock.calls.length;
+      expect(statements.mock.calls.some(([, params]) => params?.includes(idea.id))).toBe(true);
+      statements.mockClear();
+      detail = await call('GET', `/api/goals/${goal.id}`);
+      expect(statements.mock.calls.some(([, params]) => params?.includes(idea.id))).toBe(false);
+      expect(statements.mock.calls.length).toBeLessThan(priorReads);
+    } finally {
+      statements.mockRestore();
+    }
+    expect(detail.status).toBe(200);
+    expect(detail.body.goal).toEqual(full);
+    expect(detail.body.goal.dependencies).toHaveLength(2);
+    expect(detail.body.goal.dependencies).toEqual(expect.arrayContaining([
+      { goalId: parent.id, title: null, lifecycle: null, met: null },
+      { goalId: visibleParent.id, title: visibleParent.title, lifecycle: 'ACTIVE', met: false },
+    ]));
+    expect(detail.body.goal.dependents).toEqual([child.id]);
+    expect(detail.text).not.toContain(idea.id);
+    expect(detail.text).not.toContain(hiddenChild.id);
+    expect(detail.body.events).toEqual(expect.arrayContaining([expect.objectContaining({ summary: 'An existing history entry.' })]));
+    expect(detail.body.priorityHistory).toEqual([expect.objectContaining({ reason: 'A prior move.' })]);
+
+    await archiveWorkstream(goal.id, 'Closed by its owner.');
+    const archived = await call('GET', `/api/goals/${goal.id}`);
+    expect(archived.status).toBe(200);
+    expect(archived.body.goal).toMatchObject({ id: goal.id, lifecycle: 'ARCHIVED', priority: null });
   });
 
   it('creates a goal from an objective in words, and refuses a reader or a project it may not write the same way as none', async () => {
