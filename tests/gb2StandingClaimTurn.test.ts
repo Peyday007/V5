@@ -707,7 +707,7 @@ async function verifyReservedFixture({
     expect(verification).toMatchObject({ priority: 7, leaseGeneration: 0 });
     const checker = workers[1]!;
     const ordinary = [];
-    for (let count = 0; count < 3; count += 1) {
+    for (let count = 0; count < 4; count += 1) {
       const addResearch = await ordinaryResearch(projectId, layerId);
       const producer = await addResearch(8);
       const [lease] = await claimWork({
@@ -736,22 +736,38 @@ async function verifyReservedFixture({
     expect((await take(1)).claimed).toMatchObject({ workItemId: ordinary[1]!.id });
     expect(await listLeases(verification!.id)).toEqual([]);
     const db = getDb();
+    const readAll = db.all.bind(db);
     const queries = vi.spyOn(db, 'all');
     try {
+      const scopedRank = (sql: string, params?: readonly unknown[]) => /SELECT work_items\.\*\s+FROM \(/.test(sql) &&
+        params?.includes(reserved.projectId) && !params.includes(projectId);
+      queries.mockImplementation((sql, params) => scopedRank(sql, params)
+        ? Promise.reject(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }))
+        : readAll(sql, params));
+      expect((await take(1)).claimed).toMatchObject({ workItemId: ordinary[2]!.id });
+      expect(await listLeases(verification!.id)).toEqual([]);
+      expect(standingScans()).toBe(scansBefore + 1);
+      expect(standingVerifierTurnReadings()).toContainEqual(expect.objectContaining({
+        workerIndex: 1, spillover: false, standingOnlyVerifyReads: expect.objectContaining({ transientFailure: 1 }),
+      }));
+
+      const clock = performance.now.bind(performance);
+      let advanceClock = 120_000;
+      vi.spyOn(performance, 'now').mockImplementation(() => clock() + advanceClock);
+      queries.mockImplementation(readAll);
+      queries.mockClear();
       expect(await take(1)).toMatchObject({ ok: true, claimed: { workItemId: verification!.id } });
-      const scoped = queries.mock.calls.filter(([sql, params]) => /SELECT work_items\.\*\s+FROM \(/.test(sql) &&
-        params?.includes(reserved.projectId) && !params.includes(projectId));
+      const scoped = queries.mock.calls.filter(([sql, params]) => scopedRank(sql, params));
       expect(scoped).toHaveLength(1);
       expect(scoped[0]![0]).toContain('LIMIT 8');
-      expect(standingScans()).toBe(scansBefore + 1);
+      expect(standingScans()).toBe(scansBefore + 2);
       expect(await listLeases(verification!.id)).toEqual([expect.objectContaining({
         workerId: checker.workerId, outcome: 'SUCCEEDED',
       })]);
 
-      const clock = performance.now.bind(performance);
-      vi.spyOn(performance, 'now').mockImplementation(() => clock() + 120_000);
-      expect((await take(1)).claimed).toMatchObject({ workItemId: ordinary[2]!.id });
-      expect(standingScans()).toBe(scansBefore + 1);
+      advanceClock += 120_000;
+      expect((await take(1)).claimed).toMatchObject({ workItemId: ordinary[3]!.id });
+      expect(standingScans()).toBe(scansBefore + 2);
     } finally {
       queries.mockRestore();
     }

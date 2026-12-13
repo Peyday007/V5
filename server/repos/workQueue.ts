@@ -55,6 +55,7 @@
  * is work that is safe to perform more than once.
  */
 import { getDb } from '../db/database.ts';
+import { classifyInfraFailure } from '../db/infra.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { recordEvent } from './events.ts';
 import type { SqlParam } from '../db/types.ts';
@@ -444,6 +445,8 @@ export interface ClaimInput {
   standingVerifierFallback?: true;
   /** Aggregate observation of the bounded standing-only rank read. */
   onStandingVerifierRead?: (outcome: 'cacheMiss' | 'empty' | 'rows') => void;
+  /** Optional native preference only: record a classified failure before offering any candidate. */
+  onStandingVerifierTransientReadFailure?: () => void;
   /** Live membership, read this request. Never anything the caller sent. */
   scopes: ClaimScope[];
   workTypes?: string[];
@@ -664,7 +667,15 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
          JOIN work_items ON work_items.id = turns.id
         ORDER BY turns.priority DESC, turns.claim_tier, turns.project_turn, turns.available_at, turns.created_at, turns.id`,
       params,
-    );
+    ).catch((error: unknown) => {
+      // A rejected SELECT has not attempted a lease. Never fall through on
+      // admission or write errors, where retrying may duplicate ownership.
+      if (!input.standingVerifierFallback || !input.onStandingVerifierTransientReadFailure ||
+          !classifyInfraFailure(error)) throw error;
+      input.onStandingVerifierTransientReadFailure();
+      return null;
+    });
+    if (candidates === null) return claimed;
     if (input.standingVerifierFallback) {
       input.onStandingVerifierRead?.(candidates.length === 0 ? 'empty' : 'rows');
     }
