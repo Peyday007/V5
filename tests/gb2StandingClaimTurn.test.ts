@@ -11,7 +11,7 @@ import { recordBinEvent } from '../server/repos/bins.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { claimWork, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
+import { claimWork, type ClaimInput, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
 import { ensureFreeWorkers, fragmentsWorkedNow, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
 import { controlStep, startAdaptivePool, standingVerificationObservation, standingVerificationRecoveryExecutors, stopAdaptivePool } from '../server/services/freeLane/capacity.ts';
@@ -30,6 +30,8 @@ import { getReservation, revokeGoal } from '../server/repos/russellAuthority.ts'
 import { takePairProbe, unfitNow, useStandingFragmentOpportunity } from '../server/services/freeLane/worker.ts';
 import { getActiveSystemCommercialDiscoveryGrant } from '../server/services/industry/systemCommercialAuthority.ts';
 import { readStandingVerificationRecovery } from '../server/services/research/packetRunner.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
+import { forgetLiveGoalPackets, liveGoalWorkItemClause } from '../server/services/goals/goalWork.ts';
 import { fragmentSearchRoom, webSearchRefusing } from '../server/services/sources/discover.ts';
 
 afterEach(async () => {
@@ -37,6 +39,38 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await teardown();
+});
+
+it('distinguishes a missing bounded rank snapshot from an empty standing SQL page', async () => {
+  await freshProject();
+  const onStandingVerifierRead = vi.fn();
+  const input: ClaimInput = {
+    workerId: 'fixture-worker',
+    systemCommercialFreeLane: true,
+    scopes: [{ projectId: SYSTEM_COMMERCIAL_PROJECT_ID, scopes: ['queue:claim', 'research:write'] }],
+    workTypes: ['RESEARCH_VERIFY'],
+    excludeResearchProducer: true,
+    standingVerifierFallback: true,
+    admit: vi.fn(async () => ({ ok: true })),
+    onStandingVerifierRead,
+  };
+  forgetLiveGoalPackets();
+  const dbReads = vi.spyOn(getDb(), 'all');
+  try {
+    expect(await claimWork(input)).toEqual([]);
+    expect(onStandingVerifierRead.mock.calls).toEqual([['cacheMiss']]);
+    expect(dbReads).not.toHaveBeenCalled();
+
+    await liveGoalWorkItemClause();
+    dbReads.mockClear();
+    onStandingVerifierRead.mockClear();
+    expect(await claimWork(input)).toEqual([]);
+    expect(onStandingVerifierRead.mock.calls).toEqual([['empty']]);
+    expect(dbReads).toHaveBeenCalledTimes(1);
+    expect(input.admit).not.toHaveBeenCalled();
+  } finally {
+    forgetLiveGoalPackets();
+  }
 });
 
 async function readyStandingBootstrap() {
@@ -681,6 +715,9 @@ async function verifyReservedFixture({
       const standingScans = () => standingVerifierTurnReadings()
         .find((reading) => reading.workerIndex === 0 && reading.spillover)?.standingOnlyVerifyScans ?? 0;
       const initialStandingScans = standingScans();
+      const standingReadRows = () => standingVerifierTurnReadings()
+        .find((reading) => reading.workerIndex === 0 && reading.spillover)?.standingOnlyVerifyReads.rows ?? 0;
+      const initialStandingReadRows = standingReadRows();
       try {
         const routesBeforeStop = verificationRoutes.length;
         vi.stubEnv('BRAIN_GB2_STOP', '1');
@@ -697,6 +734,7 @@ async function verifyReservedFixture({
         expect(scopedScans()).toHaveLength(1);
         expect(scopedScans()[0]![0]).toContain('LIMIT 8');
         expect(standingScans()).toBe(initialStandingScans + 1);
+        expect(standingReadRows()).toBe(initialStandingReadRows + 1);
         expect(tierReads()).toBe(existingTierReads);
         expect(await listLeases(verification!.id)).toEqual([
           expect.objectContaining({ workerId: nativeWorkers[0]!.workerId, outcome: 'SUCCEEDED' }),
@@ -706,6 +744,7 @@ async function verifyReservedFixture({
         expect((await spill()).claimed).toBeNull();
         expect(scopedScans()).toHaveLength(0);
         expect(standingScans()).toBe(initialStandingScans + 1);
+        expect(standingReadRows()).toBe(initialStandingReadRows + 1);
         return observed;
       } finally {
         queries.mockRestore();

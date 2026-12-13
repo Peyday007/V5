@@ -3435,6 +3435,7 @@ interface VerifierTurnMeter {
   standingScopedVerifyScans: number;
   filteredVerifyScans: number;
   standingOnlyVerifyScans: number;
+  standingOnlyVerifyReads: { cacheMiss: number; empty: number; rows: number };
   verifierOffers: number;
   standingVerifierOffers: number;
   otherClaimsBeforeVerify: number;
@@ -3460,7 +3461,8 @@ function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: 
   };
   const meter = verifierTurnMeters.get(key) ?? {
     workerIndex, spillover, turns: 0, verifyScans: 0, verifyScansCompleted: 0,
-    standingScopedVerifyScans: 0, filteredVerifyScans: 0, standingOnlyVerifyScans: 0, verifierOffers: 0, standingVerifierOffers: 0,
+    standingScopedVerifyScans: 0, filteredVerifyScans: 0, standingOnlyVerifyScans: 0,
+    standingOnlyVerifyReads: { cacheMiss: 0, empty: 0, rows: 0 }, verifierOffers: 0, standingVerifierOffers: 0,
     otherClaimsBeforeVerify: 0, failuresBeforeVerify: 0, lastFailureBeforeVerify: null, latest: turn,
   };
   meter.turns += 1;
@@ -3470,7 +3472,11 @@ function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: 
 }
 
 export function standingVerifierTurnReadings(): VerifierTurnMeter[] {
-  return [...verifierTurnMeters.values()].map((meter) => ({ ...meter, latest: { ...meter.latest } }));
+  return [...verifierTurnMeters.values()].map((meter) => ({
+    ...meter,
+    standingOnlyVerifyReads: { ...meter.standingOnlyVerifyReads },
+    latest: { ...meter.latest },
+  }));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -4227,7 +4233,12 @@ async function takeOneWith(
       limit: 1,
       leaseMs: LEASE_MS,
       excludeResearchProducer,
-      ...(standingOnly ? { standingVerifierFallback: true } : {}),
+      ...(standingOnly ? {
+        standingVerifierFallback: true,
+        onStandingVerifierRead: (outcome) => {
+          if (reading) reading.meter.standingOnlyVerifyReads[outcome] += 1;
+        },
+      } : {}),
       admit: (item) => admit(item, noteProducerRefusal),
       onClaimLost: () => releaseFragmentSlot(fragmentSlot),
       onSkip: (_item, reason) => {
