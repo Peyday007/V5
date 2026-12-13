@@ -150,6 +150,37 @@ describe('several sales', () => {
     expect(s.map((x) => x.order)).toEqual(s.map((_, i) => i + 1));
     expect(integrity(s)).toEqual([]);
   });
+  it('distinguishes same-titled openings without changing either transaction', () => {
+    const a = member({ id: 'opp_late', title: 'Local Business Ad Spot', price: 900,
+      cash: { span: { low: 10, high: 14 }, standing: 'proven' },
+      fulfils: { by: 'BRAIN', capability: 'PRODUCE_SPREADSHEET' } });
+    const b = member({ id: 'opp_early', title: a.title, price: 350,
+      cash: { span: { low: 3, high: 5 }, standing: 'proven' },
+      fulfils: { by: 'PROVIDER', name: 'A publisher' } });
+    const actual = steps([a, b]);
+    const expected = steps([a, { ...b, title: 'Different ad spot' }]);
+    const transaction = (steps: PlanStep[]) => steps.map((step) => ({
+      order: step.order, dependsOn: step.dependsOn, stage: step.stage, openings: step.openings, startDay: step.startDay,
+      price: step.price, cost: step.cost, evidence: step.evidence, executor: step.executor,
+    }));
+    expect(transaction(actual)).toEqual(transaction(expected));
+    expect(actual.filter((step) => step.openings?.includes(b.id)).map(({ label }) => label)).toEqual([
+      'Sell "Local Business Ad Spot" (opening 2)',
+      'Deliver "Local Business Ad Spot" (opening 2)',
+      'Collect payment for "Local Business Ad Spot" (opening 2)',
+    ]);
+    expect(integrity(actual)).toEqual([]);
+  });
+
+  it('still flags repeated actions on the same opening and actions without known openings', () => {
+    const a = member({ id: 'opp_a', title: 'Local Business Ad Spot', fulfils: { by: 'BRAIN', capability: 'PRODUCE_SPREADSHEET' } });
+    const repeated = steps([a, a]);
+    expect(integrity(repeated).filter(({ rule }) => rule === 'NO_DUPLICATE_STEPS')).toHaveLength(3);
+    const unknown = planSteps({ adoption, reconstruction: null, sales: [sale('opp_x', a.title), sale('opp_y', a.title)],
+      nextTest: null, permissionsMissing: [], capabilities: connected(), members: new Map() });
+    expect(integrity(unknown).filter(({ rule }) => rule === 'NO_DUPLICATE_STEPS')).toHaveLength(1);
+  });
+
   it('a sale whose opening the plan holds no facts for keeps its one step', () => {
     const lone = planSteps({ adoption, reconstruction: null, sales: [sale('opp_x', 'Unread')], nextTest: null, permissionsMissing: [], capabilities: connected(), members: new Map() });
     expect(lone.map((x) => x.label)).toEqual(['Sell "Unread"']);
@@ -262,6 +293,16 @@ describe('a reconstruction that sells several openings', () => {
       integrityInput({ goalId: 'wst_chain', verdict: 'NEEDS_EVIDENCE', summary: 's', acceptance: { status: 'CANDIDATE_ONLY', candidate: { label: 'r', opportunityIds: ['opp_a', 'opp_b~PARTNER'] }, shortfalls: [] }, steps: s, nextTest: null, portfolio: null } as unknown as PlanReading),
     ).violations;
     expect(violations).toEqual([]);
+  });
+
+  it('distinguishes reconstructed labels that differ only in case and whitespace', () => {
+    const actual = build([{ ...a, title: 'Local Business Ad Spot' }, { ...b, title: 'local  business ad spot' }]);
+    expect(actual.filter((step) => step.openings?.includes(b.id)).map(({ label }) => label)).toEqual([
+      'Sell "local  business ad spot" (opening 2)',
+      'Deliver "local  business ad spot" (opening 2)',
+      'Collect payment for "local  business ad spot" (opening 2)',
+    ]);
+    expect(integrity(actual)).toEqual([]);
   });
 
   it('a sale beside the reconstruction is no step of it', () => {
