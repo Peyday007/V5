@@ -2847,25 +2847,30 @@ const submitSynthesisTool: McpTool = {
      * is left alone.
      */
     let value = outcome.value;
+    let advanceAudit = false;
     const filedId = typeof value['documentId'] === 'string' ? (value['documentId'] as string) : null;
     if (value['filed'] === true && filedId) {
       value = (await readBackFiledPacket(orchestration.id, { documentId: filedId, summary: '', value })).value;
     } else if (outcome.replayed) {
       const current = await getOrchestration(orchestration.id);
       if (current?.documentId && current.status === 'SYNTHESIZING') {
-        await readBackFiledPacket(current.id, { documentId: current.documentId, summary: '', value: {} });
+        const recovered = await readBackFiledPacket(current.id, { documentId: current.documentId, summary: '', value: {} });
+        advanceAudit = item.state === 'SUCCEEDED' && recovered.value['auditable'] === true;
+      } else {
+        advanceAudit = item.state === 'SUCCEEDED' && !!current?.documentId && current.status === 'AUDITING';
       }
     }
 
     // A filed report is the whole of what this item asks for.
     if (value['filed'] === true) {
       await finishOwnItem({ principal, item, proof, requestId, summary: 'synthesis filed' });
-      // The native worker stops on this response. Use the same continuation as
-      // explicit completion so the first audit does not wait for the idle sweep.
-      if (value['auditable'] === true) {
-        const { advanceAfter } = await import('./tools.ts');
-        await advanceAfter(item);
-      }
+      advanceAudit = value['auditable'] === true;
+    }
+    // Native synthesis ends on this response. Resume the existing audit handoff
+    // on filing or a recorded replay, without rewriting the replay receipt.
+    if (advanceAudit) {
+      const { advanceAfter } = await import('./tools.ts');
+      await advanceAfter(item);
     }
 
     return {

@@ -2809,7 +2809,7 @@ describe('the audit passes', () => {
     return (await getOrchestration(orchestration.id))!;
   }
 
-  it.each(['native', 'claimed retry', 'transient advance', 'idle fallback'])('queues PRIMARY after lane-short synthesis with an expired HELD mission via %s', async (route) => {
+  it.each(['native', 'claimed retry', 'transient advance', 'idle fallback', 'synthesis replay', 'overlapping advances'])('queues PRIMARY after lane-short synthesis with an expired HELD mission via %s', async (route) => {
     const orchestration = await makeOrchestration();
     const actor = await createUser({ email: 'lane-short-audit@example.test', displayName: 'Audit fixture owner', password: 'auditable fixture passphrase' });
     const goal = await createGoal({ projectId: project.id, ownerUserId: actor.id, createdByUserId: actor.id,
@@ -2854,11 +2854,15 @@ describe('the audit passes', () => {
     const db = getDb();
     const readAll = db.all.bind(db);
     let failedReads = 0;
+    const leaveForRecovery = route === 'idle fallback' || route === 'synthesis replay' || route === 'overlapping advances';
+    const synthesisArgs = { ...proof(synth),
+      report: `California defines a real estate broker at section 10131 [${stored!.id}]. Who pays remains unresolved.`,
+      cited_claim_ids: [stored!.id] };
     const reads = vi.spyOn(db, 'all').mockImplementation((sql, params) => {
-      if ((route === 'idle fallback' || (route === 'transient advance' && failedReads === 0)) &&
+      if ((leaveForRecovery || (route === 'transient advance' && failedReads === 0)) &&
           sql.includes('SELECT * FROM work_items WHERE orchestration_id = ?') && params?.[0] === orchestration.id) {
         failedReads += 1;
-        return Promise.reject(new Error(route === 'idle fallback'
+        return Promise.reject(new Error(leaveForRecovery
           ? 'Fixture could not read packet items'
           : 'canceling statement due to statement timeout'));
       }
@@ -2866,17 +2870,15 @@ describe('the audit passes', () => {
     });
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      expect(await call('brain_submit_synthesis', { ...proof(synth),
-        report: `California defines a real estate broker at section 10131 [${stored!.id}]. Who pays remains unresolved.`,
-        cited_claim_ids: [stored!.id] })).toMatchObject({ filed: true, auditable: true, status: 'AUDITING' });
-      if (route === 'idle fallback') expect(logged).toHaveBeenCalledWith(
+      expect(await call('brain_submit_synthesis', synthesisArgs)).toMatchObject({ filed: true, auditable: true, status: 'AUDITING' });
+      if (leaveForRecovery) expect(logged).toHaveBeenCalledWith(
         '[brain] could not advance the packet after a completion:', expect.any(Error),
       );
     } finally {
       logged.mockRestore();
       reads.mockRestore();
     }
-    expect(failedReads).toBe(route === 'idle fallback' || route === 'transient advance' ? 1 : 0);
+    expect(failedReads).toBe(leaveForRecovery || route === 'transient advance' ? 1 : 0);
     expect(await getOrchestration(orchestration.id)).toMatchObject({ status: 'AUDITING', documentId: expect.any(String) });
     expect(await getWorkItem(synth.workItemId)).toMatchObject({ state: 'SUCCEEDED' });
     const queuedAudit = async () => (await listWorkItemsForOrchestration(orchestration.id)).filter((work) => work.workType === 'RESEARCH_AUDIT');
@@ -2887,6 +2889,34 @@ describe('the audit passes', () => {
       await db.run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [stalled, orchestration.id]);
       expect(await advanceIdlePackets(1)).toEqual([{ orchestrationId: orchestration.id, from: 'AUDITING', to: 'AUDITING' }]);
       expect(await advanceIdlePackets(1)).toEqual([]);
+    }
+    if (route === 'synthesis replay') {
+      expect(await queuedAudit()).toEqual([]);
+      expect(await call('brain_submit_synthesis', synthesisArgs)).toEqual({
+        workItemId: synth.workItemId, state: 'ALREADY_RECORDED', recordedAt: expect.any(String),
+      });
+    }
+    if (route === 'overlapping advances') {
+      expect(await queuedAudit()).toEqual([]);
+      let readingCount = 0;
+      let releaseReadings!: () => void;
+      const concurrentReadings = new Promise<void>((resolve) => { releaseReadings = resolve; });
+      const overlap = vi.spyOn(db, 'all').mockImplementation(async (sql, params) => {
+        const result = await readAll(sql, params);
+        if (sql.includes('SELECT * FROM work_items WHERE orchestration_id = ?') &&
+            params?.[0] === orchestration.id && readingCount < 2) {
+          readingCount += 1;
+          if (readingCount === 2) releaseReadings();
+          await concurrentReadings;
+        }
+        return result;
+      });
+      try {
+        await Promise.all([advancePacket(orchestration.id), advancePacket(orchestration.id)]);
+        expect(readingCount).toBe(2);
+      } finally {
+        overlap.mockRestore();
+      }
     }
     const audits = await queuedAudit();
     expect(audits).toEqual([expect.objectContaining({ state: 'QUEUED', payload: { role: 'PRIMARY' } })]);
