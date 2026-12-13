@@ -20,7 +20,7 @@ import { createWorker } from '../server/repos/identity.ts';
 import { createBin, listDispatchableBins } from '../server/repos/bins.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { pauseGoal } from '../server/repos/goals.ts';
-import { goalFirstSql } from '../server/services/goals/goalWork.ts';
+import { goalFirstSql, liveGoalCandidateIdsSql } from '../server/services/goals/goalWork.ts';
 import { GOAL_PLAN_READ_BOOST, GOAL_PRIORITY_BOOST, goalResearchBoost, servesGoalSearch } from '../server/services/research/packetRunner.ts';
 import { judgeParkedPacketIds } from '../server/services/research/judgeRound.ts';
 
@@ -124,6 +124,8 @@ describe('a live goal’s linked research', () => {
     expect(await tier(backlog.id)).toBe(4);
     expect(await tier(direct.id)).toBe(3);
     expect(await tier(viaMission.id)).toBe(3);
+    // The indexed enqueue lookup must recognise an exact linked mission and
+    // leave an unrelated mission's packet in the ordinary queue order.
     expect(await servesGoalSearch(missionPacket)).toBe(true);
     expect(await servesGoalSearch(backlogPacket)).toBe(false);
 
@@ -131,6 +133,29 @@ describe('a live goal’s linked research', () => {
     expect(await tier(direct.id)).toBe(4);
     expect(await tier(viaMission.id)).toBe(4);
     expect(await servesGoalSearch(missionPacket)).toBe(false);
+  });
+
+  it('bounds both live-linked candidate UNION arms to the caller’s exact ID', async () => {
+    const goal = await liveGoal();
+    const direct = await createCandidate({ title: 'direct evidence', statement: 'who buys this service', projectId: t.project.id });
+    const viaMission = await createCandidate({ title: 'mission evidence', statement: 'what such buyers pay', projectId: t.project.id });
+    const other = await createCandidate({ title: 'other evidence', statement: 'who buys other services', projectId: t.project.id });
+    await link(goal, 'CANDIDATE', direct.id);
+    await link(goal, 'MISSION', await mission(await packet('mission evidence'), viaMission.id));
+
+    const linked = async (candidateId: string) =>
+      (await getDb().all<{ ref: string }>(
+        `WITH point_candidate AS (SELECT id FROM russell_candidates WHERE id = ?)
+         ${liveGoalCandidateIdsSql('(SELECT id FROM point_candidate)')}`,
+        [candidateId],
+      )).map((row) => row.ref);
+
+    expect(await linked(direct.id)).toEqual([direct.id]);
+    expect(await linked(viaMission.id)).toEqual([viaMission.id]);
+    expect(await linked(other.id)).toEqual([]);
+    expect(await pauseGoal(goal, 'not now')).toBe(true);
+    expect(await linked(direct.id)).toEqual([]);
+    expect(await linked(viaMission.id)).toEqual([]);
   });
 
   it('is claimed from the shared queue ahead of untargeted backlog at the same priority', async () => {

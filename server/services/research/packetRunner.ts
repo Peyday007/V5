@@ -669,6 +669,8 @@ export const GOAL_PRIORITY_BOOST = 2;
 /**
  * Whether a packet is an approved goal's own research: a goal round's question
  * (constructed or lens), or a question about an opening a goal round found.
+ * Point lookup narrows the shared goal predicate to this packet's candidates;
+ * all existing goal membership rules and the linked-packet fallback still apply.
  */
 export async function servesGoalSearch(orchestrationId: string): Promise<boolean> {
   try {

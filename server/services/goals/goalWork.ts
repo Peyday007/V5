@@ -124,6 +124,10 @@ export function goalProjectsFirst<T extends { id: string; createdAt: string }>(p
  * recognised it: it launched, was judged and was claimed in the same order as
  * untargeted backlog discovery. Every live goal's linked research is now goal
  * work, in every order that already puts goal work first. No parameters.
+ *
+ * @param candidate Optional trusted, static outer candidate ID expression
+ * such as `c.id`. In a caller already bounded to a candidate, push that ID
+ * match into both UNION arms. Omit it to return the original unbounded set.
  */
 export function liveGoalCandidateIdsSql(candidate?: string): string {
   const live = goalLinksLiveSql(LIVE_GOAL_IDS_SQL);
@@ -221,16 +225,27 @@ const livePacketsTtlMs = () => {
   return Number.isFinite(configured) && configured >= 0 ? configured : process.env.VITEST ? 0 : 15_000;
 };
 
+/**
+ * Add a point-lookup equality between trusted SQL identifiers. An omitted
+ * outer candidate expression leaves the bulk membership query unchanged.
+ */
 function candidateMatchSql(column: string, candidate?: string): string {
   return candidate === undefined ? '' : ` AND ${column} = ${candidate}`;
 }
 
-/** Forget the cached live-goal packet ids (a test, or a caller that has just linked research and wants its tier now). */
+/**
+ * Clear the process-local live-goal packet ID snapshot. Tests and callers that
+ * just wrote a link can invalidate it so the next claim-tier read loads fresh IDs.
+ */
 export function forgetLiveGoalPackets(): void {
   livePackets = null;
 }
 
-/** `liveGoalWorkItemSql`, bound: the packet ids as parameters when the list is short enough, else the sub-select. */
+/**
+ * Return the claim tie-break predicate and its ordered bind parameters.
+ * Use the short-lived packet ID snapshot when it fits the bind limit, the
+ * live sub-select otherwise, or a constant false predicate for an empty set.
+ */
 export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: string[] }> {
   const ttl = livePacketsTtlMs();
   if (!livePackets || Date.now() - livePackets.at >= ttl) {
@@ -283,6 +298,8 @@ export function goalIdeaSql(c: string, pointLookup = false): string {
 /**
  * Identifies open evidence questions emitted for a live free-form objective in the same project.
  * @param c SQL alias for the candidate row.
+ * @param pointLookup Add `c.id` to the evidence membership query when the outer
+ * caller already bounds the candidate. The default retains all candidate IDs.
  * @returns A parameter-free SQL predicate for that row.
  */
 export function objectiveQuestionSql(c: string, pointLookup = false): string {
@@ -312,7 +329,10 @@ export async function isLiveObjectiveQuestion(projectId: string, candidateId: st
  * A boolean SQL expression: this idea is the deep dive of an opening a live
  * goal links (`liveGoalOpeningIdsSql`) — the qualification its plan is judged
  * on ("research first: the deep dive … establishes or refutes the buyer,
- * price and demand each route proposal assumed"). No parameters.
+ * price and demand each route proposal assumed"). No bind parameters.
+ * @param c Trusted SQL alias for the candidate row.
+ * @param pointLookup Limit the dive set to that candidate in point reads;
+ * omission preserves the unbounded set used by bulk ordering.
  */
 export function goalDiveSql(c: string, pointLookup = false): string {
   return `${c}.id IN (SELECT gd.candidate_id FROM cash_opportunities gd
