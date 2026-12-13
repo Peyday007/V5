@@ -1998,6 +1998,8 @@ async function constructionFor(goalId: string, interp: ObjectiveInterpretation, 
   }
 }
 
+type ConcreteWriter = { readonly servedModel: string; readonly reportedModels: readonly string[] };
+
 interface CallLog {
   strategist: number;
   critic: number;
@@ -2010,14 +2012,19 @@ interface CallLog {
   /** Within this reading, which critic route last recovered a timeout or observed writer overlap. */
   preferAlternateCritic?: boolean;
   carriedWriterRoutes?: WriterRoutes;
-  /** The observed writer of the exact stored structural draft being re-critiqued. */
-  frozenDraftWriter?: { servedModel: string; reportedModels: string[] };
+  /** Set when a resumed reading is created. New writers belong to attempts; they never replace this predecessor receipt. */
+  readonly frozenDraftWriter?: ConcreteWriter;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
   attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; reportedModels?: string[]; refusalCategory?: AnswerRefusal }[];
 }
 
+function newObjectiveCallLog(frozenDraftWriter?: ConcreteWriter): CallLog {
+  return { strategist: 0, critic: 0, reviser: 0, refused: 0, duplicate: 0, errors: [], retries: 0, attempts: [],
+    ...(frozenDraftWriter ? { frozenDraftWriter } : {}) };
+}
+
 /** Later writers in a resumed reading must also report the concrete model that produced their draft. */
-function concreteWriter(attempt: NonNullable<CallLog['attempts']>[number]) {
+function concreteWriter(attempt: NonNullable<CallLog['attempts']>[number]): ConcreteWriter | null {
   const servedModel = attempt.servedModel;
   const reportedModels = (Array.isArray(attempt.reportedModels) ? attempt.reportedModels : [])
     .map(concreteReportedModel).filter((name) => name !== undefined);
@@ -2110,6 +2117,8 @@ async function ask<T>(
         onReportedModels: (names) => { reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined); },
       });
       if (role === 'CRITIC' && log.frozenDraftWriter) {
+        // Every repair goes through ask. Its answered writer receipt joins the existing exclusion set;
+        // the frozen writer still names the predecessor, including when a later repair is rejected.
         const writers = writerRoutesFrom(log.attempts, log.carriedWriterRoutes);
         if (!servedModel || !reportedModels.length || writers.incomplete ||
             !answeredWriters(log).every(concreteWriter) || writers.labels.includes(servedModel) ||
@@ -2939,7 +2948,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const construction = options.construction === false ? { evidence: [], questions: [], note: null } : await constructionFor(goal.id, interp, now);
   const evidence = [...given, ...construction.evidence];
   const sources = new Map(evidence.map((e) => [e.ref, e]));
-  const log: CallLog = { strategist: 0, critic: 0, reviser: 0, refused: 0, duplicate: 0, errors: [], retries: 0, attempts: [] };
+  let log = newObjectiveCallLog();
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
   const deadline = Date.now() + (options.budgetMs ?? OBJECTIVE_READING_BUDGET_MS);
 
@@ -3057,9 +3066,10 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const resume = schedulerTurn && redo && previous &&
     now.getTime() - Date.parse(previous.createdAt) >= OBJECTIVE_DEGRADED_RETRY_MS
     ? pendingStructuralCritique(previous, checkedRepairContext, sources) : null;
+  // Only the structural path reaches here; no model attempt has happened in this reading yet.
+  if (resume) log = newObjectiveCallLog(resume.writer);
   const carriedWriterRoutes = resume?.writerRoutes ?? carried?.writerRoutes ?? seed.writerRoutes;
   if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
-  if (resume) log.frozenDraftWriter = resume.writer;
   const resumedContext = resume ? { structuralCritiqueRetry: { predecessor: resume.previous.id, round: resume.round } } : {};
 
   // 2. Generate at most twice. A supplied single-schedule redo needs one candidate for independent critique.
