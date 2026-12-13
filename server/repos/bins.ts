@@ -3980,6 +3980,15 @@ export async function getDispatch(id: string): Promise<BinDispatch | null> {
   return row ? mapBinDispatch(row) : null;
 }
 
+/** The one dispatch intent for this bin and lease generation. */
+export async function getDispatchForBinGeneration(binId: string, leaseGeneration: number): Promise<BinDispatch | null> {
+  const row = await getDb().get<BinDispatchRow>(
+    `SELECT * FROM bin_dispatch WHERE bin_id = ? AND lease_generation = ?`,
+    [binId, leaseGeneration],
+  );
+  return row ? mapBinDispatch(row) : null;
+}
+
 export async function listDispatchesForBin(binId: string): Promise<BinDispatch[]> {
   const rows = await getDb().all<BinDispatchRow>(
     `SELECT * FROM bin_dispatch WHERE bin_id = ? ORDER BY lease_generation, rowid`,

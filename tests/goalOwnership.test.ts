@@ -18,7 +18,7 @@
  *      on it, and what Brain does afterwards.
  *   6. One person's goals never appear in another person's reading.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createProject } from '../server/repos/projects.ts';
@@ -436,6 +436,38 @@ describe('what production found on its first reading', () => {
 });
 
 describe('a queued bin the dispatcher cannot route is a blocker, not a queue', () => {
+  it('reads only the current dispatch generation and sees a changed intent on the next assembly', async () => {
+    const { goal, bin } = await goalWithWork({ title: 'Current dispatch' });
+    await getDb().run('UPDATE bins SET lease_generation = ? WHERE id = ?', [1, bin.id]);
+    for (const leaseGeneration of [0, 1, 2]) {
+      await ensureDispatchIntent({ id: bin.id, projectId, leaseGeneration });
+    }
+    const intents = await listDispatchesForBin(bin.id);
+    expect(intents.map((intent) => intent.leaseGeneration)).toEqual([0, 1, 2]);
+    await markDispatchFailed(intents[2]!.id, {
+      kind: 'NO_SURFACE_SERVES_THIS_PROJECT', message: 'a different generation', refundAttempt: true,
+    });
+    const db = getDb();
+    const all = vi.spyOn(db, 'all');
+    const get = vi.spyOn(db, 'get');
+    const view = async () => (await assembleGoals({ projectIds: [projectId] })).goals.find((one) => one.id === goal.id)!;
+    try {
+      expect((await view()).work[0]?.dispatch?.message).toBeNull();
+      const dispatchForBin = ([sql, args]: Parameters<typeof db.get>) =>
+        /\bFROM bin_dispatch\b/.test(sql) && args?.[0] === bin.id;
+      expect(all.mock.calls.filter(dispatchForBin)).toHaveLength(0);
+      expect(get.mock.calls.filter(dispatchForBin).map(([, args]) => args)).toEqual([[bin.id, 1]]);
+
+      await markDispatchFailed(intents[1]!.id, {
+        kind: 'NO_SURFACE_SERVES_THIS_PROJECT', message: 'current intent changed', refundAttempt: true,
+      });
+      expect((await view()).work[0]?.dispatch?.message).toBe('current intent changed');
+    } finally {
+      all.mockRestore();
+      get.mockRestore();
+    }
+  });
+
   it('reads the refusal off the intent and names who clears it', async () => {
     const { goal, bin } = await goalWithWork({ title: 'Unroutable' });
     await ensureDispatchIntent((await getBin(bin.id))!);
