@@ -3957,8 +3957,10 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
          FROM industry_rounds r
          JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
          JOIN russell_budget_reservations held ON held.id = m.reservation_id AND held.goal_id = m.goal_id
-        WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP'
-          AND r.node_id IS NULL AND r.bucket_id IS NULL AND r.opportunity_id IS NULL AND r.cash_mode_id IS NULL
+        WHERE r.project_id = ? AND r.state = 'OPEN'
+          AND ((r.purpose = 'BOOTSTRAP' AND r.node_id IS NULL AND r.bucket_id IS NULL)
+            OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
+          AND r.opportunity_id IS NULL AND r.cash_mode_id IS NULL
           AND m.goal_id = ? AND m.state IN ('PLANNED', 'LAUNCHING', 'RUNNING')
           AND held.kind = 'MISSION' AND held.state = 'HELD' AND held.expires_at > ?
           AND EXISTS (SELECT 1 FROM work_items
