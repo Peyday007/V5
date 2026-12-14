@@ -4207,14 +4207,15 @@ export async function unjudgedGoalIdeas(limit: number, alreadyOffered: string | 
   );
 }
 
-async function unjudgedSystemCommercialBootstrap(): Promise<string | null> {
+async function unjudgedSystemCommercialRound(): Promise<string | null> {
   if (!systemCommercialDiscoveryEnabled()) return null;
   const row = await getDb().get<{ id: string }>(
     `SELECT c.id FROM industry_rounds r JOIN russell_candidates c
        ON c.id = r.candidate_id AND c.project_id = r.project_id
-      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP'
-        AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-'
-        AND COALESCE(r.opportunity_id, '-') = '-' AND r.cash_mode_id IS NULL
+      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.cash_mode_id IS NULL
+        AND COALESCE(r.opportunity_id, '-') = '-'
+        AND ((r.purpose = 'BOOTSTRAP' AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-')
+          OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
         AND c.state = 'CAPTURED' AND c.priority IS NULL
       ORDER BY r.opened_at, r.id LIMIT 1`,
     [SYSTEM_COMMERCIAL_PROJECT_ID],
@@ -4223,33 +4224,35 @@ async function unjudgedSystemCommercialBootstrap(): Promise<string | null> {
   const candidate = await getCandidate(row.id);
   if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'CAPTURED' || candidate.priority !== null) return null;
   const round = await industryRoundForCandidate(candidate.id);
-  return round?.purpose === 'BOOTSTRAP' && systemCommercialRoundEnvelope(candidate, round) ? candidate.id : null;
+  const envelope = systemCommercialRoundEnvelope(candidate, round);
+  return (round?.purpose === 'BOOTSTRAP' && envelope === 'RUSSELL_INDUSTRY_MAP_V1') ||
+    (round?.purpose === 'SCAN' && envelope === 'RUSSELL_CASH_DISCOVERY_V1') ? candidate.id : null;
 }
 
-// Give the ordinary queue the next turn after a bootstrap offer or failed lookup.
+// Give the ordinary queue the next turn after a standing offer or failed lookup.
 // The existing pass guard serializes these attempts, so this needs no durable queue state.
-let deferReservedBootstrap = false;
+let deferReservedStanding = false;
 
-async function offerReservedBootstrap(
+async function offerReservedStanding(
   limit: number,
   judge: (id: string) => Promise<void>,
   excluded?: ReadonlySet<string>,
 ): Promise<{ candidateId: string | null; failure?: { cause: unknown } }> {
-  const ordinaryOnly = deferReservedBootstrap;
-  deferReservedBootstrap = false;
+  const ordinaryOnly = deferReservedStanding;
+  deferReservedStanding = false;
   if (limit <= 0 || ordinaryOnly) return { candidateId: null };
 
   let candidateId: string | null = null;
   try {
-    const id = await unjudgedSystemCommercialBootstrap();
+    const id = await unjudgedSystemCommercialRound();
     if (id !== null && !excluded?.has(id)) {
       candidateId = id;
-      deferReservedBootstrap = true;
+      deferReservedStanding = true;
       await judge(id);
     }
     return { candidateId };
   } catch (cause) {
-    deferReservedBootstrap = true;
+    deferReservedStanding = true;
     return { candidateId, failure: { cause } };
   }
 }
@@ -4259,11 +4262,11 @@ export async function judgeUnjudgedCandidates(limit: number, judge: (id: string)
   const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
   const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
   // A full goal ranking can time out (production 48590676980). Offer the bounded
-  // bootstrap turn before the ranked reads so a later failure cannot undo its judgment.
-  const bootstrap = await offerReservedBootstrap(limit, judge);
+  // standing turn before the ranked reads so a later failure cannot undo its judgment.
+  const standing = await offerReservedStanding(limit, judge);
 
-  const goalIdeas = await unjudgedGoalIdeas(goalMax, bootstrap.candidateId);
-  const judgeOrdinary = await prepareOrdinaryJudgments(limit, goalIdeas, bootstrap);
+  const goalIdeas = await unjudgedGoalIdeas(goalMax, standing.candidateId);
+  const judgeOrdinary = await prepareOrdinaryJudgments(limit, goalIdeas, standing);
   const started = Date.now();
   let judgedGoal = 0;
   for (const candidate of goalIdeas) {
@@ -4278,7 +4281,7 @@ export async function judgeUnjudgedCandidates(limit: number, judge: (id: string)
 export async function prepareOrdinaryJudgments(
   limit: number,
   goalIdeas: { id: string }[],
-  offered?: Awaited<ReturnType<typeof offerReservedBootstrap>>,
+  offered?: Awaited<ReturnType<typeof offerReservedStanding>>,
 ): Promise<(judge: (id: string) => Promise<void>) => Promise<void>> {
   const excluded = new Set(goalIdeas.map(({ id }) => id));
   if (offered?.candidateId) excluded.add(offered.candidateId);
@@ -4287,13 +4290,13 @@ export async function prepareOrdinaryJudgments(
     .filter(({ id }) => !excluded.has(id))
     .slice(0, remaining);
   return async (judge) => {
-    const bootstrap = offered ?? await offerReservedBootstrap(limit, judge, excluded);
-    const offers = !offered && bootstrap.candidateId !== null
-      ? ordinary.filter(({ id }) => id !== bootstrap.candidateId).slice(0, limit - 1)
+    const standing = offered ?? await offerReservedStanding(limit, judge, excluded);
+    const offers = !offered && standing.candidateId !== null
+      ? ordinary.filter(({ id }) => id !== standing.candidateId).slice(0, limit - 1)
       : ordinary;
     for (const { id } of offers) await judge(id);
-    // Keep a bootstrap failure visible without denying the ordinary fallback.
-    if (bootstrap.failure) throw bootstrap.failure.cause;
+    // Keep a standing failure visible without denying the ordinary fallback.
+    if (standing.failure) throw standing.failure.cause;
   };
 }
 
