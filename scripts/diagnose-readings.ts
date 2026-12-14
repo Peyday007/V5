@@ -452,6 +452,34 @@ async function queryTimes(): Promise<void> {
   }
   await step('researchSlotsFree (RESEARCH_SLOTS pool)', () => watchdog.researchSlotsFree());
   await step('brainUtilization (every pool)', () => watchdog.brainUtilization());
+  /*
+   * The work queue's claim scan, part by part. Production 2026-12-04 (liveness, a 67-minute process): 29,385 claim
+   * scans, 5,381 s of response and 2,505 s of pool wait, the costliest statement in the process by far.
+   */
+  {
+    const { CLAIMABLE_SQL } = await import('../server/repos/workQueue.ts');
+    const { liveGoalPacketIdsSql, liveGoalWorkItemSql } = await import('../server/services/goals/goalWork.ts');
+    await time('claim: live goal packets', `SELECT COUNT(*) AS n FROM (${liveGoalPacketIdsSql()}) p`, []);
+    await time('claim: claimable work items', `SELECT COUNT(*) AS n FROM work_items WHERE ${CLAIMABLE_SQL}`);
+    await time('claim: claimable by project (top 5)', `SELECT project_id, COUNT(*) AS n FROM work_items WHERE ${CLAIMABLE_SQL} GROUP BY project_id ORDER BY n DESC LIMIT 5`);
+    const scan = `SELECT * FROM (
+         SELECT work_items.*, CASE WHEN ${liveGoalWorkItemSql()} THEN 0 ELSE 1 END AS claim_tier,
+                ROW_NUMBER() OVER (PARTITION BY project_id, priority ORDER BY available_at, created_at, id) AS project_turn
+           FROM work_items WHERE ${CLAIMABLE_SQL}
+       ) turns ORDER BY priority DESC, claim_tier, project_turn, available_at, created_at, id LIMIT 8`;
+    const plain = `SELECT * FROM (
+         SELECT work_items.*, 1 AS claim_tier,
+                ROW_NUMBER() OVER (PARTITION BY project_id, priority ORDER BY available_at, created_at, id) AS project_turn
+           FROM work_items WHERE ${CLAIMABLE_SQL}
+       ) turns ORDER BY priority DESC, claim_tier, project_turn, available_at, created_at, id LIMIT 8`;
+    await time('claim: scan, every project (as claimWork, no project filter)', scan);
+    await time('claim: same scan without the live-goal tier', plain);
+    console.log('  EXPLAIN ANALYZE claim scan:');
+    const analyzed = await getDb()
+      .all<Record<string, string>>(`EXPLAIN ANALYZE ${scan}`, bind(scan) as never[])
+      .catch((error: unknown) => [{ plan: `unavailable: ${String((error as Error).message ?? error).slice(0, 160)}` }]);
+    for (const row of analyzed.slice(0, 40)) console.log(`    ${Object.values(row)[0]}`);
+  }
 }
 
 /** Every process restart in the last 72 h (`infra_incidents` PROCESS_RESTART), and how long each process lived. */
