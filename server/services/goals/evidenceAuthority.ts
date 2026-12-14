@@ -115,10 +115,22 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
       };
     }
   }
-  const bounceRate = record.sent > 0 ? record.bounced / record.sent : 0;
-  const replyRate = record.sent > 0 ? record.replies / record.sent : 0;
+  /*
+   * A count that is missing, not finite or negative was never measured. Every threshold below is a comparison
+   * (`sent < MIN`, `bounce > MAX`, `replies < MIN`), and a comparison with undefined or NaN is false — so an
+   * unmeasured count used to clear every threshold and a record could bind with nothing behind it
+   * (OPERATOR:CAPABILITY_BELOW_TARGET:53d90a5019e89339). An unmeasured record says nothing: NOISE.
+   */
+  const unmeasured = (['sent', 'replies', 'opportunities', 'bounced'] as const).filter((k) => {
+    const v: unknown = record[k];
+    return typeof v !== 'number' || !Number.isFinite(v) || v < 0;
+  });
+  const bounceRate = unmeasured.length === 0 && record.sent > 0 ? record.bounced / record.sent : 0;
+  const replyRate = unmeasured.length === 0 && record.sent > 0 ? record.replies / record.sent : 0;
   const defects: EvidenceDefect[] = [];
-  if (record.sent < MIN_RECORD_SENDS) {
+  if (unmeasured.length > 0) {
+    defects.push({ kind: 'SMALL_SAMPLE', sentence: `the record has no measured ${unmeasured.join(', ')} count, so it cannot clear any threshold` });
+  } else if (record.sent < MIN_RECORD_SENDS) {
     defects.push({ kind: 'SMALL_SAMPLE', sentence: `${record.sent} sends is under the ${MIN_RECORD_SENDS} a reply rate needs` });
   }
   if (bounceRate > LIST_DEFECT_BOUNCE) {
@@ -146,7 +158,7 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
     defects.push({ kind: 'FEW_REPLIES', sentence: `${record.replies} replies cannot say what share were interested` });
   }
   let authority: EvidenceAuthority;
-  if (record.sent < MIN_RECORD_SENDS) authority = 'NOISE';
+  if (unmeasured.length > 0 || record.sent < MIN_RECORD_SENDS) authority = 'NOISE';
   else if (defects.some((d) => d.kind === 'LIST_QUALITY' || d.kind === 'DIFFERENT_OFFER')) authority = 'CONTEXT_ONLY';
   else authority = matched > 0 ? 'TRANSFERABLE' : 'COMPARABLE';
   // Name whose campaigns the counts are: the record may be Brain's own subset, the owner's, or both.
