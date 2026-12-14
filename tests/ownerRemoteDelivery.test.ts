@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 import type { PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
 import { checkRevision, stepIsPhysicalWork } from '../server/domain/sessionPlanning.ts';
 import { bases, brainFactsFor } from '../bench/planningReliability/defectInjection.ts';
+import { readingOfRevision } from '../server/services/intent/planning.ts';
+import type { PlanRevision } from '../server/domain/sessionPlanning.ts';
 
 const TODAY = '2026-12-05';
 const PHYSICAL = 'the owner may do no physical work';
@@ -22,6 +24,9 @@ function withOwnerDelivery(label: string): { problems: string[] } {
   deliver.performer = 'OWNER';
   deliver.label = label;
   const problems = checkRevision(base.contract, r, brainFactsFor(base, r), TODAY).filter((p) => p.at === deliver.id).map((p) => p.detail);
+  // The finalise path reads the same revision for the referee's NO_PHYSICAL_WORK constraint: the two must agree.
+  const rev: PlanRevision = { ...r, revisionId: 'rev_t', digest: 'd', author: { kind: 'APP_SESSION', id: 't', model: null } as never, createdAt: `${TODAY}T00:00:00Z` };
+  expect(readingOfRevision(rev, base.contract, { checkProblems: 0, reviewPassed: true }).requiresPhysicalWork).toBe(problems.some((d) => d.includes(PHYSICAL)));
   return { problems };
 }
 
