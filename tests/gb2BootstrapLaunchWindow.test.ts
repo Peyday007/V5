@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
+import { closeIndustryRound, createNode } from '../server/repos/industry.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createGoal, releaseReservation, reserve, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { createCandidate, getCandidate, recordJudgment } from '../server/repos/russellCandidates.ts';
@@ -17,6 +18,14 @@ afterEach(async () => {
 });
 
 it('offers one existing launch-window position to a ready neutral bootstrap behind fitting live-goal work', async () => {
+  await exerciseStandingLaunchWindow('BOOTSTRAP');
+});
+
+it('offers one existing launch-window position to a ready standing scan behind fitting live-goal work', async () => {
+  await exerciseStandingLaunchWindow('SCAN');
+});
+
+async function exerciseStandingLaunchWindow(purpose: 'BOOTSTRAP' | 'SCAN'): Promise<void> {
   vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
   vi.stubEnv('BRAIN_GB2_STOP', undefined);
   const { project } = await freshProject();
@@ -52,7 +61,14 @@ it('offers one existing launch-window position to a ready neutral bootstrap behi
   }
 
   const grant = await provisionSystemCommercialDiscoveryAuthority();
-  const [round] = (await runIndustryKernel(SYSTEM_COMMERCIAL_PROJECT_ID)).opened;
+  const [bootstrap] = (await runIndustryKernel(SYSTEM_COMMERCIAL_PROJECT_ID)).opened;
+  let round = bootstrap;
+  if (purpose === 'SCAN') {
+    await closeIndustryRound({ id: bootstrap!.roundId, to: 'HARVESTED', found: 1 });
+    await createNode({ projectId: SYSTEM_COMMERCIAL_PROJECT_ID, parentId: null, kind: 'SECTOR', name: 'Fixture industry', origin: 'SEED' });
+    [round] = (await runIndustryKernel(SYSTEM_COMMERCIAL_PROJECT_ID)).opened;
+  }
+  expect(round).toMatchObject({ purpose });
   const candidateId = round!.candidateId;
   expect(await judgeCandidate(candidateId)).toMatchObject({ ok: true });
   const ordinary = await nextLaunchable(windowLimit);
@@ -104,4 +120,4 @@ it('offers one existing launch-window position to a ready neutral bootstrap behi
   expect(await revokeGoal({ goalId: grant!.grantId, actorUserId: owner.id, reason: 'Fixture revoked authority' })).toBe(true);
   expect(await withReservedBootstrapLaunchTurn(report, ordinary, windowLimit)).toBe(ordinary);
   expect(await getCandidate(candidateId)).toMatchObject({ state: 'QUEUED' });
-});
+}

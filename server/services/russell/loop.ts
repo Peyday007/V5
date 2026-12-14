@@ -3463,18 +3463,19 @@ export async function nextLaunchable(
 }
 
 // The optional scoped read cannot hold the existing full launch pass or repeat while unsettled.
-const RESERVED_BOOTSTRAP_WINDOW_READ_MS = 5_000;
-let deferReservedBootstrapLaunch = false;
+const RESERVED_STANDING_WINDOW_READ_MS = 5_000;
+let deferReservedStandingLaunch = false;
 
-async function reservedBootstrapLaunchEntry(): Promise<LaunchWindowEntry | null> {
+async function reservedStandingLaunchEntry(): Promise<LaunchWindowEntry | null> {
   if (!systemCommercialDiscoveryEnabled()) return null;
   const row = await getDb().get<{ id: string }>(
     `SELECT c.id FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?
        AND EXISTS (
          SELECT 1 FROM industry_rounds r WHERE r.candidate_id = c.id AND r.project_id = c.project_id
-           AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP' AND r.cash_mode_id IS NULL
-           AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-'
+           AND r.state = 'OPEN' AND r.cash_mode_id IS NULL
            AND COALESCE(r.opportunity_id, '-') = '-'
+           AND ((r.purpose = 'BOOTSTRAP' AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-')
+             OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
        ) ORDER BY c.created_at, c.rowid LIMIT 1`,
     [SYSTEM_COMMERCIAL_PROJECT_ID],
   );
@@ -3487,7 +3488,8 @@ async function reservedBootstrapLaunchEntry(): Promise<LaunchWindowEntry | null>
   const round = await industryRoundForCandidate(candidate.id);
   const envelope = systemCommercialRoundEnvelope(candidate, round);
   const spec = candidate.judgment['missionSpec'] as Partial<LaunchWindowEntry['spec']> | null | undefined;
-  if (round?.purpose !== 'BOOTSTRAP' || !envelope || !spec || typeof spec !== 'object' || Array.isArray(spec) ||
+  if ((round?.purpose !== 'BOOTSTRAP' && round?.purpose !== 'SCAN') ||
+    !envelope || !spec || typeof spec !== 'object' || Array.isArray(spec) ||
     spec.projectId !== candidate.projectId || spec.envelopeId !== envelope) return null;
   return { candidateId: candidate.id, followOnOfMissionId: null, fitsFreeSlot: true, spec: spec as LaunchWindowEntry['spec'] };
 }
@@ -3497,22 +3499,22 @@ export async function withReservedBootstrapLaunchTurn(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
   ordinary: LaunchWindowEntry[],
   windowLimit: number,
-  readLimitMs = RESERVED_BOOTSTRAP_WINDOW_READ_MS,
+  readLimitMs = RESERVED_STANDING_WINDOW_READ_MS,
 ): Promise<LaunchWindowEntry[]> {
-  const ordinaryOnly = deferReservedBootstrapLaunch;
-  deferReservedBootstrapLaunch = false;
+  const ordinaryOnly = deferReservedStandingLaunch;
+  deferReservedStandingLaunch = false;
   if (ordinaryOnly || windowLimit <= 0) return ordinary;
   const result: { entry?: LaunchWindowEntry | null } = {};
   const read = await runPass(report, 'reserved-bootstrap-launch-window', async () => {
-    result.entry = await reservedBootstrapLaunchEntry();
+    result.entry = await reservedStandingLaunchEntry();
   }, readLimitMs);
   if (!read) {
-    deferReservedBootstrapLaunch = true;
+    deferReservedStandingLaunch = true;
     return ordinary;
   }
   const reserved = result.entry;
   if (!reserved || ordinary[0]?.candidateId === reserved.candidateId) return ordinary;
-  deferReservedBootstrapLaunch = true;
+  deferReservedStandingLaunch = true;
   return [reserved, ...ordinary.filter(({ candidateId }) => candidateId !== reserved.candidateId)].slice(0, windowLimit);
 }
 
