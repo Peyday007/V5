@@ -304,3 +304,76 @@ describe('every job that reads a secret runs in the protected production environ
     expect(offenders).toEqual([]);
   });
 });
+
+describe('a failed Postgres suite says what failed, so distinct failures are never counted as one', () => {
+  // EXECUTION:release:full_gate, 2026-12-04 → 12-11: thirteen failed runs on thirteen commits, across at least
+  // seven different tests (run 48743144931: tests/persistence.test.ts, index key order; runs 47497905318 … 47554467990:
+  // the rehearsal trio), all recorded under the one constant verdict line. Brain read that as one failure repeated
+  // "27 times on unchanged input". `scripts/test-postgres.sh summarize` names the failing tests and a signature.
+  const run = (reports: string[]) => {
+    try {
+      return { code: 0, out: execFileSync('sh', ['scripts/test-postgres.sh', 'summarize', ...reports], { cwd: ROOT, encoding: 'utf8' }).trim() };
+    } catch (error) {
+      const failed = error as { status: number; stdout: string };
+      return { code: failed.status, out: String(failed.stdout).trim() };
+    }
+  };
+  const report = (dir: string, name: string, files: Record<string, Record<string, 'passed' | 'failed'>>) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, JSON.stringify({
+      testResults: Object.entries(files).map(([test, results]) => ({
+        name: path.join(ROOT, test),
+        status: Object.values(results).includes('failed') ? 'failed' : 'passed',
+        assertionResults: Object.entries(results).map(([fullName, status]) => ({ fullName, status })),
+      })),
+    }));
+    return file;
+  };
+  const persistence = { 'tests/persistence.test.ts': { 'against a real Postgres refuses the same second row the local chain refuses': 'failed' as const, 'opens a database': 'passed' as const } };
+  const rehearsal = { 'tests/rehearsalPositive.test.ts': { 'finishes the rehearsal': 'failed' as const } };
+  const green = { 'tests/goalPlan.test.ts': { 'plans': 'passed' as const } };
+  const signature = (out: string) => /signature: ([0-9a-f]{12})/.exec(out)?.[1];
+
+  it('gives two different failures two different signatures, each naming its file', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-summary-'));
+    try {
+      const a = run([report(dir, 'a.json', { ...persistence, ...green })]);
+      const b = run([report(dir, 'b.json', { ...rehearsal, ...green })]);
+      expect(a.code).toBe(1);
+      expect(b.code).toBe(1);
+      expect(a.out).toContain('tests/persistence.test.ts > against a real Postgres refuses the same second row the local chain refuses');
+      expect(b.out).toContain('tests/rehearsalPositive.test.ts > finishes the rehearsal');
+      expect(signature(a.out)).toBeDefined();
+      expect(signature(b.out)).toBeDefined();
+      expect(signature(a.out)).not.toBe(signature(b.out));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gives the same failing set the same signature however it is split across shards', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-summary-'));
+    try {
+      const together = run([report(dir, 'one.json', { ...persistence, ...rehearsal })]);
+      const split = run([report(dir, 's2.json', rehearsal), report(dir, 's1.json', { ...green, ...persistence })]);
+      expect(signature(together.out)).toBeDefined();
+      expect(signature(split.out)).toBe(signature(together.out));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('names a shard that left no report rather than reading it as a pass, and passes only when nothing failed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-summary-'));
+    try {
+      const ok = report(dir, 'ok.json', green);
+      expect(run([ok])).toEqual({ code: 0, out: 'no failing tests' });
+      const lost = path.join(dir, 'postgres-shard-3', 'postgres-shard-report.json');
+      const result = run([ok, lost]);
+      expect(result.code).toBe(1);
+      expect(result.out).toContain(`no report: ${lost}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

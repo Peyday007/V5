@@ -41,7 +41,70 @@
 #                                      up, run the command with
 #                                      BRAIN_TEST_DATABASE_URL set, and keep the
 #                                      cluster for the next run
+#   scripts/test-postgres.sh summarize <report.json>…
+#                                      name what failed in vitest JSON reports
+#                                      (a shard's postgres-shard-report.json)
 set -eu
+
+# ---------------------------------------------------------------------------
+# Why `summarize` exists
+# ---------------------------------------------------------------------------
+#
+# Between 2026-12-04 and 12-11 thirteen Postgres suite runs failed, each on a
+# different commit and at least seven different tests (persistence index order,
+# the rehearsal trio, a migration collision, pinAuth's fetch, ...). Every one of
+# them recorded the same single reason: "Not every job passed (listing success,
+# shards failure). This commit has no Postgres evidence." A reader keyed on that
+# constant line counted unrelated failures as one failure "repeated 27 times on
+# unchanged input" and asked for a change of strategy nobody needed. A failure
+# reason has to carry what failed.
+#
+# So this names the failing tests from the reports the shards already write, and
+# a short signature over them: the same failing set gives the same signature in
+# any order and across any split into shards; a different set gives a different
+# one. A report that is missing or does not parse is named as `no report`, so a
+# lost runner or a timeout is not read as a test failure, nor as a pass. It exits
+# 0 only when every report parsed and nothing in it failed. It needs node and no
+# PostgreSQL, so it runs before the server binaries are looked for.
+summarize() {
+  if [ "$#" -eq 0 ]; then echo "test-postgres: summarize needs at least one report" >&2; exit 2; fi
+  exec node -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const failing = new Set();
+const missing = [];
+const rel = (name) => {
+  const r = path.relative(process.cwd(), String(name));
+  return r && !r.startsWith("..") && !path.isAbsolute(r) ? r.split(path.sep).join("/") : String(name);
+};
+for (const file of process.argv.slice(1)) {
+  let report;
+  try { report = JSON.parse(fs.readFileSync(file, "utf8")); } catch { missing.push(file); continue; }
+  if (!report || !Array.isArray(report.testResults)) { missing.push(file); continue; }
+  for (const suite of report.testResults) {
+    const name = rel(suite.name);
+    const bad = (suite.assertionResults || []).filter((a) => a.status === "failed");
+    for (const a of bad) failing.add(name + " > " + (a.fullName || a.title || "(unnamed test)"));
+    if (bad.length === 0 && suite.status === "failed") failing.add(name + " > (the file failed outside any test)");
+  }
+}
+const tests = [...failing].sort();
+const parts = [];
+if (tests.length) {
+  const signature = crypto.createHash("sha256").update(tests.join("\n")).digest("hex").slice(0, 12);
+  parts.push("failing tests: " + tests.join("; "), "signature: " + signature);
+}
+for (const file of missing) parts.push("no report: " + file);
+console.log(parts.length ? parts.join("; ") : "no failing tests");
+process.exit(parts.length ? 1 : 0);
+' "$@"
+}
+
+if [ "${1:-}" = "summarize" ]; then
+  shift
+  summarize "$@"
+fi
 
 PORT="${BRAIN_TEST_PG_PORT:-54329}"
 # Where the cluster lives. TMPDIR is honoured only when it can actually hold
@@ -156,7 +219,7 @@ case "$command" in
     BRAIN_TEST_DATABASE_URL="$URL" exec "$@"
     ;;
   *)
-    echo "usage: scripts/test-postgres.sh up | url | down | run -- <command…>" >&2
+    echo "usage: scripts/test-postgres.sh up | url | down | run -- <command…> | summarize <report.json>…" >&2
     exit 2
     ;;
 esac
