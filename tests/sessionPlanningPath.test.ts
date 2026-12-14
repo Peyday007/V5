@@ -65,6 +65,25 @@ const route = (over: Record<string, unknown> = {}) => ({
   searches: { price: [], demand: [], volume: [] }, ...over,
 });
 
+/** An open question can change after earlier evidence lands. Answer the field the test actually verifies. */
+function researchFixtureAnswer(field: string, buyers = 'Independent dental practices'): string {
+  const answers: Record<string, string> = {
+    payer: buyers,
+    access: `The state dental board directory publishes business email addresses for 2,140 ${buyers.toLowerCase()}.`,
+    buyingEvidence: `${buyers} posted requests for year-end bookkeeping clean-ups.`,
+    timeToFirstCash: 'Prepayment settles into the seller’s account within 10 days of first contact.',
+    directCosts: 'A quoted bookkeeping contractor charges $100 to deliver one clean-up.',
+    requiredCapital: 'The service requires $100 in up-front outlay for one sale.',
+    buyerVolume: `The state dental board lists 2,140 ${buyers.toLowerCase()}, each closing its books once per year.`,
+    conversionRates: `200 emails to ${buyers.toLowerCase()} produced 20 interested responses and 4 paid orders.`,
+    revenueRange: `${buyers} pay $750 for a year-end bookkeeping clean-up.`,
+    fulfillment: 'A quoted bookkeeping contractor',
+  };
+  const answer = answers[field];
+  if (!answer) throw new Error(`No research fixture answer for ${field}`);
+  return answer;
+}
+
 /** The second route admitted below (its direct cost unknown), which every revision sets aside: each opening on the goal is accounted for. */
 let otherOpp = '';
 
@@ -181,13 +200,11 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(questions.length).toBeGreaterThan(0);
     // Brain started no research for them: parked, so the session is their executor.
     expect(questions.every((q) => q.parked)).toBe(true);
-    const q = questions[0]!;
+    const q = questions.find((one) => one.field === 'revenueRange') ?? questions[0]!;
     const { cardFactsFor } = await import('../server/repos/cashCardFacts.ts');
     const factOf = async () => (await cardFactsFor(opp)).find((f) => f.field === q.field) ?? null;
     const before = await factOf();
-    const statement = q.field === 'buyerVolume'
-      ? 'The state dental board lists 2,140 independent dental practices, each closing its books every year.'
-      : 'Independent dental practices pay $750 for a year-end bookkeeping clean-up.';
+    const statement = researchFixtureAnswer(q.field);
     const match = { geography: 'MATCH', timeframe: 'MATCH', population: 'MATCH', definitions: 'MATCH' };
 
     // Invalid evidence: a source that is not a URL. The gate refuses it whatever the verifier says, and the card is unchanged.
@@ -405,8 +422,10 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     const shared = await createWorker({ name: `shared-connector-${Date.now()}`, displayName: 'Connector', createdByType: 'HUMAN', createdById: world.userId } as never);
     const fleet = await createWorker({ name: `verify-fleet-${Date.now()}`, displayName: 'Fleet', createdByType: 'HUMAN', createdById: world.userId } as never);
     const open = await svc.openQuestions(goalId);
-    const q = open.find((one) => one.opportunityId === opp) ?? open[0]!;
-    const statement = 'Independent dental practices pay $750 for a year-end bookkeeping clean-up.';
+    // A settled price can expose delivery cost next. A buyer-price claim would poison that cost field for later tests.
+    const q = open.find((one) => one.opportunityId === opp && one.field === 'directCosts') ??
+      open.find((one) => one.opportunityId === opp) ?? open[0]!;
+    const statement = researchFixtureAnswer(q.field, q.opportunityId === opp ? undefined : 'Orthodontists');
     const sub = await svc.answerResearch({ goalId, needId: q.needId, actor: { kind: 'APP_SESSION', id: `${shared.id}/app-session-1`, model: 'm' }, method: 'search', claims: [{ claim: statement, sourceUrl: 'https://example.test/dental/price-survey', sourceTitle: 'Price survey', sourcePublisher: 'Dental Business Review', sourceDate: '2026-10-01', evidenceExcerpt: statement, evidenceLocator: 'Table 2', primarySource: true }] });
     const itemId = (sub as unknown as { verifyItem: { id: string } }).verifyItem.id;
     const item = (await getWorkItem(itemId))!;
@@ -431,7 +450,9 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(held?.workItemId).toBe(itemId);
     expect(await svc.leasedVerificationFor(fleet.id, q.needId)).toBe(true);
     const match = { geography: 'MATCH', timeframe: 'MATCH', population: 'MATCH', definitions: 'MATCH' };
-    await svc.verifyResearch({ goalId, needId: q.needId, verifier: { kind: 'APP_SESSION', id: `${fleet.id}/routine`, model: 'm' }, verdicts: [{ claimId: sub.claims[0]!.claimId, supportsClaim: true, scopeMatch: match, note: 'the survey states it' }], sufficiency: 'SUFFICIENT' });
+    const confirmed = await svc.verifyResearch({ goalId, needId: q.needId, verifier: { kind: 'APP_SESSION', id: `${fleet.id}/routine`, model: 'm' }, verdicts: [{ claimId: sub.claims[0]!.claimId, supportsClaim: true, scopeMatch: match, note: 'the survey states it' }], sufficiency: 'SUFFICIENT' });
+    expect(confirmed.claims[0]!.accepted).toBe(true);
+    expect(confirmed.input.field).toBe(q.field);
     expect(await svc.verificationRecordedBy(goalId, q.needId, fleet.id)).toBe(true);
     expect((await getWorkItem(itemId))?.state).toBe('LEASED');
     expect((await completeWork({ workItemId: held!.workItemId, workerId: fleet.id, leaseId: held!.leaseId, leaseGeneration: held!.leaseGeneration })).ok).toBe(true);
