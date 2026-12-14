@@ -1416,11 +1416,10 @@ function dollars(text: string): number | null {
 }
 
 /** Read one reserved-project bootstrap chain without exposing the question or packet content. */
-export async function standingBootstrapLines(projectId: string): Promise<string[]> {
-  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error('Standing bootstrap requires the reserved --project.');
+async function standingRoundLineage(projectId: string, purpose: 'BOOTSTRAP' | 'SCAN') {
   const { parseJson } = await import('../server/repos/util.ts');
-  const bootstrap = await getDb().get<{
-    id: string; purpose: string; state: string; opened_at: string;
+  const row = await getDb().get<{
+    id: string; purpose: string; state: string; opened_at: string; node_id: string | null; bucket_id: string | null; round: number;
     candidate_id: string | null; candidate_state: string | null; judgment: string | null;
     priority: string | null; ordinal: number | null; reason: string | null;
     candidate_created_at: string | null; candidate_updated_at: string | null;
@@ -1429,17 +1428,19 @@ export async function standingBootstrapLines(projectId: string): Promise<string[
     orchestration_id: string | null; packet_state: string | null;
     packet_created_at: string | null; packet_updated_at: string | null; packet_completed_at: string | null;
   }>(
-    `SELECT r.id, r.purpose, r.state, r.opened_at, c.id AS candidate_id, c.state AS candidate_state, c.judgment,
+    `SELECT r.id, r.purpose, r.state, r.opened_at, r.node_id, r.bucket_id, r.round, c.id AS candidate_id, c.state AS candidate_state, c.judgment,
             c.priority, c.ordinal, c.reason, c.created_at AS candidate_created_at, c.updated_at AS candidate_updated_at,
             m.id AS mission_id, m.state AS mission_state, m.created_at AS mission_created_at,
             m.updated_at AS mission_updated_at, m.completed_at AS mission_completed_at,
             o.id AS orchestration_id, o.status AS packet_state, o.created_at AS packet_created_at,
             o.updated_at AS packet_updated_at, o.completed_at AS packet_completed_at
        FROM (
-         SELECT id, project_id, purpose, state, opened_at, candidate_id
+         SELECT id, project_id, purpose, state, opened_at, node_id, bucket_id, round, candidate_id
            FROM industry_rounds
-          WHERE project_id = ? AND COALESCE(node_id, '-') = '-' AND purpose = 'BOOTSTRAP' AND cash_mode_id IS NULL
-            AND COALESCE(bucket_id, '-') = '-' AND COALESCE(opportunity_id, '-') = '-'
+          WHERE project_id = ? AND purpose = ? AND cash_mode_id IS NULL
+            AND ${purpose === 'BOOTSTRAP'
+              ? "COALESCE(node_id, '-') = '-' AND COALESCE(bucket_id, '-') = '-' AND COALESCE(opportunity_id, '-') = '-'"
+              : 'node_id IS NOT NULL'}
           ORDER BY opened_at DESC, round DESC, id DESC LIMIT 1
        ) r
        LEFT JOIN russell_candidates c ON c.id = r.candidate_id AND c.project_id = r.project_id
@@ -1449,45 +1450,56 @@ export async function standingBootstrapLines(projectId: string): Promise<string[
           ORDER BY attempt DESC, created_at DESC, id DESC LIMIT 1
        )
        LEFT JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = r.project_id AND o.fixture = 0`,
-    [projectId],
+    [projectId, purpose],
   );
-  const decision = parseJson<Record<string, unknown> | null>(bootstrap?.judgment, null);
+  const decision = parseJson<Record<string, unknown> | null>(row?.judgment, null);
   const spec = decision?.['missionSpec'];
   const bounded = (value: unknown): string | null => typeof value === 'string' ? value.slice(0, 300) : null;
-  const lineage = bootstrap ? {
-    round: { id: bootstrap.id, purpose: bootstrap.purpose, state: bootstrap.state, openedAt: bootstrap.opened_at },
-    candidate: bootstrap.candidate_id ? {
-      id: bootstrap.candidate_id, state: bootstrap.candidate_state,
-      priority: bootstrap.priority, ordinal: bootstrap.ordinal, reason: bounded(bootstrap.reason),
+  return row ? {
+    round: { id: row.id, purpose: row.purpose, state: row.state, openedAt: row.opened_at,
+      ...(purpose === 'SCAN' ? { nodeId: row.node_id, bucketId: row.bucket_id, number: row.round } : {}),
+    },
+    candidate: row.candidate_id ? {
+      id: row.candidate_id, state: row.candidate_state,
+      priority: row.priority, ordinal: row.ordinal, reason: bounded(row.reason),
       judgment: {
         decidedBy: bounded(decision?.['decidedBy']),
         refusal: bounded(decision?.['refusal']),
         blockedBy: bounded(decision?.['blockedBy']),
       },
       missionSpecPresent: !!spec && typeof spec === 'object' && !Array.isArray(spec),
-      createdAt: bootstrap.candidate_created_at, updatedAt: bootstrap.candidate_updated_at,
+      createdAt: row.candidate_created_at, updatedAt: row.candidate_updated_at,
     } : null,
-    mission: bootstrap.mission_id ? {
-      id: bootstrap.mission_id, state: bootstrap.mission_state,
-      createdAt: bootstrap.mission_created_at, updatedAt: bootstrap.mission_updated_at, completedAt: bootstrap.mission_completed_at,
-      orchestrationId: bootstrap.orchestration_id,
-      packet: bootstrap.orchestration_id ? {
-        state: bootstrap.packet_state,
-        createdAt: bootstrap.packet_created_at, updatedAt: bootstrap.packet_updated_at, completedAt: bootstrap.packet_completed_at,
+    mission: row.mission_id ? {
+      id: row.mission_id, state: row.mission_state,
+      createdAt: row.mission_created_at, updatedAt: row.mission_updated_at, completedAt: row.mission_completed_at,
+      orchestrationId: row.orchestration_id,
+      packet: row.orchestration_id ? {
+        state: row.packet_state,
+        createdAt: row.packet_created_at, updatedAt: row.packet_updated_at, completedAt: row.packet_completed_at,
       } : null,
     } : null,
   } : null;
+}
+
+export async function standingBootstrapLines(projectId: string): Promise<string[]> {
+  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error('Standing bootstrap requires the reserved --project.');
+  const bootstrap = await standingRoundLineage(projectId, 'BOOTSTRAP');
+  const scan = await standingRoundLineage(projectId, 'SCAN');
   const { researchMissionSlots } = await import('../server/services/russell/launch.ts');
   const { launchableInProject } = await import('../server/services/russell/loop.ts');
-  const candidateId = bootstrap?.candidate_id ?? null;
+  const candidateId = bootstrap?.candidate?.id ?? null;
   const slots = await researchMissionSlots(projectId).catch(() => ({ error: 'STANDING_SLOT_READ_FAILED' }));
-  const eligible = candidateId === null ? false : await launchableInProject(projectId, candidateId)
+  const lookup = (id: string | null) => id === null ? false : launchableInProject(projectId, id)
     .then((count) => count === 1)
     .catch(() => ({ error: 'LAUNCH_ELIGIBILITY_READ_FAILED' }));
+  const eligible = await lookup(candidateId);
+  const scanEligible = await lookup(scan?.candidate?.id ?? null);
   return [
     `GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`,
     `GB2_LAUNCH ${JSON.stringify({ projectId, candidateId, slots, eligible })}`,
-    `GB2_BOOTSTRAP ${JSON.stringify(lineage)}`,
+    `GB2_SCAN ${JSON.stringify(scan ? { ...scan, eligible: scanEligible } : null)}`,
+    `GB2_BOOTSTRAP ${JSON.stringify(bootstrap)}`,
   ];
 }
 

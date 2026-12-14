@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
-import { openIndustryRound } from '../server/repos/industry.ts';
+import { createNode, openIndustryRound } from '../server/repos/industry.ts';
 import { listLayers } from '../server/repos/layers.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createOrchestration } from '../server/repos/research.ts';
@@ -100,4 +100,30 @@ it('reports the reserved bootstrap before a packet exists and refuses cross-proj
   await getDb().run('UPDATE russell_missions SET project_id = ? WHERE id = ?', [reserved, mission.id]);
   await getDb().run('UPDATE russell_candidates SET project_id = ? WHERE id = ?', [projectId, candidate.id]);
   expect(await bootstrap()).toEqual({ round: exactRound, candidate: null, mission: null });
+});
+
+it('reads the latest standing SCAN before and after a mission is linked', async () => {
+  await freshProject();
+  const projectId = SYSTEM_COMMERCIAL_PROJECT_ID;
+  await createProject({ name: 'Standing commercial research', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, projectId);
+  const scan = async () => {
+    const line = (await standingBootstrapLines(projectId)).find((entry) => entry.startsWith('GB2_SCAN '))!;
+    return JSON.parse(line.slice('GB2_SCAN '.length));
+  };
+  expect(await scan()).toBeNull();
+  const { node } = await createNode({ projectId, parentId: null, kind: 'SECTOR', name: 'Fixture industry', origin: 'SEED' });
+  const candidate = await createCandidate({ projectId, title: 'Fixture scan', statement: 'Find a sourced commercial opening.' });
+  const { round } = await openIndustryRound({
+    projectId, purpose: 'SCAN', nodeId: node.id, bucketId: 'fixture', cashModeId: null, candidateId: candidate.id, round: 1,
+  });
+  expect(await scan()).toMatchObject({
+    round: { id: round.id, nodeId: node.id, purpose: 'SCAN', state: 'OPEN', number: 1 },
+    candidate: { id: candidate.id, state: 'CAPTURED' }, mission: null, eligible: false,
+  });
+  const { mission } = await launchMission({
+    projectId, visibility: 'SHARED', objective: 'Fixture scan', whyNow: 'Test', idempotencyKey: 'scan-report', candidateId: candidate.id,
+  });
+  expect(await scan()).toMatchObject({
+    round: { id: round.id }, candidate: { id: candidate.id }, mission: { id: mission.id, state: 'PLANNED', packet: null },
+  });
 });
