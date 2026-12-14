@@ -838,6 +838,9 @@ export async function runResearchFunnel(
   const projectId = await goalProject(goalId);
   if (!projectId) return { goalId, recorded: false, reason: 'the goal names no project' };
   const memory = await import('../failureMemory/cycles.ts');
+  // The contract is brought to the stored goal's terms first (its owner, `correctContractDrift`), as planning's
+  // continuation does, so the check below judges a repaired contract rather than re-detecting the same drift each pass.
+  await (await import('../planning/sessionPlanning.ts')).correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   // Failure memory, ASSIGNMENT: research is allocated against the goal's own terms, never another goal's (R22).
   await memory.termsSourcedAtAssignment('RESEARCH', goalId, projectId, 'research_funnel');
   /*
