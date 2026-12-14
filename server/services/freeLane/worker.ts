@@ -4052,6 +4052,7 @@ async function takeOneWith(
   const admit = async (item: WorkItemRow, noteProducerRefusal: () => void) => {
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
+    const standingCheck = systemCommercial && checkingRole(item);
     if (reading && item.work_type === 'RESEARCH_VERIFY') {
       reading.meter.verifierOffers += 1;
       if (standingVerifier) reading.meter.standingVerifierOffers += 1;
@@ -4133,9 +4134,9 @@ async function takeOneWith(
       if (!('held' in decided) && producers) producersOf.set(item.id, producers);
       return { ...decided, alternate, alternateHeld };
     };
-    if (standingVerifier) {
-      // The configured verifier's route may have produced this fragment on
-      // fallback. Gate the route that can actually check it independently.
+    if (standingCheck) {
+      // Gate the actual independent route. The default may have produced the
+      // fragment or synthesis, and the replacement may be cooling for this item.
       const decided = await resolveCheckingRoute();
       if ('held' in decided) {
         return refuse(decided.held, decided.alternateHeld ? 'INDEPENDENT_ALTERNATE_HELD' : 'NO_INDEPENDENT_MODEL', decided.alternate ?? undefined);
@@ -4146,7 +4147,7 @@ async function takeOneWith(
     if (held) return refuse(held, 'ROUTE_HELD_OR_COOLING', defaultRoute);
     // The verifier cannot take this fragment, so there is no peer slot to defer to.
     const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
-    const knownProducers = standingVerifier ? producersOf.get(item.id) : undefined;
+    const knownProducers = standingCheck ? producersOf.get(item.id) : undefined;
     const eligibleRoutes = knownProducers ? eligibleModels.filter((model) => !knownProducers.has(model)) : eligibleModels;
     const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleRoutes, unfit, otherHold);
     if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
@@ -4181,7 +4182,7 @@ async function takeOneWith(
     }
     if (!(await freeLaneAdmits(item))) return refuse('not free-lane work', 'NOT_FREE_LANE_WORK', defaultRoute);
     let route = defaultRoute;
-    if (!standingVerifier && (systemCommercial || config.models.length >= 2) && checkingRole(item)) {
+    if (!standingCheck && config.models.length >= 2 && checkingRole(item)) {
       const decided = await resolveCheckingRoute();
       if ('held' in decided) return { ok: false, reason: decided.held };
       route = decided.route;
