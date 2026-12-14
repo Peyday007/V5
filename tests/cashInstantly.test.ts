@@ -38,7 +38,7 @@ const OWNERS = '1d3cf504-fa08-403b-aa5c-b50d44958f0c';
 
 interface Call { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> }
 
-function fakeInstantly(options: { brainCampaign?: { id: string; status: number } | null; leadStatus?: number; replies?: Record<string, unknown>[] } = {}) {
+function fakeInstantly(options: { brainCampaign?: { id: string; status: number } | null; leadStatus?: number; replies?: Record<string, unknown>[]; accountsUnavailable?: boolean; campaignsUnavailable?: boolean; emptyAccounts?: boolean } = {}) {
   const calls: Call[] = [];
   let brain = options.brainCampaign ?? null;
   const fetchImpl: FetchLike = async (url, init) => {
@@ -48,8 +48,9 @@ function fakeInstantly(options: { brainCampaign?: { id: string; status: number }
     calls.push({ method: String(init.method), path, headers: init.headers as Record<string, string>, body });
     const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status });
     if (path.startsWith('/accounts')) {
+      if (options.accountsUnavailable) return json(503, {});
       return json(200, {
-        items: [
+        items: options.emptyAccounts ? [] : [
           { email: 'a@ventureprodigy.example', status: 1, warmup_status: 1, daily_limit: 90 },
           { email: 'b@aligninspiration.example', status: 1, warmup_status: 1, daily_limit: 90 },
           { email: 'c@cleanflow.example', status: 1, warmup_status: -1, daily_limit: 15 },
@@ -58,6 +59,7 @@ function fakeInstantly(options: { brainCampaign?: { id: string; status: number }
       });
     }
     if (path.startsWith('/campaigns') && init.method === 'GET') {
+      if (options.campaignsUnavailable) return json(503, {});
       return json(200, { items: [{ id: OWNERS, name: 'AI Dispatch', status: 1 }, ...(brain ? [{ id: brain.id, name: BRAIN_CAMPAIGN_NAME, status: brain.status }] : [])] });
     }
     if (path === '/campaigns' && init.method === 'POST') {
@@ -147,6 +149,28 @@ describe('reading the workspace sends nothing', () => {
     expect(fake.calls.some((c) => c.path.includes('/activate'))).toBe(false);
   });
 
+  it('reads and caches capacity from accounts even when the campaign listing is unavailable', async () => {
+    const fake = fakeInstantly({ campaignsUnavailable: true });
+    const options = { fetch: fake.fetchImpl, env: ENV };
+    expect(await instantlyCapacity({ ...options, now: 1_000 })).toEqual({ perDay: 180, accounts: 2 });
+    expect(await instantlyCapacity({ ...options, now: 1_000 + 9 * 60_000 })).toEqual({ perDay: 180, accounts: 2 });
+    expect(await instantlyCapacity({ ...options, now: 1_000 + 10 * 60_000 })).toEqual({ perDay: 180, accounts: 2 });
+    expect(fake.calls.map(({ method, path }) => [method, path])).toEqual([
+      ['GET', '/accounts?limit=100'], ['GET', '/accounts?limit=100'],
+    ]);
+
+    expect(await readInstantlyWorkspace(options)).toMatchObject({ ok: false, reason: expect.stringMatching(/^reading campaigns:/) });
+    expect(fake.calls.at(-1)?.path).toBe('/campaigns?limit=100');
+  });
+
+  it.each([{ accountsUnavailable: true }, { emptyAccounts: true }])('caches null for accounts with %j', async (failure) => {
+    const fake = fakeInstantly(failure);
+    const options = { fetch: fake.fetchImpl, env: ENV };
+    expect(await instantlyCapacity({ ...options, now: 1_000 })).toBeNull();
+    expect(await instantlyCapacity({ ...options, now: 1_000 + 9 * 60_000 })).toBeNull();
+    expect(fake.calls.map(({ method, path }) => [method, path])).toEqual([['GET', '/accounts?limit=100']]);
+  });
+
   it('feeds the measured capacity to the quant engine as the top of the swept range, never as Brain\'s own figure', async () => {
     const fake = fakeInstantly();
     const capacity = await instantlyCapacity({ fetch: fake.fetchImpl, env: ENV });
@@ -156,7 +180,9 @@ describe('reading the workspace sends nothing', () => {
     expect(portfolio.limits.contactsPerDay.high).toBe(180);
     expect(portfolio.limits.contactsPerDay.source).toMatch(/measured: up to 180\/day on 2 healthy Instantly accounts \(shared\)/);
     // Not Instantly: no request at all.
+    const before = fake.calls.length;
     expect(await instantlyCapacity({ fetch: fake.fetchImpl, env: {} as NodeJS.ProcessEnv })).toBeNull();
+    expect(fake.calls).toHaveLength(before);
   });
 });
 

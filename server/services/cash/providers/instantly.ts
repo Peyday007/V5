@@ -122,14 +122,11 @@ async function paged(ctx: Ctx, path: string): Promise<{ rows: Record<string, unk
   return { rows, error: null };
 }
 
-/** Accounts and campaigns, read only. Never sends, never changes anything. */
-export async function readInstantlyWorkspace(options: { fetch?: FetchLike; env?: NodeJS.ProcessEnv } = {}): Promise<{ ok: true; workspace: InstantlyWorkspace } | { ok: false; reason: string }> {
-  const ctx = ctxOf(options);
-  if (!secretValue(INSTANTLY_KEY_ENV, ctx.env)) return { ok: false, reason: `${INSTANTLY_KEY_ENV} is not configured` };
+type InstantlyAccounts = Pick<InstantlyWorkspace, 'accounts' | 'dailyCapacity' | 'healthyAccounts'>;
+
+async function readInstantlyAccounts(ctx: Ctx): Promise<{ ok: true; workspace: InstantlyAccounts } | { ok: false; reason: string }> {
   const accounts = await paged(ctx, '/accounts');
   if (accounts.error) return { ok: false, reason: `reading sending accounts: ${accounts.error}` };
-  const campaigns = await paged(ctx, '/campaigns');
-  if (campaigns.error) return { ok: false, reason: `reading campaigns: ${campaigns.error}` };
   const acc = accounts.rows
     .filter((one) => typeof one.email === 'string')
     .map((one) => {
@@ -143,11 +140,27 @@ export async function readInstantlyWorkspace(options: { fetch?: FetchLike; env?:
     ok: true,
     workspace: {
       accounts: acc,
+      dailyCapacity: healthy.reduce((sum, one) => sum + (one.dailyLimit ?? 0), 0),
+      healthyAccounts: healthy.map((one) => one.email),
+    },
+  };
+}
+
+/** Accounts and campaigns, read only. Never sends, never changes anything. */
+export async function readInstantlyWorkspace(options: { fetch?: FetchLike; env?: NodeJS.ProcessEnv } = {}): Promise<{ ok: true; workspace: InstantlyWorkspace } | { ok: false; reason: string }> {
+  const ctx = ctxOf(options);
+  if (!secretValue(INSTANTLY_KEY_ENV, ctx.env)) return { ok: false, reason: `${INSTANTLY_KEY_ENV} is not configured` };
+  const accounts = await readInstantlyAccounts(ctx);
+  if (!accounts.ok) return accounts;
+  const campaigns = await paged(ctx, '/campaigns');
+  if (campaigns.error) return { ok: false, reason: `reading campaigns: ${campaigns.error}` };
+  return {
+    ok: true,
+    workspace: {
+      ...accounts.workspace,
       campaigns: campaigns.rows
         .filter((one) => typeof one.id === 'string')
         .map((one) => ({ id: String(one.id), name: String(one.name ?? ''), status: Number(one.status), brains: String(one.name ?? '').startsWith(BRAIN_CAMPAIGN_PREFIX) })),
-      dailyCapacity: healthy.reduce((sum, one) => sum + (one.dailyLimit ?? 0), 0),
-      healthyAccounts: healthy.map((one) => one.email),
     },
   };
 }
@@ -168,16 +181,16 @@ export async function instantlyCapacity(options: { fetch?: FetchLike; env?: Node
   if (reading.provider !== 'instantly' || !reading.configured) return null;
   const now = options.now ?? Date.now();
   if (cachedCapacity && now - cachedCapacity.at < CAPACITY_FRESH_MS) return cachedCapacity.value;
-  const read = await readInstantlyWorkspace(options).catch(() => ({ ok: false as const, reason: 'unreadable' }));
+  const read = await readInstantlyAccounts(ctxOf(options)).catch(() => ({ ok: false as const, reason: 'unreadable' }));
   const value = read.ok && read.workspace.dailyCapacity > 0 ? { perDay: read.workspace.dailyCapacity, accounts: read.workspace.healthyAccounts.length } : null;
   cachedCapacity = { at: now, value };
   return value;
 }
 
 /**
- * The sending accounts in good standing out of all of them, from the same fresh workspace
- * reading `instantlyCapacity` uses: the reputation stage of an outreach funnel. Null when
- * Instantly is not the configured provider or cannot be read.
+ * The sending accounts in good standing out of all of them, using the same account
+ * eligibility rules as `instantlyCapacity`. Null when Instantly is not the configured
+ * provider or cannot be read.
  */
 export async function instantlySendingStanding(options: { fetch?: FetchLike; env?: NodeJS.ProcessEnv; now?: number } = {}): Promise<{ perDay: number; healthyAccounts: number; totalAccounts: number } | null> {
   const env = options.env ?? process.env;
