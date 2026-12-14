@@ -840,7 +840,15 @@ export async function runResearchFunnel(
   const memory = await import('../failureMemory/cycles.ts');
   // The contract is brought to the stored goal's terms first (its owner, `correctContractDrift`), as planning's
   // continuation does, so the check below judges a repaired contract rather than re-detecting the same drift each pass.
-  await (await import('../planning/sessionPlanning.ts')).correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  // Only when something the correction reads has changed since it last ran clean (`driftInputs`): an unchanged goal and
+  // contract cannot have drifted, and the full read is not repeated on every pass.
+  const driftKey = await driftInputs(goalId);
+  if (driftKey === null || driftCorrectedFor.get(goalId) !== driftKey) {
+    const corrected = await (await import('../planning/sessionPlanning.ts')).correctContractDrift(goalId).then(() => true, (error: unknown) => { console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return false; });
+    // The fingerprint after the correction (it may have written a new contract version); a failed correction is retried.
+    const after = corrected ? await driftInputs(goalId) : null;
+    if (after !== null) driftCorrectedFor.set(goalId, after); else driftCorrectedFor.delete(goalId);
+  }
   // Failure memory, ASSIGNMENT: research is allocated against the goal's own terms, never another goal's (R22).
   await memory.termsSourcedAtAssignment('RESEARCH', goalId, projectId, 'research_funnel');
   /*
@@ -965,6 +973,27 @@ export async function runResearchFunnel(
 }
 
 /** The goal's own words: what the referee reads to judge what a pass would optimize. Never another goal's. */
+/** Per goal: the `driftInputs` fingerprint at which `correctContractDrift` last ran without error (a restart re-reads once). */
+const driftCorrectedFor = new Map<string, string>();
+
+/**
+ * Everything `correctContractDrift` reads, in three narrow reads: the stored goal's words and resources (its exclusions
+ * and physical-work limit), the active sprint objective its exclusions include (`goalExclusions`), and the id of the
+ * latest contract version. Null when it cannot be read — the correction then runs, as it always did.
+ */
+async function driftInputs(goalId: string): Promise<string | null> {
+  try {
+    const row = await getDb().get<{ title: string | null; intent: string | null; outcome: string | null; target_resources: string | null; target_project_id: string | null }>(
+      'SELECT title, intent, outcome, target_resources, target_project_id FROM workstreams WHERE id = ?', [goalId]);
+    if (!row) return null;
+    const mode = row.target_project_id ? await getDb().get<{ state: string | null; objective: string | null }>('SELECT state, objective FROM cash_modes WHERE project_id = ?', [row.target_project_id]) : undefined;
+    const [contract] = await workstreamEventsOfKind(goalId, 'PLANNING_CONTRACT', '1970-01-01T00:00:00.000Z', 1);
+    return JSON.stringify([row.title, row.intent, row.outcome, row.target_resources, row.target_project_id, mode?.state ?? null, mode?.objective ?? null, contract?.id ?? null]);
+  } catch {
+    return null;
+  }
+}
+
 async function goalWords(goalId: string): Promise<string> {
   const row = await getDb().get<{ title: string | null; intent: string | null }>('SELECT title, intent FROM workstreams WHERE id = ?', [goalId]).catch(() => undefined);
   return [row?.title, row?.intent].filter(Boolean).join(' — ');
