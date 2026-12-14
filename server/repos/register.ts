@@ -346,6 +346,36 @@ export async function workstreamEventsOfKind(workstreamId: string, kind: string,
   return rows.map(mapEvent);
 }
 
+/**
+ * Matching events within each workstream's newest overall window, in input
+ * workstream order. Limit each indexed history before applying the kind filter.
+ */
+export async function recentWorkstreamEventDetailsOfKind(
+  workstreamIds: readonly string[],
+  kind: string,
+  limit: number,
+): Promise<Pick<WorkstreamEvent, 'detail' | 'createdAt'>[]> {
+  const results: Pick<WorkstreamEvent, 'detail' | 'createdAt'>[] = [];
+  const batchSize = 64;
+  for (let offset = 0; offset < workstreamIds.length; offset += batchSize) {
+    const batch = workstreamIds.slice(offset, offset + batchSize);
+    const reads = batch.map((_, order) =>
+      `SELECT ${order} AS goal_order, id, created_at
+         FROM (SELECT id, kind, created_at FROM workstream_events
+               WHERE workstream_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) AS recent
+        WHERE kind = ?`);
+    const rows = await getDb().all<Pick<WorkstreamEventRow, 'detail' | 'created_at'>>(
+      `SELECT e.detail, selected.created_at
+         FROM (${reads.join(' UNION ALL ')}) AS selected
+         JOIN workstream_events e ON e.id = selected.id
+        ORDER BY selected.goal_order ASC, selected.created_at DESC, selected.id DESC`,
+      batch.flatMap((id) => [id, limit, kind]),
+    );
+    for (const row of rows) results.push({ detail: parseJson<Record<string, unknown>>(row.detail, {}), createdAt: row.created_at });
+  }
+  return results;
+}
+
 export async function listWorkstreamEvents(
   workstreamId: string,
   limit = 50,

@@ -7,7 +7,8 @@
  * remedy with no lever (model routing) never holds a lane for ever, so a lane
  * whose applied changes were measured can reach a capacity decision again.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getDb } from '../server/db/database.ts';
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createWorkstream, listWorkstreamEvents } from '../server/repos/register.ts';
@@ -167,6 +168,50 @@ describe('on production rows', () => {
   beforeEach(async () => {
     projectId = (await freshProject()).project.id;
     ownerId = (await createUser({ email: `remedy-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+  });
+
+  it('reads remedies together without widening each goal’s newest 500 events', async () => {
+    const first = await createWorkstream({ projectId, title: 'First', intent: 'First.', purpose: 'REVENUE_DIRECT', createdByUserId: ownerId });
+    const second = await createWorkstream({ projectId, title: 'Second', intent: 'Second.', purpose: 'REVENUE_DIRECT', createdByUserId: ownerId });
+    const boundaryAt = '2026-01-01T00:00:00.000Z';
+    const recentAt = '2026-01-03T00:00:00.000Z';
+    const write = (id: string, workstreamId: string, ref: unknown, at: string) => getDb().run(
+      `INSERT INTO workstream_events (id, workstream_id, kind, summary, detail, actor_ref, created_at)
+       VALUES (?, ?, ?, 'applied remedy', ?, 'BRAIN', ?)`,
+      [id, workstreamId, RESEARCH_REMEDY_APPLIED_EVENT, JSON.stringify({ lane: 'free-lane', remedy: 'QUESTION_DESIGN', ref }), at],
+    );
+    await getDb().run(
+      `WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 497)
+       INSERT INTO workstream_events (id, workstream_id, kind, summary, detail, actor_ref, created_at)
+       SELECT 'filler-' || CAST(n AS TEXT), ?, 'UNRELATED', 'other event', '{}', 'BRAIN', ? FROM numbers`,
+      [first.id, '2026-01-02T00:00:00.000Z'],
+    );
+    await write('a-boundary', first.id, 'outside-cap', boundaryAt);
+    await write('z-boundary', first.id, 'inside-cap', boundaryAt);
+    await write('recent', first.id, 'recent', recentAt);
+    await write('malformed', first.id, 42, recentAt);
+    await write('second', second.id, 'second', boundaryAt);
+
+    const ports = await productionResearchAllocationPorts();
+    const queries = vi.spyOn(getDb(), 'all');
+    try {
+      expect(await ports.appliedRemedies!([second.id, first.id, second.id])).toEqual([
+        { lane: 'free-lane', remedy: 'QUESTION_DESIGN', ref: 'second', appliedAt: boundaryAt },
+        { lane: 'free-lane', remedy: 'QUESTION_DESIGN', ref: 'recent', appliedAt: recentAt },
+        { lane: 'free-lane', remedy: 'QUESTION_DESIGN', ref: 'inside-cap', appliedAt: boundaryAt },
+        { lane: 'free-lane', remedy: 'QUESTION_DESIGN', ref: 'second', appliedAt: boundaryAt },
+      ]);
+      expect(await ports.appliedRemedies!([])).toEqual([]);
+      expect(queries.mock.calls).toHaveLength(1);
+      await expect(queries.mock.results[0]!.value).resolves.toHaveLength(5);
+
+      queries.mockClear();
+      const many = await ports.appliedRemedies!([...Array<string>(64).fill(second.id), first.id]);
+      expect(many.map((event) => event.ref)).toEqual([...Array<string>(64).fill('second'), 'recent', 'inside-cap']);
+      expect(queries.mock.calls).toHaveLength(2);
+    } finally {
+      queries.mockRestore();
+    }
   });
 
   it('records an applied remedy on each goal, and the goal’s question builders read it into their questions', async () => {

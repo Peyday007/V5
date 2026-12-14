@@ -199,6 +199,25 @@ describe('the pass records what it compared, on a change only', () => {
     expect(checkCapabilityComparison({ program: { id: 'fpg', map, mapVersion: 3 }, events: recorded }).ok).toBe(true);
   });
 
+  it('uses one transition snapshot for the approved programs and still records each review', async () => {
+    const { p, recorded } = ports([]);
+    const [first] = await p.programs();
+    const direct = vi.spyOn(p, 'promotedHere');
+    const snapshot = vi.fn(async () => new Map([['fpg', new Set<string>()], ['second', new Set<string>()]]));
+    await reconcilePreparedCapabilities({
+      ...p,
+      programs: async () => [first!, { ...first!, id: 'second' }],
+      promotedByProgram: snapshot,
+    });
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot).toHaveBeenCalledWith(['fpg', 'second']);
+    expect(direct).not.toHaveBeenCalled();
+    expect(recorded.map((r) => [r.kind, r.detail.programId])).toEqual([
+      [CAPABILITY_EVENT_KINDS.reviewed, 'fpg'],
+      [CAPABILITY_EVENT_KINDS.reviewed, 'second'],
+    ]);
+  });
+
   it('demotes a requirement it promoted once no need is blocked on it, and records the re-examination', async () => {
     const live: RequirementMap = { requirements: [requirement('pay', { paths: ['server/services/cash/providers/stripe.ts'] }), unrelated], context: [] };
     const { p, recorded } = ports([], new Set(['pay']), live);
@@ -274,4 +293,53 @@ describe('newest-event reads on the real store', () => {
     await recordFactoryEvent({ kind: REGISTER_EVENT_KINDS.current, evidenceClass: 'MEASURED', detail: { fingerprint: 'second' } });
     expect((await (await productionRegisterPorts()).latest())?.detail.fingerprint).toBe('second');
   });
+  it('shares one transition scan across programs while keeping review reads live', async () => {
+    const db = getDb();
+    const at = '2026-10-04T00:00:00.000Z';
+    const add = (id: string, kind: string, detail: unknown) => db.run(
+      'INSERT INTO factory_events (id, kind, detail, at) VALUES (?, ?, ?, ?)',
+      [id, kind, JSON.stringify(detail), at],
+    );
+    await add('picked-old-review', CAPABILITY_EVENT_KINDS.reviewed, { programId: 'picked', fingerprint: 'old' });
+    await add('picked-promoted', CAPABILITY_EVENT_KINDS.promoted, { programId: 'picked', requirement: 'remaining' });
+    await add('picked-toggle', CAPABILITY_EVENT_KINDS.promoted, { programId: 'picked', requirement: 'toggled' });
+    await add('picked-demoted', CAPABILITY_EVENT_KINDS.demoted, { programId: 'picked', requirement: 'toggled' });
+    await add('picked-nonstring', CAPABILITY_EVENT_KINDS.promoted, { programId: 'picked', requirement: 3 });
+    await add('picked-new-review', CAPABILITY_EVENT_KINDS.reviewed, { programId: 'picked', fingerprint: 'new', evidence: 'embedded\u0000terminator' });
+    for (const kind of [CAPABILITY_EVENT_KINDS.promoted, CAPABILITY_EVENT_KINDS.reviewed]) {
+      await db.run(
+        `INSERT INTO factory_events (id, kind, detail, at)
+         SELECT 'unrelated-' || ? || '-' || n, ?, ?, ? FROM (
+           WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 5200)
+           SELECT n FROM numbers
+         ) fixture`,
+        [kind, kind, JSON.stringify({ programId: 'other', requirement: 'remaining', fingerprint: 'unrelated' }), at],
+      );
+    }
+    await db.run('INSERT INTO factory_events (id, kind, detail, at) VALUES (?, ?, ?, ?)',
+      ['bad-detail', CAPABILITY_EVENT_KINDS.reviewed, '{broken', at]);
+
+    const native = await productionCapabilityPorts();
+    const reads = vi.spyOn(db, 'all');
+    try {
+      expect([...(await native.promotedHere('picked'))]).toEqual(['remaining']);
+      expect([...(await native.promotedHere('other'))]).toEqual(['remaining']);
+      const direct = reads.mock.calls.length;
+      reads.mockClear();
+
+      const batch = await native.promotedByProgram?.(['picked', 'other']);
+      expect(batch).toEqual(new Map([['picked', new Set(['remaining'])], ['other', new Set(['remaining'])]]));
+      const batched = reads.mock.calls.length;
+      expect(direct).toBe(22);
+      expect(batched).toBe(11);
+      expect(await native.latestReview?.('picked')).toBe('new');
+      expect(await native.latestReview?.('other')).toBe('unrelated');
+      await add('picked-later-demotion', CAPABILITY_EVENT_KINDS.demoted, { programId: 'picked', requirement: 'remaining' });
+      expect([...(await native.promotedHere('picked'))]).toEqual([]);
+    } finally {
+      reads.mockRestore();
+    }
+
+  });
+
 });
