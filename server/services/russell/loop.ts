@@ -4588,6 +4588,9 @@ export function startGoalPlans(
     'goal-plans',
     async (mayBegin) => {
       goalPlanningRuntime.checkpoint = { at, decision: 'STARTED' };
+      // A later ordinary pass replaces the current heartbeat receipt. Keep
+      // its immediate predecessor so guard expiry and relief remain visible.
+      goalPlanningRuntime.previousPass = previous ?? undefined;
       goalPlanningRuntime.pass = pass;
       try {
         await run(options, mayBegin);
