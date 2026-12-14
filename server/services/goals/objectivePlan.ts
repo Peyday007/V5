@@ -2080,13 +2080,14 @@ async function ask<T>(
   prompt: string,
   accept: (answer: string, onRefused: (category: FormatRefusal) => void) => T | null,
   retryNoProgress?: (value: T) => string | null,
+  initialFormatRetry?: string,
 ): Promise<{ ok: true; value: T } | { ok: false; unavailable: ModelUnavailable }> {
   let reason = 'the reading spent its budget before the call';
   let attempts = 0;
   let noProgress: { value: T; retryHint: string } | null = null;
   let firstCriticFailure: { route: string; overlappingWriterModels?: string[] } | undefined;
   const preferAlternateCritic = log.preferAlternateCritic ?? false;
-  let formatRetry: string | undefined;
+  let formatRetry = initialFormatRetry;
   for (let attempt = 0; attempt < OBJECTIVE_CALL_ATTEMPTS; attempt++) {
     const left = deadline - Date.now();
     if (left < (attempt === 0 ? 1 : OBJECTIVE_RETRY_MIN_MS)) break;
@@ -2265,6 +2266,7 @@ async function critique(
   evidence: ObjectiveEvidence[],
   strategies: ObjectiveStrategy[],
   requireDeliverableReview: boolean | 'per-strategy' = false,
+  previousRefusal?: CritiqueRefusal,
 ): Promise<{ ok: true; findings: Map<string, CritiqueFinding[]>; refuted: Map<string, RefutedFinding[]>; deliverableReviews: Map<string, DeliverableReview> } | { ok: false; unavailable: ModelUnavailable }> {
   const keys = new Set(strategies.map((s) => s.key));
   const ids = new Set(interp.constraints.map((c) => c.id));
@@ -2299,7 +2301,7 @@ async function critique(
         }
       }
       return { ...parsed, deliverableReviews };
-    });
+    }, undefined, previousRefusal ? criticFormatRetry(previousRefusal) : undefined);
   if (!answer.ok) return answer;
   log.refused += answer.value.refused;
   const out = new Map<string, CritiqueFinding[]>();
@@ -2840,10 +2842,18 @@ function pendingStructuralCritique(
       groundingSignature(draft) !== groundingSignature(checked.uncritiquedRevision)) return null;
   const attempts = Array.isArray(previous.calls.attempts) ? previous.calls.attempts as NonNullable<CallLog['attempts']> : [];
   // In a single-strategy re-critique the last answered reviser produced the stored draft.
-  const revision = attempts.findLast((attempt) => attempt?.role === 'REVISER' && attempt.outcome === 'ANSWERED');
+  const revisionIndex = attempts.findLastIndex((attempt) => attempt?.role === 'REVISER' && attempt.outcome === 'ANSWERED');
+  const revision = attempts[revisionIndex];
   const writer = revision && concreteWriter(revision);
   const writerRoutes = writerRoutesFrom(attempts, previous.calls.carriedWriterRoutes);
-  return !writer || writerRoutes.incomplete ? null : { previous, checked, draft, round, iterations, writerRoutes, writer };
+  if (!writer || writerRoutes.incomplete) return null;
+  // Only an allowlisted parser result for this exact draft can guide its resumed critique.
+  // A later transport failure supplies no formatting feedback and does not erase the refusal.
+  const refusal = attempts.slice(revisionIndex + 1).findLast((attempt) =>
+    attempt?.role === 'CRITIC' && attempt.outcome === 'REFUSED')?.refusalCategory;
+  const previousRefusal = refusal === 'EMPTY_ANSWER' || refusal === 'INVALID_JSON_OBJECT' || refusal === 'NO_FINDINGS_ARRAY'
+    ? refusal : undefined;
+  return { previous, checked, draft, round, iterations, writerRoutes, writer, previousRefusal };
 }
 
 interface Seed {
@@ -3113,7 +3123,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   // 3. Independent critique.
   const critiqueStarted = performance.now();
-  const first = await critique(model, log, deadline, interp, evidence, strategies, closedCase && 'per-strategy');
+  const first = await critique(model, log, deadline, interp, evidence, strategies, closedCase && 'per-strategy', resume?.previousRefusal);
   const initialTiming = { elapsedMs: Math.round(performance.now() - readingStarted), critiqueMs: Math.round(performance.now() - critiqueStarted) };
   if (!first.ok && resume) {
     return degraded(`${unavailableText(first.unavailable, 'the resumed re-critique')}: the revision was not critiqued, so no plan is judged`,
