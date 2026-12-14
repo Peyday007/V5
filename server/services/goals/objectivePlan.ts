@@ -2815,7 +2815,7 @@ function pendingStructuralCritique(
 ) {
   if (previous.verdict !== 'DEGRADED' || previous.decision.suppliedOrdinalRedo !== true ||
       !checkedContext || previous.decision.checkedRepairContext !== checkedContext ||
-      previous.decision.structuralCritiqueRetry || previous.strategies.length !== 1 || !previous.critique.length) return null;
+      previous.strategies.length !== 1 || !previous.critique.length) return null;
   const failed = previous.decision.failedRound as { stage?: string; round?: number } | undefined;
   const unavailable = previous.decision.unavailable as Partial<ModelUnavailable> | undefined;
   const iterations = previous.decision.iterations as RepairIteration[] | undefined;
@@ -2824,6 +2824,16 @@ function pendingStructuralCritique(
       !Number.isSafeInteger(round) || round < 2 || round > OBJECTIVE_MAX_REPAIR_ROUNDS ||
       !Array.isArray(iterations) || iterations.length !== round - 1 ||
       iterations.at(-1)?.round !== round - 1 || iterations.at(-1)?.stopped) return null;
+  // A resumed round can fail again, but it gets only one same-draft retry.
+  // Only an earlier retry that reached a checked round permits a later draft to resume.
+  const earlierRetry = previous.decision.structuralCritiqueRetry;
+  if (earlierRetry != null) {
+    const { predecessor, round: earlierRound } = earlierRetry as { predecessor?: unknown; round?: unknown };
+    if (typeof predecessor !== 'string' || !/^gor_[a-f0-9]{20}$/.test(predecessor) ||
+        typeof earlierRound !== 'number' || !Number.isSafeInteger(earlierRound) || earlierRound < 2 || earlierRound >= round ||
+        iterations[earlierRound - 1]?.round !== earlierRound ||
+        !previous.critique.some((entry) => (entry as { round?: unknown } | null)?.round === earlierRound)) return null;
+  }
   const checked = previous.strategies[0] as JudgedStrategy | undefined;
   const draft = parseStrategy(checked?.uncritiquedRevision, sources, 'S1', true);
   if (checked?.status !== 'REJECTED' || checked.strategy?.key !== 'S1' || !draft ||
