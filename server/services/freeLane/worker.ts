@@ -4103,11 +4103,12 @@ async function takeOneWith(
     const standingVerifyRoute = standingRoles?.verifyRoute;
     if (standingFragment && standingVerifyRoute && !routeHold(preferredRoute) &&
         !unfit.has(`${preferredRoute}|RESEARCH_VERIFY`) && !unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`) &&
-        !otherHold(standingVerifyRoute) &&
-        (otherHold(preferredRoute) || await failedHereBefore(item.id, preferredRoute)) &&
+        !otherHold(standingVerifyRoute) && !routeCooled.has(cooldownKey(standingVerifyRoute, item.id)) &&
+        (otherHold(preferredRoute) || routeCooled.has(cooldownKey(preferredRoute, item.id)) ||
+          await failedHereBefore(item.id, preferredRoute)) &&
         !(await failedHereBefore(item.id, standingVerifyRoute))) {
-      // Retry on the other free route without handing the lease to the verifier.
-      // That verifier can read the result on the original route of this item.
+      // A provider failure remains relevant after its timer ends, until the
+      // route actually recovers. Keep the principal and independence checks.
       defaultRoute = standingVerifyRoute;
     }
     const resolveCheckingRoute = async () => {

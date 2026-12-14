@@ -453,8 +453,14 @@ it('gives the native verifier a standing turn between ordinary verifier claims',
   });
 }, 30_000);
 
+it('uses the independent route pair after a producer provider cooldown elapses without recovery', async () => {
+  await verifyReservedFixture({
+    waitForPreferred: true, researchRoute: 'fixture-b', verifyRoute: 'fixture-a', producerProviderFailure: true,
+  });
+});
+
 async function verifyReservedFixture({
-  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog, nativeStandingTurn,
+  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog, nativeStandingTurn, producerProviderFailure,
 }: {
   waitForPreferred: boolean;
   researchRoute: string;
@@ -463,6 +469,7 @@ async function verifyReservedFixture({
   rankedBacklog?: boolean;
   scopedBacklog?: boolean;
   nativeStandingTurn?: boolean;
+  producerProviderFailure?: boolean;
 }): Promise<void> {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
@@ -478,6 +485,7 @@ async function verifyReservedFixture({
   const complete: Completer = async (_config, route, _system, prompt) => {
     if (prompt.includes('Name up to')) return JSON.stringify({ urls: [url] });
     if (prompt.includes('Extract the material claims')) {
+      if (refund && producerProviderFailure) throw new Error('cheap lane HTTP 429');
       if (refund) return '';
       extractionRoutes.push(route);
       return JSON.stringify({ claims: [
