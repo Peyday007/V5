@@ -651,7 +651,8 @@ describe('explicit supplied ordinal schedule redo', () => {
 
   it.each(['complete', 'new revision', 'unavailable', 'writer overlap', 'unknown critic',
     'unknown draft writer', 'changed inputs', 'changed governing intent',
-    'later distinct critic', 'later overlapping critic', 'later unknown critic', 'later unknown writer'] as const)(
+    'later distinct critic', 'later overlapping critic', 'later unknown critic', 'later unknown writer',
+    'format refusal', 'format refusal unavailable'] as const)(
     'resumes a frozen structural revision only through a fresh, independent review (%s)', async (result) => {
       const { project } = await freshProject();
       const goal = await createWorkstream({ projectId: project.id, title: 'Supplied schedule re-critique',
@@ -665,6 +666,9 @@ describe('explicit supplied ordinal schedule redo', () => {
       let writes = 0;
       const routes: string[] = [];
       let frozenPrompt: string | undefined;
+      const recoverFormat = result.startsWith('format refusal');
+      const invalidReply = '{"findings":[PRIVATE_FORMAT_FIXTURE';
+      const formatFeedback = 'The previous critique did not contain a valid JSON object. Return one JSON object matching the response format above. Include the findings array and every required deliverable review.';
       const followUp = result.startsWith('later ');
       const finalCheck = 'Record each checked packet before sealing.';
       const completer: Completer = async (_config, model, _system, prompt, options) => {
@@ -689,10 +693,18 @@ describe('explicit supplied ordinal schedule redo', () => {
           return JSON.stringify({ strategies: [strategy] });
         }
         if (mode === 'initial' && writes === 2) {
+          if (recoverFormat && model === 'critic-alt') throw new Error('cheap lane HTTP 429');
           frozenPrompt = prompt;
+          if (recoverFormat) return invalidReply;
           throw new Error('critic unavailable');
         }
         if (mode === 'retry' && !laterCritic) {
+          if (recoverFormat) {
+            expect(prompt).toBe(`${frozenPrompt}\n${formatFeedback}`);
+            expect(prompt).not.toContain(invalidReply);
+            if (result === 'format refusal unavailable') throw new Error('cheap lane HTTP 429');
+            return JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+          }
           expect(prompt).toBe(frozenPrompt);
           if (result === 'unavailable') throw new Error('still unavailable');
           if (followUp) return JSON.stringify({
@@ -711,6 +723,13 @@ describe('explicit supplied ordinal schedule redo', () => {
       expect(first.decision.checkedRepairContext).toEqual(expect.any(String));
       expect(routes).toEqual(['writer', 'critic', 'writer', 'critic', 'critic-alt']);
       expect(first.strategies[0]).toMatchObject({ status: 'REJECTED', uncritiquedRevision: { key: 'S1' } });
+      if (recoverFormat) {
+        expect((first.calls.attempts as unknown[]).slice(-2)).toEqual([
+          expect.objectContaining({ role: 'CRITIC', outcome: 'REFUSED', refusalCategory: 'INVALID_JSON_OBJECT' }),
+          expect.objectContaining({ role: 'CRITIC', outcome: 'FAILED', requestedModel: 'critic-alt' }),
+        ]);
+        expect(JSON.stringify(first)).not.toContain(invalidReply);
+      }
       routes.length = 0;
       expect(await advanceObjectivePlans(new Date(due.getTime() - 1), options)).toMatchObject({ read: 0 });
       expect(routes).toEqual([]);
@@ -731,7 +750,7 @@ describe('explicit supplied ordinal schedule redo', () => {
         return;
       }
       mode = 'retry';
-      const accepted = result === 'complete' || result === 'new revision' || result === 'later distinct critic';
+      const accepted = result === 'complete' || result === 'new revision' || result === 'later distinct critic' || result === 'format refusal';
       const retry = result === 'new revision' ? { ...options, revision: 'b'.repeat(40) } : options;
       expect(await advanceObjectivePlans(due, retry)).toMatchObject({ goalId: goal.id, verdict: accepted ? 'PLAN_READY' : 'DEGRADED' });
       const next = (await latestObjectiveReading(goal.id))!;
@@ -772,6 +791,7 @@ describe('explicit supplied ordinal schedule redo', () => {
         expect(next.critique).toEqual(first.critique);
         if (result === 'writer overlap') expect(next.error).toContain('reported critic model matches');
         if (result === 'unknown critic') expect(next.error).toContain('concrete critic and resumed writer identities');
+        if (result === 'format refusal unavailable') expect(next.error).toContain('cheap lane HTTP 429');
         mode = 'regular';
         routes.length = 0;
         await advanceObjectivePlans(new Date(due.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), options);
