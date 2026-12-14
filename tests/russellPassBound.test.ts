@@ -1,3 +1,4 @@
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 /**
  * A Russell pass that never settles does not stop the tick.
  *
@@ -103,4 +104,41 @@ describe('industry project admission within the pass window', () => {
     expect(remaining).toBe(1);
     expect(visited).toEqual(new Set(['first']));
   });
+});
+
+
+it('keeps a standing terminal writeback during an in-flight visit and spends one revisit per sweep', async () => {
+  const standing = { id: SYSTEM_COMMERCIAL_PROJECT_ID };
+  const ordinary = [{ id: 'first' }, { id: 'second' }];
+  const visited = new Set<string>();
+  const standingRevisit = { pending: false, used: false };
+  const visits: string[] = [];
+  let elapsed = 0;
+  let enter!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const slice = () => {
+    elapsed = 0;
+    return runIndustryProjectSlice(async () => [standing, ...ordinary], visited, 300_000, async (project) => {
+      visits.push(project.id);
+      if (visits.length === 1) {
+        enter();
+        await held;
+      }
+      elapsed += 250_000;
+    }, () => elapsed, standingRevisit);
+  };
+  const first = slice();
+  await entered;
+  standingRevisit.pending = true;
+  release();
+  expect(await first).toBe(2);
+  expect(await slice()).toBe(2);
+  expect(standingRevisit.used).toBe(true);
+  standingRevisit.pending = true;
+  expect(await slice()).toBe(1);
+  expect(await slice()).toBe(0);
+  expect(visits).toEqual([standing.id, standing.id, ordinary[0]!.id, ordinary[1]!.id]);
+  expect(standingRevisit).toEqual({ pending: false, used: false });
 });
