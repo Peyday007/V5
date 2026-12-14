@@ -77,6 +77,23 @@ export async function guarded(ctx: GuardContext, run: () => CheckResult[] | Prom
 }
 
 /**
+ * How many earlier investigations saw this failure on this same input. A report that names its resource (a release
+ * gate names `repository@sha`) is compared only with investigations of that resource: thirteen Postgres suite failures
+ * on thirteen commits are thirteen inputs, and counting them as one input repeated routed a release gate to
+ * REASSESS_STRATEGY on a failure no run had repeated (EXECUTION:release:full_gate, 2026-12-04 → 12-11). A report with
+ * no resource keeps the goal-, code- and operation-wide count.
+ */
+async function priorSameInput(goalId: string | null, failureCode: string, operation: string, resource: string | null): Promise<number> {
+  if (!resource) return priorInvestigations(goalId, failureCode, operation);
+  const { getDb } = await import('../../db/database.ts');
+  const row = await getDb().get<{ n: number | string | null }>(
+    `SELECT SUM(occurrences) AS n FROM failure_events WHERE kind = 'INVESTIGATION' AND failure_code = ? AND operation = ? AND resource_ref = ? AND ${goalId ? 'goal_id = ?' : 'goal_id IS NULL'}`,
+    goalId ? [failureCode, operation, resource, goalId] : [failureCode, operation, resource],
+  );
+  return Number(row?.n ?? 0) || 0;
+}
+
+/**
  * Investigate one failure and record it. Familiar or unfamiliar alike: an unmatched failure is classified and routed,
  * never dropped. Returns the investigation (null only when the memory itself could not be written).
  */
@@ -84,7 +101,7 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
   const started = Date.now();
   try {
     const failureCode = failureCodeOf(r);
-    const prior = await priorInvestigations(r.goalId, failureCode, r.operation).catch(() => 0);
+    const prior = await priorSameInput(r.goalId, failureCode, r.operation, r.resource ?? null).catch(() => 0);
     const inv = investigate({ ...r, failureCode, priorSameInput: prior });
     const mechanismId = extra.mechanismId ?? inv.matches.find((m) => m.certified)?.mechanismId ?? null;
     // FIRST_BLOCKED_TRANSITION (M-MISLEADING-DIAGNOSIS): did the diagnosis start from what the component reported?
@@ -94,7 +111,9 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
     noteCheck({ ...tbase, kind: 'CHECKED', overheadMs: 0 });
     if (transition.outcome === 'PASS') noteCheck({ ...tbase, kind: 'ALLOWED' });
     else await recordFailureEvent({ ...tbase, kind: 'DETECTED', classification: transition.classification ?? null, causeStatus: mechanism(transition.mechanismId)?.causeStatus ?? 'UNKNOWN', failureCode: transition.checkId, detail: `${transition.detail} — first blocked transition as reported: ${inv.firstBlockedTransition}`, signature: {} });
-    await recordCoalesced(`INVESTIGATION|${r.goalId ?? ''}|${mechanismId ?? ''}|${failureCode}|${r.operation}`, {
+    // The input is part of the row's identity: a failure on another resource (a release gate on another commit) is a
+    // new input, so it is counted beside, never into, the row of an earlier input.
+    await recordCoalesced(`INVESTIGATION|${r.goalId ?? ''}|${mechanismId ?? ''}|${failureCode}|${r.operation}${r.resource ? `|${r.resource}` : ''}`, {
       kind: 'INVESTIGATION',
       mechanismId,
       cycle: r.cycle,
@@ -102,6 +121,7 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
       goalId: r.goalId,
       projectId: extra.projectId ?? null,
       operation: r.operation,
+      resourceRef: r.resource ?? null,
       failureCode,
       classification: inv.classification,
       causeStatus: mechanismId ? (mechanism(mechanismId)?.causeStatus ?? 'UNKNOWN') : 'UNKNOWN',

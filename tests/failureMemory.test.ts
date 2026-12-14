@@ -6,7 +6,8 @@
  * and the integration audit: every run-time check the catalog names has an active reader in its owner's code.
  */
 import fs from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { freshProject, teardown } from './helpers.ts';
 import {
   FAILURE_FAMILIES,
   MECHANISMS,
@@ -339,5 +340,60 @@ describe('PLAN_READS_EVIDENCE: validated evidence reaches a live goal\'s plan (p
     // Read after the evidence: passes.
     await reading('gpr_fresh', new Date(now - 4 * H).toISOString());
     expect((await planReadsEvidence(goal, project.id, now)).outcome).toBe('PASS');
+  });
+});
+
+describe('EXECUTION:release:full_gate — a release gate failing on different commits is not one input repeated', () => {
+  // 2026-12-04 → 12-11: thirteen Postgres suite failures on thirteen commits, each run_attempt 1, were counted as one
+  // failure "recurred 27 times on unchanged input" and routed REASSESS_STRATEGY. This drives the production path —
+  // the engineering cycle's reading → reportFailure → investigate — with the same shape of forge records.
+  const MIN = 60_000;
+  const T0 = Date.parse('2026-12-04T21:00:00Z');
+  const iso = (t: number): string => new Date(t).toISOString();
+  const gateRun = (id: number, sha: string, at: number, attempt = 1) =>
+    ({ id, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: sha, created_at: iso(at - 10 * MIN), updated_at: iso(at), run_attempt: attempt });
+  const sources = (runs: ReturnType<typeof gateRun>[]) => ({ repository: 'peyday007/v5', canonicalBranch: 'production', runs, jobs: {}, pulls: [], commits: {} });
+  const window = { from: iso(T0 - 60 * MIN), to: iso(T0 + 24 * 60 * MIN) };
+
+  beforeEach(async () => {
+    await freshProject();
+  });
+  afterAll(async () => {
+    await teardown();
+  });
+
+  async function routes(): Promise<string[]> {
+    const { getDb } = await import('../server/db/database.ts');
+    const rows = await getDb().all<{ detail: string | null; resource_ref: string | null }>(
+      `SELECT detail, resource_ref FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = 'release:full_gate' ORDER BY resource_ref`,
+    );
+    return rows.map((r) => `${r.resource_ref}:${(r.detail ?? '').split(':')[0]}`);
+  }
+
+  it('routes each failure on a new commit by its own classification, never as a fifth repeat of the first', async () => {
+    const { measureAndRecord } = await import('../server/services/engineering/cycle.ts');
+    const shas = ['9c1573f82595', 'daa8a3499fec', '5c21e498871d', 'a6757e0d2b0f', 'e937ca87dd53'];
+    const runs = shas.map((sha, i) => gateRun(48_000_000 + i, sha, T0 + i * 60 * MIN));
+    const reading = await measureAndRecord(sources(runs) as never, window, { record: true });
+    expect(reading.failuresReported).toBe(5);
+    const seen = await routes();
+    expect(seen).toHaveLength(5);
+    for (const r of seen) expect(r).not.toContain('REASSESS_STRATEGY');
+    expect(seen.every((r) => r.endsWith(':ENGINEERING_REPAIR'))).toBe(true);
+  });
+
+  it('still reassesses the strategy when the same commit fails again and again (re-runs on unchanged input)', async () => {
+    const { measureAndRecord } = await import('../server/services/engineering/cycle.ts');
+    // Four attempts of one run on one commit: the unchanged-input bar is kept exactly where it was.
+    const runs = [1, 2, 3, 4].map((attempt) => gateRun(48_743_144_931, 'e937ca87dd53', T0 + attempt * 60 * MIN, attempt));
+    const reading = await measureAndRecord(sources(runs) as never, window, { record: true });
+    expect(reading.failuresReported).toBe(4);
+    const { getDb } = await import('../server/db/database.ts');
+    const rows = await getDb().all<{ detail: string | null; occurrences: number | string }>(
+      `SELECT detail, occurrences FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = 'release:full_gate' AND resource_ref = ?`,
+      ['peyday007/v5@e937ca87dd53'],
+    );
+    expect(rows.reduce((n, r) => n + Number(r.occurrences), 0)).toBe(4);
+    expect(rows.some((r) => (r.detail ?? '').startsWith('REASSESS_STRATEGY'))).toBe(true);
   });
 });
