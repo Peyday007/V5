@@ -1059,8 +1059,9 @@ export async function utilizationWithin(
  * ten-minute windows, each answered with "its own pass on the next tick" and
  * nothing continued — a recorded fault the watchdog then left alone.
  */
-export async function watchUtilization(options: { continueWork?: boolean; now?: Date } = {}): Promise<{ pools: PoolReading[]; recorded: string[]; continued: string[] }> {
+export async function watchUtilization(options: { continueWork?: boolean; now?: Date; onPhase?: (phase: string) => void } = {}): Promise<{ pools: PoolReading[]; recorded: string[]; continued: string[] }> {
   const now = options.now ?? new Date();
+  options.onPhase?.('read-pools');
   const pools = await brainUtilization(now);
   const recorded: string[] = [];
   const continued: string[] = [];
@@ -1068,6 +1069,7 @@ export async function watchUtilization(options: { continueWork?: boolean; now?: 
   let dispatched: boolean | null = null;
   const since = new Date(now.getTime() - IDLE_RECORD_WINDOW_MS).toISOString();
   for (const one of pools.filter((p) => p.idle)) {
+    options.onPhase?.('record-pool-findings');
     const recent = await getDb().get<{ n: number | string }>(
       "SELECT COUNT(*) AS n FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' AND attempted_action LIKE ? AND created_at > ?",
       [`${one.pool}:%`, since],
@@ -1091,11 +1093,13 @@ export async function watchUtilization(options: { continueWork?: boolean; now?: 
     if (options.continueWork === false) continue;
     if (one.pool === 'ROUTINES' || one.pool === 'FACTORY') {
       if (dispatched === null) {
+        options.onPhase?.('continue-dispatch');
         const { dispatchTickIfIdle } = await import('../dispatch/loop.ts');
         dispatched = await dispatchTickIfIdle({});
       }
       if (dispatched) continued.push(one.pool);
     } else if (one.pool === 'FREE_LANE') {
+      options.onPhase?.('continue-free-lane');
       const { controlStep } = await import('../freeLane/capacity.ts');
       await controlStep();
       continued.push(one.pool);
@@ -1108,11 +1112,12 @@ export const IDLE_READ_INTERVAL_MS = 5 * 60_000;
 let lastIdleRead = 0;
 
 /** The durable tick's call: every pool, continued through its own path, no more often than every few minutes. */
-export async function watchIdleOnTick(nowMs = Date.now()): Promise<IdleReading | null> {
+export async function watchIdleOnTick(nowMs = Date.now(), onPhase?: (phase: string) => void): Promise<IdleReading | null> {
   if (nowMs - lastIdleRead < IDLE_READ_INTERVAL_MS) return null;
   lastIdleRead = nowMs;
+  onPhase?.('read-idle-and-record');
   const reading = await watchIdle({ continueWork: false, now: new Date(nowMs) });
-  const utilization = await watchUtilization({ now: new Date(nowMs) }).catch((error) => {
+  const utilization = await watchUtilization({ now: new Date(nowMs), onPhase }).catch((error) => {
     console.warn('[watchdog] utilization read failed:', (error as Error).message);
     return null;
   });
@@ -1120,13 +1125,16 @@ export async function watchIdleOnTick(nowMs = Date.now()): Promise<IdleReading |
   // controller), and that resumption is recorded against the finding — the step between INVESTIGATION and VERIFIED.
   // When no pool read idle, the guarded dispatch pass is the continuation, run once here.
   if (reading.idle) {
+    onPhase?.('record-resumption');
     const { noteExecutionResumed } = await import('../failureMemory/guard.ts');
     const continued = utilization?.continued ?? [];
     if (continued.length > 0) {
       await noteExecutionResumed(IDLE_OPERATION, `continued through ${continued.join(', ')}'s own path: executable work sat beside idle capacity`);
     } else {
+      onPhase?.('fallback-dispatch');
       const { dispatchTickIfIdle } = await import('../dispatch/loop.ts');
       if (await dispatchTickIfIdle({}).catch(() => false)) {
+        onPhase?.('record-resumption');
         await noteExecutionResumed(IDLE_OPERATION, 'one guarded dispatch pass ran for executable work that sat beside idle capacity');
       }
     }

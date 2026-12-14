@@ -1822,9 +1822,14 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * this loop is the continuation path and is already running — and read at
      * most every few minutes, because the capacity reading is not free.
      */
-    await runPass(report, 'idle-watch', async () => {
-      await watchIdleOnTick();
-    });
+    let idleWatchPhase = 'entry';
+    await runPass(report, 'idle-watch', async (mayBegin) => {
+      await watchIdleOnTick(undefined, (phase) => {
+        if (!mayBegin()) return;
+        idleWatchPhase = phase;
+        observeRussellPhase(phase);
+      });
+    }, undefined, () => idleWatchPhase);
 
     /*
      * Brain improving itself (§87): weaknesses from the rows become research
