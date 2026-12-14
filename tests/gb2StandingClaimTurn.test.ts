@@ -94,12 +94,35 @@ async function readyStandingBootstrap() {
 }
 
 it('bounds a standing claim turn while preserving the ordinary queue and exact free authority', async () => {
+  await checkStandingResearchTurn('BOOTSTRAP');
+});
+
+it('offers a held neutral standing SCAN ahead of ordinary queued research', async () => {
+  await checkStandingResearchTurn('SCAN');
+});
+
+async function checkStandingResearchTurn(purpose: 'BOOTSTRAP' | 'SCAN') {
+  const actualNow = Date.now.bind(Date);
+  // The bootstrap control can leave the process-wide lookup cadence armed.
+  const startOffset = purpose === 'SCAN' ? 120_000 : 0;
+  if (startOffset) vi.spyOn(Date, 'now').mockImplementation(() => actualNow() + startOffset);
   vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
   resetFreeLaneMemberships();
   const fixture = await freshProject();
   const projectId = fixture.project.id;
   const layerId = (await fixture.layerByName('Monetization Logic')).id;
   const reserved = await readyStandingBootstrap();
+  if (purpose === 'SCAN') {
+    const { createNode } = await import('../server/repos/industry.ts');
+    const { node } = await createNode({
+      projectId: reserved.projectId, parentId: null, kind: 'SECTOR', name: 'Wholesale trade', origin: 'SEED',
+    });
+    const updated = await getDb().run(
+      "UPDATE industry_rounds SET purpose = 'SCAN', node_id = ?, bucket_id = 'quick-new-rule' WHERE project_id = ? AND purpose = 'BOOTSTRAP'",
+      [node.id, reserved.projectId],
+    );
+    expect(updated.changes).toBe(1);
+  }
   const question = 'Find official purchasing data for the fixture.';
   const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: question });
   const orchestration = await createOrchestration({
@@ -168,8 +191,7 @@ it('bounds a standing claim turn while preserving the ordinary queue and exact f
     read.mockRestore();
     release();
   }
-  const actualNow = Date.now.bind(Date);
-  vi.spyOn(Date, 'now').mockImplementation(() => actualNow() + 61_000);
+  vi.spyOn(Date, 'now').mockImplementation(() => actualNow() + startOffset + 61_000);
   expect(ordinarySearch).toHaveBeenCalled();
   expect(keylessSearch).not.toHaveBeenCalled();
   vi.stubEnv('BRAIN_GB2_STOP', '1');
@@ -196,7 +218,7 @@ it('bounds a standing claim turn while preserving the ordinary queue and exact f
   const nextTurn = await takeOne(input);
   expect(nextTurn.claimed).toMatchObject({ projectId });
   expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ leaseGeneration: 1 });
-});
+}
 
 async function ordinaryResearch(projectId: string, layerId: string) {
   const question = 'Find official purchasing data for the fixture.';
