@@ -59,12 +59,14 @@ function norm(text: string | null | undefined): string {
   return (text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-/** Held precedents in a snapshot's openings, read through the one definition goal construction uses. */
+/** Held precedents in portfolio order, retaining choices for target-specific eligibility. */
 export async function precedentsIn(snapshot: GraphSnapshot): Promise<HeldPrecedent[]> {
   const held = snapshot.opportunities.filter((one) => !one.duplicateOfId && one.state !== 'DECLINED' && one.state !== 'ARCHIVED');
   if (held.length === 0) return [];
-  const byBase = heldPrecedents(held, await shownWorkingIn(snapshot.projectId));
-  return [...byBase.entries()].map(([base, opportunity]) => ({ opportunity, design: defaultDesign(base) }));
+  const shown = await shownWorkingIn(snapshot.projectId);
+  return held.flatMap((opportunity) =>
+    Array.from(heldPrecedents([opportunity], shown).keys(), (base) => ({ opportunity, design: defaultDesign(base) })),
+  );
 }
 
 /**
@@ -72,7 +74,8 @@ export async function precedentsIn(snapshot: GraphSnapshot): Promise<HeldPrecede
  *
  * A target is a live BUYER_TYPE subject that is not the precedent's own
  * population: not its payer by name, and not under the map root the precedent
- * was filed in. Already-asked (subject, bucket) pairs are skipped. Ordered by
+ * was filed in. Use the first eligible precedent per design for each target.
+ * Already-asked (subject, bucket) pairs are skipped. Ordered by
  * when Brain came to know the population, then by precedent, so each pass
  * reaches a new population before it repeats one with another design.
  */
@@ -91,6 +94,18 @@ export function transferAsks(input: { snapshot: GraphSnapshot; precedents: reado
     return current?.id ?? null;
   };
   const asked = new Set(snapshot.rounds.filter((one) => one.nodeId && one.bucketId).map((one) => `${one.nodeId}|${one.bucketId}`));
+  const byDesign = new Map<string, Array<HeldPrecedent & { payer: string; industry: string; root: string | null }>>();
+  for (const one of input.precedents) {
+    const key = designKey(one.design);
+    const group = byDesign.get(key) ?? [];
+    group.push({
+      ...one,
+      payer: norm(one.opportunity.payer),
+      industry: norm(one.opportunity.industry),
+      root: rootOf(one.opportunity.industryNodeId),
+    });
+    byDesign.set(key, group);
+  }
   const populations = snapshot.nodes
     .filter((one) => one.kind === 'BUYER_TYPE' && one.retiredAt === null)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
@@ -98,11 +113,14 @@ export function transferAsks(input: { snapshot: GraphSnapshot; precedents: reado
   for (const node of populations) {
     const root = rootOf(node.id);
     const rootName = root ? norm(byId.get(root)?.name) : '';
-    for (const one of input.precedents) {
+    const payer = norm(node.name);
+    for (const [design, precedents] of byDesign) {
+      const one = precedents.find((candidate) =>
+        candidate.payer !== payer && (!candidate.opportunity.industryNodeId || candidate.root !== root) &&
+        (!candidate.opportunity.industry || candidate.industry !== rootName),
+      );
+      if (!one) continue;
       const precedent = one.opportunity;
-      if (norm(precedent.payer) === norm(node.name)) continue;
-      if (precedent.industryNodeId && rootOf(precedent.industryNodeId) === root) continue;
-      if (precedent.industry && norm(precedent.industry) === rootName) continue;
       const bucketId = transferBucketId(one.design, precedent.id);
       if (asked.has(`${node.id}|${bucketId}`)) continue;
       const path = pathOf(node.id, byId);
@@ -117,7 +135,7 @@ export function transferAsks(input: { snapshot: GraphSnapshot; precedents: reado
         subject: path.join(' → '),
         since: node.createdAt,
         why:
-          `A held opening ("${precedent.title.slice(0, 120)}") shows the design ${designKey(one.design)} ` +
+          `A held opening ("${precedent.title.slice(0, 120)}") shows the design ${design} ` +
           `(position ${positionKey(position)}) working for ${precedent.payer ?? 'its buyers'}; it has never been asked of ` +
           `${node.name}. A transfer is a hypothesis: it must bridge ${TRANSFER_MATERIAL.join(', ')}.`,
       });

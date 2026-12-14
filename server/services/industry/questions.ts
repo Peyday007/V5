@@ -272,7 +272,7 @@ export function transferQuestion(input: {
     'Establish whether these buyers actually pay for something arranged this way, who would supply it, and on what terms.',
     `The precedent establishes nothing about these buyers on these material differences, each of which must be bridged: ${input.differences.join(', ')} — for each, report a source on how these buyers differ from the precedent's, or say plainly that none was found.`,
     contextLine(input.objective),
-    'Where no source shows these buyers pay for it, say so plainly — that refutes the transfer and is a useful answer.',
+    'If no source shows these buyers pay on these terms, mark the transfer unresolved and name the missing evidence. If a source shows the arrangement fails a material condition, cite the source and explain which condition it rules out.',
   ].join(' ');
 }
 
