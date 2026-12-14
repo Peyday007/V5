@@ -1179,7 +1179,7 @@ const bump = (counts: Map<string, number>, key: string) => counts.set(key, (coun
 export async function inventoryLines(input: { days?: number; now?: Date } = {}): Promise<string[]> {
   const { listIndustryRounds, listNodes } = await import('../server/repos/industry.ts');
   const { listOpportunities } = await import('../server/repos/cashPortfolio.ts');
-  const { cardFactsForProject } = await import('../server/repos/cashCardFacts.ts');
+  const { cardFactsForMany } = await import('../server/repos/cashCardFacts.ts');
   const { contradictionCounts } = await import('../server/repos/commercialKnowledge.ts');
   const { claimsByIds } = await import('../server/repos/research.ts');
   const { cashEventsOfKindInProject, listCashEventsFor } = await import('../server/repos/cashMode.ts');
@@ -1274,10 +1274,9 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     subjects.deepened += [...askedSubjects.values()].filter(Boolean).length;
 
     // X4 and X6: what each fresh opening's card rests on.
-    const facts = new Map<string, Awaited<ReturnType<typeof cardFactsForProject>>>();
-    for (const fact of await cardFactsForProject(projectId)) facts.set(fact.opportunityId, [...(facts.get(fact.opportunityId) ?? []), fact]);
-    for (const one of fresh) {
-      if (one.duplicateOfId) continue;
+    const distinctFresh = fresh.filter((one) => !one.duplicateOfId);
+    const facts = await cardFactsForMany(distinctFresh.map((one) => one.id), projectId);
+    for (const one of distinctFresh) {
       openings += 1;
       const card = facts.get(one.id) ?? [];
       if (VERIFIED_FIELDS.every((field) => card.some((fact) => fact.field === field && fact.kind === 'EVIDENCE'))) verified += 1;
