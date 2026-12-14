@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
@@ -126,4 +126,26 @@ it('reads the latest standing SCAN before and after a mission is linked', async 
   expect(await scan()).toMatchObject({
     round: { id: round.id }, candidate: { id: candidate.id }, mission: { id: mission.id, state: 'PLANNED', packet: null },
   });
+});
+
+
+it('keeps the bootstrap receipt when the separate SCAN lineage read fails', async () => {
+  await freshProject();
+  const projectId = SYSTEM_COMMERCIAL_PROJECT_ID;
+  await createProject({ name: 'Standing commercial research', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, projectId);
+  const before = await standingBootstrapLines(projectId);
+  const db = getDb();
+  const read = db.get.bind(db);
+  const intercepted = vi.spyOn(db, 'get').mockImplementation(async (sql, params) => {
+    if (sql.includes('FROM industry_rounds') && params?.[1] === 'SCAN') throw new Error('fixture read failed');
+    return read(sql, params);
+  });
+  try {
+    const lines = await standingBootstrapLines(projectId);
+    expect(lines).toContain('GB2_SCAN {"error":"SCAN_LINEAGE_READ_FAILED"}');
+    expect(lines.filter((line) => !line.startsWith('GB2_SCAN ')))
+      .toEqual(before.filter((line) => !line.startsWith('GB2_SCAN ')));
+  } finally {
+    intercepted.mockRestore();
+  }
 });

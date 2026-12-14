@@ -1485,7 +1485,6 @@ async function standingRoundLineage(projectId: string, purpose: 'BOOTSTRAP' | 'S
 export async function standingBootstrapLines(projectId: string): Promise<string[]> {
   if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error('Standing bootstrap requires the reserved --project.');
   const bootstrap = await standingRoundLineage(projectId, 'BOOTSTRAP');
-  const scan = await standingRoundLineage(projectId, 'SCAN');
   const { researchMissionSlots } = await import('../server/services/russell/launch.ts');
   const { launchableInProject } = await import('../server/services/russell/loop.ts');
   const candidateId = bootstrap?.candidate?.id ?? null;
@@ -1494,11 +1493,14 @@ export async function standingBootstrapLines(projectId: string): Promise<string[
     .then((count) => count === 1)
     .catch(() => ({ error: 'LAUNCH_ELIGIBILITY_READ_FAILED' }));
   const eligible = await lookup(candidateId);
-  const scanEligible = await lookup(scan?.candidate?.id ?? null);
+  const scan = await standingRoundLineage(projectId, 'SCAN').catch(() => 'SCAN_LINEAGE_READ_FAILED' as const);
+  const scanLine = scan === 'SCAN_LINEAGE_READ_FAILED'
+    ? { error: scan }
+    : scan ? { ...scan, eligible: await lookup(scan.candidate?.id ?? null) } : null;
   return [
     `GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`,
     `GB2_LAUNCH ${JSON.stringify({ projectId, candidateId, slots, eligible })}`,
-    `GB2_SCAN ${JSON.stringify(scan ? { ...scan, eligible: scanEligible } : null)}`,
+    `GB2_SCAN ${JSON.stringify(scanLine)}`,
     `GB2_BOOTSTRAP ${JSON.stringify(bootstrap)}`,
   ];
 }
