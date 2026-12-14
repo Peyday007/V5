@@ -1,5 +1,7 @@
+import { getLayer } from '../server/repos/layers.ts';
+import { registerRunArtifact, targetVersionForRun } from '../server/services/runArtifacts.ts';
 import { freeLaneSkips } from '../server/services/freeLane/worker.ts';
-import { createProject } from '../server/repos/projects.ts';
+import { createProject, getProject } from '../server/repos/projects.ts';
 import { cancelWork } from '../server/repos/workQueue.ts';
 import { standingVerifierAdmissionReadings, standingVerifierTurnReadings } from '../server/services/freeLane/worker.ts';
 import { processReadings } from '../server/services/infra/incidents.ts';
@@ -9,8 +11,8 @@ import { getDb } from '../server/db/database.ts';
 import { createBin } from '../server/repos/bins.ts';
 import { recordBinEvent } from '../server/repos/bins.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
-import { createFragments, createOrchestration, insertClaims, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
-import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration, finishPass, getOrchestration, insertClaims, startPass, updateOrchestration, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
+import { createRun, getRun } from '../server/repos/runs.ts';
 import { claimWork, type ClaimInput, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
 import { ensureFreeWorkers, fragmentsWorkedNow, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
@@ -1266,3 +1268,64 @@ it('does not let a retired native pool claim work when its idle slots wake after
     vi.useRealTimers();
   }
 }, 30_000);
+
+it.each(['independent route cooling', 'producer route held'] as const)('gates final standing audit with %s', async (gate) => {
+  const { reserved: { projectId, orchestrationId, bootstrap } } = await claimFixture();
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const [author, judge] = workers;
+  await cancelWork(bootstrap.id, 'Fixture starts after synthesis');
+  const orchestration = (await getOrchestration(orchestrationId))!;
+  const project = (await getProject(projectId))!;
+  const layer = (await getLayer(orchestration.layerId))!;
+  const run = (await getRun(orchestration.runId))!;
+  const version = await targetVersionForRun(run, layer.id, project.id);
+  const filed = await registerRunArtifact({
+    project, layer, run, originalFilename: `${layer.name} ${version}.md`,
+    contents: Buffer.from('# Standing report\n\nThis fixture has no confirmed payment mechanism.'),
+  });
+  expect(filed.imported.documentId).toBeTruthy();
+  await updateOrchestration(orchestrationId, { status: 'AUDITING', documentId: filed.imported.documentId });
+  const synthesis = await enqueueWork({ projectId, orchestrationId, workType: 'RESEARCH_SYNTHESIZE', createdByType: 'SYSTEM' });
+  await cancelWork(synthesis.id, 'Fixture records pre-existing synthesis provenance');
+  await recordBinEvent({
+    eventType: 'FREE_LANE_ITEM', projectId, workItemId: synthesis.id, workloadClass: 'RESEARCH_SYNTHESIZE',
+    outcome: 'SUBMITTED', reason: 'model fixture-b: ok', measures: { servedBy: ['fixture-b'] },
+  });
+  for (const [ordinal, passKey, session, model] of [
+    [4, 'SYNTHESIS', 'synthesis', 'fixture-b'],
+    [5, 'AUDIT', 'primary', 'fixture-a'],
+    [6, 'AUDIT', 'adversarial', 'fixture-b'],
+  ] as const) {
+    const pass = await startPass({
+      orchestrationId, ordinal, passKey, provider: 'WORKER', model,
+      prompt: 'Fixture', promptSha256: 'fixture', executorSessionRef: session, executorWorkerId: author!.workerId,
+    });
+    await finishPass(pass.id, { status: 'COMPLETE', rawResponse: '{}' });
+  }
+  const item = await enqueueWork({
+    projectId, orchestrationId, workType: 'RESEARCH_AUDIT', payload: { role: 'JUDGE' }, createdByType: 'SYSTEM',
+  });
+  const routes: string[] = [];
+  const complete: Completer = async (_config, route) => {
+    routes.push(route);
+    throw new Error('cheap lane HTTP 429');
+  };
+  const take = (lane = config) => takeOne({
+    worker: judge!, workers, index: 1, config: lane, completer: complete, fetchSource: readSource, search: async () => [],
+  });
+  expect((await take({ ...config, models: ['fixture-b'], alternateModel: null })).claimed).toBeNull();
+  expect(routes).toEqual([]);
+  if (gate === 'producer route held') {
+    for (let failure = 0; failure < ROUTE_FAILURE_LIMIT; failure += 1) {
+      recordRouteOutcome('fixture-b', { ok: false, why: 'model call failed [provider availability]: fixture hold' });
+    }
+    expect(routeHold('fixture-b')).not.toBeNull();
+  }
+  expect(await take()).toMatchObject({ ok: false, claimed: { workItemId: item.id, leaseGeneration: 1 } });
+  expect(routes).toEqual(['fixture-a', 'fixture-a']);
+  expect(await getWorkItem(item.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
+  expect(routeHold('fixture-a')).toBeNull();
+  expect((await take()).claimed).toBeNull();
+  expect(routes).toEqual(['fixture-a', 'fixture-a']);
+});
