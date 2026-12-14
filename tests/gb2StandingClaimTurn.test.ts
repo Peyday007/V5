@@ -1213,7 +1213,10 @@ it('does not let a retired native pool claim work when its idle slots wake after
     stageReading: async () => null,
   };
   vi.useFakeTimers({ toFake: ['setTimeout'] });
-  const schedule = vi.spyOn(globalThis, 'setTimeout');
+  // A spy on a fake global timer would restore the fake again in afterEach.
+  const fakeSetTimeout = globalThis.setTimeout;
+  const schedule = vi.fn(fakeSetTimeout);
+  globalThis.setTimeout = Object.assign(schedule, { __promisify__: fakeSetTimeout.__promisify__ }) as unknown as typeof fakeSetTimeout;
   const idleWakeups = () => schedule.mock.calls
     .filter(([, delay]) => delay === 20_000)
     .map(([wake]) => wake as () => void);
@@ -1263,7 +1266,7 @@ it('does not let a retired native pool claim work when its idle slots wake after
     expect(await listLeases(item.id)).toEqual([]);
   } finally {
     stopAdaptivePool();
-    schedule.mockRestore();
+    globalThis.setTimeout = fakeSetTimeout;
     vi.clearAllTimers();
     vi.useRealTimers();
   }
