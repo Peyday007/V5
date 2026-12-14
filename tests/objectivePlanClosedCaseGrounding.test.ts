@@ -781,6 +781,100 @@ describe('explicit supplied ordinal schedule redo', () => {
     },
   );
 
+  it.each(['recovers', 'same round unavailable', 'changed inputs', 'malformed draft', 'missing resumed critique'] as const)(
+    'resumes a distinct later structural round without repeating the earlier retry (%s)', async (outcome) => {
+      const { project } = await freshProject();
+      const goal = await createWorkstream({ projectId: project.id, title: 'Later interrupted schedule critique',
+        intent: base, purpose: 'CAPABILITY', createdByUserId: null });
+      const gate = await import('../server/services/intent/gate.ts');
+      await gate.seedOwnerIntents();
+      onTestFinished(gate.forgetIntentCache);
+      const now = new Date('2026-12-10T12:01:00.000Z');
+      const due = (count: number) => new Date(now.getTime() + count * OBJECTIVE_DEGRADED_RETRY_MS);
+      const finalCheck = 'Record each checked packet before sealing.';
+      const routes: string[] = [];
+      let phase = 0;
+      let writes = 0;
+      const completeReply = JSON.stringify({ findings: [], deliverableReviews: { S1: complete } });
+      const completer: Completer = async (_config, route, _system, prompt, options) => {
+        routes.push(route);
+        options?.onServed?.(route);
+        options?.onReportedModels?.([route === 'writer' && phase > 0 ? 'fixture/later-writer' : `fixture/${route}`]);
+        if (route === 'writer') {
+          writes += 1;
+          const premise = /^- (goal:[^ ]+:premise:\d+) \| (.+)$/m.exec(prompt)!;
+          const strategy = { ...leading, key: 'S1', obligations: phase > 0 ? [totals, finalCheck] : [totals],
+            assumptions: [{ statement: premise[2], source: premise[1], basis: 'GIVEN' }] };
+          if (writes === 1) strategy.steps = strategy.steps.map((step) => step.id === '3' ? { ...step, dependsOn: ['missing'] } : step);
+          return JSON.stringify({ strategies: [strategy] });
+        }
+        if (phase === 1 && writes === 2) return JSON.stringify({
+          findings: [{ strategy: 'S1', kind: 'UNHANDLED_OBLIGATION', severity: 'CRITICAL', detail: 'The packet check is missing from the schedule.' }],
+          deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: 'Name the packet check.' } },
+        });
+        if ((phase === 0 && writes === 2) || phase === 1 || (phase === 2 && outcome === 'same round unavailable')) {
+          if (route === 'critic') throw new Error('critic timed out');
+          return '';
+        }
+        return completeReply;
+      };
+      const model = laneObjectiveModel({ config: { url: 'http://unused.local', key: null, models: ['writer', 'critic'],
+        alternateModel: 'critic-alt', dailyBudget: 1, timeoutMs: 1000 }, completer });
+      const options = { model, construction: false, revision: 'a'.repeat(40) };
+      expect(await advanceObjectivePlans(due(0), options)).toMatchObject({ goalId: goal.id, verdict: 'DEGRADED' });
+      const first = (await latestObjectiveReading(goal.id))!;
+      expect(first.decision.failedRound).toMatchObject({ stage: 're-critique', round: 2 });
+
+      phase = 1;
+      expect(await advanceObjectivePlans(due(1), options)).toMatchObject({ goalId: goal.id, verdict: 'DEGRADED' });
+      const second = (await latestObjectiveReading(goal.id))!;
+      expect(second.decision.structuralCritiqueRetry).toEqual({ predecessor: first.id, round: 2 });
+      expect(second.decision.failedRound).toMatchObject({ stage: 're-critique', round: 3 });
+      expect(second.critique).toHaveLength(2);
+      const lastChecked = second.strategies[0] as { uncritiquedRevision: { obligations: string[] } };
+      expect(lastChecked.uncritiquedRevision.obligations).toEqual([totals, finalCheck]);
+
+      if (outcome === 'changed inputs') {
+        await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', ['A different outcome is requested', goal.id]);
+      } else if (outcome === 'malformed draft') {
+        await getDb().run('UPDATE goal_objective_readings SET strategies = ? WHERE id = ?', [
+          JSON.stringify([{ ...lastChecked, uncritiquedRevision: { ...lastChecked.uncritiquedRevision, unknownField: 'not part of the draft' } }]), second.id,
+        ]);
+      } else if (outcome === 'missing resumed critique') {
+        await getDb().run('UPDATE goal_objective_readings SET critique = ? WHERE id = ?', [JSON.stringify(first.critique), second.id]);
+      }
+      phase = 2;
+      routes.length = 0;
+      await advanceObjectivePlans(due(2), options);
+      const third = (await latestObjectiveReading(goal.id))!;
+      expect(third.id).not.toBe(second.id);
+      if (outcome === 'changed inputs' || outcome === 'malformed draft' || outcome === 'missing resumed critique') {
+        expect(third.decision).not.toHaveProperty('structuralCritiqueRetry');
+        return;
+      }
+      expect(third.decision.structuralCritiqueRetry).toEqual({ predecessor: second.id, round: 3 });
+      if (outcome === 'recovers') {
+        expect(routes).toEqual(['critic']);
+        expect(third.verdict).toBe('PLAN_READY');
+        expect(third.chosenStrategy).toBe('S1');
+        expect(third.strategies[0]).toMatchObject({ strategy: lastChecked.uncritiquedRevision });
+        expect(third.critique).toEqual([...second.critique, expect.objectContaining({ round: 3 })]);
+        expect(third.decision.iterations).toEqual([
+          ...(second.decision.iterations as unknown[]), expect.objectContaining({ round: 3 }),
+        ]);
+        expect(third.calls.carriedWriterRoutes).toMatchObject({ reportedModels: ['fixture/writer', 'fixture/later-writer'] });
+        return;
+      }
+      expect(routes).toEqual(['critic', 'critic-alt']);
+      expect(third.chosenStrategy).toBeNull();
+      expect(third.strategies).toEqual(second.strategies);
+      expect(third.critique).toEqual(second.critique);
+      phase = 3;
+      await advanceObjectivePlans(due(3), options);
+      expect((await latestObjectiveReading(goal.id))?.decision).not.toHaveProperty('structuralCritiqueRetry');
+    },
+  );
+
   it.each(['distinct', 'critic ID missing', 'writer ID missing', 'overlap'] as const)(
     'records the final checked candidate, rendered evidence and model identities (%s)',
     async (identity) => {
