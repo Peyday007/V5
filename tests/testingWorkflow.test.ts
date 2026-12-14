@@ -377,3 +377,70 @@ describe('a failed Postgres suite says what failed, so distinct failures are nev
     }
   });
 });
+
+/*
+ * EXECUTION:release:full_gate. Thirteen Postgres suite failures between 2026-12-04 and 12-11, each on a different
+ * head SHA and each run_attempt 1, reached the failure memory as one failure "recurred 27 times on unchanged input"
+ * and were routed REASSESS_STRATEGY: `priorSameInput` counted every earlier investigation of RELEASE_GATE_FAILED,
+ * whatever commit it failed on. These drive the real path — `measureAndRecord` → `reportFailure` → `investigate` — and
+ * read what the failure memory stored.
+ */
+describe('a failed full gate on a new commit is not a repeat on unchanged input', () => {
+  const REPO = 'Peyday007/V5';
+  const T = Date.parse('2026-12-04T21:00:00.000Z');
+  const at = (minutes: number) => new Date(T + minutes * 60_000).toISOString();
+  // Five of the recorded failing head SHAs (shortened as the forge printed them).
+  const SHAS = ['9c1573f82595', 'daa8a3499fec', '5c21e498871d', 'a6757e0d2b0f', 'e937ca87dd53'];
+  type Run = { id: number; name: string; status: string; conclusion: string; head_branch: string; head_sha: string; created_at: string; updated_at: string; run_attempt: number };
+  const gateFailure = (id: number, sha: string, minute: number, attempt = 1): Run =>
+    ({ id, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: sha, created_at: at(minute), updated_at: at(minute + 20), run_attempt: attempt });
+
+  async function record(runs: Run[]) {
+    const { measureAndRecord } = await import('../server/services/engineering/cycle.ts');
+    const sources = { repository: REPO, canonicalBranch: 'production', runs, jobs: {}, pulls: [], commits: {} };
+    return measureAndRecord(sources as never, { from: at(-60), to: at(24 * 60) }, { record: true });
+  }
+
+  async function investigations() {
+    const { getDb } = await import('../server/db/database.ts');
+    const rows = await getDb().all<{ resource_ref: string | null; occurrences: number; signature: string }>(
+      `SELECT resource_ref, occurrences, signature FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = 'release:full_gate' ORDER BY first_at, resource_ref`,
+    );
+    return rows.map((r) => ({ resource: r.resource_ref, occurrences: Number(r.occurrences), ...(JSON.parse(r.signature) as { route: string; priorSameInput: number }) }));
+  }
+
+  it('five gate failures on five different commits are five inputs: none is counted as a prior of another, none reassessed', async () => {
+    const { freshProject } = await import('./helpers.ts');
+    await freshProject();
+    const result = await record(SHAS.map((sha, i) => gateFailure(48_000_000 + i, sha, i * 60)));
+    expect(result.failuresReported).toBe(SHAS.length);
+    const rows = await investigations();
+    expect(rows.map((r) => r.resource).sort()).toEqual(SHAS.map((sha) => `${REPO}@${sha}`).sort());
+    expect(rows.map((r) => r.priorSameInput)).toEqual(SHAS.map(() => 0));
+    expect(rows.some((r) => r.route === 'REASSESS_STRATEGY')).toBe(false);
+    expect(rows.every((r) => r.route === 'ENGINEERING_REPAIR')).toBe(true);
+  });
+
+  it('the same commit failing again and again is the same input: its repeats are counted and the strategy is reassessed', async () => {
+    const { freshProject } = await import('./helpers.ts');
+    const { MAX_SAME_INPUT_ATTEMPTS } = await import('../server/domain/failureMemory.ts');
+    const { reportFailure } = await import('../server/services/failureMemory/guard.ts');
+    await freshProject();
+    const sha = SHAS.at(-1)!;
+    // Attempts 1..MAX on one run: each re-run is the unchanged input, and an unrelated commit's failure in between is not.
+    const runs = Array.from({ length: MAX_SAME_INPUT_ATTEMPTS }, (_, i) => gateFailure(48_743_144_931, sha, i * 60, i + 1));
+    runs.push(gateFailure(48_591_184_968, SHAS[0]!, 30));
+    await record(runs);
+    const rows = await investigations();
+    const same = rows.filter((r) => r.resource === `${REPO}@${sha}`);
+    expect(same).toHaveLength(1);
+    expect(same[0]!.occurrences).toBe(MAX_SAME_INPUT_ATTEMPTS);
+    expect(rows.find((r) => r.resource === `${REPO}@${SHAS[0]}`)!.priorSameInput).toBe(0);
+    // One more failure on that unchanged commit has MAX priors on its own input and is routed to reassess the strategy.
+    const next = await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'release:full_gate', failureCode: 'RELEASE_GATE_FAILED', message: `Postgres suite failed on production at ${sha} (attempt ${MAX_SAME_INPUT_ATTEMPTS + 1})`, resource: `${REPO}@${sha}` });
+    expect(next!.route).toBe('REASSESS_STRATEGY');
+    // ...while the same failure on a commit it has never failed on is a fresh input, repaired rather than reassessed.
+    const fresh = await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'release:full_gate', failureCode: 'RELEASE_GATE_FAILED', message: 'Postgres suite failed on production at d41df1181986 (attempt 1)', resource: `${REPO}@d41df1181986` });
+    expect(fresh!.route).toBe('ENGINEERING_REPAIR');
+  });
+});

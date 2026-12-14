@@ -828,6 +828,16 @@ export function failureCodeOf(r: Pick<FailureReport, 'message' | 'failureCode'>)
     .slice(0, 80) || 'UNSPECIFIED';
 }
 
+/**
+ * The input a failure happened on, as far as the report names it: its resource (for a release, `owner/repo@sha`).
+ * `priorSameInput` counts only earlier investigations on this same input — a gate that failed on thirteen different
+ * commits is thirteen inputs, never one failure "repeated on unchanged input" (EXECUTION:release:full_gate,
+ * 2026-12-04..11). A report naming no resource keeps the coarser count it always had. Pure.
+ */
+export function failureInputOf(r: Pick<FailureReport, 'resource'>): string | null {
+  return r.resource ? r.resource.slice(0, 200) : null;
+}
+
 /** At most this many investigations of one unchanged signature before the strategy itself is reassessed. */
 export const MAX_SAME_INPUT_ATTEMPTS = 3;
 

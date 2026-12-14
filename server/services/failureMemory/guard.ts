@@ -17,6 +17,7 @@
  */
 import {
   checkFirstBlockedTransition,
+  failureInputOf,
   investigate,
   failureCodeOf,
   mechanism,
@@ -26,7 +27,8 @@ import {
   type FailureReport,
   type Investigation,
 } from '../../domain/failureMemory.ts';
-import { noteCheck, priorInvestigations, recordCoalesced, recordFailureEvent } from '../../repos/failureMemory.ts';
+import { noteCheck, recordCoalesced, recordFailureEvent } from '../../repos/failureMemory.ts';
+import { getDb } from '../../db/database.ts';
 
 export interface GuardContext {
   cycle: Cycle;
@@ -77,6 +79,24 @@ export async function guarded(ctx: GuardContext, run: () => CheckResult[] | Prom
 }
 
 /**
+ * Earlier investigations of this failure on this same input (`failureInputOf`): what `priorSameInput` means. A failure
+ * on another input is a different trial, however alike its code. A report that names no input counts the investigations
+ * that named none, as before.
+ */
+async function priorSameInputInvestigations(goalId: string | null, failureCode: string, operation: string, input: string | null): Promise<number> {
+  const params: string[] = [failureCode, operation];
+  if (goalId) params.push(goalId);
+  if (input !== null) params.push(input);
+  const row = await getDb().get<{ n: number | string | null }>(
+    `SELECT SUM(occurrences) AS n FROM failure_events
+      WHERE kind = 'INVESTIGATION' AND failure_code = ? AND operation = ? AND ${goalId ? 'goal_id = ?' : 'goal_id IS NULL'}
+        AND ${input !== null ? 'resource_ref = ?' : 'resource_ref IS NULL'}`,
+    params,
+  );
+  return Number(row?.n ?? 0) || 0;
+}
+
+/**
  * Investigate one failure and record it. Familiar or unfamiliar alike: an unmatched failure is classified and routed,
  * never dropped. Returns the investigation (null only when the memory itself could not be written).
  */
@@ -84,7 +104,8 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
   const started = Date.now();
   try {
     const failureCode = failureCodeOf(r);
-    const prior = await priorInvestigations(r.goalId, failureCode, r.operation).catch(() => 0);
+    const input = failureInputOf(r);
+    const prior = await priorSameInputInvestigations(r.goalId, failureCode, r.operation, input).catch(() => 0);
     const inv = investigate({ ...r, failureCode, priorSameInput: prior });
     const mechanismId = extra.mechanismId ?? inv.matches.find((m) => m.certified)?.mechanismId ?? null;
     // FIRST_BLOCKED_TRANSITION (M-MISLEADING-DIAGNOSIS): did the diagnosis start from what the component reported?
@@ -94,7 +115,8 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
     noteCheck({ ...tbase, kind: 'CHECKED', overheadMs: 0 });
     if (transition.outcome === 'PASS') noteCheck({ ...tbase, kind: 'ALLOWED' });
     else await recordFailureEvent({ ...tbase, kind: 'DETECTED', classification: transition.classification ?? null, causeStatus: mechanism(transition.mechanismId)?.causeStatus ?? 'UNKNOWN', failureCode: transition.checkId, detail: `${transition.detail} — first blocked transition as reported: ${inv.firstBlockedTransition}`, signature: {} });
-    await recordCoalesced(`INVESTIGATION|${r.goalId ?? ''}|${mechanismId ?? ''}|${failureCode}|${r.operation}`, {
+    // Keyed by its input too, so the next report on the same input is counted against it and one on another input is not.
+    await recordCoalesced(`INVESTIGATION|${r.goalId ?? ''}|${mechanismId ?? ''}|${failureCode}|${r.operation}${input === null ? '' : `|${input}`}`, {
       kind: 'INVESTIGATION',
       mechanismId,
       cycle: r.cycle,
@@ -102,6 +124,7 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
       goalId: r.goalId,
       projectId: extra.projectId ?? null,
       operation: r.operation,
+      resourceRef: input,
       failureCode,
       classification: inv.classification,
       causeStatus: mechanismId ? (mechanism(mechanismId)?.causeStatus ?? 'UNKNOWN') : 'UNKNOWN',
