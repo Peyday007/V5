@@ -453,8 +453,14 @@ it('gives the native verifier a standing turn between ordinary verifier claims',
   });
 }, 30_000);
 
+it('uses the independent route pair after a producer provider cooldown elapses without recovery', async () => {
+  await verifyReservedFixture({
+    waitForPreferred: true, researchRoute: 'fixture-b', verifyRoute: 'fixture-a', producerProviderFailure: true,
+  });
+});
+
 async function verifyReservedFixture({
-  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog, nativeStandingTurn,
+  waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog, nativeStandingTurn, producerProviderFailure,
 }: {
   waitForPreferred: boolean;
   researchRoute: string;
@@ -463,6 +469,7 @@ async function verifyReservedFixture({
   rankedBacklog?: boolean;
   scopedBacklog?: boolean;
   nativeStandingTurn?: boolean;
+  producerProviderFailure?: boolean;
 }): Promise<void> {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
@@ -478,6 +485,7 @@ async function verifyReservedFixture({
   const complete: Completer = async (_config, route, _system, prompt) => {
     if (prompt.includes('Name up to')) return JSON.stringify({ urls: [url] });
     if (prompt.includes('Extract the material claims')) {
+      if (refund && producerProviderFailure) throw new Error('cheap lane HTTP 429');
       if (refund) return '';
       extractionRoutes.push(route);
       return JSON.stringify({ claims: [
@@ -1353,4 +1361,55 @@ it.each(['independent route cooling', 'producer route held'] as const)('gates fi
   expect(routeHold('fixture-a')).toBeNull();
   expect((await take()).claimed).toBeNull();
   expect(routes).toEqual(['fixture-a', 'fixture-a']);
+});
+
+it('records the standing SCAN extraction phase without repeating an HTTP 413', async () => {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  await freshProject();
+  const { closeIndustryRound, createNode } = await import('../server/repos/industry.ts');
+  const { projectId } = (await provisionSystemCommercialDiscoveryAuthority())!;
+  const [initial] = (await runIndustryKernel(projectId)).opened;
+  await closeIndustryRound({ id: initial!.roundId, to: 'HARVESTED', found: 1 });
+  await createNode({ projectId, parentId: null, kind: 'SECTOR', name: 'Manufacturing', origin: 'SEED' });
+  const [scan] = (await runIndustryKernel(projectId)).opened;
+  expect(scan).toMatchObject({ purpose: 'SCAN' });
+  await judgeCandidate(scan!.candidateId);
+  const candidate = (await getCandidate(scan!.candidateId))!;
+  const launched = await launch({ ...(candidate.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>), candidateId: candidate.id });
+  const orchestrationId = launched.mission!.orchestrationId!;
+  const [producerItem] = await listWorkItemsForOrchestration(orchestrationId);
+  const reserved = { orchestrationId, bootstrap: producerItem! };
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const urls = Array.from({ length: 6 }, (_, index) => url.replace('.html', `-${index}.html`));
+  const longPage = page + '\n' + scan!.question + '\n' + Array.from({ length: 70 }, (_, index) =>
+    `Published industry classification reference ${index}: ${'sectors and classifications with dated published definitions '.repeat(4)}.`).join('\n');
+  const prompts: string[] = [];
+  const complete: Completer = async (_config, _route, system, prompt) => {
+    if (!prompt.includes('Extract the material claims')) return JSON.stringify({ urls });
+    prompts.push(prompt);
+    const estimated = Math.ceil((system.length + prompt.length) / 3) + 64;
+    if (estimated + 1500 > 8000) throw new Error('cheap lane HTTP 413');
+    return JSON.stringify({ claims: [
+      evidence(structure, prompt, 'sub_structure', 'SUB_INDUSTRY', 'manufacturing'),
+      evidence(payment, prompt, 'money_path', 'TRANSACTION_TYPE', 'purchase orders for fabricated components'),
+    ] });
+  };
+  const fetchSource = async (asked: string): Promise<SourceFetch> => {
+    const source = await readSource(asked);
+    return source.readable ? { ...source, text: longPage, totalChars: longPage.length } : source;
+  };
+  const search = async () => urls;
+  const result = await takeOne({
+    worker: workers[0]!, workers, index: 0, config, completer: complete, fetchSource, search,
+    systemCommercialIo: { fetchSource, search },
+  });
+  expect(result).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id, leaseGeneration: 1 } });
+  expect(prompts).toHaveLength(1);
+  for (const source of urls) expect(prompts[0]).toContain(source);
+  const outcome = await getDb().get<{ reason: string }>(
+    "SELECT reason FROM bin_events WHERE work_item_id = ? AND event_type = 'FREE_LANE_ITEM'",
+    [reserved.bootstrap.id],
+  );
+  expect(outcome?.reason).toMatch(/HTTP 413.*standing claims extraction.*[0-9]+ input characters/);
 });

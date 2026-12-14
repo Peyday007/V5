@@ -1015,6 +1015,7 @@ export function hostClass(url: string): 'official' | 'reference' | 'commercial' 
  */
 interface AskOptions {
   json?: boolean;
+  requestTooLargePhase?: 'standing source discovery' | 'standing claims extraction';
   shape?: { miss: (parsed: Record<string, unknown>) => string | null; repair: (why: string) => string };
 }
 
@@ -1036,6 +1037,16 @@ async function ask(
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
       // calls are failing, that is the cause, and the reason says so.
+      if (options.requestTooLargePhase && /^cheap lane HTTP 413\b/.test(message)) {
+        const characters = SYSTEM.length + asked.length;
+        // The provider refused the request size. Repeating the same brief
+        // cannot help, and cutting its evidence would change what was asked.
+        onFail(modelCallFailure(
+          `${message} (${options.requestTooLargePhase}; ${characters} input characters; 8000 requested completion tokens before fitting)`,
+          gpuDown(model),
+        ));
+        return null;
+      }
       onFail(modelCallFailure(message, gpuDown(model)));
       continue;
     }
@@ -1982,6 +1993,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     description: lane.description,
   }));
   const question = String(frag['question'] ?? '');
+  const standing = ctx.claimed.projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
   // The packet's assignment repeats the question for a one-fragment packet (every goal and constructed
   // round), doubling a brief a small model must read; it is sent only when it says something else.
   const packetText = String((assignment['orchestration'] as Record<string, unknown> | undefined)?.['assignment'] ?? '');
@@ -2022,6 +2034,10 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
       'states the asked fact (a named company\'s own pricing, rates or terms page) over its home, about or contact page. ' +
       unreachableNote() +
       'Reply as {"urls":["https://..."],"searches":["two or three short web search phrases, under ten words each, naming the subject the question is about and the fact it asks (a price, rate, term or count)"]}.',
+    standing ? (why) => {
+      if (why.includes('(standing source discovery;')) ctx.why = why;
+    } : undefined,
+    standing ? { requestTooLargePhase: 'standing source discovery' } : undefined,
   );
   const urlsOf = (answer: Record<string, unknown> | null): string[] =>
     Array.isArray(answer?.['urls']) ? (answer!['urls'] as unknown[]).filter((u): u is string => typeof u === 'string') : [];
@@ -2144,7 +2160,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     JSON.stringify(lanes.map((l) => l.id)) +
     '; state geography/timeframe limits inside the claim. Include no claim the sources do not support. ' +
     `Reply as {"claims":[...]} where each claim has "source", "sentences" and the fields of: ${JSON.stringify(claimSchema)}`;
-  const answer = await askFor(ctx, prompt);
+  const answer = await askFor(ctx, prompt, standing ? { requestTooLargePhase: 'standing claims extraction' } : undefined);
   const laneIds = new Set(lanes.map((l) => l.id));
   const onlyLane = laneIds.size === 1 ? [...laneIds][0]! : null;
   /*
@@ -4103,11 +4119,12 @@ async function takeOneWith(
     const standingVerifyRoute = standingRoles?.verifyRoute;
     if (standingFragment && standingVerifyRoute && !routeHold(preferredRoute) &&
         !unfit.has(`${preferredRoute}|RESEARCH_VERIFY`) && !unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`) &&
-        !otherHold(standingVerifyRoute) &&
-        (otherHold(preferredRoute) || await failedHereBefore(item.id, preferredRoute)) &&
+        !otherHold(standingVerifyRoute) && !routeCooled.has(cooldownKey(standingVerifyRoute, item.id)) &&
+        (otherHold(preferredRoute) || routeCooled.has(cooldownKey(preferredRoute, item.id)) ||
+          await failedHereBefore(item.id, preferredRoute)) &&
         !(await failedHereBefore(item.id, standingVerifyRoute))) {
-      // Retry on the other free route without handing the lease to the verifier.
-      // That verifier can read the result on the original route of this item.
+      // A provider failure remains relevant after its timer ends, until the
+      // route actually recovers. Keep the principal and independence checks.
       defaultRoute = standingVerifyRoute;
     }
     const resolveCheckingRoute = async () => {
