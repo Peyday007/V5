@@ -744,11 +744,15 @@ describe('advanceObjectivePlans', () => {
     expect(first.read).toBe(1);
     expect(second.read).toBe(1);
     expect(new Set([first.goalId, second.goalId])).toEqual(new Set([a, b]));
+    expect(first.selection).toMatchObject({ preferred: 'NO_AGED_PREFIX', inspected: 1, selectedTurn: 'REGULAR',
+      candidates: [{ goalId: first.goalId, turn: 'REGULAR', outcome: 'SELECTED' }] });
     const callsAfterTwo = calls.length;
 
     // Restart: same inputs, same window — nothing due, nothing written, no model call.
     const third = await advanceObjectivePlans(now, { model, construction: false });
     expect(third).toMatchObject({ read: 0, skipped: 'no goal due' });
+    expect(third.selection).toMatchObject({ preferred: 'NO_AGED_PREFIX', inspected: 2, selectedTurn: null,
+      candidates: expect.arrayContaining([a, b].map((goalId) => ({ goalId, turn: 'REGULAR', outcome: 'CURRENT_KEY_HELD' }))) });
     expect(await planObjective(a, { now, model, construction: false })).toMatchObject({ created: false });
     expect(calls.length).toBe(callsAfterTwo);
     const rows = await getDb().all<{ workstream_id: string; n: number }>('SELECT workstream_id, COUNT(*) AS n FROM goal_objective_readings GROUP BY workstream_id');

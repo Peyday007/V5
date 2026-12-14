@@ -670,6 +670,13 @@ describe('the repair loop', () => {
       expect(await advanceObjectivePlans(dueAt, options)).toMatchObject({ read: 0, skipped: 'a reading is in flight' });
       releaseModel();
       expect(await preference).toMatchObject({ read: 1, goalId: repair });
+      expect((await preference).selection).toMatchObject({
+        preferred: 'OFFERED', selectedTurn: 'PREFERRED_REPAIR',
+        candidates: [
+          { goalId: ordinary[1], turn: 'PREFERRED_REPAIR', outcome: 'PREFERRED_INPUTS_CHANGED' },
+          { goalId: repair, turn: 'PREFERRED_REPAIR', outcome: 'SELECTED' },
+        ],
+      });
       const batch = query.mock.calls.filter(([sql]) => sql.includes('JOIN goal_objective_readings r ON r.id'));
       expect(batch).toHaveLength(1);
       expect(batch[0]?.[1]?.length).toBeLessThanOrEqual(9);

@@ -3243,6 +3243,18 @@ let inFlight = false;
 // existing queue and fall back to its normal scan at once if nothing qualifies.
 const REPAIR_LOOKAHEAD = 8;
 
+type ObjectiveTurn = 'REGULAR' | 'PREFERRED_REPAIR';
+type ObjectiveSelectionOutcome = 'GOAL_INACTIVE' | 'PREFERRED_INPUTS_CHANGED' | 'CURRENT_KEY_HELD' |
+  'RETRY_COOLDOWN' | 'NO_READING' | 'SELECTED';
+
+/** Actual selector decisions only. Inspecting more candidates than recorded means the receipt hit its cap. */
+export interface ObjectiveSelectionReceipt {
+  preferred: 'NO_AGED_PREFIX' | 'AFTER_PREFERRED_TURN' | 'TURN_HISTORY_UNKNOWN' | 'NO_OVERDUE_REPAIR' | 'OFFERED';
+  inspected: number;
+  candidates: { goalId: string; turn: ObjectiveTurn; outcome: ObjectiveSelectionOutcome }[];
+  selectedTurn: ObjectiveTurn | null;
+}
+
 function overdueRepair(reading: ObjectiveTurnReading, now: Date): boolean {
   if (repairDue(reading, now)) return true;
   if (reading.verdict !== 'DEGRADED' || now.getTime() - Date.parse(reading.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS) return false;
@@ -3256,7 +3268,9 @@ function overdueRepair(reading: ObjectiveTurnReading, now: Date): boolean {
  * prefer a bounded overdue repair on unchanged inputs. The scheduler receipt
  * lives on the reading, so a restart does not erase the previous preferred turn.
  */
-export async function advanceObjectivePlans(now: Date = new Date(), options: Omit<ObjectivePlanOptions, 'now'> = {}): Promise<{ read: number; goalId: string | null; verdict: ObjectiveVerdict | null; skipped: string | null }> {
+export async function advanceObjectivePlans(now: Date = new Date(), options: Omit<ObjectivePlanOptions, 'now'> = {}): Promise<{
+  read: number; goalId: string | null; verdict: ObjectiveVerdict | null; skipped: string | null; selection?: ObjectiveSelectionReceipt;
+}> {
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
   if (!model) return { read: 0, goalId: null, verdict: null, skipped: 'no model lane configured' };
   if (inFlight) return { read: 0, goalId: null, verdict: null, skipped: 'a reading is in flight' };
@@ -3273,29 +3287,57 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
     const nearHead = rows[0]?.last ? rows.slice(0, REPAIR_LOOKAHEAD).filter((row) => row.last && now.getTime() - Date.parse(row.last) >= OBJECTIVE_DEGRADED_RETRY_MS) : [];
     const turnIds = nearHead.length && newest ? [...new Set([...nearHead.map((row) => row.id), newest.id])] : [];
     const turns = await latestObjectiveTurnReadings(turnIds).catch(() => new Map<string, ObjectiveTurnReading>());
-    const preferred = newest && turns.get(newest.id)?.decision.schedulerTurn !== 'PREFERRED_REPAIR'
+    const previousPreferred = newest && turns.get(newest.id)?.decision.schedulerTurn === 'PREFERRED_REPAIR';
+    const preferred = newest && !previousPreferred
       ? nearHead.flatMap((row) => {
         const previous = turns.get(row.id);
         return previous && overdueRepair(previous, now) ? [{ id: row.id, digest: previous.inputsDigest }] : [];
       }) : [];
+    const selection: ObjectiveSelectionReceipt = {
+      preferred: !nearHead.length ? 'NO_AGED_PREFIX' : previousPreferred ? 'AFTER_PREFERRED_TURN'
+        : preferred.length ? 'OFFERED' : turnIds.some((id) => !turns.has(id)) ? 'TURN_HISTORY_UNKNOWN' : 'NO_OVERDUE_REPAIR',
+      inspected: 0, candidates: [], selectedTurn: null,
+    };
+    const note = (goalId: string, turn: ObjectiveTurn, outcome: ObjectiveSelectionOutcome) => {
+      selection.inspected += 1;
+      if (selection.candidates.length < REPAIR_LOOKAHEAD) selection.candidates.push({ goalId, turn, outcome });
+    };
     const checked = new Set<string>();
     for (const row of [...preferred, ...rows]) {
       if (checked.has(row.id)) continue;
-      const goal = await getWorkstream(row.id);
-      if (!goal || goal.target || goal.archivedAt || goal.cancelledAt || goal.pausedAt) continue;
-      const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
       const repair = 'digest' in row;
-      if (repair && row.digest !== inputs.digest) continue;
+      const turn = repair ? 'PREFERRED_REPAIR' : 'REGULAR';
+      const goal = await getWorkstream(row.id);
+      if (!goal || goal.target || goal.archivedAt || goal.cancelledAt || goal.pausedAt) {
+        note(row.id, turn, 'GOAL_INACTIVE');
+        continue;
+      }
+      const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
+      if (repair && row.digest !== inputs.digest) {
+        note(row.id, turn, 'PREFERRED_INPUTS_CHANGED');
+        continue;
+      }
       checked.add(row.id);
       // A plan on these inputs is held; a DEGRADED reading is due again on the next pass once its retry interval passed.
       const stored = await objectiveReadingsForKey(goal.id, inputs.readingKey);
       // So is a reading that ended with confirmed critical findings: Brain re-enters the repair loop itself (`repairDue`).
-      if (stored.latest && ((stored.latest.verdict !== 'DEGRADED' && !repairDue(stored.latest, now)) || now.getTime() - Date.parse(stored.latest.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS)) continue;
-      const planned = await readObjectivePlan(goal.id, { ...options, model, now }, repair ? 'PREFERRED_REPAIR' : 'REGULAR');
-      if (!planned) continue;
-      return { read: planned.created ? 1 : 0, goalId: goal.id, verdict: planned.reading.verdict, skipped: null };
+      if (stored.latest) {
+        const held = stored.latest.verdict !== 'DEGRADED' && !repairDue(stored.latest, now);
+        if (held || now.getTime() - Date.parse(stored.latest.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS) {
+          note(row.id, turn, held ? 'CURRENT_KEY_HELD' : 'RETRY_COOLDOWN');
+          continue;
+        }
+      }
+      const planned = await readObjectivePlan(goal.id, { ...options, model, now }, turn);
+      if (!planned) {
+        note(row.id, turn, 'NO_READING');
+        continue;
+      }
+      note(row.id, turn, 'SELECTED');
+      selection.selectedTurn = turn;
+      return { read: planned.created ? 1 : 0, goalId: goal.id, verdict: planned.reading.verdict, skipped: null, selection };
     }
-    return { read: 0, goalId: null, verdict: null, skipped: 'no goal due' };
+    return { read: 0, goalId: null, verdict: null, skipped: 'no goal due', selection };
   } finally {
     inFlight = false;
   }

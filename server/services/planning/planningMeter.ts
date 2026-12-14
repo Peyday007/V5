@@ -10,6 +10,7 @@ import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import type { DurationSample } from '../../domain/deadlinePlan.ts';
 import { digestOf } from '../../domain/sessionPlanning.ts';
+import type { ObjectiveSelectionReceipt } from '../goals/objectivePlan.ts';
 import {
   ACTION_WORK,
   planningMeter,
@@ -91,6 +92,7 @@ export const goalPlanningRuntime: {
   lastObjective: {
     at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;
     verdict: string | null; skipped: string | null;
+    selection?: ObjectiveSelectionReceipt;
   } | null;
 } = {
   get russell() { return russellTickReading(); },
