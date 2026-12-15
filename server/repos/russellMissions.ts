@@ -490,10 +490,29 @@ const WAITING_ON_A_PERSON = `(
 
 /** How long a running packet may go unmoved before its hold stops counting (the dive stall is six hours too). */
 export const STALLED_HOLD_HOURS = 6;
-/** A live mission whose packet has not been updated since the bound cutoff. One `?`. */
+/**
+ * An unchanged packet can still have progressed when its runner enqueued a
+ * replacement for an exhausted research item. Count the replacement's creation,
+ * not the retry or lease timestamp, to keep that progress bounded by the same cutoff.
+ */
 const STALLED_PACKET = `(
   m.state IN ('PLANNED','LAUNCHING','RUNNING','WAITING')
   AND EXISTS (SELECT 1 FROM research_orchestrations so WHERE so.id = m.orchestration_id AND so.updated_at < ?)
+  AND NOT EXISTS (
+    SELECT 1 FROM work_items replacement
+     WHERE replacement.orchestration_id = m.orchestration_id
+       AND replacement.work_type = 'RESEARCH_FRAGMENT'
+       AND replacement.state IN ('QUEUED', 'LEASED')
+       AND replacement.created_at >= ?
+       AND EXISTS (
+         SELECT 1 FROM work_items spent
+          WHERE spent.orchestration_id = replacement.orchestration_id
+            AND spent.fragment_id = replacement.fragment_id
+            AND spent.work_type = replacement.work_type
+            AND spent.state IN ('FAILED', 'CANCELLED')
+            AND spent.attempt_count >= spent.max_attempts
+       )
+  )
 )`;
 
 /**
@@ -612,7 +631,7 @@ export async function renewLiveMissionReservations(limit: number): Promise<strin
           SELECT m.reservation_id FROM russell_missions m
            WHERE m.reservation_id IS NOT NULL AND ${STALLED_PACKET}
         )`,
-    [nowIso(), nowIso(), stalledBefore],
+    [nowIso(), nowIso(), stalledBefore, stalledBefore],
   );
 
   const rows = await getDb().all<{ reservation_id: string; expires_at: string }>(
@@ -627,7 +646,7 @@ export async function renewLiveMissionReservations(limit: number): Promise<strin
         AND NOT ${STALLED_PACKET}
       ORDER BY r.expires_at
       LIMIT ?`,
-    [stalledBefore, Math.max(1, limit)],
+    [stalledBefore, stalledBefore, Math.max(1, limit)],
   );
   const renewed: string[] = [];
   const now = nowIso();

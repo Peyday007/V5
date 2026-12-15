@@ -114,6 +114,7 @@ import { listOpenReopens } from '../../repos/auditReopens.ts';
 import { TERMINAL_ORCHESTRATION } from '../research/outcome.ts';
 import {
   concludeUnworkablePackets,
+  revisitStandingVerificationAfterStartup,
   reconcileArguedAuditRoles,
   reconcileTerminalPackets,
 } from '../research/packetRunner.ts';
@@ -1576,8 +1577,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * It performs no dispatch: a worker fired at an item already past its
      * ceiling spends an activation to learn what the rows already say.
      */
-    await runPass(report, 'unworkable-packets', async () => {
-      for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle)) {
+    let standingVerificationBeforePool: string | undefined;
+    await runPass(report, 'unworkable-packets', async (mayBegin) => {
+      for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle, (workId) => {
+        if (mayBegin()) standingVerificationBeforePool = workId;
+      }, mayBegin)) {
         report.retiredPacketWork.push(entry);
       }
     });
@@ -2169,6 +2173,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
         else if (outcome.ok) report.planning.push(settled.candidateId);
       }
     });
+
+    // The early sweep can precede the delayed native pool. Recheck that same
+    // stalled verifier once in this generation, before the long project walk.
+    const startupVerifier = standingVerificationBeforePool;
+    if (startupVerifier) {
+      await runPass(report, 'standing-verification-after-startup', async (mayBegin) => {
+        const recovered = await revisitStandingVerificationAfterStartup(startupVerifier, mayBegin);
+        if (recovered) report.retiredPacketWork.push(recovered);
+      });
+    }
 
     /*
      * 1e-ii. Keep a live mission's reservation from expiring underneath it.
@@ -3449,18 +3463,19 @@ export async function nextLaunchable(
 }
 
 // The optional scoped read cannot hold the existing full launch pass or repeat while unsettled.
-const RESERVED_BOOTSTRAP_WINDOW_READ_MS = 5_000;
-let deferReservedBootstrapLaunch = false;
+const RESERVED_STANDING_WINDOW_READ_MS = 5_000;
+let deferReservedStandingLaunch = false;
 
-async function reservedBootstrapLaunchEntry(): Promise<LaunchWindowEntry | null> {
+async function reservedStandingLaunchEntry(): Promise<LaunchWindowEntry | null> {
   if (!systemCommercialDiscoveryEnabled()) return null;
   const row = await getDb().get<{ id: string }>(
     `SELECT c.id FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?
        AND EXISTS (
          SELECT 1 FROM industry_rounds r WHERE r.candidate_id = c.id AND r.project_id = c.project_id
-           AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP' AND r.cash_mode_id IS NULL
-           AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-'
+           AND r.state = 'OPEN' AND r.cash_mode_id IS NULL
            AND COALESCE(r.opportunity_id, '-') = '-'
+           AND ((r.purpose = 'BOOTSTRAP' AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-')
+             OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
        ) ORDER BY c.created_at, c.rowid LIMIT 1`,
     [SYSTEM_COMMERCIAL_PROJECT_ID],
   );
@@ -3473,7 +3488,8 @@ async function reservedBootstrapLaunchEntry(): Promise<LaunchWindowEntry | null>
   const round = await industryRoundForCandidate(candidate.id);
   const envelope = systemCommercialRoundEnvelope(candidate, round);
   const spec = candidate.judgment['missionSpec'] as Partial<LaunchWindowEntry['spec']> | null | undefined;
-  if (round?.purpose !== 'BOOTSTRAP' || !envelope || !spec || typeof spec !== 'object' || Array.isArray(spec) ||
+  if ((round?.purpose !== 'BOOTSTRAP' && round?.purpose !== 'SCAN') ||
+    !envelope || !spec || typeof spec !== 'object' || Array.isArray(spec) ||
     spec.projectId !== candidate.projectId || spec.envelopeId !== envelope) return null;
   return { candidateId: candidate.id, followOnOfMissionId: null, fitsFreeSlot: true, spec: spec as LaunchWindowEntry['spec'] };
 }
@@ -3483,22 +3499,22 @@ export async function withReservedBootstrapLaunchTurn(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
   ordinary: LaunchWindowEntry[],
   windowLimit: number,
-  readLimitMs = RESERVED_BOOTSTRAP_WINDOW_READ_MS,
+  readLimitMs = RESERVED_STANDING_WINDOW_READ_MS,
 ): Promise<LaunchWindowEntry[]> {
-  const ordinaryOnly = deferReservedBootstrapLaunch;
-  deferReservedBootstrapLaunch = false;
+  const ordinaryOnly = deferReservedStandingLaunch;
+  deferReservedStandingLaunch = false;
   if (ordinaryOnly || windowLimit <= 0) return ordinary;
   const result: { entry?: LaunchWindowEntry | null } = {};
   const read = await runPass(report, 'reserved-bootstrap-launch-window', async () => {
-    result.entry = await reservedBootstrapLaunchEntry();
+    result.entry = await reservedStandingLaunchEntry();
   }, readLimitMs);
   if (!read) {
-    deferReservedBootstrapLaunch = true;
+    deferReservedStandingLaunch = true;
     return ordinary;
   }
   const reserved = result.entry;
   if (!reserved || ordinary[0]?.candidateId === reserved.candidateId) return ordinary;
-  deferReservedBootstrapLaunch = true;
+  deferReservedStandingLaunch = true;
   return [reserved, ...ordinary.filter(({ candidateId }) => candidateId !== reserved.candidateId)].slice(0, windowLimit);
 }
 
@@ -4181,7 +4197,7 @@ export async function unjudgedGoalIdeas(limit: number, alreadyOffered: string | 
        SELECT c.id, c.created_at AS k_created, c.rowid AS k_seq,
               ROW_NUMBER() OVER (
                 PARTITION BY c.project_id
-                ORDER BY ${goalFirstSql('c')}, c.created_at, c.rowid
+                ORDER BY ${goalFirstSql('c', { knownGoalIdea: true })}, c.created_at, c.rowid
               ) AS rn
          FROM russell_candidates c
         WHERE c.priority IS NULL AND c.state <> 'MERGED' AND c.project_id IS NOT NULL AND ${goalIdeaSql('c')}
@@ -4193,14 +4209,15 @@ export async function unjudgedGoalIdeas(limit: number, alreadyOffered: string | 
   );
 }
 
-async function unjudgedSystemCommercialBootstrap(): Promise<string | null> {
+async function unjudgedSystemCommercialRound(): Promise<string | null> {
   if (!systemCommercialDiscoveryEnabled()) return null;
   const row = await getDb().get<{ id: string }>(
     `SELECT c.id FROM industry_rounds r JOIN russell_candidates c
        ON c.id = r.candidate_id AND c.project_id = r.project_id
-      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP'
-        AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-'
-        AND COALESCE(r.opportunity_id, '-') = '-' AND r.cash_mode_id IS NULL
+      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.cash_mode_id IS NULL
+        AND COALESCE(r.opportunity_id, '-') = '-'
+        AND ((r.purpose = 'BOOTSTRAP' AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-')
+          OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
         AND c.state = 'CAPTURED' AND c.priority IS NULL
       ORDER BY r.opened_at, r.id LIMIT 1`,
     [SYSTEM_COMMERCIAL_PROJECT_ID],
@@ -4209,33 +4226,35 @@ async function unjudgedSystemCommercialBootstrap(): Promise<string | null> {
   const candidate = await getCandidate(row.id);
   if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'CAPTURED' || candidate.priority !== null) return null;
   const round = await industryRoundForCandidate(candidate.id);
-  return round?.purpose === 'BOOTSTRAP' && systemCommercialRoundEnvelope(candidate, round) ? candidate.id : null;
+  const envelope = systemCommercialRoundEnvelope(candidate, round);
+  return (round?.purpose === 'BOOTSTRAP' && envelope === 'RUSSELL_INDUSTRY_MAP_V1') ||
+    (round?.purpose === 'SCAN' && envelope === 'RUSSELL_CASH_DISCOVERY_V1') ? candidate.id : null;
 }
 
-// Give the ordinary queue the next turn after a bootstrap offer or failed lookup.
+// Give the ordinary queue the next turn after a standing offer or failed lookup.
 // The existing pass guard serializes these attempts, so this needs no durable queue state.
-let deferReservedBootstrap = false;
+let deferReservedStanding = false;
 
-async function offerReservedBootstrap(
+async function offerReservedStanding(
   limit: number,
   judge: (id: string) => Promise<void>,
   excluded?: ReadonlySet<string>,
 ): Promise<{ candidateId: string | null; failure?: { cause: unknown } }> {
-  const ordinaryOnly = deferReservedBootstrap;
-  deferReservedBootstrap = false;
+  const ordinaryOnly = deferReservedStanding;
+  deferReservedStanding = false;
   if (limit <= 0 || ordinaryOnly) return { candidateId: null };
 
   let candidateId: string | null = null;
   try {
-    const id = await unjudgedSystemCommercialBootstrap();
+    const id = await unjudgedSystemCommercialRound();
     if (id !== null && !excluded?.has(id)) {
       candidateId = id;
-      deferReservedBootstrap = true;
+      deferReservedStanding = true;
       await judge(id);
     }
     return { candidateId };
   } catch (cause) {
-    deferReservedBootstrap = true;
+    deferReservedStanding = true;
     return { candidateId, failure: { cause } };
   }
 }
@@ -4245,11 +4264,11 @@ export async function judgeUnjudgedCandidates(limit: number, judge: (id: string)
   const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
   const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
   // A full goal ranking can time out (production 48590676980). Offer the bounded
-  // bootstrap turn before the ranked reads so a later failure cannot undo its judgment.
-  const bootstrap = await offerReservedBootstrap(limit, judge);
+  // standing turn before the ranked reads so a later failure cannot undo its judgment.
+  const standing = await offerReservedStanding(limit, judge);
 
-  const goalIdeas = await unjudgedGoalIdeas(goalMax, bootstrap.candidateId);
-  const judgeOrdinary = await prepareOrdinaryJudgments(limit, goalIdeas, bootstrap);
+  const goalIdeas = await unjudgedGoalIdeas(goalMax, standing.candidateId);
+  const judgeOrdinary = await prepareOrdinaryJudgments(limit, goalIdeas, standing);
   const started = Date.now();
   let judgedGoal = 0;
   for (const candidate of goalIdeas) {
@@ -4264,7 +4283,7 @@ export async function judgeUnjudgedCandidates(limit: number, judge: (id: string)
 export async function prepareOrdinaryJudgments(
   limit: number,
   goalIdeas: { id: string }[],
-  offered?: Awaited<ReturnType<typeof offerReservedBootstrap>>,
+  offered?: Awaited<ReturnType<typeof offerReservedStanding>>,
 ): Promise<(judge: (id: string) => Promise<void>) => Promise<void>> {
   const excluded = new Set(goalIdeas.map(({ id }) => id));
   if (offered?.candidateId) excluded.add(offered.candidateId);
@@ -4273,13 +4292,13 @@ export async function prepareOrdinaryJudgments(
     .filter(({ id }) => !excluded.has(id))
     .slice(0, remaining);
   return async (judge) => {
-    const bootstrap = offered ?? await offerReservedBootstrap(limit, judge, excluded);
-    const offers = !offered && bootstrap.candidateId !== null
-      ? ordinary.filter(({ id }) => id !== bootstrap.candidateId).slice(0, limit - 1)
+    const standing = offered ?? await offerReservedStanding(limit, judge, excluded);
+    const offers = !offered && standing.candidateId !== null
+      ? ordinary.filter(({ id }) => id !== standing.candidateId).slice(0, limit - 1)
       : ordinary;
     for (const { id } of offers) await judge(id);
-    // Keep a bootstrap failure visible without denying the ordinary fallback.
-    if (bootstrap.failure) throw bootstrap.failure.cause;
+    // Keep a standing failure visible without denying the ordinary fallback.
+    if (standing.failure) throw standing.failure.cause;
   };
 }
 
@@ -4427,11 +4446,19 @@ export function createGoalPlanningPass(
       goalPlanningRuntime.lastObjective = {
         at: new Date().toISOString(), outcome: 'RETURNED', read: result.read, goalId: result.goalId,
         verdict: result.verdict, skipped: result.skipped,
+        ...(result.selection ? { selection: result.selection } : {}),
       };
       return result;
     } catch (error) {
+      let failureKind: ReturnType<typeof classifyInfraFailure> = null;
+      try {
+        failureKind = classifyInfraFailure(error);
+      } catch {
+        // Thrown values may have unreadable properties. Preserve the original failure.
+      }
       goalPlanningRuntime.lastObjective = {
         at: new Date().toISOString(), outcome: 'THREW', read: null, goalId: null, verdict: null, skipped: null,
+        failureKind: failureKind ?? 'UNKNOWN',
       };
       throw error;
     }
@@ -4574,6 +4601,9 @@ export function startGoalPlans(
     'goal-plans',
     async (mayBegin) => {
       goalPlanningRuntime.checkpoint = { at, decision: 'STARTED' };
+      // A later ordinary pass replaces the current heartbeat receipt. Keep
+      // its immediate predecessor so guard expiry and relief remain visible.
+      goalPlanningRuntime.previousPass = previous ?? undefined;
       goalPlanningRuntime.pass = pass;
       try {
         await run(options, mayBegin);

@@ -669,15 +669,24 @@ export const GOAL_PRIORITY_BOOST = 2;
 /**
  * Whether a packet is an approved goal's own research: a goal round's question
  * (constructed or lens), or a question about an opening a goal round found.
+ * Point lookup narrows the shared goal predicate to this packet's candidates;
+ * all existing goal membership rules and the linked-packet fallback still apply.
  */
 export async function servesGoalSearch(orchestrationId: string): Promise<boolean> {
   try {
+    // This packet lookup already bounds the mission and candidate. Probing its
+    // candidate directly avoids rebuilding every goal's candidate sets for
+    // each new member of the research packet.
     const row = await getDb().get<{ one: number }>(
-      `SELECT 1 AS one FROM russell_missions m JOIN russell_candidates c ON c.id = m.candidate_id
-        WHERE m.orchestration_id = ? AND (${goalIdeaSql('c')}
+      `WITH packet_candidates AS MATERIALIZED (
+          SELECT c.id, c.project_id, m.orchestration_id
+            FROM russell_missions m JOIN russell_candidates c ON c.id = m.candidate_id
+           WHERE m.orchestration_id = ?
+        )
+        SELECT 1 AS one FROM packet_candidates c WHERE (${goalIdeaSql('c', true)}
           OR EXISTS (
             SELECT 1 FROM cash_opportunities vop JOIN cash_discovery_rounds vr ON vr.id = vop.discovery_round_id
-             WHERE vr.bucket_id LIKE 'goal-%' AND vop.validation_orchestration_id = m.orchestration_id))
+             WHERE vr.bucket_id LIKE 'goal-%' AND vop.validation_orchestration_id = c.orchestration_id))
         LIMIT 1`,
       [orchestrationId],
     );
@@ -2654,21 +2663,42 @@ async function advanceOnce(orchestrationId: string): Promise<AdvanceResult> {
       }
       return await faultedOut({ orchestration, what: `${role.toLowerCase()} audit` });
     }
-    enqueued.push(
-      await enqueueResearchItem({
+    const db = getDb();
+    const queued = await db.transaction(async () => {
+      // Completion, submission replay and the idle sweep can all advance the
+      // same packet. Serialize the final role check and enqueue on its row.
+      const current = await db.get<{ status: string; document_id: string | null }>(
+        `SELECT status, document_id FROM research_orchestrations WHERE id = ?
+           ${db.dialect === 'postgres' ? 'FOR UPDATE' : ''}`,
+        [orchestrationId],
+      );
+      if (!current || current.status !== orchestration.status || current.document_id !== orchestration.documentId ||
+          await auditRoundStartedAt(orchestrationId) !== auditRoundFrom ||
+          await auditRoleSubmitted(orchestration, role)) return null;
+      const currentItems = await itemsFor(orchestration);
+      if (stillRunning(currentItems, auditItem) ||
+          (alreadyCreated(currentItems, auditItem) && !(await mayReplace(currentItems, auditItem, 'RESEARCH_AUDIT')))) {
+        return null;
+      }
+      const item = await enqueueResearchItem({
         orchestration,
         type: 'RESEARCH_AUDIT',
         payload: { role },
         priority: 8,
-      }),
-    );
-    if (orchestration.status !== 'AUDITING') {
-      await updateOrchestration(orchestration.id, {
-        status: 'AUDITING',
-        currentPass: 'AUDIT',
-        ...(orchestration.status === 'NEEDS_HUMAN' ? { failureReason: null, completedAt: null } : {}),
       });
-    }
+      if (orchestration.status !== 'AUDITING') {
+        await updateOrchestration(orchestration.id, {
+          status: 'AUDITING',
+          currentPass: 'AUDIT',
+          ...(orchestration.status === 'NEEDS_HUMAN' ? { failureReason: null, completedAt: null } : {}),
+        });
+      }
+      return item;
+    });
+    // The competing transition is now visible. Recompute without the lock so
+    // the outer empty-queue guard cannot park a packet on a stale decision.
+    if (!queued) return await advanceOnce(orchestrationId);
+    enqueued.push(queued);
     return { orchestrationId, status: 'AUDITING', enqueued, waitingOn: null };
   }
 
@@ -3235,23 +3265,56 @@ export async function readStandingVerificationRecovery(orchestrationId: string) 
   };
 }
 
+function sameStandingVerification(left: StandingVerificationCandidate, right: StandingVerificationCandidate): boolean {
+  return left.work_id === right.work_id && left.fragment_id === right.fragment_id &&
+    left.grant_id === right.grant_id && left.reservation_id === right.reservation_id;
+}
+
+type StandingVerificationTiming = {
+  expectedWorkId?: string;
+  deferredCandidate?: StandingVerificationCandidate;
+  onPoolNotStarted?: (workId: string) => void;
+  mayBegin?: () => boolean;
+};
+
 /** Resume one dedicated bootstrap whose exact verifier is excluded by both native research leases. */
-async function retireStandingVerification(): Promise<{ orchestrationId: string; advanced: boolean } | null> {
-  if (!systemCommercialDiscoveryEnabled()) return null;
+async function retireStandingVerification({
+  expectedWorkId, deferredCandidate, onPoolNotStarted, mayBegin = () => true,
+}: StandingVerificationTiming = {}): Promise<{ orchestrationId: string; advanced: boolean } | null> {
+  if (!systemCommercialDiscoveryEnabled() || !mayBegin()) return null;
   const candidate = await standingVerificationCandidate();
-  if (!candidate) return null;
+  if (!candidate || !mayBegin()) return null;
+  if (expectedWorkId !== undefined && (candidate.work_id !== expectedWorkId || !candidate.stalled_hold)) return null;
+  if (deferredCandidate && (!candidate.stalled_hold || !sameStandingVerification(candidate, deferredCandidate))) return null;
   // The live lane owns this decision. This sweep never creates a worker or
   // assumes availability from a configured route name.
-  const { standingVerificationRecoveryExecutors } = await import('../freeLane/capacity.ts');
+  const { adaptivePoolRunning, standingVerificationRecoveryExecutors } = await import('../freeLane/capacity.ts');
+  let capacityOpportunity: import('../freeLane/capacity.ts').StandingRecoveryOpportunity | undefined;
+  const poolWasNotStarted = (expectedWorkId !== undefined || onPoolNotStarted !== undefined) && !adaptivePoolRunning();
+  if (expectedWorkId !== undefined && poolWasNotStarted) return null;
   const pair = candidate.stalled_hold
-    ? await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID, { confirmStalledMemberships: true })
+    ? await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID, {
+      confirmStalledMemberships: true,
+      ...(deferredCandidate ? {} : { onFragmentCapacity: (offer) => { capacityOpportunity = offer; } }),
+    })
     : await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID);
-  if (!pair || pair.researcherWorkerId === pair.verifierWorkerId) return null;
+  if (!pair) {
+    if (candidate.stalled_hold && poolWasNotStarted) onPoolNotStarted?.(candidate.work_id);
+    if (capacityOpportunity && mayBegin()) {
+      return await capacityOpportunity(mayBegin, (inWindow) => retireStandingVerification({
+        expectedWorkId: candidate.work_id,
+        deferredCandidate: candidate,
+        mayBegin: inWindow,
+      }));
+    }
+    return null;
+  }
+  if (pair.researcherWorkerId === pair.verifierWorkerId || !mayBegin()) return null;
   const db = getDb();
   const retire = async () => {
     const current = await standingVerificationCandidate(true);
-    if (!current || current.work_id !== candidate.work_id || current.fragment_id !== candidate.fragment_id ||
-        current.grant_id !== candidate.grant_id || current.reservation_id !== candidate.reservation_id) return null;
+    if (!current || !sameStandingVerification(candidate, current)) return null;
+    if (expectedWorkId !== undefined && !current.stalled_hold) return null;
     const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
     if (!grant || grant.id !== current.grant_id) return null;
     const holders = await db.all<{ worker_id: string }>(
@@ -3279,7 +3342,8 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
 
     // A claim that wins after the role read changes the generation. Leave its
     // owner alone. Preserve the unjudged claims exactly for the original attempt.
-    if (!(await cancelWork(current.work_id, reason, { onlyNeverLeased: true })).ok) return null;
+    if (!mayBegin() || !systemCommercialDiscoveryEnabled() ||
+        !(await cancelWork(current.work_id, reason, { onlyNeverLeased: true })).ok) return null;
     // Retire and readmit atomically. Refusal rolls back the cancellation, and a
     // verifier that won the claim above never causes a reservation write.
     if (needsReadmission && !await readmitReservation(current.reservation_id)) {
@@ -3295,6 +3359,9 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
       }
       await updateOrchestration(orchestration.id, { status: 'RESEARCHING' });
     }
+    if (deferredCandidate && (!mayBegin() || !systemCommercialDiscoveryEnabled())) {
+      throw new StandingVerificationReadmissionRefused();
+    }
     return { orchestrationId: current.orchestration_id, advanced: needsReadmission };
   };
   const retirement = candidate.stalled_hold
@@ -3304,6 +3371,19 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
     if (error instanceof StandingVerificationReadmissionRefused) return null;
     throw error;
   });
+}
+
+/** The early sweep and its same-cycle startup recheck share retirement and advancement. */
+async function recoverStandingVerification(timing?: StandingVerificationTiming) {
+  const recovered = await retireStandingVerification(timing);
+  if (!recovered) return null;
+  if (!recovered.advanced) await advancePacket(recovered.orchestrationId);
+  return { orchestrationId: recovered.orchestrationId, retired: 1 };
+}
+
+/** Recheck only the stalled verifier selected before the adaptive pool started. */
+export async function revisitStandingVerificationAfterStartup(workId: string, mayBegin: () => boolean) {
+  return await recoverStandingVerification({ expectedWorkId: workId, mayBegin });
 }
 
 /**
@@ -3369,6 +3449,8 @@ async function retireStandingVerification(): Promise<{ orchestrationId: string; 
  */
 export async function concludeUnworkablePackets(
   limit: number,
+  onPoolNotStarted?: (workId: string) => void,
+  mayBegin?: () => boolean,
 ): Promise<{ orchestrationId: string; retired: number }[]> {
   /*
    * NEEDS_HUMAN is not terminal (it is re-entered every tick), so the terminal
@@ -3462,12 +3544,8 @@ export async function concludeUnworkablePackets(
     await advancePacket(orchestration.id);
     out.push({ orchestrationId: orchestration.id, retired });
   }
-  const strandedStanding = await retireStandingVerification();
-  if (strandedStanding) {
-    const { orchestrationId, advanced } = strandedStanding;
-    if (!advanced) await advancePacket(orchestrationId);
-    out.push({ orchestrationId, retired: 1 });
-  }
+  const strandedStanding = await recoverStandingVerification({ onPoolNotStarted, mayBegin });
+  if (strandedStanding) out.push(strandedStanding);
   // Same tick, same owner: a live packet with nothing outstanding and no recent
   // movement is advanced too. Not reported as retirement — nothing was retired.
   await advanceIdlePackets(limit);

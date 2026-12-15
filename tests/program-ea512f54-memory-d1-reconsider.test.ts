@@ -397,7 +397,9 @@ describe('the goals tick runs the decision-history passes', () => {
 
   it('a failing pass is reported in the tick report and never thrown, and the others still run', async () => {
     let reconsiderRan = false;
+    const phases: string[] = [];
     const report = await advanceGoals({
+      onPhase: (phase) => phases.push(phase),
       memory: {
         decisions: async () => {
           throw new Error('decision store unavailable');
@@ -415,6 +417,11 @@ describe('the goals tick runs the decision-history passes', () => {
     expect(report.memory.calibration).toEqual({ error: 'ledger unavailable' });
     expect(reconsiderRan).toBe(true);
     expect(report.memory.reconsidered).toBeNull();
+    expect(phases.filter((phase) => phase.startsWith('reconcile-memory'))).toEqual([
+      'reconcile-memory:record-decisions',
+      'reconcile-memory:calibrate',
+      'reconcile-memory:reconsider-facts',
+    ]);
   });
 });
 

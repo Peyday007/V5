@@ -302,6 +302,7 @@ export interface CapabilityPorts {
   opportunity(id: string): Promise<CashOpportunity | null>;
   /** Keys promoted here and not since demoted, per program. */
   promotedHere(programId: string): Promise<Set<string>>;
+  promotedByProgram?(programIds: readonly string[]): Promise<Map<string, Set<string>>>;
   proposeMap(input: { programId: string; map: RequirementMap; reason: string }): Promise<{ version: number | null }>;
   record(kind: string, detail: Record<string, unknown>): Promise<void>;
   parallelWorkers(): Promise<number | null>;
@@ -495,8 +496,10 @@ export async function reconcilePreparedCapabilities(ports: CapabilityPorts): Pro
   }
   const workers = await ports.parallelWorkers();
   const reports: CapabilityPassReport[] = [];
-  for (const program of await ports.programs()) {
-    const promotedHere = await ports.promotedHere(program.id);
+  const programs = await ports.programs();
+  const promotions = programs.length > 1 ? await ports.promotedByProgram?.(programs.map(({ id }) => id)) : undefined;
+  for (const program of programs) {
+    const promotedHere = promotions?.get(program.id) ?? await ports.promotedHere(program.id);
     const rows = capabilityRowsFromProgram({ map: program.map, readings: program.readings, edgesOf: program.edgesOf, needs, opportunities, promotedHere, parallelWorkers: workers });
     const decision = withinWorkers(reconcileCapabilities(rows.capabilities, rows.blocked, { parallelWorkers: workers }), workers);
     const compared = comparedOf(rows.capabilities, decision);
@@ -549,6 +552,21 @@ export async function productionCapabilityPorts(): Promise<CapabilityPorts> {
   const { recordFactoryEvent } = await import('../../repos/factoryFleet.ts');
   const { newestFactoryEvent, newestFactoryEvents } = await import('./newestEvents.ts');
   const ports = productionPorts();
+  async function promotedByProgram(programIds: readonly string[]): Promise<Map<string, Set<string>>> {
+    // Use the same newest-first ledger and JS detail semantics for every
+    // program, sharing the history scan only for this reconciliation.
+    const latest = new Map(programIds.map((id) => [id, new Map<string, string>()]));
+    for await (const e of newestFactoryEvents([CAPABILITY_EVENT_KINDS.promoted, CAPABILITY_EVENT_KINDS.demoted])) {
+      const { programId, requirement } = e.detail;
+      if (typeof programId !== 'string' || typeof requirement !== 'string') continue;
+      const program = latest.get(programId);
+      if (program && !program.has(requirement)) program.set(requirement, e.kind);
+    }
+    return new Map([...latest].map(([id, events]) => [
+      id,
+      new Set([...events].filter(([, kind]) => kind === CAPABILITY_EVENT_KINDS.promoted).map(([key]) => key)),
+    ]));
+  }
   return {
     async programs() {
       const out: Awaited<ReturnType<CapabilityPorts['programs']>> = [];
@@ -565,17 +583,10 @@ export async function productionCapabilityPorts(): Promise<CapabilityPorts> {
     openNeeds: listOpenNeedsAcrossProjects,
     opportunity: getOpportunity,
     async promotedHere(programId) {
-      // Newest first: the first event seen for a requirement is its current
-      // state, so a later demotion overrides the promotion it follows. The whole
-      // ledger is read, never its oldest 5000 (`listFactoryEvents` is oldest first).
-      const latest = new Map<string, string>();
-      for await (const e of newestFactoryEvents([CAPABILITY_EVENT_KINDS.promoted, CAPABILITY_EVENT_KINDS.demoted])) {
-        const requirement = e.detail.requirement;
-        if (e.detail.programId !== programId || typeof requirement !== 'string' || latest.has(requirement)) continue;
-        latest.set(requirement, e.kind);
-      }
-      return new Set([...latest].filter(([, kind]) => kind === CAPABILITY_EVENT_KINDS.promoted).map(([key]) => key));
+      const [promoted] = (await promotedByProgram([programId])).values();
+      return promoted ?? new Set();
     },
+    promotedByProgram,
     async proposeMap(input) {
       const result = await proposeMap({ programId: input.programId, map: input.map, actorType: 'FACTORY', actorId: null, reason: `capability promotion (GOV-22-1): ${input.reason}` });
       return { version: result.version };

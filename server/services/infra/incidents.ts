@@ -50,6 +50,7 @@ import {
 import { newId, nowIso, parseJson } from '../../repos/util.ts';
 import { sameProviderSession, sessionSpellings } from '../../domain/sessionRef.ts';
 import { standingVerificationObservation } from '../freeLane/capacity.ts';
+import { standingVerifierAdmissionReadings, standingVerifierTurnReadings } from '../freeLane/worker.ts';
 import { goalPlanningRuntime } from '../planning/planningMeter.ts';
 
 /** How long after a fire a session that will arrive normally has arrived. */
@@ -406,6 +407,24 @@ export async function readGoalPlanningRuntime(revision: string | undefined, nowM
   return { status: 'UNOBSERVED', revision: revision ?? null, latestSampleAt: live?.alive_at ?? null };
 }
 
+let publishingLiveness = false;
+
+/**
+ * One publication at a time on the dispatcher clock, even while a pass is waiting.
+ * The workload snapshot is an admission hint: it does not reserve the idle client.
+ */
+export async function publishIdleLiveness(): Promise<void> {
+  if (publishingLiveness || restartPending || Date.now() - lastLiveness < LIVENESS_EVERY_MS) return;
+  const workload = databasePoolReadings()?.workload;
+  if ((workload && (workload.idle === 0 || workload.waiting !== 0)) || databasePressure().state !== 'NORMAL') return;
+  publishingLiveness = true;
+  try {
+    await asWorkload(() => touchLiveness());
+  } finally {
+    publishingLiveness = false;
+  }
+}
+
 /** Move this process's liveness forward, at most every thirty seconds. */
 export async function touchLiveness(force = false): Promise<void> {
   const nowMs = Date.now();
@@ -506,6 +525,8 @@ export function processReadings(): Record<string, unknown> {
     credentialless: credentiallessReading(),
     goalPlanning: goalPlanningRuntime,
     standingVerification: standingVerificationObservation(),
+    standingVerifierAdmission: standingVerifierAdmissionReadings(),
+    standingVerifierTurns: standingVerifierTurnReadings(),
   };
 }
 

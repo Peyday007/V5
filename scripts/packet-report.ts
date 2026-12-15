@@ -336,6 +336,53 @@ async function main(): Promise<void> {
     }
   }
 
+  if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    for (const item of [...live, ...ended].filter((work) => work.workType === 'RESEARCH_VERIFY')) {
+      const latest = await getDb().get<{
+        lease_generation: number; worker_id: string; claimed_at: string; last_heartbeat_at: string | null;
+        heartbeat_count: number; expires_at: string; ended_at: string | null; outcome: string | null;
+      }>(
+        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome
+           FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation DESC LIMIT 1`,
+        [item.id],
+      );
+      console.log(
+        `      verifier lease ${item.id} item generation ${item.leaseGeneration}` +
+          ` · item heartbeat ${item.heartbeatAt ?? '—'} expires ${item.leaseExpiresAt ?? '—'}`,
+      );
+      console.log(latest
+        ? `        latest lease generation ${latest.lease_generation} worker ${latest.worker_id} claimed ${latest.claimed_at}` +
+          ` · heartbeat ${latest.last_heartbeat_at ?? '—'} count ${latest.heartbeat_count} expires ${latest.expires_at}` +
+          ` · ended ${latest.ended_at ?? '—'} outcome ${latest.outcome ?? '—'}`
+        : '        no recorded lease');
+      console.log(
+        `      verifier admission ${item.id} priority ${item.priority} available ${item.availableAt}` +
+          ` · target worker ${item.targetWorkerId ?? '—'} required scopes ${item.requiredScopes.join(', ') || '—'}`,
+      );
+      const maxWorkers = 8;
+      // Match the verifier's same-fragment producer rule. Refunded attempts
+      // still count. Validate the fragment belongs to this displayed packet.
+      const producers = item.fragmentId ? await getDb().all<{ worker_id: string; name: string | null }>(
+        `SELECT DISTINCT l.worker_id,
+                CASE WHEN w.name IN ('free-lane-a', 'free-lane-b') THEN w.name END AS name
+           FROM work_items r JOIN work_leases l ON l.work_item_id = r.id
+           JOIN research_fragments f ON f.id = r.fragment_id
+           LEFT JOIN workers w ON w.id = l.worker_id
+          WHERE r.fragment_id = ? AND r.work_type = 'RESEARCH_FRAGMENT'
+            AND f.orchestration_id = ? AND f.project_id = ?
+          ORDER BY l.worker_id LIMIT ?`,
+        [item.fragmentId, packet.id, packet.projectId, maxWorkers + 1],
+      ) : [];
+      const workers = producers.slice(0, maxWorkers).map(({ worker_id, name }) =>
+        name ? `${worker_id} (${name})` : worker_id,
+      );
+      console.log(`      verifier producer lineage ${item.id} fragment ${item.fragmentId ?? '—'}` +
+        ` · prior research lease workers ${workers.join(', ') || (item.fragmentId ? 'none recorded for this packet fragment' : 'unknown (no fragment)')}` +
+        (producers.length > maxWorkers ? ` (truncated; first ${maxWorkers})` : ''),
+      );
+    }
+  }
+
   /*
    * What the failures actually recorded.
    *

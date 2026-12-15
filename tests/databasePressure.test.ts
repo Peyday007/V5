@@ -208,6 +208,22 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     expect(throttleUnderPressure('goal-plans', now + SHEDDING_THROTTLE_INTERVAL_MS)).toBe('THROTTLED');
   });
 
+  it('records only a bounded category when an objective throws', async () => {
+    const errors = [
+      [new Error('(ECHECKOUTTIMEOUT) private provider request'), 'POOLER_CHECKOUT_TIMEOUT'],
+      [new Error('private objective contents'), 'UNKNOWN'],
+      [Object.defineProperty(new Error(), 'message', { get() { throw new Error('unreadable'); } }), 'UNKNOWN'],
+    ] as const;
+    for (const [error, failureKind] of errors) {
+      const run = createGoalPlanningPass(undefined, async () => { throw error; });
+      await expect(run({ objectiveRelief: true })).rejects.toBe(error);
+      expect(goalPlanningRuntime.lastObjective).toEqual({
+        at: expect.any(String), outcome: 'THREW', read: null, goalId: null,
+        verdict: null, skipped: null, failureKind,
+      });
+    }
+  });
+
   it('gives free-form planning a turn under sustained pressure without spending a second read', async () => {
     const calls: string[] = [];
     let due = true;
@@ -339,7 +355,14 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
       },
       async () => {
         await objectiveGate;
-        return { read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE', skipped: null };
+        return {
+          read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE', skipped: null,
+          selection: {
+            preferred: 'NO_AGED_PREFIX', inspected: 1,
+            candidates: [{ goalId: 'wst_due', turn: 'REGULAR', outcome: 'SELECTED' }],
+            selectedTurn: 'REGULAR',
+          },
+        };
       },
     );
     let work: Promise<void> | undefined;
@@ -371,6 +394,12 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
       });
       expect(processReadings()['goalPlanning']).toMatchObject({
         lane: { targeted: { phase: 'READ_PLAN', goalId: 'wst_target', startedAt: expect.any(String) } },
+        lastObjective: {
+          selection: {
+            inspected: 1,
+            candidates: [{ goalId: 'wst_due', turn: 'REGULAR', outcome: 'SELECTED' }],
+          },
+        },
       });
       releaseTargeted();
       await work;
@@ -433,6 +462,61 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
       expect(turns).toEqual(['OBJECTIVE', 'TARGETED', 'TARGETED_SETTLED']);
     } finally {
       finishTargeted();
+      await original;
+      await settleGoalPlans();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps one previous guard and relief receipt when the next ordinary pass starts', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let releaseTargeted!: () => void;
+    const targetedGate = new Promise<void>((resolve) => { releaseTargeted = resolve; });
+    let targets = 0;
+    const run = createGoalPlanningPass(
+      async () => {
+        targets += 1;
+        if (targets === 1) await targetedGate;
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => ({ read: 1, goalId: 'wst_due', verdict: null, skipped: null }),
+    );
+    const report = { passFailures: [] as { pass: string; error: string }[] };
+    let original: Promise<void> | undefined;
+    try {
+      startGoalPlans(report, (options, mayBegin) => (original = run(options, mayBegin)));
+      await vi.advanceTimersByTimeAsync(GOAL_PLANS_PASS_LIMIT_MS);
+      expect(startGoalPlans(report, run, 'RELIEF_ONLY')).toBe(true);
+      await settleGoalPlans();
+      await vi.advanceTimersByTimeAsync(80_665);
+      releaseTargeted();
+      await original;
+      await vi.advanceTimersByTimeAsync(0);
+      const completed = goalPlanningRuntime.pass;
+      expect(completed).toMatchObject({
+        guardEndedWithWorkInFlight: true,
+        guardEndedAt: expect.any(String),
+        workSettledAt: expect.any(String),
+        objectiveRelief: { startedAt: expect.any(String), settledAt: expect.any(String) },
+      });
+      const saved = structuredClone(completed);
+
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      const replacement = goalPlanningRuntime.pass;
+      expect(replacement).not.toBe(completed);
+      expect(JSON.parse(JSON.stringify(processReadings()))).toMatchObject({
+        goalPlanning: { previousPass: saved },
+      });
+      expect(goalPlanningRuntime.previousPass).toEqual(saved);
+
+      await vi.advanceTimersByTimeAsync(1);
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      expect(goalPlanningRuntime.previousPass).toEqual(replacement);
+      expect(goalPlanningRuntime.previousPass).not.toEqual(saved);
+    } finally {
+      releaseTargeted();
       await original;
       await settleGoalPlans();
       vi.useRealTimers();

@@ -710,6 +710,8 @@ export async function assembleGoals(options: {
    * every one of them to show one is a cost that grows for ever.
    */
   onlyArchivedGoal?: string;
+  /** A detail read derives only this goal, its rank cohort, and their dependency endpoints. */
+  onlyGoal?: string;
   now?: string;
 }): Promise<GoalsSnapshot> {
   const now = options.now ?? new Date().toISOString();
@@ -730,6 +732,8 @@ export async function assembleGoals(options: {
       : all.filter((one) => one.projectId === null || options.projectIds!.includes(one.projectId))
     ).map((one) => one.id),
   );
+  const exact = options.onlyGoal === undefined ? undefined : all.find((one) => one.id === options.onlyGoal && visible.has(one.id));
+  if (options.onlyGoal !== undefined && !exact) return { goals: [], facts: [], binsByGoal: new Map(), generatedAt: now };
 
   const links = await listAllLiveLinks(all.map((one) => one.id));
   const linksBy = new Map<string, WorkstreamLink[]>();
@@ -739,15 +743,34 @@ export async function assembleGoals(options: {
     else linksBy.set(link.workstreamId, [link]);
   }
 
+  // Priority compares only goals with the same owner and project. A rank's
+  // dependency blockers and active dependent count can still cross projects.
+  // Those endpoints only need their own lifecycle, which does not depend on
+  // their rank or their dependencies. Keep the original visibility set so
+  // these rows remain redacted when the caller cannot read them.
+  const cohort = exact
+    ? new Set(all.filter((one) => !one.archivedAt && ownerKeyOf(one) === ownerKeyOf(exact)).map((one) => one.id))
+    : null;
+  let relevant = all;
+  if (exact && cohort) {
+    const related = new Set([...cohort, exact.id]);
+    for (const link of links) {
+      if (link.kind !== 'WORKSTREAM' || link.relation !== 'DEPENDS_ON') continue;
+      if (cohort.has(link.workstreamId) || link.workstreamId === exact.id) related.add(link.ref);
+      if (cohort.has(link.ref) || link.ref === exact.id) related.add(link.workstreamId);
+    }
+    relevant = all.filter((one) => related.has(one.id));
+  }
+
   // First pass: what every goal's rows say, over the whole Brain, because a
-  // dependency's lifecycle and a priority rank are both facts about goals the
-  // caller may not be able to read.
+  // dependency's lifecycle and a priority rank may involve goals the caller
+  // cannot read. A detail request already selected its complete rank cohort.
   const targets = new Map<string, TargetReading | null>();
   const base = new Map<
     string,
     { goal: Workstream; view: WorkstreamView | null; lifecycle: GoalLifecycle; reason: string; resolved: Resolved }
   >();
-  for (const goal of all) {
+  for (const goal of relevant) {
     const own = linksBy.get(goal.id) ?? [];
     const decided = decidedLifecycle(goal);
     /*
@@ -793,6 +816,7 @@ export async function assembleGoals(options: {
 
   const facts: PriorityFacts[] = [];
   for (const { goal, lifecycle, resolved } of base.values()) {
+    if (cohort && !cohort.has(goal.id)) continue;
     if (lifecycle === 'ARCHIVED') continue;
     // Stopped at a person's decision with nothing else it can run: capacity
     // given to it would be capacity nothing can use, so it is not workable.
@@ -829,6 +853,7 @@ export async function assembleGoals(options: {
     const own = linksBy.get(goal.id) ?? [];
     binsByGoal.set(goal.id, resolved.bins);
     if (!visible.has(goal.id)) continue;
+    if (exact && goal.id !== exact.id) continue;
     if (lifecycle === 'ARCHIVED' && !options.includeArchived) continue;
     if (!view) continue;
 

@@ -18,7 +18,7 @@
  *
  * Three industries in three markets: Germany, Texas, Kenya.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -489,6 +489,33 @@ describe('goals inventory', () => {
     expect(text).toContain(seed.market);
     expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
     expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
+  });
+
+  it('only reads inventory facts for fresh distinct openings in their own project', async () => {
+    const { recordCardFact } = await import('../server/repos/cashCardFacts.ts');
+    const opening = (title: string) => createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title, mechanism: 'SERVICE' as never, currency: 'USD' });
+    const fresh = await opening('Fresh inventory opening');
+    const duplicate = await opening('Duplicate inventory opening');
+    const old = await opening('Old inventory opening');
+    const db = getDb();
+    await db.run('UPDATE cash_opportunities SET duplicate_of_id = ? WHERE id = ?', [fresh.id, duplicate.id]);
+    await db.run('UPDATE cash_opportunities SET created_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', old.id]);
+    for (const one of [fresh, duplicate, old]) {
+      for (const [field, value] of [['payer', 'Buyers'], ['price', '$100'], ['fulfillment', 'Fulfiller'], ['costs', '$120']]) {
+        await recordCardFact({ projectId, opportunityId: one.id, field: field!, kind: 'EVIDENCE', value: value!, decidedBy: 'BRAIN' });
+      }
+    }
+
+    const all = vi.spyOn(db, 'all');
+    try {
+      const lines = await inventoryLines({ days: 7 });
+      expect(lines.join('\n')).toContain('X4 verification: 1 of 1 opening(s)');
+      expect(lines.join('\n')).toContain('0 opening(s) priced from a total or census figure; 1 with cost at or above price');
+      const reads = all.mock.calls.filter(([sql]) => String(sql).includes('FROM cash_card_facts'));
+      expect(reads).toEqual([[expect.stringContaining('WHERE project_id = ? AND opportunity_id IN (?)'), [projectId, fresh.id]]]);
+    } finally {
+      all.mockRestore();
+    }
   });
 
   it('measures rank correlation exactly', () => {

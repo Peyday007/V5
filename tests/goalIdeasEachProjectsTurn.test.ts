@@ -112,10 +112,14 @@ describe('a fresh goal beside an older goal’s backlog', () => {
 
     const { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql, objectiveQuestionSql } = await import('../server/services/goals/goalWork.ts');
     const rank = async (id: string) => {
-      const row = await getDb().get<{ objective: number | boolean; owned: number | boolean; tier: number }>(
-        `SELECT ${objectiveQuestionSql('c')} AS objective, ${goalIdeaSql('c')} AS owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
+      // point_owned reads the same membership through the enqueue caller's
+      // narrow scope. It must agree with the bulk classification for each idea.
+      const row = await getDb().get<{ objective: number | boolean; owned: number | boolean; point_owned: number | boolean; tier: number }>(
+        `SELECT ${objectiveQuestionSql('c')} AS objective, ${goalIdeaSql('c')} AS owned,
+                ${goalIdeaSql('c', true)} AS point_owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
         [id],
       );
+      expect(Boolean(row?.point_owned)).toBe(Boolean(row?.owned));
       return { objective: Boolean(row?.objective), owned: Boolean(row?.owned), tier: Number(row?.tier) };
     };
     expect(await rank(delivery.ref)).toEqual({ objective: true, owned: true, tier: 3 });
@@ -209,6 +213,19 @@ describe('a fresh goal beside an older goal’s backlog', () => {
     const picked = (await unjudgedGoalIdeas(GOAL_JUDGMENTS_PER_TICK)).map((one) => one.id);
     expect(picked).toHaveLength(GOAL_JUDGMENTS_PER_TICK);
     expect(picked).toContain(dive);
+  });
+
+  it('keeps per-project turns and sequence tie breaks at the judgment cutoff', async () => {
+    const older = await goalProject('first project with tied ideas', 3);
+    const newer = await goalProject('second project with tied ideas', 3);
+    const at = hoursAgo(2);
+    const first = await goalIdea(older, 'first project first marked idea', at, null);
+    const second = await goalIdea(older, 'first project second marked idea', at, null);
+    const third = await goalIdea(newer, 'second project first marked idea', at, null);
+    const fourth = await goalIdea(newer, 'second project second marked idea', at, null);
+
+    expect((await unjudgedGoalIdeas(3)).map(({ id }) => id)).toEqual([first, third, second]);
+    expect((await unjudgedGoalIdeas(4)).map(({ id }) => id)).toEqual([first, third, second, fourth]);
   });
 
   it("holds no cancelled or paused goal's backlog in the goal queue ahead of a live goal (fresh batch, 2026-11-26)", async () => {

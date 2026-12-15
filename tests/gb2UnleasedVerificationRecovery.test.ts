@@ -13,10 +13,11 @@ import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { getActiveSystemCommercialDiscoveryGrant, provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { verifierAdmission } from '../server/services/research/auditAdmission.ts';
-import { advancePacket, concludeUnworkablePackets, PACKET_STALL_WINDOW_MS, readStandingVerificationRecovery, repairPlanInputFor } from '../server/services/research/packetRunner.ts';
+import { advancePacket, concludeUnworkablePackets, PACKET_STALL_WINDOW_MS, readStandingVerificationRecovery, repairPlanInputFor, revisitStandingVerificationAfterStartup } from '../server/services/research/packetRunner.ts';
 import { buildRepairPlan } from '../server/services/research/repair.ts';
 import { FragmentNotRetryable, NotFinished, reissueMissingVerification, retryFragment } from '../server/services/research/reissue.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
+import { tick } from '../server/services/russell/loop.ts';
 import { judgeCandidate } from '../server/services/russell/planning.ts';
 import { freshProject, teardown, testDatabaseKind } from './helpers.ts';
 
@@ -24,14 +25,17 @@ const roleWitness = vi.hoisted(() => vi.fn<(_projectId: string) => Promise<{
   researcherWorkerId: string;
   verifierWorkerId: string;
 } | null>>());
+const poolRunning = vi.hoisted(() => vi.fn(() => false));
 vi.mock('../server/services/freeLane/capacity.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../server/services/freeLane/capacity.ts')>()),
   standingVerificationRecoveryExecutors: roleWitness,
+  adaptivePoolRunning: poolRunning,
 }));
 
 afterEach(async () => {
   vi.restoreAllMocks();
   roleWitness.mockReset();
+  poolRunning.mockReset();
   vi.unstubAllEnvs();
   await teardown();
 });
@@ -384,6 +388,133 @@ it('readmits the stalled standing hold for one ordinary repair and preserves the
   expect((await getReservation(reservation.id))!.expiresAt > authorityNow()).toBe(true);
   expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
   expect(await listLeases(fixture.research.id)).toEqual(fixture.leases);
+});
+
+it('revisits the exact deferred verifier inside the same Russell generation before the project walk', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  await lapseStalledHold(packet.orchestrationId);
+  poolRunning.mockReturnValue(true).mockReturnValueOnce(false);
+  roleWitness.mockResolvedValue(fixture.nativePair).mockResolvedValueOnce(null);
+
+  const report = await tick('fixture-startup');
+  expect(report.ran).toBe(true);
+  expect(report.generation).toBeGreaterThan(0);
+  expect(report.retiredPacketWork).toEqual([{ orchestrationId: packet.orchestrationId, retired: 1 }]);
+  expect(roleWitness).toHaveBeenCalledTimes(2);
+  expect(await getWorkItem(fixture.verify.id)).toMatchObject({ state: 'CANCELLED', attemptCount: 0, leaseGeneration: 1 });
+  expect(await listFragments(packet.orchestrationId)).toMatchObject([
+    { id: fixture.fragment.id, status: 'BLOCKED' },
+    { attempt: 2, parentFragmentId: fixture.fragment.id, status: 'QUEUED' },
+  ]);
+});
+
+it('revisits the exact startup-deferred verifier once through ordinary recovery after the pool is ready', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const deferred = vi.fn();
+  roleWitness.mockResolvedValue(null);
+  expect(await concludeUnworkablePackets(10, deferred)).toEqual([]);
+  expect(deferred.mock.calls).toEqual([[fixture.verify.id]]);
+  expect(await getWorkItem(fixture.verify.id)).toEqual(fixture.verify);
+  expect(await getReservation(reservation.id)).toEqual(reservation);
+  expect(await revisitStandingVerificationAfterStartup(fixture.verify.id, () => true)).toBeNull();
+  expect(roleWitness).toHaveBeenCalledOnce();
+
+  poolRunning.mockReturnValue(true);
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  expect(await revisitStandingVerificationAfterStartup(fixture.verify.id, () => true))
+    .toEqual({ orchestrationId: packet.orchestrationId, retired: 1 });
+  expect(await revisitStandingVerificationAfterStartup(fixture.verify.id, () => true)).toBeNull();
+  expect(roleWitness).toHaveBeenCalledTimes(2);
+  expect(await listFragments(packet.orchestrationId)).toMatchObject([
+    { id: fixture.fragment.id, status: 'BLOCKED' },
+    { attempt: 2, parentFragmentId: fixture.fragment.id, status: 'QUEUED' },
+  ]);
+  expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
+  expect((await getReservation(reservation.id))!.expiresAt > authorityNow()).toBe(true);
+});
+
+it('does not revisit a different eligible verifier after the early candidate is displaced', async () => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const deferred = vi.fn();
+  roleWitness.mockResolvedValue(null);
+  expect(await concludeUnworkablePackets(10, deferred)).toEqual([]);
+  expect(deferred.mock.calls).toEqual([[fixture.verify.id]]);
+
+  expect(await cancelWork(fixture.verify.id, 'fixture replacement')).toMatchObject({ ok: true });
+  const replacement = await enqueueWork({
+    projectId: packet.projectId, orchestrationId: packet.orchestrationId, fragmentId: fixture.fragment.id,
+    workType: 'RESEARCH_VERIFY', maxAttempts: 2, createdByType: 'SYSTEM',
+  });
+  expect(await readStandingVerificationRecovery(packet.orchestrationId))
+    .toMatchObject({ workId: replacement.id, selectedNext: true, stalledHold: true });
+  poolRunning.mockReturnValue(true);
+  roleWitness.mockResolvedValue(fixture.nativePair);
+  expect(await revisitStandingVerificationAfterStartup(fixture.verify.id, () => true)).toBeNull();
+  expect(roleWitness).toHaveBeenCalledOnce();
+  expect(await getWorkItem(replacement.id)).toEqual(replacement);
+  expect(await getReservation(reservation.id)).toEqual(reservation);
+  expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
+});
+
+it.each(['before', 'during'])('does not revisit a verifier whose previously stalled hold is readmitted %s the role check', async (timing) => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const deferred = vi.fn();
+  roleWitness.mockResolvedValue(null);
+  expect(await concludeUnworkablePackets(10, deferred)).toEqual([]);
+  expect(deferred.mock.calls).toEqual([[fixture.verify.id]]);
+
+  poolRunning.mockReturnValue(true);
+  roleWitness.mockImplementation(async () => {
+    if (timing === 'during') await readmitReservationOutcome(reservation.id);
+    return fixture.nativePair;
+  });
+  if (timing === 'before') await readmitReservationOutcome(reservation.id);
+  expect(await revisitStandingVerificationAfterStartup(fixture.verify.id, () => true)).toBeNull();
+  expect(await readStandingVerificationRecovery(packet.orchestrationId))
+    .toMatchObject({ workId: fixture.verify.id, selectedNext: true, stalledHold: false });
+  expect(roleWitness).toHaveBeenCalledTimes(timing === 'before' ? 1 : 2);
+  expect(await getWorkItem(fixture.verify.id)).toEqual(fixture.verify);
+  expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
+});
+
+it.each(['STOP', 'REVOKED', 'PASS_TIMED_OUT'])('refuses the startup revisit when %s intervenes', async (condition) => {
+  await freshProject();
+  const packet = await standingPacket();
+  const fixture = await unleasedVerification(packet);
+  const reservation = await lapseStalledHold(packet.orchestrationId);
+  const grant = (await getActiveSystemCommercialDiscoveryGrant(packet.projectId))!;
+  const deferred = vi.fn();
+  roleWitness.mockResolvedValue(null);
+  expect(await concludeUnworkablePackets(10, deferred)).toEqual([]);
+  expect(deferred.mock.calls).toEqual([[fixture.verify.id]]);
+
+  poolRunning.mockReturnValue(true);
+  let mayBegin = true;
+  roleWitness.mockImplementation(async () => {
+    if (condition === 'PASS_TIMED_OUT') mayBegin = false;
+    return fixture.nativePair;
+  });
+  if (condition === 'STOP') vi.stubEnv('BRAIN_GB2_STOP', '1');
+  if (condition === 'REVOKED') {
+    expect(await revokeGoal({
+      goalId: grant.id, actorUserId: grant.createdByUserId, reason: 'fixture revoked standing authority',
+    })).toBe(true);
+  }
+  expect(await revisitStandingVerificationAfterStartup(fixture.verify.id, () => mayBegin)).toBeNull();
+  expect(await getReservation(reservation.id)).toEqual(reservation);
+  expect(await getWorkItem(fixture.verify.id)).toEqual(fixture.verify);
+  expect(await listClaimsForFragment(fixture.fragment.id)).toEqual(fixture.claims);
 });
 
 it('rolls back retirement of a stalled verifier when the standing mission slot is occupied', async () => {

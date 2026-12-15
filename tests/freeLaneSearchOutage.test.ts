@@ -7,13 +7,14 @@
  * without a report). When search answered, the same failure is still the
  * fragment's own and spends its attempt.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { freshProject, type TestProject } from './helpers.ts';
-import { getDb } from '../server/db/database.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { freshProject, testDatabaseKind, type TestProject } from './helpers.ts';
+import { getDb, outsideTransaction } from '../server/db/database.ts';
 import { createBin } from '../server/repos/bins.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration } from '../server/repos/research.ts';
 import { enqueueWork, getWorkItem } from '../server/repos/workQueue.ts';
+import * as queue from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
 import {
@@ -22,7 +23,9 @@ import {
   fragmentsWorkedNow,
   freeLaneSkips,
   freeLaneTick,
+  recordRouteOutcome,
   resetFreeLaneFitness,
+  ROUTE_FAILURE_LIMIT,
   SEARCH_CANNOT_FEED,
   takeOne,
 } from '../server/services/freeLane/worker.ts';
@@ -280,6 +283,103 @@ describe('how many fragments web search can feed', () => {
     expect(sent).toBe(1);
   });
 });
+
+it('does not hold fragment capacity for an item the real claim rejected', async () => {
+  const id = await fragmentQueued();
+  const workers = await ensureFreeWorkers(CONFIG);
+  for (let n = 0; n < ROUTE_FAILURE_LIMIT; n += 1) {
+    recordRouteOutcome(workers[0]!.model, { ok: false, why: 'model call failed [provider availability]: fixture hold' });
+  }
+  const roomWhileDeclined: number[] = [];
+  const actualClaim = queue.claimWork;
+  const observedClaim = vi.spyOn(queue, 'claimWork').mockImplementation((input) => actualClaim({
+    ...input,
+    onSkip: (item, reason) => {
+      if (item.id === id) roomWhileDeclined.push(fragmentsWorkedNow());
+      input.onSkip?.(item, reason);
+    },
+  }));
+  try {
+    const result = await takeOne({
+      workers, worker: workers[0]!, index: 0, completer, fetchSource, search: async () => [], config: CONFIG,
+    });
+    expect(result.claimed).toBeNull();
+    expect(roomWhileDeclined).toEqual([0]);
+    expect(fragmentsWorkedNow()).toBe(0);
+    expect(await getWorkItem(id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+  } finally {
+    observedClaim.mockRestore();
+  }
+});
+
+it('releases the reserved room if the fragment claim throws before acquiring a lease', async () => {
+  const id = await fragmentQueued();
+  const workers = await ensureFreeWorkers(CONFIG);
+  const db = getDb();
+  const actualRun = db.run.bind(db);
+  const fault = vi.spyOn(db, 'run').mockImplementation((sql, params) => {
+    if (sql.includes("SET state = 'LEASED'") && params?.includes(id)) {
+      expect(fragmentsWorkedNow()).toBe(1);
+      throw new Error('fixture CAS failure');
+    }
+    return actualRun(sql, params);
+  });
+  try {
+    await expect(takeOne({
+      workers, worker: workers[0]!, index: 0, completer, fetchSource, search: async () => [], config: CONFIG,
+    })).rejects.toThrow('fixture CAS failure');
+    expect(fragmentsWorkedNow()).toBe(0);
+    expect(await getWorkItem(id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+  } finally {
+    fault.mockRestore();
+  }
+});
+
+it.skipIf(testDatabaseKind !== 'postgres')('releases a lost fragment CAS before trying the ordinary fallback', async () => {
+  const raced = await fragmentQueued();
+  const fallback = await fragmentQueued();
+  await getDb().run('UPDATE work_items SET priority = 9 WHERE id = ?', [raced]);
+  const item = (await getWorkItem(raced))!;
+  const workers = await ensureFreeWorkers(CONFIG);
+  const actualClaim = queue.claimWork;
+  const roomAtFallback: number[] = [];
+  const observedClaim = vi.spyOn(queue, 'claimWork').mockImplementation((input) => actualClaim({
+    ...input,
+    admit: input.admit && ((candidate) => {
+      if (candidate.id === fallback) roomAtFallback.push(fragmentsWorkedNow());
+      return input.admit!(candidate);
+    }),
+  }));
+  const db = getDb();
+  const actualRun = db.run.bind(db);
+  let lost = false;
+  const competingCas = vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+    if (!lost && sql.includes("SET state = 'LEASED'") && params?.includes(raced)) {
+      lost = true;
+      expect(fragmentsWorkedNow()).toBe(1);
+      const [won] = await outsideTransaction(() => actualClaim({
+        workerId: workers[1]!.workerId, orchestrationId: item.orchestrationId,
+        scopes: [{ projectId: item.projectId, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes] }],
+        workTypes: ['RESEARCH_FRAGMENT'], limit: 1,
+      }));
+      expect(won?.workItemId).toBe(raced);
+    }
+    return await actualRun(sql, params);
+  });
+  try {
+    const worked = await takeOne({
+      workers, worker: workers[0]!, index: 0, completer, fetchSource, search: async () => [], config: CONFIG,
+    });
+    expect(lost).toBe(true);
+    expect(roomAtFallback).toEqual([0]);
+    expect(worked.claimed?.workItemId).toBe(fallback);
+    expect(fragmentsWorkedNow()).toBe(0);
+    expect(await getWorkItem(raced)).toMatchObject({ state: 'LEASED', workerId: workers[1]!.workerId, leaseGeneration: 1 });
+  } finally {
+    competingCas.mockRestore();
+    observedClaim.mockRestore();
+  }
+}, 30_000);
 
 describe('while web search is refusing', () => {
   it('works only the fragments it can feed, and the next waits queued, unleased and unspent until search answers', async () => {

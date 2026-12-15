@@ -42,6 +42,7 @@ import { setSearchEventRecorder } from '../sources/discover.ts';
 import { firecrawlSearch, FIRECRAWL_PROVIDER_ID, KEYED_SEARCH_PROVIDERS, seedKeyedSearchUsage } from '../sources/keyedSearch.ts';
 import { FIRECRAWL_SCRAPE_COST, FIRECRAWL_SCRAPE_EVENT } from '../sources/firecrawl.ts';
 import {
+  cancelStandingFragmentOpportunity,
   closeFiledFreeLaneBins,
   coolingForEveryModel,
   ensureFreeWorkers,
@@ -50,6 +51,8 @@ import {
   freeLaneSkips,
   runpodEligibleFreeLaneLeases,
   standingVerificationRoleWitness,
+  useStandingFragmentOpportunity,
+  type StandingVerificationFragmentCapacity,
   type StandingVerificationRoleRefusal,
   type FreeWorker,
 } from './worker.ts';
@@ -669,9 +672,12 @@ const sleep = (ms: number): Promise<void> =>
 
 /** One slot: take jobs until the pool's target no longer includes it. */
 async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<void> {
+  // An idle timer can wake after a stop and start have installed a new pool.
+  const openedGeneration = generation;
+  const current = () => !stopped && generation === openedGeneration;
   pool.running += 1;
   try {
-    while (!stopped && k < pool.target) {
+    while (current() && k < pool.target) {
       const base = {
         workers: workersCache,
         worker: pool.worker,
@@ -688,13 +694,13 @@ async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<voi
       try {
         result = await takeOne(base);
         // Nothing for this model's own roles: take the other model's, so idle capacity is used.
-        if (!result.claimed) result = await takeOne({ ...base, spillover: true });
+        if (!result.claimed && current()) result = await takeOne({ ...base, spillover: true });
       } catch (error) {
         console.warn('[free-lane] slot failed:', (error as Error).message);
       } finally {
         pool.busy -= 1;
       }
-      if (!result.claimed) await sleep(IDLE_SLEEP_MS);
+      if (!result.claimed && current()) await sleep(IDLE_SLEEP_MS);
     }
   } finally {
     pool.running -= 1;
@@ -989,6 +995,8 @@ type StandingVerificationObservation = {
   at: string;
   outcome: StandingVerificationRoleRefusal | 'POOL_UNAVAILABLE' | 'CONFIG_MISMATCH' | 'SLOTS_INACTIVE' | 'PAIR_READY' |
     'PROJECT_MEMBERSHIP_NOT_ACTIVE' | 'PROJECT_MEMBERSHIP_READ_FAILED';
+  /** Exact process-local values at a capacity refusal, not a live pool counter. */
+  fragmentCapacity?: StandingVerificationFragmentCapacity;
 };
 
 let lastStandingVerificationObservation: StandingVerificationObservation | null = null;
@@ -997,13 +1005,20 @@ export function standingVerificationObservation(): StandingVerificationObservati
   return lastStandingVerificationObservation;
 }
 
+export type StandingRecoveryOpportunity = <T>(
+  passCurrent: () => boolean,
+  attempt: (mayBegin: () => boolean) => Promise<T>,
+) => Promise<T | null>;
+
 export async function standingVerificationRecoveryExecutors(
   projectId: string,
-  options: { confirmStalledMemberships?: boolean } = {},
+  options: { confirmStalledMemberships?: boolean; onFragmentCapacity?: (offer: StandingRecoveryOpportunity) => void } = {},
 ): Promise<{ researcherWorkerId: string; verifierWorkerId: string } | null> {
-  const observe = (outcome: StandingVerificationObservation['outcome']) => {
+  const observe = (outcome: StandingVerificationObservation['outcome'], fragmentCapacity?: StandingVerificationFragmentCapacity) => {
     if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
-      lastStandingVerificationObservation = { at: new Date().toISOString(), outcome };
+      lastStandingVerificationObservation = {
+        at: new Date().toISOString(), outcome, ...(fragmentCapacity ? { fragmentCapacity } : {}),
+      };
     }
     return null;
   };
@@ -1020,10 +1035,11 @@ export async function standingVerificationRecoveryExecutors(
     });
   if (!active()) return observe('SLOTS_INACTIVE');
   const roleReading: { refusal?: StandingVerificationRoleRefusal } = {};
-  let pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), (reason) => {
+  const refuse = (reason: StandingVerificationRoleRefusal, fragmentCapacity?: StandingVerificationFragmentCapacity) => {
     roleReading.refusal = reason;
-    observe(reason);
-  });
+    observe(reason, fragmentCapacity);
+  };
+  let pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), refuse);
   // A native worker may stay on one answer longer than the claim cache lives.
   // For an already-selected stalled hold, read only the two exact memberships.
   // This does not provision, warm the ordinary claim cache or call a provider.
@@ -1037,9 +1053,15 @@ export async function standingVerificationRecoveryExecutors(
       return observe('PROJECT_MEMBERSHIP_NOT_ACTIVE');
     }
     if (!active()) return observe('SLOTS_INACTIVE');
-    pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), observe, workers.map((worker) => worker.workerId));
+    pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), refuse, workers.map((worker) => worker.workerId));
   }
   if (pair) observe('PAIR_READY');
+  else if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID && options.confirmStalledMemberships &&
+      roleReading.refusal === 'FRAGMENT_CAPACITY') {
+    // Yield no more than one existing idle retry interval in this pool generation.
+    options.onFragmentCapacity?.((passCurrent, attempt) =>
+      useStandingFragmentOpportunity(() => active() && passCurrent(), IDLE_SLEEP_MS, attempt));
+  }
   return pair;
 }
 
@@ -1104,6 +1126,7 @@ export function startAdaptivePool(options: PoolOptions = {}, intervalMs = CONTRO
 
 export function stopAdaptivePool(): void {
   stopped = true;
+  cancelStandingFragmentOpportunity();
   generation += 1;
   if (controlTimer) clearInterval(controlTimer);
   controlTimer = null;
