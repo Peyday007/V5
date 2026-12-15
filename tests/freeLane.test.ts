@@ -3,7 +3,7 @@
  * claimed, answered and gated through the ordinary queue and tools, with a free
  * model (stubbed here) as the worker and Brain opening every source itself.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createBin, listBinEvents, recordBinEvent } from '../server/repos/bins.ts';
@@ -1675,6 +1675,113 @@ describe('a check is answered by a different model than produced it, whatever th
     expect(taken.claimed).not.toBeNull();
     expect(taken.ok).toBe(false);
     expect((await getWorkItem(taken.claimed!.workItemId))?.state).toBe('QUEUED');
+  });
+
+  it('shares a producer provenance refresh without losing a submission made during its read', async () => {
+    const { producerModels, resetProvenance, takeOne } = await import('../server/services/freeLane/worker.ts');
+    const { orchestration, fragment } = await packet(play.project.id);
+    const producerId = await enqueue(play.project.id, 'RESEARCH_FRAGMENT', orchestration, fragment);
+    const workers = await ensureFreeWorkers(CONFIG);
+    const item = { work_type: 'RESEARCH_VERIFY', fragment_id: fragment.id, orchestration_id: orchestration.id };
+    const db = getDb();
+    const all = db.all.bind(db);
+    let finishRefresh!: (rows: never[]) => void;
+    const historicalSnapshot = new Promise<never[]>((resolve) => { finishRefresh = resolve; });
+    const isProvenanceRead = (sql: string) => sql.startsWith('SELECT w.work_type, w.fragment_id, w.orchestration_id, e.reason, e.measures FROM bin_events e');
+    const read = vi.spyOn(db, 'all').mockImplementation(((sql: string, params?: unknown[]) =>
+      isProvenanceRead(sql) ? historicalSnapshot : all(sql, params as never)) as typeof db.all);
+    resetProvenance();
+    try {
+      const first = producerModels(item, CONFIG);
+      const second = producerModels(item, CONFIG);
+      const submitted = await takeOne({
+        workers, worker: workers[0]!, index: 0, spillover: true, config: CONFIG,
+        completer: model().completer, fetchSource, search: async () => [],
+      });
+      expect(submitted).toMatchObject({ ok: true, claimed: { workItemId: producerId } });
+      finishRefresh([]);
+      expect(await Promise.all([first, second])).toEqual([new Set([CONFIG.models[0]]), new Set([CONFIG.models[0]])]);
+      expect(read.mock.calls.filter(([sql]) => isProvenanceRead(sql))).toHaveLength(1);
+    } finally {
+      finishRefresh([]);
+      read.mockRestore();
+      resetProvenance();
+    }
+  });
+
+  it('retains a known producer while its durable outcome write is pending', async () => {
+    const { producerModels, resetProvenance, takeOne } = await import('../server/services/freeLane/worker.ts');
+    const { orchestration, fragment } = await packet(play.project.id);
+    const producerId = await enqueue(play.project.id, 'RESEARCH_FRAGMENT', orchestration, fragment);
+    const workers = await ensureFreeWorkers(CONFIG);
+    const item = { work_type: 'RESEARCH_VERIFY', fragment_id: fragment.id, orchestration_id: orchestration.id };
+    const db = getDb();
+    const run = db.run.bind(db);
+    let signalWrite!: () => void;
+    let finishWrite!: () => void;
+    const writeStarted = new Promise<void>((resolve) => { signalWrite = resolve; });
+    const writePending = new Promise<void>((resolve) => { finishWrite = resolve; });
+    const write = vi.spyOn(db, 'run').mockImplementation(((sql: string, params?: unknown[]) => {
+      if (sql.startsWith('INSERT INTO bin_events') && params?.[1] === 'FREE_LANE_ITEM' && params[7] === producerId) {
+        signalWrite();
+        return writePending.then(() => run(sql, params as never));
+      }
+      return run(sql, params as never);
+    }) as typeof db.run);
+    resetProvenance();
+    const submitted = takeOne({
+      workers, worker: workers[0]!, index: 0, spillover: true, config: CONFIG,
+      completer: model().completer, fetchSource, search: async () => [],
+    });
+    try {
+      await Promise.race([writeStarted, submitted.then(() => { throw new Error('producer did not reach the outcome write'); })]);
+      expect(await producerModels(item, CONFIG)).toEqual(new Set([CONFIG.models[0]]));
+    } finally {
+      finishWrite();
+      try {
+        expect(await submitted).toMatchObject({ ok: true, claimed: { workItemId: producerId } });
+      } finally {
+        write.mockRestore();
+        resetProvenance();
+      }
+    }
+  });
+
+  it('does not use stale producer provenance after a failed refresh and can retry', async () => {
+    const { producerModels, resetProvenance } = await import('../server/services/freeLane/worker.ts');
+    const { orchestration, fragment } = await packet(play.project.id);
+    const item = { work_type: 'RESEARCH_VERIFY', fragment_id: fragment.id, orchestration_id: orchestration.id };
+    const db = getDb();
+    const all = db.all.bind(db);
+    let reads = 0;
+    const read = vi.spyOn(db, 'all').mockImplementation(((sql: string, params?: unknown[]) => {
+      if (!sql.startsWith('SELECT w.work_type, w.fragment_id, w.orchestration_id, e.reason, e.measures FROM bin_events e')) return all(sql, params as never);
+      reads += 1;
+      if (reads === 2) return Promise.reject(new Error('producer snapshot unavailable'));
+      const route = reads === 1 ? 'brain-a' : 'brain-b';
+      return Promise.resolve([{
+        work_type: 'RESEARCH_FRAGMENT', fragment_id: fragment.id, orchestration_id: orchestration.id,
+        reason: null, measures: JSON.stringify({ servedBy: [route] }),
+      }]);
+    }) as typeof db.all);
+    const now = Date.now();
+    resetProvenance();
+    try {
+      expect(await producerModels(item, CONFIG, now)).toEqual(new Set(['brain-a']));
+      expect(await producerModels(item, CONFIG, now + 299_999)).toEqual(new Set(['brain-a']));
+      const refreshAt = now + 300_000;
+      const failures = await Promise.allSettled([producerModels(item, CONFIG, refreshAt), producerModels(item, CONFIG, refreshAt)]);
+      expect(failures).toEqual([
+        { status: 'rejected', reason: expect.objectContaining({ message: 'producer snapshot unavailable' }) },
+        { status: 'rejected', reason: expect.objectContaining({ message: 'producer snapshot unavailable' }) },
+      ]);
+      expect(reads).toBe(2);
+      expect(await producerModels(item, CONFIG, refreshAt)).toEqual(new Set(['brain-b']));
+      expect(reads).toBe(3);
+    } finally {
+      read.mockRestore();
+      resetProvenance();
+    }
   });
 
   it.each([
