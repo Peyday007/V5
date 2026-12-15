@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 
-const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0 }));
+const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0, hangEvery: false }));
 
 // A housekeeping pass that never answers.
 vi.mock('../server/services/bins/brainOnly.ts', () => ({
@@ -29,7 +29,7 @@ vi.mock('../server/services/bins/brainOnly.ts', () => ({
 vi.mock('../server/services/dispatch/deliveryProof.ts', () => ({
   settleDeliveryProofs: () => {
     calls.settle += 1;
-    return calls.settle === 1 ? new Promise(() => undefined) : Promise.resolve([]);
+    return calls.settle === 1 || calls.hangEvery ? new Promise(() => undefined) : Promise.resolve([]);
   },
 }));
 vi.mock('../server/services/dispatch/deliveryEvidence.ts', () => ({
@@ -54,6 +54,12 @@ afterEach(() => {
 
 async function events(type: string): Promise<Array<{ reason: string | null }>> {
   return await getDb().all<{ reason: string | null }>('SELECT reason FROM bin_events WHERE event_type = ? ORDER BY at', [type]);
+}
+
+/** What failure memory holds for an operation: the kinds recorded against it. */
+async function findingKinds(operation: string): Promise<string[]> {
+  const rows = await getDb().all<{ kind: string }>('SELECT kind FROM failure_events WHERE operation = ?', [operation]);
+  return rows.map((row) => row.kind);
 }
 
 async function until(predicate: () => Promise<boolean> | boolean, ms: number): Promise<boolean> {
@@ -99,5 +105,29 @@ describe('a dispatch tick is held to its budget', () => {
     expect(calls.brainOnly).toBe(1);
     expect(await events('DISPATCH_TICK_STUCK')).toEqual([]);
     expect(await events('DISPATCH_TICK_ABANDONED')).toEqual([]);
+    // Spending the budget is the stall, reported to failure memory — and it was closed only by the clean tick after it.
+    expect(await until(async () => (await findingKinds('dispatch_tick_stuck')).includes('INVESTIGATION'), 10_000)).toBe(true);
+  }, 60_000);
+
+  it('keeps the stall open in failure memory while a fire-path phase hangs on every tick', async () => {
+    await freshProject();
+    calls.hangEvery = true;
+    try {
+      const budgetMs = 1_000;
+      startDispatcher(100, { budgetMs, housekeepingPassMs: 200 });
+      // Two ticks spend their budget in the same phase: the hang recurs on unchanged input.
+      expect(await until(async () => (await events('DISPATCH_TICK_BUDGET_SPENT')).length >= 2, 20_000)).toBe(true);
+      stopDispatcher();
+      expect(await until(() => dispatchTickPhase() === 'idle', 15_000)).toBe(true);
+      // Reported, under the operation the recurrence is counted by…
+      expect(await until(async () => (await findingKinds('dispatch_tick_stuck')).includes('INVESTIGATION'), 10_000)).toBe(true);
+      // …and never verified cleared by a tick that only gave up waiting.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const kinds = await findingKinds('dispatch_tick_stuck');
+      expect(kinds).not.toContain('RESUMED');
+      expect(kinds).not.toContain('VERIFIED');
+    } finally {
+      calls.hangEvery = false;
+    }
   }, 60_000);
 });
