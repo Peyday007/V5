@@ -13,6 +13,7 @@
  *  - the RunPod planning pool: one shared 48 GB card (A40, L40 benched beside it), persistent storage only on an
  *    owner-configured network volume, its retained cost reported apart.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -505,12 +506,41 @@ describe('the planning cycle on real Brain services', () => {
     const principal = { type: 'WORKER', id: 'wkr_receipt', memberships: [{ active: true, projectId: world.projectId, scopes: ['project:read'] }] } as never;
     const outsider = { type: 'WORKER', id: 'wkr_outside', memberships: [] } as never;
     const args = { goal_id: goal.id, objective_reading_id: reading.id };
+    const readPage = async (readingId: string, byteOffset: number) => {
+      const result = await tool.run({ ...args, objective_reading_id: readingId, byte_offset: byteOffset }, { principal } as never);
+      expect(result).toMatchObject({ projectId: world.projectId });
+      // Check the adapted MCP tool response after JSON serialization, including transport escaping.
+      const wire = JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
+      expect(Buffer.byteLength(wire)).toBeLessThan(24 * 1024);
+      return (result as { value: { objectiveReceipt: {
+        encoding: string; data: string; sha256: string; byteOffset: number; nextByteOffset: number | null; totalBytes: number;
+      } } }).value.objectiveReceipt;
+    };
+    const readReceipt = async (readingId: string) => {
+      const first = await readPage(readingId, 0);
+      expect(first.encoding).toBe('base64-utf8-json');
+      const chunks = [Buffer.from(first.data, 'base64')];
+      let next = first.nextByteOffset;
+      while (next !== null) {
+        const page = await readPage(readingId, next);
+        expect(page.byteOffset).toBe(next);
+        expect(page.sha256).toBe(first.sha256);
+        expect(page.totalBytes).toBe(first.totalBytes);
+        chunks.push(Buffer.from(page.data, 'base64'));
+        next = page.nextByteOffset;
+      }
+      const bytes = Buffer.concat(chunks);
+      expect(bytes.length).toBe(first.totalBytes);
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(first.sha256);
+      return { value: JSON.parse(bytes.toString('utf8')), pageCount: chunks.length, totalBytes: first.totalBytes };
+    };
     try {
-      const result = await tool.run(args, { principal } as never);
-      expect(result).toMatchObject({ projectId: world.projectId, value: { objectiveReceipt: {
-        goalId: goal.id, readingId: reading.id, interpretation, selected: { strategy: checked, status: 'SURVIVED' }, critique,
-      } } });
-      expect(JSON.stringify(result)).not.toMatch(/UNCHECKED_DRAFT|RAW_PROVIDER_PAYLOAD/);
+      const result = await readReceipt(reading.id);
+      expect(result.value).toMatchObject({
+        goalId: goal.id, readingId: reading.id, interpretation, checkedStatus: 'SELECTED',
+        checked: { strategy: checked, status: 'SURVIVED', round: null }, critique,
+      });
+      expect(JSON.stringify(result.value)).not.toMatch(/UNCHECKED_DRAFT|RAW_PROVIDER_PAYLOAD/);
       await expect(tool.run(args, { principal: outsider } as never)).rejects.toThrow();
       await expect(tool.run({ ...args, goal_id: other.id }, { principal } as never)).rejects.toThrow();
 
@@ -521,15 +551,39 @@ describe('the planning cycle on real Brain services', () => {
       expect(publicReport.objectiveLoop).not.toHaveProperty('receipt');
       expect(JSON.stringify(publicReport)).not.toMatch(/PRIVATE_CHECKED_STRATEGY|PRIVATE_CITATION_REF|PRIVATE_ARCHIVED_CRITIQUE|PRIVATE_INTERPRETATION|UNCHECKED_DRAFT|RAW_PROVIDER_PAYLOAD/);
 
-      const { reading: later } = await insertObjectiveReading({
-        goalId: goal.id, readingKey: 'later-degraded-receipt', inputsDigest: 'private-fixture', verdict: 'DEGRADED',
-        chosenStrategy: null, interpretation: {}, strategies: [], critique: [], decision: {}, calls: {},
+      const largeCritique = [{ round: 1, findings: [{ strategy: 'S1', detail: 'é💡"\\'.repeat(45_000) }], refuted: [] }];
+      const interrupted = {
+        goalId: goal.id, inputsDigest: 'private-fixture', verdict: 'DEGRADED' as const, chosenStrategy: null,
+        interpretation, strategies: [{
+          strategy: checked, status: 'REJECTED', findings: largeCritique[0]!.findings,
+          uncritiquedRevision: { key: 'S1', name: 'UNCHECKED_DRAFT' },
+        }], critique: largeCritique, decision: {
+          suppliedOrdinalRedo: true, checkedRepairContext: 'a'.repeat(64),
+          failedRound: { stage: 're-critique', round: 2 }, unavailable: { role: 'CRITIC' },
+          iterations: [{ round: 1 }],
+        }, calls: { rawProviderData: 'RAW_PROVIDER_PAYLOAD' },
         error: 'RAW_PROVIDER_FAILURE', createdAt: new Date(now.getTime() + 1).toISOString(),
+      };
+      const { reading: later } = await insertObjectiveReading({ ...interrupted, readingKey: 'later-degraded-receipt' });
+      expect(await readReceipt(reading.id)).toEqual(result);
+      const degraded = await readReceipt(later.id);
+      expect(degraded.totalBytes).toBeGreaterThan(256 * 1024);
+      expect(degraded.pageCount).toBeGreaterThan(1);
+      expect(degraded.value).toMatchObject({ readingId: later.id, chosenStrategy: null, verdict: 'DEGRADED',
+        checkedStatus: 'LAST_CHECKED_REJECTED', checked: { strategy: checked, status: 'REJECTED', round: 1 },
+        critique: largeCritique,
       });
-      expect(await tool.run(args, { principal } as never)).toEqual(result);
-      const degraded = await tool.run({ ...args, objective_reading_id: later.id }, { principal } as never);
-      expect(degraded).toMatchObject({ value: { objectiveReceipt: { readingId: later.id, selected: null } } });
-      expect(JSON.stringify(degraded)).not.toContain('RAW_PROVIDER_FAILURE');
+      expect(JSON.stringify(degraded.value)).not.toMatch(/UNCHECKED_DRAFT|RAW_PROVIDER_(PAYLOAD|FAILURE)/);
+      await expect(tool.run({ ...args, objective_reading_id: later.id, byte_offset: degraded.totalBytes }, { principal } as never)).rejects.toThrow();
+      await expect(tool.run({ ...args, objective_reading_id: later.id, byte_offset: 12_288 }, { principal: outsider } as never)).rejects.toThrow();
+
+      // A failed-round marker and rejected row alone cannot establish a completed check.
+      const { reading: unbound } = await insertObjectiveReading({
+        ...interrupted, readingKey: 'missing-completed-critique', critique: [],
+        createdAt: new Date(now.getTime() + 2).toISOString(),
+      });
+      const unavailable = await readReceipt(unbound.id);
+      expect(unavailable.value).toMatchObject({ readingId: unbound.id, checkedStatus: 'UNAVAILABLE', checked: null, critique: null });
     } finally {
       await archiveWorkstream(goal.id, 'next test case');
       await archiveWorkstream(other.id, 'next test case');
