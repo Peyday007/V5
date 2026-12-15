@@ -7,11 +7,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getDb } from '../../db/database.ts';
 import type { InfraFailureKind } from '../../db/infra.ts';
-import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
+import { getProjectObjectiveReading, latestObjectiveReading } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import type { DurationSample } from '../../domain/deadlinePlan.ts';
 import { digestOf } from '../../domain/sessionPlanning.ts';
-import type { ObjectiveSelectionReceipt } from '../goals/objectivePlan.ts';
+import type { JudgedStrategy, ObjectiveSelectionReceipt } from '../goals/objectivePlan.ts';
 import {
   ACTION_WORK,
   planningMeter,
@@ -392,6 +392,40 @@ export async function gpuReading(now: Date = new Date()): Promise<MeterInput['gp
     jobsPerRunningHour: status.work.jobsPerRunningHour24h,
     concurrencyTarget: status.work.slotTarget,
     source: `gpuStatus (read ${status.readAt})`,
+  };
+}
+
+/** An exact checked receipt for the project-authorized report tool. Citation refs are not source snapshots. */
+export async function readCheckedObjectiveReceipt(projectId: string, goalId: string, readingId: string) {
+  const reading = await getProjectObjectiveReading(projectId, goalId, readingId);
+  if (!reading) return null;
+  const critique = Array.isArray(reading.critique) && reading.critique.length ? reading.critique : null;
+  const strategies = Array.isArray(reading.strategies) ? reading.strategies as (Partial<JudgedStrategy> | null)[] : [];
+  const chosen = critique && reading.chosenStrategy && reading.verdict !== 'DEGRADED'
+    ? strategies.find((row) => row?.status === 'SURVIVED' && row.strategy?.key === reading.chosenStrategy)
+    : undefined;
+  const { interpretation } = reading;
+  const hasInterpretation = interpretation && typeof interpretation === 'object' &&
+    !Array.isArray(interpretation) && Object.keys(interpretation).length > 0;
+  return {
+    goalId,
+    readingId: reading.id,
+    readAt: reading.createdAt,
+    verdict: reading.verdict,
+    inputsDigest: reading.inputsDigest,
+    schedulerTurn: reading.decision.schedulerTurn ?? null,
+    provenance: reading.decision.provenance ?? null,
+    interpretation: hasInterpretation ? interpretation : null,
+    chosenStrategy: reading.chosenStrategy,
+    selected: chosen?.strategy ? {
+      strategy: chosen.strategy,
+      status: chosen.status,
+      findings: chosen.findings ?? null,
+      refuted: chosen.refuted ?? null,
+      rejectedBecause: chosen.rejectedBecause ?? null,
+      deliverableReview: chosen.deliverableReview ?? null,
+    } : null,
+    critique,
   };
 }
 

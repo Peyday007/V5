@@ -483,6 +483,59 @@ describe('the planning cycle on real Brain services', () => {
     await (await import('../server/repos/register.ts')).archiveWorkstream(goalId, 'next test case');
   }, 300_000);
 
+  it('returns a stored checked objective receipt only for an exact project-authorized report read', async () => {
+    const { createWorkstream, archiveWorkstream } = await import('../server/repos/register.ts');
+    const { insertObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+    const { planningReport } = await import('../server/services/planning/planningMeter.ts');
+    const { PLANNING_TOOLS } = await import('../server/mcp/planningTools.ts');
+    const tool = PLANNING_TOOLS.find((entry) => entry.name === 'brain_planning_report')!;
+    const goal = await createWorkstream({ projectId: world.projectId, title: 'Private receipt fixture', intent: 'Read one checked result.', purpose: 'CAPABILITY', createdByUserId: world.userId });
+    const other = await createWorkstream({ projectId: world.projectId, title: 'Second receipt fixture', intent: 'Read its own checked result.', purpose: 'CAPABILITY', createdByUserId: world.userId });
+    const checked = { key: 'S1', name: 'PRIVATE_CHECKED_STRATEGY', assumptions: [{ basis: 'EVIDENCE', statement: 'Checked premise', source: 'claim:PRIVATE_CITATION_REF' }] };
+    const critique = [{ round: 1, findings: [{ strategy: 'S1', detail: 'PRIVATE_ARCHIVED_CRITIQUE' }], refuted: [] }];
+    const interpretation = { objective: 'PRIVATE_INTERPRETATION' };
+    const now = new Date();
+    const { reading } = await insertObjectiveReading({
+      goalId: goal.id, readingKey: 'exact-private-receipt', inputsDigest: 'private-fixture', verdict: 'PLAN_READY',
+      chosenStrategy: 'S1', interpretation, strategies: [{
+        strategy: checked, status: 'SURVIVED', findings: [], uncritiquedRevision: { key: 'S1', name: 'UNCHECKED_DRAFT' },
+      }], critique, decision: { schedulerTurn: 'REGULAR' },
+      calls: { rawProviderData: 'RAW_PROVIDER_PAYLOAD' }, error: null, createdAt: now.toISOString(),
+    });
+    const principal = { type: 'WORKER', id: 'wkr_receipt', memberships: [{ active: true, projectId: world.projectId, scopes: ['project:read'] }] } as never;
+    const outsider = { type: 'WORKER', id: 'wkr_outside', memberships: [] } as never;
+    const args = { goal_id: goal.id, objective_reading_id: reading.id };
+    try {
+      const result = await tool.run(args, { principal } as never);
+      expect(result).toMatchObject({ projectId: world.projectId, value: { objectiveReceipt: {
+        goalId: goal.id, readingId: reading.id, interpretation, selected: { strategy: checked, status: 'SURVIVED' }, critique,
+      } } });
+      expect(JSON.stringify(result)).not.toMatch(/UNCHECKED_DRAFT|RAW_PROVIDER_PAYLOAD/);
+      await expect(tool.run(args, { principal: outsider } as never)).rejects.toThrow();
+      await expect(tool.run({ ...args, goal_id: other.id }, { principal } as never)).rejects.toThrow();
+
+      // The public Goals workflow serializes this ordinary service result as REPORT_JSON.
+      const publicReport = await planningReport(goal.id, now);
+      expect(publicReport.objectiveLoop).toMatchObject({ readingId: reading.id, verdict: 'PLAN_READY' });
+      expect(publicReport).not.toHaveProperty('objectiveReceipt');
+      expect(publicReport.objectiveLoop).not.toHaveProperty('receipt');
+      expect(JSON.stringify(publicReport)).not.toMatch(/PRIVATE_CHECKED_STRATEGY|PRIVATE_CITATION_REF|PRIVATE_ARCHIVED_CRITIQUE|PRIVATE_INTERPRETATION|UNCHECKED_DRAFT|RAW_PROVIDER_PAYLOAD/);
+
+      const { reading: later } = await insertObjectiveReading({
+        goalId: goal.id, readingKey: 'later-degraded-receipt', inputsDigest: 'private-fixture', verdict: 'DEGRADED',
+        chosenStrategy: null, interpretation: {}, strategies: [], critique: [], decision: {}, calls: {},
+        error: 'RAW_PROVIDER_FAILURE', createdAt: new Date(now.getTime() + 1).toISOString(),
+      });
+      expect(await tool.run(args, { principal } as never)).toEqual(result);
+      const degraded = await tool.run({ ...args, objective_reading_id: later.id }, { principal } as never);
+      expect(degraded).toMatchObject({ value: { objectiveReceipt: { readingId: later.id, selected: null } } });
+      expect(JSON.stringify(degraded)).not.toContain('RAW_PROVIDER_FAILURE');
+    } finally {
+      await archiveWorkstream(goal.id, 'next test case');
+      await archiveWorkstream(other.id, 'next test case');
+    }
+  }, 120_000);
+
   it('a pool reading that does not arrive names why capacity is UNKNOWN; a slow one is waited for when the caller allows', async () => {
     const { poolsNow } = await import('../server/services/planning/planningMeter.ts');
     const { forgetUtilization } = await import('../server/services/engineering/watchdog.ts');
