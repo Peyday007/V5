@@ -4446,6 +4446,7 @@ export function createGoalPlanningPass(
       goalPlanningRuntime.lastObjective = {
         at: new Date().toISOString(), outcome: 'RETURNED', read: result.read, goalId: result.goalId,
         verdict: result.verdict, skipped: result.skipped,
+        ...(result.selection ? { selection: result.selection } : {}),
       };
       return result;
     } catch (error) {

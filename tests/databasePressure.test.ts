@@ -355,7 +355,14 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
       },
       async () => {
         await objectiveGate;
-        return { read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE', skipped: null };
+        return {
+          read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE', skipped: null,
+          selection: {
+            preferred: 'NO_AGED_PREFIX', inspected: 1,
+            candidates: [{ goalId: 'wst_due', turn: 'REGULAR', outcome: 'SELECTED' }],
+            selectedTurn: 'REGULAR',
+          },
+        };
       },
     );
     let work: Promise<void> | undefined;
@@ -387,6 +394,12 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
       });
       expect(processReadings()['goalPlanning']).toMatchObject({
         lane: { targeted: { phase: 'READ_PLAN', goalId: 'wst_target', startedAt: expect.any(String) } },
+        lastObjective: {
+          selection: {
+            inspected: 1,
+            candidates: [{ goalId: 'wst_due', turn: 'REGULAR', outcome: 'SELECTED' }],
+          },
+        },
       });
       releaseTargeted();
       await work;
