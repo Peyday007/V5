@@ -13,6 +13,7 @@ import { createFragments, createOrchestration } from '../server/repos/research.t
 import { enqueueWork, getWorkItem } from '../server/repos/workQueue.ts';
 import * as queue from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
+import { getDb } from '../server/db/database.ts';
 import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
 import {
   BRAIN_HOLD_MAX_MS,
@@ -21,6 +22,8 @@ import {
   brainHoldSkipCount,
   brainHoldStreakCount,
   ensureFreeWorkers,
+  FREE_LANE_HOLD_CLASS,
+  freeLaneHoldReading,
   freeLaneSkips,
   noteBrainAnswered,
   noteBrainUnavailable,
@@ -245,6 +248,50 @@ describe('the free lane under a saturated Brain database pool', () => {
     expect(brainHoldStreakCount()).toBe(0);
     noteBrainUnavailable(new Error(POOL_FULL), clock);
     expect(brainHoldRemainingMs(clock)).toBe(BRAIN_HOLD_MS);
+  });
+
+  // Review finding F4: the hold was a second, process-local throttle the controller's reading and the
+  // operator's inventory could not see — it only incremented the decline tally, so thousands waited
+  // beside idle slots with no recorded reason. It is now recorded where the controller records its
+  // own responses to database pressure, and read beside the waiting count.
+  it('records the hold where the controller records its responses, with its cause and the passes it skipped', async () => {
+    await fragmentQueued(1);
+    const workers = await ensureFreeWorkers(CONFIG);
+    const claim = vi.spyOn(queue, 'claimWork').mockImplementation(async () => { throw new Error(POOL_FULL); });
+    const slotPass = (k: number) => takeOne({
+      workers, worker: workers[k % workers.length]!, index: k % workers.length, completer, fetchSource, search: async () => [], config: CONFIG,
+    }).then((r) => r.claimed, (error: Error) => error);
+    await Promise.all(Array.from({ length: SLOTS }, (_, k) => slotPass(k)));
+    await Promise.all(Array.from({ length: SLOTS }, (_, k) => slotPass(k)));
+
+    // The reading says the lane is holding, why, and how much it declined — not only a tally.
+    const reading = freeLaneHoldReading();
+    expect(reading).toMatchObject({ held: true, streak: 1, skipped: SLOTS });
+    expect(reading.cause).toMatch(/no free connection/);
+    expect(reading.since).not.toBeNull();
+
+    type Row = { outcome: string; reason: string; measures: string; evidence_class: string };
+    const rows = async () => getDb().all<Row>(
+      "SELECT outcome, reason, measures, evidence_class FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND workload_class = ? ORDER BY at, id",
+      [FREE_LANE_HOLD_CLASS],
+    );
+    // One row per hold, never one per slot.
+    await vi.waitFor(async () => expect((await rows()).map((r) => r.outcome)).toEqual(['HOLD']));
+    const [hold] = await rows();
+    expect(hold!.evidence_class).toBe('MEASURED');
+    expect(hold!.reason).toMatch(/holding new claims .*Brain database unavailable/);
+    expect(JSON.parse(hold!.measures)).toMatchObject({ holdMs: BRAIN_HOLD_MS, streak: 1 });
+
+    // Brain answers a claim pass after the hold: the lane resumes and records how long it held and what it skipped.
+    claim.mockImplementation(async () => []);
+    const later = Date.now() + BRAIN_HOLD_MS + 1;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    await slotPass(0);
+    await vi.waitFor(async () => expect((await rows()).map((r) => r.outcome)).toEqual(['HOLD', 'RESUME']));
+    const resume = (await rows())[1]!;
+    expect(resume.reason).toMatch(/claims resumed after \d+ms held \(12 claim pass\(es\) skipped\)/);
+    expect(JSON.parse(resume.measures)).toMatchObject({ skipped: SLOTS, cause: expect.stringMatching(/no free connection/) });
+    expect(freeLaneHoldReading(later)).toMatchObject({ held: false, streak: 0, since: null, skipped: 0 });
   });
 
   it('holds longer while the pool stays full, never past the ceiling, and starts short again once Brain answers', () => {
