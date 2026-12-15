@@ -9,13 +9,16 @@
  * - a once-a-minute housekeeping pass that never answers is detached at its own bound, recorded by name, and never
  *   started a second time beside itself, while the tick goes on to the fire path;
  * - a phase on the fire path that never answers ends the tick at its budget, recorded by phase, and the next tick runs
- *   the same phase again — no DISPATCH_TICK_STUCK, no DISPATCH_TICK_ABANDONED.
+ *   the same phase again — no DISPATCH_TICK_STUCK, no DISPATCH_TICK_ABANDONED;
+ * - a statement inside the fleet-health section that never answers is named by its own phase (here the recovery-probe
+ *   settlement), not by one coarse "fleet health" — even though the try/catch around it swallows every error,
+ *   including the budget's.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 
-const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0 }));
+const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0, probes: 0 }));
 
 // A housekeeping pass that never answers.
 vi.mock('../server/services/bins/brainOnly.ts', () => ({
@@ -30,6 +33,14 @@ vi.mock('../server/services/dispatch/deliveryProof.ts', () => ({
   settleDeliveryProofs: () => {
     calls.settle += 1;
     return calls.settle === 1 ? new Promise(() => undefined) : Promise.resolve([]);
+  },
+}));
+// A fleet-health statement, inside a try/catch that swallows its errors, whose first call never answers.
+vi.mock('../server/services/fleet/recoveryProbe.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/services/fleet/recoveryProbe.ts')>()),
+  settleRecoveryProbes: () => {
+    calls.probes += 1;
+    return calls.probes === 1 ? new Promise(() => undefined) : Promise.resolve([]);
   },
 }));
 vi.mock('../server/services/dispatch/deliveryEvidence.ts', () => ({
@@ -74,6 +85,16 @@ describe('a dispatch tick is held to its budget', () => {
 
   it('detaches a hung housekeeping pass by name, ends a hung fire-path phase at the budget, and the next tick runs it', async () => {
     await freshProject();
+    // First-time module loads are real I/O outside any phase; under a loaded runner they, not a phase, ate the window.
+    for (const load of [
+      () => import('../server/services/factory/stranded.ts'),
+      () => import('../server/services/fleet/connectorBinding.ts'),
+      () => import('../server/services/fleet/arrivalIdentity.ts'),
+      () => import('../server/services/fleet/recoveryProbe.ts'),
+      () => import('../server/services/fleet/autoRecovery.ts'),
+    ]) {
+      await load();
+    }
     const budgetMs = 4_000;
     const started = Date.now();
     startDispatcher(100, { budgetMs, housekeepingPassMs: 200 });
@@ -89,6 +110,12 @@ describe('a dispatch tick is held to its budget', () => {
 
     // The next tick runs the same phase again and goes past it.
     expect(await until(() => calls.settle >= 2 && calls.backfill >= 1, 15_000)).toBe(true);
+
+    // Inside fleet health, the statement that held the tick is named, though its try/catch swallowed the abort.
+    expect(await until(async () => (await events('DISPATCH_TICK_BUDGET_SPENT')).length > 1, budgetMs + 30_000)).toBe(true);
+    expect((await events('DISPATCH_TICK_BUDGET_SPENT'))[1]?.reason).toContain('phase recovery-probes;');
+    expect(await until(() => calls.probes >= 2, 15_000)).toBe(true);
+    for (const spent of await events('DISPATCH_TICK_BUDGET_SPENT')) expect(spent.reason).not.toContain('fleet-health');
     // And the tick in flight settles: once the timer stops, the loop is idle rather than held.
     stopDispatcher();
     expect(await until(() => dispatchTickPhase() === 'idle', 15_000)).toBe(true);
@@ -99,5 +126,5 @@ describe('a dispatch tick is held to its budget', () => {
     expect(calls.brainOnly).toBe(1);
     expect(await events('DISPATCH_TICK_STUCK')).toEqual([]);
     expect(await events('DISPATCH_TICK_ABANDONED')).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 });
