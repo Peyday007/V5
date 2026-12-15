@@ -1860,15 +1860,46 @@ let brainHeldUntil = 0;
 let brainHoldStreak = 0;
 /** A claim pass the lane skipped because Brain's database was held, since the process started. Exported for tests. */
 let brainHoldSkips = 0;
+/** The hold now in force (or the one that just ended and has not been answered yet), for its record and its reading. */
+let brainHoldOpen: { since: number; cause: string; skipsAtStart: number; models: Map<string, number> } | null = null;
+
+/**
+ * The hold is the lane's response to database pressure, so it is recorded where the controller's
+ * responses are: a `FREE_LANE_CAPACITY` row, `HOLD` when it starts and `RESUME` when Brain answers
+ * again, carrying the measurements that drove it (§63/§86, review finding F4). Before this the hold
+ * only incremented the in-memory decline tally, so the controller's reading, the operator's
+ * inventory and the idle-capacity watchdog (§98) saw thousands waiting beside idle slots with no
+ * recorded reason. A record that cannot be written is not an error the lane acts on (`recordBinEvent`
+ * swallows it); it is one insert per hold, never one per slot. Exported for tests.
+ */
+export const FREE_LANE_HOLD_CLASS = 'free-lane';
+
+function recordHold(outcome: 'HOLD' | 'RESUME', reason: string, measures: Record<string, unknown>): void {
+  void recordBinEvent({
+    eventType: 'FREE_LANE_CAPACITY',
+    workloadClass: FREE_LANE_HOLD_CLASS,
+    outcome,
+    reason: reason.slice(0, 340),
+    measures,
+    evidenceClass: 'MEASURED',
+  }).catch(() => undefined);
+}
 
 /** Record that `error` says Brain's database was unavailable, holding new claims; false when it says something else. */
 export function noteBrainUnavailable(error: unknown, now: number = Date.now()): boolean {
-  if (!BRAIN_UNAVAILABLE.test(String((error as Error)?.message ?? error))) return false;
+  const message = String((error as Error)?.message ?? error);
+  if (!BRAIN_UNAVAILABLE.test(message)) return false;
   // Inside a hold, later failures (other slots' calls already in flight) are the same observation.
   if (now < brainHeldUntil) return true;
   const ms = Math.min(BRAIN_HOLD_MAX_MS, BRAIN_HOLD_MS * 2 ** Math.min(brainHoldStreak, 16));
   brainHoldStreak += 1;
   brainHeldUntil = now + ms;
+  const cause = message.slice(0, 200);
+  if (brainHoldOpen === null) brainHoldOpen = { since: now, cause, skipsAtStart: brainHoldSkips, models: new Map() };
+  else brainHoldOpen.cause = cause;
+  recordHold('HOLD', `holding new claims ${ms}ms (streak ${brainHoldStreak}): Brain database unavailable: ${cause}`, {
+    holdMs: ms, streak: brainHoldStreak, heldUntil: new Date(brainHeldUntil).toISOString(),
+  });
   return true;
 }
 
@@ -1877,9 +1908,45 @@ export function brainHoldRemainingMs(now: number = Date.now()): number {
   return Math.max(0, brainHeldUntil - now);
 }
 
-/** Brain answered a whole claim pass: the next hold starts from the shortest again. */
+/** Brain answered a whole claim pass: the next hold starts from the shortest again, and the hold that ended is recorded. */
 function noteBrainAnswered(now: number = Date.now()): void {
-  if (now >= brainHeldUntil) brainHoldStreak = 0;
+  if (now < brainHeldUntil) return;
+  brainHoldStreak = 0;
+  const open = brainHoldOpen;
+  if (open === null) return;
+  brainHoldOpen = null;
+  const skipped = brainHoldSkips - open.skipsAtStart;
+  recordHold('RESUME', `claims resumed after ${now - open.since}ms held (${skipped} claim pass(es) skipped): Brain database answered`, {
+    heldMs: now - open.since, skipped, byModel: Object.fromEntries(open.models), cause: open.cause,
+  });
+}
+
+/** A slot's claim pass skipped by the hold: counted for its record and the decline tally. */
+function noteHoldSkip(model: string): void {
+  brainHoldSkips += 1;
+  if (brainHoldOpen) brainHoldOpen.models.set(model, (brainHoldOpen.models.get(model) ?? 0) + 1);
+  const key = `${model}: Brain database unavailable; lane holding new claims`;
+  skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
+}
+
+/**
+ * The hold as a reading the controller and the operator can show beside the waiting count:
+ * whether the lane is holding, why, since when, and how many claim passes it has skipped.
+ * Exported for the controller's reading and for tests.
+ */
+export function freeLaneHoldReading(now: number = Date.now()): {
+  held: boolean; remainingMs: number; streak: number; since: string | null; cause: string | null; skipped: number; skippedTotal: number;
+} {
+  const open = brainHoldOpen;
+  return {
+    held: brainHoldRemainingMs(now) > 0,
+    remainingMs: brainHoldRemainingMs(now),
+    streak: brainHoldStreak,
+    since: open ? new Date(open.since).toISOString() : null,
+    cause: open?.cause ?? null,
+    skipped: open ? brainHoldSkips - open.skipsAtStart : 0,
+    skippedTotal: brainHoldSkips,
+  };
 }
 
 /** How many claim passes a hold has skipped. Exported for tests. */
@@ -1892,6 +1959,7 @@ export function resetBrainHold(): void {
   brainHeldUntil = 0;
   brainHoldStreak = 0;
   brainHoldSkips = 0;
+  brainHoldOpen = null;
 }
 
 /** Run `fn`, waiting and running it again while Brain's database was not reached. Exported for tests. */
@@ -4113,9 +4181,7 @@ async function takeOneWith(
   if (draining) return { claimed: null, ok: false, ms: 0 };
   // Brain's database is unavailable: no slot adds a claim pass to it until the hold ends (`noteBrainUnavailable`).
   if (brainHoldRemainingMs() > 0) {
-    brainHoldSkips += 1;
-    const key = `${worker.model}: Brain database unavailable; lane holding new claims`;
-    skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
+    noteHoldSkip(worker.model);
     return { claimed: null, ok: false, ms: 0 };
   }
   const projectIds = await projectsFor(worker);
