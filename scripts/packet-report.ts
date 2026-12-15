@@ -38,7 +38,7 @@ import { auditMatrixVerdict } from '../server/services/research/auditEligibility
 import { reopenProjection } from '../server/services/audit/integrityReaudit.ts';
 import { binForOrchestration } from '../server/repos/bins.ts';
 import { listCoverage, listRequirements } from '../server/repos/reconciliation.ts';
-import { listWorkItemsForOrchestration } from '../server/repos/workQueue.ts';
+import { CLAIMABLE_SQL, listWorkItemsForOrchestration, queueNow } from '../server/repos/workQueue.ts';
 import { listAttempts, operationsForWorkItems } from '../server/repos/idempotency.ts';
 import { objectExists, objectSize, readObject, storageKeyOf } from '../server/services/storage.ts';
 import { getStorage, initStorage } from '../server/services/storage/index.ts';
@@ -337,24 +337,49 @@ async function main(): Promise<void> {
   }
 
   if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
-    for (const item of [...live, ...ended].filter((work) => work.workType === 'RESEARCH_VERIFY')) {
+    const sampledAt = queueNow();
+    const verifierItems = [...live, ...ended].filter((work) => work.workType === 'RESEARCH_VERIFY');
+    const producerItems = items.filter((work) => work.workType === 'RESEARCH_FRAGMENT');
+    for (const item of [...verifierItems, ...producerItems]) {
+      const role = item.workType === 'RESEARCH_FRAGMENT' ? 'producer' : 'verifier';
       const latest = await getDb().get<{
-        lease_generation: number; worker_id: string; claimed_at: string; last_heartbeat_at: string | null;
-        heartbeat_count: number; expires_at: string; ended_at: string | null; outcome: string | null;
+        generation: number; item_heartbeat: string | null; item_expires: string | null;
+        disposition: string; queue_ready: number; created_at: string; available_at: string;
+        lease_generation: number | null; worker_id: string | null; claimed_at: string | null; last_heartbeat_at: string | null;
+        heartbeat_count: number | null; expires_at: string | null; ended_at: string | null; outcome: string | null;
       }>(
-        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome
-           FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation DESC LIMIT 1`,
-        [item.id],
+        `SELECT w.lease_generation AS generation, w.heartbeat_at AS item_heartbeat, w.lease_expires_at AS item_expires,
+                CASE WHEN w.state = 'QUEUED' AND w.available_at > ? THEN 'QUEUED_DELAYED'
+                     WHEN w.state = 'LEASED' AND w.lease_expires_at <= ? THEN 'LEASED_EXPIRED'
+                     ELSE w.state END AS disposition,
+                CASE WHEN ${CLAIMABLE_SQL} THEN 1 ELSE 0 END AS queue_ready,
+                w.created_at, w.available_at, l.lease_generation, l.worker_id, l.claimed_at,
+                l.last_heartbeat_at, l.heartbeat_count, l.expires_at, l.ended_at, l.outcome
+           FROM work_items w LEFT JOIN work_leases l ON l.work_item_id = w.id
+          WHERE w.id = ? AND w.project_id = ? AND w.orchestration_id = ?
+          ORDER BY l.lease_generation DESC LIMIT 1`,
+        [sampledAt, sampledAt, sampledAt, sampledAt, item.id, packet.projectId, packet.id],
       );
+      if (!latest) {
+        console.log(`      ${role} lease ${item.id} item no longer in this packet`);
+        continue;
+      }
       console.log(
-        `      verifier lease ${item.id} item generation ${item.leaseGeneration}` +
-          ` · item heartbeat ${item.heartbeatAt ?? '—'} expires ${item.leaseExpiresAt ?? '—'}`,
+        `      ${role} lease ${item.id} item generation ${latest.generation}` +
+          ` · item heartbeat ${latest.item_heartbeat ?? '—'} expires ${latest.item_expires ?? '—'}`,
       );
-      console.log(latest
+      console.log(latest.lease_generation !== null
         ? `        latest lease generation ${latest.lease_generation} worker ${latest.worker_id} claimed ${latest.claimed_at}` +
           ` · heartbeat ${latest.last_heartbeat_at ?? '—'} count ${latest.heartbeat_count} expires ${latest.expires_at}` +
           ` · ended ${latest.ended_at ?? '—'} outcome ${latest.outcome ?? '—'}`
-        : '        no recorded lease');
+        : role === 'producer' ? '        no producer lease recorded' : '        no recorded lease');
+      if (role === 'producer') {
+        console.log(
+          `      producer queue ${item.id} ${latest.disposition} · queue ready ${latest.queue_ready ? 'yes' : 'no'}` +
+            ` · sampled ${sampledAt} · created ${latest.created_at} · available ${latest.available_at}`,
+        );
+        continue;
+      }
       console.log(
         `      verifier admission ${item.id} priority ${item.priority} available ${item.availableAt}` +
           ` · target worker ${item.targetWorkerId ?? '—'} required scopes ${item.requiredScopes.join(', ') || '—'}`,
