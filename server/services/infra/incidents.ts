@@ -407,6 +407,24 @@ export async function readGoalPlanningRuntime(revision: string | undefined, nowM
   return { status: 'UNOBSERVED', revision: revision ?? null, latestSampleAt: live?.alive_at ?? null };
 }
 
+let publishingLiveness = false;
+
+/**
+ * One publication at a time on the dispatcher clock, even while a pass is waiting.
+ * The workload snapshot is an admission hint: it does not reserve the idle client.
+ */
+export async function publishIdleLiveness(): Promise<void> {
+  if (publishingLiveness || restartPending || Date.now() - lastLiveness < LIVENESS_EVERY_MS) return;
+  const workload = databasePoolReadings()?.workload;
+  if ((workload && (workload.idle === 0 || workload.waiting !== 0)) || databasePressure().state !== 'NORMAL') return;
+  publishingLiveness = true;
+  try {
+    await asWorkload(() => touchLiveness());
+  } finally {
+    publishingLiveness = false;
+  }
+}
+
 /** Move this process's liveness forward, at most every thirty seconds. */
 export async function touchLiveness(force = false): Promise<void> {
   const nowMs = Date.now();
