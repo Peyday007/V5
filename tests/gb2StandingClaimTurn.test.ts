@@ -459,8 +459,16 @@ it('uses the independent route pair after a producer provider cooldown elapses w
   });
 });
 
+it('records when producer fitness keeps a refunded standing fragment on its original route', async () => {
+  await verifyReservedFixture({
+    waitForPreferred: true, researchRoute: 'fixture-a', verifyRoute: 'fixture-b', producerProviderFailure: true,
+    alternateProducerUnfit: true,
+  });
+});
+
 async function verifyReservedFixture({
   waitForPreferred, researchRoute, verifyRoute, checkerGate, rankedBacklog, scopedBacklog, nativeStandingTurn, producerProviderFailure,
+  alternateProducerUnfit,
 }: {
   waitForPreferred: boolean;
   researchRoute: string;
@@ -470,6 +478,7 @@ async function verifyReservedFixture({
   scopedBacklog?: boolean;
   nativeStandingTurn?: boolean;
   producerProviderFailure?: boolean;
+  alternateProducerUnfit?: boolean;
 }): Promise<void> {
   const { projectId, layerId, reserved } = await claimFixture();
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
@@ -540,9 +549,32 @@ async function verifyReservedFixture({
       resetRouteHealth();
     }
   }
+  if (alternateProducerUnfit) {
+    const prior = await enqueueWork({ projectId, workType: 'RESEARCH_FRAGMENT', createdByType: 'SYSTEM' });
+    await getDb().run("UPDATE work_items SET state = 'FAILED' WHERE id = ?", [prior.id]);
+    for (let rejected = 0; rejected < 5; rejected += 1) {
+      await recordBinEvent({
+        eventType: 'FREE_LANE_ITEM', projectId, workItemId: prior.id, workloadClass: 'RESEARCH_FRAGMENT',
+        outcome: 'FAILED_RETRYABLE', reason: 'model fixture-b: fixture answer was rejected',
+      });
+    }
+    resetFreeLaneFitness();
+    expect(await unfitNow(config.models)).toContain('fixture-b|RESEARCH_FRAGMENT');
+  }
   if (waitForPreferred) nowOffset = 6 * 60_000;
   expect(await take(0)).toMatchObject({ ok: true, claimed: { workItemId: reserved.bootstrap.id, leaseGeneration: 2 } });
   expect(new Set(extractionRoutes)).toEqual(new Set([researchRoute]));
+  if (producerProviderFailure) {
+    const events = await getDb().all<{ outcome: string; measures: string }>(
+      "SELECT outcome, measures FROM bin_events WHERE work_item_id = ? AND event_type = 'FREE_LANE_ITEM' ORDER BY at ASC",
+      [reserved.bootstrap.id],
+    );
+    expect(events.map(({ outcome, measures }) => ({ outcome, route: JSON.parse(measures).standingProducerRoute }))).toEqual([
+      { outcome: 'RELEASED_TRANSIENT', route: { leaseGeneration: 1, preferred: 'fixture-a', alternate: 'fixture-b', selected: 'fixture-a', reason: 'PREFERRED_NO_ITEM_FAILURE' } },
+      { outcome: 'SUBMITTED', route: { leaseGeneration: 2, preferred: 'fixture-a', alternate: 'fixture-b', selected: researchRoute, reason: alternateProducerUnfit
+        ? 'ALTERNATE_PRODUCER_UNFIT' : 'PREFERRED_PROVIDER_FAILURE_MEMORY' } },
+    ]);
+  }
   const items = await listWorkItemsForOrchestration(reserved.orchestrationId);
   const verification = items.find((item) => item.workType === 'RESEARCH_VERIFY');
   expect(verification).toMatchObject({ state: 'QUEUED', attemptCount: 0 });

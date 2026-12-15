@@ -2652,6 +2652,9 @@ async function main(): Promise<void> {
             ? `  ${arg(1) === 'full' ? event.reason : event.reason.slice(0, 80)}`
             : ''),
       );
+      if (arg(1) === 'full' && event.eventType === 'FREE_LANE_ITEM' && event.measures['standingProducerRoute']) {
+        console.log(`      standing producer ${event.workItemId ?? '—'} ${JSON.stringify(event.measures['standingProducerRoute'])}`);
+      }
     }
     console.log('');
     console.log('  UNITS');

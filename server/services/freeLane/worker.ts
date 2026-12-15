@@ -4056,6 +4056,10 @@ async function takeOneWith(
   // Per admitted item: what produced it (fragment, packet), where a check is asked, and its producers' models.
   const lineage = new Map<string, { fragmentId: string | null; orchestrationId: string | null }>();
   const routes = new Map<string, string>();
+  // Retain the route decision for the item actually leased, on its existing outcome row.
+  const standingProducerRoutes = new Map<string, {
+    preferred: string; alternate: string | null; selected: string; reason: string;
+  }>();
   const systemCommercialGrants = new Map<string, string>();
   const producersOf = new Map<string, ReadonlySet<string>>();
   const workerModels = workers.map((w) => w.model);
@@ -4117,15 +4121,28 @@ async function takeOneWith(
       routeHold(model) ?? ((cooldown.get(cooldownKey(model, item.id)) ?? 0) > Date.now() ? 'cooling down after a provider failure' : null);
     let defaultRoute = preferredRoute;
     const standingVerifyRoute = standingRoles?.verifyRoute;
-    if (standingFragment && standingVerifyRoute && !routeHold(preferredRoute) &&
-        !unfit.has(`${preferredRoute}|RESEARCH_VERIFY`) && !unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`) &&
-        !otherHold(standingVerifyRoute) && !routeCooled.has(cooldownKey(standingVerifyRoute, item.id)) &&
-        (otherHold(preferredRoute) || routeCooled.has(cooldownKey(preferredRoute, item.id)) ||
-          await failedHereBefore(item.id, preferredRoute)) &&
-        !(await failedHereBefore(item.id, standingVerifyRoute))) {
-      // A provider failure remains relevant after its timer ends, until the
-      // route actually recovers. Keep the principal and independence checks.
-      defaultRoute = standingVerifyRoute;
+    if (standingFragment) {
+      let reason: string;
+      if (!standingVerifyRoute) reason = 'NO_INDEPENDENT_ROUTE';
+      else if (routeHold(preferredRoute)) reason = 'PREFERRED_CHECKER_ROUTE_HELD';
+      else if (unfit.has(`${preferredRoute}|RESEARCH_VERIFY`)) reason = 'PREFERRED_CHECKER_UNFIT';
+      else if (unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`)) reason = 'ALTERNATE_PRODUCER_UNFIT';
+      else if (otherHold(standingVerifyRoute)) reason = 'ALTERNATE_HELD_OR_COOLING';
+      else if (routeCooled.has(cooldownKey(standingVerifyRoute, item.id))) reason = 'ALTERNATE_PROVIDER_FAILURE_MEMORY';
+      else {
+        const preferredFailure = otherHold(preferredRoute) ? 'PREFERRED_COOLING'
+          : routeCooled.has(cooldownKey(preferredRoute, item.id)) ? 'PREFERRED_PROVIDER_FAILURE_MEMORY'
+          : await failedHereBefore(item.id, preferredRoute) ? 'PREFERRED_PREVIOUS_ITEM_FAILURE' : null;
+        if (!preferredFailure) reason = 'PREFERRED_NO_ITEM_FAILURE';
+        else if (await failedHereBefore(item.id, standingVerifyRoute)) reason = 'ALTERNATE_PREVIOUS_ITEM_FAILURE';
+        else {
+          // A provider failure remains relevant after its timer ends, until the
+          // route actually recovers. Keep the principal and independence checks.
+          defaultRoute = standingVerifyRoute;
+          reason = preferredFailure;
+        }
+      }
+      standingProducerRoutes.set(item.id, { preferred: preferredRoute, alternate: standingVerifyRoute ?? null, selected: defaultRoute, reason });
     }
     const resolveCheckingRoute = async () => {
       const producers = await producerModels(item, config);
@@ -4586,6 +4603,7 @@ async function takeOneWith(
   }
   const ms = Date.now() - started;
   const used = itemMeters.close(meterKey) ?? usage;
+  const standingProducerRoute = standingProducerRoutes.get(one.workItemId);
   await recordBinEvent({
     eventType: 'FREE_LANE_ITEM',
     binId: owners.get(one.workItemId) ?? null,
@@ -4604,6 +4622,7 @@ async function takeOneWith(
       ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}),
       ...(reportedModels.size > 0 ? { reportedModels: [...reportedModels] } : {}),
       ...(ctx.discovery ? { discovery: ctx.discovery } : {}),
+      ...(standingProducerRoute ? { standingProducerRoute: { ...standingProducerRoute, leaseGeneration: one.leaseGeneration } } : {}),
     },
   });
   return { claimed: one, ok, ms };
