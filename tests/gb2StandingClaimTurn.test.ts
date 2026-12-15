@@ -194,6 +194,9 @@ async function checkStandingResearchTurn(purpose: 'BOOTSTRAP' | 'SCAN') {
   const db = getDb();
   const originalGet = db.get.bind(db);
   let release!: () => void;
+  const producerLookup = () => standingVerifierTurnReadings()
+    .find((entry) => entry.workerIndex === 0 && !entry.spillover)?.producerLookup;
+  const beforeLookup = producerLookup();
   const latePacket = new Promise<{ id: string }>((resolve) => {
     release = () => resolve({ id: reserved.orchestrationId });
   });
@@ -213,6 +216,11 @@ async function checkStandingResearchTurn(purpose: 'BOOTSTRAP' | 'SCAN') {
     expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
     release();
     await latePacket;
+    expect(producerLookup()).toMatchObject({
+      attempts: (beforeLookup?.attempts ?? 0) + 1,
+      timeout: (beforeLookup?.timeout ?? 0) + 1,
+      found: beforeLookup?.found ?? 0,
+    });
     expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', leaseGeneration: 0 });
     const nextOrdinary = await takeOne(input);
     expect(nextOrdinary.claimed).toMatchObject({ projectId });
@@ -252,6 +260,15 @@ async function checkStandingResearchTurn(purpose: 'BOOTSTRAP' | 'SCAN') {
     vi.spyOn(Date, 'now').mockImplementation(() => actualNow() + startOffset + 6 * 60_000);
     await db.run("UPDATE work_items SET state = 'QUEUED', available_at = ? WHERE id = ?", ['2000-01-01T00:00:00.000Z', reserved.bootstrap.id]);
     const producerTurn = () => standingVerifierTurnReadings().find((entry) => entry.workerIndex === 0 && !entry.spillover)!;
+    const searchRoom = vi.spyOn(await import('../server/services/sources/discover.ts'), 'fragmentSearchRoom').mockReturnValue(0);
+    try {
+      const lookupBefore = producerLookup();
+      await takeOne(input);
+      expect(producerTurn().lastProducerCapacityRefusal).toMatchObject({ fragmentsInFlight: 0, ordinaryLimit: 0 });
+      expect(producerLookup()).toEqual(lookupBefore);
+    } finally {
+      searchRoom.mockRestore();
+    }
     const heldBefore = producerTurn().producerTurnsWithStandingRoomHeld;
     const capacityBefore = producerTurn().producerTurnsWithoutSearchRoom;
     const scannedBefore = producerTurn().producerScans;
