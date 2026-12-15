@@ -315,6 +315,7 @@ export type DispatchTickPhase =
   | 'program-unblock'
   | 'supersede'
   | 'delivery-proof'
+  | 'delivery-evidence'
   | 'snapshot'
   | 'rearm'
   | 'reopen-no-shows'
@@ -556,12 +557,26 @@ async function dispatchPass(
     try {
       const { settleDeliveryProofs } = await import('./deliveryProof.ts');
       await settleDeliveryProofs();
-      // Real deliveries already in the ledger prove their surfaces, once per process.
-      const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
-      await backfillDeliveryEvidenceOnce();
     } catch (error) {
       console.warn('[dispatch] delivery proof settlement failed:', (error as Error).message);
     }
+  });
+
+  /*
+   * Real deliveries already in the ledger prove their surfaces, once per process — as housekeeping, never on the fire
+   * path. This is the cause of the recorded stall (EXECUTION:dispatch_tick_stuck, attempt 3), not a guess at it: the
+   * stalls were measured "after a restart" (execution-reliability WORK-RECORD §13, `DISPATCH_TICK_STUCK:STALLED=2`),
+   * each lasted minutes and then cleared by itself, and the one unbounded piece of work that runs only on a process's
+   * first tick is this backfill — which `deliveryEvidence.ts` already records holding the first tick's liveness for
+   * eight minutes (Deploy 43193124644). Its skip-set only skips evidence that was *written*; an event whose session
+   * resolves to no Routine writes nothing, so every boot walks those again, three statements each, and the walk grows
+   * with the ledger. Awaited inside `delivery-proof`, that walk held the loop on every deploy. As a housekeeping pass
+   * it is bounded, detached by name if it overruns, and never started beside itself; the tick goes on to fire. Asked
+   * every tick, it is a no-op once this process's backfill has started (`backfillDeliveryEvidenceOnce`).
+   */
+  await budget.housekeeping('delivery-evidence', async () => {
+    const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
+    await backfillDeliveryEvidenceOnce();
   });
 
   /*

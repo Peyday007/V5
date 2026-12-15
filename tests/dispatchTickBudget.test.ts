@@ -11,11 +11,11 @@
  * - a phase on the fire path that never answers ends the tick at its budget, recorded by phase, and the next tick runs
  *   the same phase again — no DISPATCH_TICK_STUCK, no DISPATCH_TICK_ABANDONED.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 
-const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0, hangEvery: false }));
+const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0, hangEvery: false, backfillHangs: false, settleAnswers: false }));
 
 // A housekeeping pass that never answers.
 vi.mock('../server/services/bins/brainOnly.ts', () => ({
@@ -29,13 +29,14 @@ vi.mock('../server/services/bins/brainOnly.ts', () => ({
 vi.mock('../server/services/dispatch/deliveryProof.ts', () => ({
   settleDeliveryProofs: () => {
     calls.settle += 1;
-    return calls.settle === 1 || calls.hangEvery ? new Promise(() => undefined) : Promise.resolve([]);
+    return !calls.settleAnswers && (calls.settle === 1 || calls.hangEvery) ? new Promise(() => undefined) : Promise.resolve([]);
   },
 }));
 vi.mock('../server/services/dispatch/deliveryEvidence.ts', () => ({
+  // The process's first-tick backfill (the recorded stall's cause): it answers, or, when told to, it never does.
   backfillDeliveryEvidenceOnce: () => {
     calls.backfill += 1;
-    return Promise.resolve();
+    return calls.backfillHangs ? new Promise(() => undefined) : Promise.resolve();
   },
 }));
 
@@ -47,6 +48,33 @@ import {
   startDispatcher,
   stopDispatcher,
 } from '../server/services/dispatch/loop.ts';
+
+/*
+ * The modules a tick loads lazily, loaded one at a time before any loop starts (as `dispatchTickStuck.test.ts` does):
+ * first loads of modules that import each other, started concurrently by a detached pass and the tick beside it, can
+ * wait on each other in the test runner for ever — a hang of the runner, not of the tick.
+ */
+beforeAll(async () => {
+  for (const load of [
+    () => import('../server/repos/bins.ts'),
+    () => import('../server/repos/workQueue.ts'),
+    () => import('../server/services/coordinator/coordinator.ts'),
+    () => import('../server/services/factory/program/unblock.ts'),
+    () => import('../server/services/factory/stranded.ts'),
+    () => import('../server/services/failureMemory/guard.ts'),
+    () => import('../server/services/fleet/arrivalIdentity.ts'),
+    () => import('../server/services/fleet/autoRecovery.ts'),
+    () => import('../server/services/fleet/connectorBinding.ts'),
+    () => import('../server/services/fleet/recoveryProbe.ts'),
+    () => import('../server/services/freeLane/coverage.ts'),
+    () => import('../server/services/improvement/activation.ts'),
+    () => import('../server/services/infra/incidents.ts'),
+    () => import('../server/services/research/auditAdmission.ts'),
+    () => import('../server/services/dispatch/scaler.ts'),
+  ]) {
+    await load();
+  }
+}, 120_000);
 
 afterEach(() => {
   stopDispatcher();
@@ -130,4 +158,37 @@ describe('a dispatch tick is held to its budget', () => {
       calls.hangEvery = false;
     }
   }, 60_000);
+
+  /*
+   * The cause, reproduced. Production's stalls came after a restart, lasted minutes and cleared by themselves; the one
+   * long piece of work only a process's first tick does is the delivery-evidence backfill, which was awaited on the
+   * fire path. However long it takes, the tick now goes past it to the fire path and settles without spending its
+   * budget, and the backfill is never started a second time beside itself.
+   */
+  it('does not hold the tick on the boot backfill of delivery evidence, however long it runs', async () => {
+    await freshProject();
+    calls.backfillHangs = true;
+    calls.settleAnswers = true;
+    try {
+      const budgetMs = 120_000;
+      const settleBefore = calls.settle;
+      const backfillBefore = calls.backfill;
+      const started = Date.now();
+      startDispatcher(100, { budgetMs, housekeepingPassMs: 200 });
+      // The backfill that never answered is detached by name…
+      expect(await until(async () => (await events('DISPATCH_PHASE_OVERRAN')).some((e) => e.reason?.includes('delivery-evidence')), 10_000)).toBe(true);
+      // …and the ticks go on past it: two of them reach the fire path, long before the budget could have ended them.
+      expect(await until(() => calls.settle >= settleBefore + 2, 60_000)).toBe(true);
+      expect(Date.now() - started).toBeLessThan(budgetMs);
+      stopDispatcher();
+      expect(await until(() => dispatchTickPhase() === 'idle', 15_000)).toBe(true);
+      // No tick spent its budget waiting on it, and it was never started beside itself.
+      expect(await events('DISPATCH_TICK_BUDGET_SPENT')).toEqual([]);
+      expect(await events('DISPATCH_TICK_STUCK')).toEqual([]);
+      expect(calls.backfill - backfillBefore).toBe(1);
+    } finally {
+      calls.backfillHangs = false;
+      calls.settleAnswers = false;
+    }
+  }, 150_000);
 });
