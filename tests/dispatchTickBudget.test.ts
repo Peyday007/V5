@@ -22,6 +22,7 @@ const calls = vi.hoisted(() => ({
   brainOnly: 0,
   settle: 0,
   backfill: 0,
+  backfillHangs: false,
   hangEvery: false,
   releaseHungSettle: (): void => undefined,
 }));
@@ -49,6 +50,8 @@ vi.mock('../server/services/dispatch/deliveryProof.ts', () => ({
 vi.mock('../server/services/dispatch/deliveryEvidence.ts', () => ({
   backfillDeliveryEvidenceOnce: () => {
     calls.backfill += 1;
+    // A boot's walk of the delivery ledger that does not answer — the stall production measured after every restart.
+    if (calls.backfillHangs) return new Promise(() => undefined);
     return Promise.resolve();
   },
 }));
@@ -138,6 +141,85 @@ describe('a dispatch tick is held to its budget', () => {
     // Spending the budget is the stall, reported to failure memory — and it was closed only by the clean tick after it.
     expect(await until(async () => (await findingKinds('dispatch_tick_stuck')).includes('INVESTIGATION'), 10_000)).toBe(true);
   }, 60_000);
+
+  it('never holds the fire path on the boot walk of the delivery ledger: the tick fires past it, and it is not walked twice', async () => {
+    // The recorded cause: the stalls came after restarts, lasted minutes and cleared by themselves, and the one long walk
+    // only a process's first tick does is the delivery-evidence backfill — awaited inside `delivery-proof`, so the first
+    // tick (and, under the budget, every tick after it) stopped there. Before this change this test spends the budget in
+    // `delivery-proof` and no tick passes it; after it, ticks go on past the walk while it is still running.
+    await freshProject();
+    calls.backfillHangs = true;
+    try {
+      const budgetMs = 2_000;
+      const backfillBefore = calls.backfill;
+      const settleBefore = calls.settle;
+      startDispatcher(100, { budgetMs, housekeepingPassMs: 200 });
+      expect(await until(async () => (await events('DISPATCH_PHASE_OVERRAN')).some((one) => one.reason?.includes('delivery-evidence')), 10_000)).toBe(true);
+      // Several ticks reach `delivery-proof` and settle it, each going on past the walk that has not answered…
+      expect(await until(() => calls.settle - settleBefore >= 3, 15_000)).toBe(true);
+      // …long enough that a tick held there would have spent its budget.
+      await new Promise((resolve) => setTimeout(resolve, budgetMs + 1_000));
+      stopDispatcher();
+      expect(await until(() => dispatchTickPhase() === 'idle', 15_000)).toBe(true);
+      for (const spent of await events('DISPATCH_TICK_BUDGET_SPENT')) {
+        expect(spent.reason).not.toContain('delivery-proof');
+        expect(spent.reason).not.toContain('delivery-evidence');
+      }
+      expect(detachedDispatchPhases()).not.toContain('delivery-proof');
+      // The walk still running is not started beside itself, however many ticks pass it.
+      expect(detachedDispatchPhases()).toContain('delivery-evidence');
+      expect(calls.backfill - backfillBefore).toBe(1);
+      expect(await events('DISPATCH_TICK_STUCK')).toEqual([]);
+    } finally {
+      calls.backfillHangs = false;
+    }
+  }, 60_000);
+
+  it('resolves each worker session once per boot walk, not once per event it reported', async () => {
+    // The walk re-reads every event whose session resolves to no Routine on every boot (nothing was written to skip it
+    // by), and one session reports many events: resolving it per event made the walk one statement per event.
+    const fixture = await freshProject();
+    const { backfillDeliveryEvidence } = await vi.importActual<typeof import('../server/services/dispatch/deliveryEvidence.ts')>(
+      '../server/services/dispatch/deliveryEvidence.ts',
+    );
+    const now = new Date().toISOString();
+    const head = 'a'.repeat(40);
+    const db = getDb();
+    await db.run(
+      `INSERT INTO factory_change_requests (id, project_id, submission_key, objective, expected_outcome, repository, base_branch, base_sha, rollback_requirement, created_at, updated_at)
+       VALUES ('fcr_walk', ?, 'k', 'o', 'e', 'https://github.com/Peyday007/V5', 'production', ?, 'r', ?, ?)`,
+      [fixture.project.id, head, now, now] as never[],
+    );
+    await db.run(
+      `INSERT INTO factory_campaigns (id, change_request_id, project_id, base_sha, integration_branch, execution_mode, started_at, created_at, updated_at)
+       VALUES ('fcp_walk', 'fcr_walk', ?, ?, 'i', 'REMOTE', ?, ?, ?)`,
+      [fixture.project.id, head, now, now, now] as never[],
+    );
+    const events = 30;
+    for (let i = 0; i < events; i++) {
+      await db.run(
+        `INSERT INTO factory_events (id, campaign_id, session_id, kind, evidence_class, detail, at)
+         VALUES (?, 'fcp_walk', ?, 'UNIT_IMPLEMENTED', 'MEASURED', ?, ?)`,
+        // Two sessions Brain never fired at a Routine (no bin_dispatch row): attributable to nobody.
+        [`fev_walk${i}`, `cse_UNROUTED0000${i % 2}`, JSON.stringify({ binId: `bin_walk${i}`, headSha: head }), now] as never[],
+      );
+    }
+    const realAll = db.all.bind(db);
+    const realGet = db.get.bind(db);
+    const statements: string[] = [];
+    db.all = (async (sql: string, params?: unknown[]) => (statements.push(sql), realAll(sql, params as never))) as typeof db.all;
+    db.get = (async (sql: string, params?: unknown[]) => (statements.push(sql), realGet(sql, params as never))) as typeof db.get;
+    let walk;
+    try {
+      walk = await backfillDeliveryEvidence();
+    } finally {
+      db.all = realAll;
+      db.get = realGet;
+    }
+    expect(walk).toEqual({ examined: events, credited: 0 });
+    // The history, the recorded keys, and one routing question per distinct session — not one per event.
+    expect(statements.length).toBe(2 + 2);
+  });
 
   it('keeps the stall open in failure memory while a fire-path phase hangs on every tick', async () => {
     await freshProject();
