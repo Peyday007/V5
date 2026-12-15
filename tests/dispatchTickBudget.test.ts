@@ -14,7 +14,7 @@
  *   lock behind the first), they settle there at once, it is recorded once, and the phase runs again as soon as the
  *   first run settles.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 
@@ -23,6 +23,8 @@ const calls = vi.hoisted(() => ({
   settle: 0,
   backfill: 0,
   hangEvery: false,
+  hangProbe: false,
+  probes: 0,
   releaseHungSettle: (): void => undefined,
 }));
 
@@ -53,6 +55,20 @@ vi.mock('../server/services/dispatch/deliveryEvidence.ts', () => ({
   },
 }));
 
+// A recovery-probe settlement — one statement inside fleet health, whose try/catch swallows every error — that hangs
+// while a test says so, and otherwise is the real one.
+vi.mock('../server/services/fleet/recoveryProbe.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../server/services/fleet/recoveryProbe.ts')>();
+  return {
+    ...real,
+    settleRecoveryProbes: (...args: Parameters<typeof real.settleRecoveryProbes>) => {
+      if (!calls.hangProbe) return real.settleRecoveryProbes(...args);
+      calls.probes += 1;
+      return new Promise(() => undefined);
+    },
+  };
+});
+
 import {
   DISPATCH_HOUSEKEEPING_PASS_MS,
   DISPATCH_TICK_BUDGET_MS,
@@ -66,6 +82,23 @@ import {
 afterEach(() => {
   stopDispatcher();
 });
+
+// The tick's lazy modules, loaded one at a time before any tick runs: first loads of modules that import each other,
+// started concurrently by a tick and a detached pass, can wait on each other for ever in the test runner (as in
+// `dispatchTickStuck.test.ts`). The ticks here reach fleet health, so they load all of them.
+beforeAll(async () => {
+  for (const load of [
+    () => import('../server/services/factory/stranded.ts'),
+    () => import('../server/services/fleet/connectorBinding.ts'),
+    () => import('../server/services/fleet/arrivalIdentity.ts'),
+    () => import('../server/services/fleet/recoveryProbe.ts'),
+    () => import('../server/services/fleet/autoRecovery.ts'),
+    () => import('../server/services/failureMemory/guard.ts'),
+    () => import('../server/services/infra/incidents.ts'),
+  ]) {
+    await load();
+  }
+}, 60_000);
 
 async function events(type: string): Promise<Array<{ reason: string | null }>> {
   return await getDb().all<{ reason: string | null }>('SELECT reason FROM bin_events WHERE event_type = ? ORDER BY at', [type]);
@@ -163,6 +196,31 @@ describe('a dispatch tick is held to its budget', () => {
       expect(kinds).not.toContain('VERIFIED');
     } finally {
       calls.hangEvery = false;
+    }
+  }, 60_000);
+
+  it('names the fleet-health statement that holds the tick, though its block swallows the refusal', async () => {
+    await freshProject();
+    calls.hangProbe = true;
+    try {
+      const budgetMs = 1_000;
+      startDispatcher(100, { budgetMs, housekeepingPassMs: 200 });
+      const spentIn = async () => (await events('DISPATCH_TICK_BUDGET_SPENT')).map((e) => e.reason ?? '');
+      expect(await until(async () => (await spentIn()).some((r) => r.includes('recovery-probes')), 20_000)).toBe(true);
+      // Named by the statement, not by the block around it, and not by whatever step happened to throw next.
+      for (const reason of await spentIn()) {
+        expect(reason).not.toContain('fleet-health');
+        expect(reason).not.toContain('auto-recovery');
+        expect(reason).not.toContain('ensure-intents');
+      }
+      // Detached by that name, and never started beside itself while it runs.
+      expect(detachedDispatchPhases()).toContain('recovery-probes');
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      stopDispatcher();
+      expect(calls.probes).toBe(1);
+      expect(await until(() => dispatchTickPhase() === 'idle', 15_000)).toBe(true);
+    } finally {
+      calls.hangProbe = false;
     }
   }, 60_000);
 });
