@@ -38,7 +38,7 @@ import { auditMatrixVerdict } from '../server/services/research/auditEligibility
 import { reopenProjection } from '../server/services/audit/integrityReaudit.ts';
 import { binForOrchestration } from '../server/repos/bins.ts';
 import { listCoverage, listRequirements } from '../server/repos/reconciliation.ts';
-import { listWorkItemsForOrchestration } from '../server/repos/workQueue.ts';
+import { CLAIMABLE_SQL, listWorkItemsForOrchestration, queueNow } from '../server/repos/workQueue.ts';
 import { listAttempts, operationsForWorkItems } from '../server/repos/idempotency.ts';
 import { objectExists, objectSize, readObject, storageKeyOf } from '../server/services/storage.ts';
 import { getStorage, initStorage } from '../server/services/storage/index.ts';
@@ -79,6 +79,57 @@ function trim(value: string | null | undefined, width = 96): string {
 
 /** Bin states from which no assignment can ever be made again. */
 const TERMINAL_BIN = new Set(['COMPLETE', 'FAILED', 'CANCELLED']);
+
+/** The newest lease per producer, with live queue rows before historical rows. */
+async function reportStandingProducerQueue(packet: ResearchOrchestration): Promise<void> {
+  const sampledAt = queueNow();
+  const rows = await getDb().all<{
+    id: string; live: number; total: number | string; live_total: number | string; generation: number;
+    item_heartbeat: string | null; item_expires: string | null;
+    disposition: string; queue_ready: number; created_at: string; available_at: string;
+    lease_generation: number | null; worker_id: string | null; claimed_at: string | null; last_heartbeat_at: string | null;
+    heartbeat_count: number | null; expires_at: string | null; ended_at: string | null; outcome: string | null;
+  }>(
+    `WITH producers AS (
+       SELECT id, project_id, created_at, updated_at, available_at, lease_generation AS generation,
+              heartbeat_at AS item_heartbeat, lease_expires_at AS item_expires,
+              CASE WHEN state IN ('QUEUED', 'LEASED') THEN 1 ELSE 0 END AS live,
+              COUNT(*) OVER () AS total,
+              SUM(CASE WHEN state IN ('QUEUED', 'LEASED') THEN 1 ELSE 0 END) OVER () AS live_total,
+              CASE WHEN state = 'QUEUED' AND available_at > ? THEN 'QUEUED_DELAYED'
+                   WHEN state = 'LEASED' AND lease_expires_at <= ? THEN 'LEASED_EXPIRED'
+                   ELSE state END AS disposition,
+              CASE WHEN ${CLAIMABLE_SQL} THEN 1 ELSE 0 END AS queue_ready
+         FROM work_items
+        WHERE project_id = ? AND orchestration_id = ? AND work_type = 'RESEARCH_FRAGMENT'
+        ORDER BY live DESC, updated_at DESC, id DESC
+        LIMIT ?
+     )
+     SELECT w.*, l.lease_generation, l.worker_id, l.claimed_at, l.last_heartbeat_at,
+            l.heartbeat_count, l.expires_at, l.ended_at, l.outcome
+       FROM producers w LEFT JOIN work_leases l
+         ON l.id = (SELECT q.id FROM work_leases q WHERE q.work_item_id = w.id AND q.project_id = w.project_id
+                     ORDER BY q.lease_generation DESC LIMIT 1)
+        AND l.project_id = w.project_id
+      ORDER BY w.live DESC, w.updated_at DESC, w.id DESC`,
+    [sampledAt, sampledAt, sampledAt, sampledAt, packet.projectId, packet.id, 8],
+  );
+  if (rows.length === 0) return;
+  const liveShown = rows.filter((row) => row.live === 1).length;
+  console.log(`      producer queue receipts ${rows.length} shown, ${Number(rows[0]!.total) - rows.length} omitted` +
+    ` (${Number(rows[0]!.live_total) - liveShown} live omitted) · sampled ${sampledAt}`);
+  for (const row of rows) {
+    console.log(`      producer queue ${row.id} ${row.disposition} · queue ready ${row.queue_ready ? 'yes' : 'no'}` +
+      ` · created ${row.created_at} · available ${row.available_at}`);
+    console.log(`      producer lease ${row.id} item generation ${row.generation}` +
+      ` · item heartbeat ${row.item_heartbeat ?? '—'} expires ${row.item_expires ?? '—'}`);
+    console.log(row.lease_generation !== null
+      ? `        latest lease generation ${row.lease_generation} worker ${row.worker_id} claimed ${row.claimed_at}` +
+        ` · heartbeat ${row.last_heartbeat_at ?? '—'} count ${row.heartbeat_count} expires ${row.expires_at}` +
+        ` · ended ${row.ended_at ?? '—'} outcome ${row.outcome ?? '—'}`
+      : '        no producer lease recorded');
+  }
+}
 
 /** Show the current authority rows for this packet, even when the hold no longer counts. */
 async function reportStandingAuthority(packet: ResearchOrchestration): Promise<void> {
@@ -381,6 +432,7 @@ async function main(): Promise<void> {
         (producers.length > maxWorkers ? ` (truncated; first ${maxWorkers})` : ''),
       );
     }
+    await reportStandingProducerQueue(packet);
   }
 
   /*
