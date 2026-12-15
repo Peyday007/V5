@@ -318,7 +318,13 @@ export type DispatchTickPhase =
   | 'snapshot'
   | 'rearm'
   | 'reopen-no-shows'
-  | 'fleet-health'
+  | 'stranded-factory'
+  | 'no-show-quarantine'
+  | 'connector-reconcile'
+  | 'reauth-recovery'
+  | 'arrival-identity'
+  | 'recovery-probes'
+  | 'auto-recovery'
   | 'ensure-intents'
   | 'burst';
 
@@ -341,6 +347,11 @@ export class DispatchTickBudgetSpent extends Error {
 }
 
 interface TickBudget {
+  /**
+   * The phase in which the budget was first found spent. A fleet-health block that swallows its own errors also
+   * swallows `DispatchTickBudgetSpent`, so the tick stops at the next step; this keeps the phase that held it.
+   */
+  spentIn: DispatchTickPhase | null;
   /** Run one phase of the tick; throws `DispatchTickBudgetSpent` if the budget is spent before or during it. */
   step<T>(phase: DispatchTickPhase, work: () => Promise<T>): Promise<T>;
   /** Run one housekeeping pass, bounded on its own; never throws, never holds the tick past its bound. */
@@ -386,17 +397,22 @@ function waitBounded<T>(
 }
 
 function tickBudget(signal: AbortSignal | undefined, housekeepingPassMs: number): TickBudget {
-  return {
+  const spent = (phase: DispatchTickPhase): DispatchTickBudgetSpent => {
+    budget.spentIn ??= phase;
+    return new DispatchTickBudgetSpent(phase);
+  };
+  const budget: TickBudget = {
+    spentIn: null,
     async step(phase, work) {
       currentPhase = phase;
-      if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
+      if (signal?.aborted) throw spent(phase);
       const outcome = await waitBounded(work(), signal, null);
-      if (!outcome.settled) throw new DispatchTickBudgetSpent(phase);
+      if (!outcome.settled) throw spent(phase);
       return outcome.value;
     },
     async housekeeping(phase, work) {
       currentPhase = phase;
-      if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
+      if (signal?.aborted) throw spent(phase);
       // The same pass, still running from an earlier tick, is not started beside itself.
       if (overrunPasses.has(phase)) return;
       const running = work();
@@ -412,7 +428,7 @@ function tickBudget(signal: AbortSignal | undefined, housekeepingPassMs: number)
         if (overrunPasses.get(phase) === running) overrunPasses.delete(phase);
       };
       running.then(release, release);
-      if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
+      if (signal?.aborted) throw spent(phase);
       void recordBinEvent({
         eventType: 'DISPATCH_PHASE_OVERRAN',
         outcome: 'DETACHED',
@@ -420,6 +436,7 @@ function tickBudget(signal: AbortSignal | undefined, housekeepingPassMs: number)
       }).catch(() => undefined);
     },
   };
+  return budget;
 }
 
 export async function dispatchTick(
@@ -431,7 +448,8 @@ export async function dispatchTick(
     return await dispatchPass(options, result, budget);
   } catch (error) {
     if (!(error instanceof DispatchTickBudgetSpent)) throw error;
-    result.budgetSpentIn = error.phase;
+    const phase = budget.spentIn ?? error.phase;
+    result.budgetSpentIn = phase;
     /*
      * Spending the budget is the stall the supervisor records, ended sooner — not evidence that it cleared. It is
      * reported to failure memory under the same operation, with its phase, so a hang that recurs every tick keeps the
@@ -439,13 +457,13 @@ export async function dispatchTick(
      */
     reportTickDefect(
       'dispatch_tick_stuck',
-      `A dispatch tick spent its budget without settling, in phase ${error.phase}.`,
+      `A dispatch tick spent its budget without settling, in phase ${phase}.`,
     );
     await recordBinEvent({
       eventType: 'DISPATCH_TICK_BUDGET_SPENT',
       outcome: 'PARTIAL',
-      reason: `a dispatch tick spent its budget in phase ${error.phase}; it settled with its unclaimed intents left for the next tick`,
-      measures: { phase: error.phase, fired: result.fired, failed: result.failed },
+      reason: `a dispatch tick spent its budget in phase ${phase}; it settled with its unclaimed intents left for the next tick`,
+      measures: { phase, fired: result.fired, failed: result.failed },
     }).catch(() => undefined);
     return result;
   } finally {
@@ -552,17 +570,15 @@ async function dispatchPass(
    * has just failed is not. A failure here never stops dispatch: a probe that
    * cannot be settled now is asked again next tick.
    */
-  await budget.step('delivery-proof', async () => {
-    try {
-      const { settleDeliveryProofs } = await import('./deliveryProof.ts');
-      await settleDeliveryProofs();
-      // Real deliveries already in the ledger prove their surfaces, once per process.
-      const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
-      await backfillDeliveryEvidenceOnce();
-    } catch (error) {
-      console.warn('[dispatch] delivery proof settlement failed:', (error as Error).message);
-    }
-  });
+  try {
+    const { settleDeliveryProofs } = await import('./deliveryProof.ts');
+    await budget.step('delivery-proof', () => settleDeliveryProofs());
+    // Real deliveries already in the ledger prove their surfaces, once per process.
+    const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
+    await budget.step('delivery-proof', () => backfillDeliveryEvidenceOnce());
+  } catch (error) {
+    console.warn('[dispatch] delivery proof settlement failed:', (error as Error).message);
+  }
 
   /*
    * The fleet, read once. Above the re-arm rather than below it, because the
@@ -664,138 +680,132 @@ async function dispatchPass(
    * campaign blocked as NO_ELIGIBLE_REVIEWER; anything else is renewed once a
    * day so the router can place it on a surface that is healthy now.
    */
+  try {
+    const { resolveStrandedFactoryBins } = await import('../factory/stranded.ts');
+    result.resolvedStranded = (await budget.step('stranded-factory', () => resolveStrandedFactoryBins())).filter((r) => r.action !== 'WAITING_RENEWAL').length;
+  } catch {
+    /* retried on the next tick */
+  }
+
   /*
-   * Fleet health on the tick: stranded Factory bins, no-show quarantine, connector lifecycle, arrival identity and
-   * recovery probes. One budgeted phase, so a statement here that never answers is named rather than anonymous.
+   * And a surface that has stopped answering stops being chosen.
+   *
+   * `shouldQuarantine` has stated this fleet's rule since Step 11 — repeated
+   * no-shows take a surface out of routing, because a session that starts and
+   * never arrives is a permission or connector fault that will repeat for ever
+   * at one activation each — and its only caller in the repository was
+   * `fleet scale-advice`, which prints a line. **A mechanism nothing calls is
+   * not a mechanism**, and no surface has ever been quarantined for not
+   * answering.
+   *
+   * Wiring it up as it stood would not have helped, and that is the half only a
+   * pool shows: its input was `fleet_routines.consecutive_no_shows`, which an
+   * arrival clears for every Routine bound to the same worker. A Factory pool
+   * is exactly that arrangement, so one dead account's counter is reset by its
+   * healthy siblings and it is fired at for ever. `unansweredFiresByRoutine`
+   * is the per-surface fact instead, derived from the ledger rows the reopen
+   * above has just written.
+   *
+   * Only no-shows are decided here. A fire the provider *refused* for a reason
+   * that is not a rate limit is quarantined immediately, at the fire, further
+   * down this function — so `consecutiveFailures` is deliberately passed as
+   * zero rather than re-deciding a question that branch has already answered.
+   *
+   * The answering transition is `fleet set-state`, and it is reachable without
+   * touching the database — §24's rule that an escalation needs one.
    */
-  await budget.step('fleet-health', async () => {
-    try {
-      const { resolveStrandedFactoryBins } = await import('../factory/stranded.ts');
-      result.resolvedStranded = (await resolveStrandedFactoryBins()).filter((r) => r.action !== 'WAITING_RENEWAL').length;
-    } catch {
-      /* retried on the next tick */
-    }
+  const newestNoShow =
+    (
+      await budget.step('no-show-quarantine', () => getDb().get<{ newest: string | null }>(
+        "SELECT MAX(at) AS newest FROM bin_events WHERE event_type = 'DISPATCH_NO_SHOW'",
+      ))
+    )?.newest ?? '';
+  const unansweredDue =
+    !unansweredMark ||
+    unansweredMark.newest !== newestNoShow ||
+    Date.now() - unansweredMark.at >= UNANSWERED_BACKSTOP_MS;
+  const unanswered = unansweredDue ? await budget.step('no-show-quarantine', () => unansweredFiresByRoutine()) : new Map<string, number>();
+  if (unansweredDue) unansweredMark = { newest: newestNoShow, at: Date.now() };
+  for (const [routineId, count] of unanswered) {
+    const verdict = shouldQuarantine({ consecutiveNoShows: count, consecutiveFailures: 0 });
+    if (!verdict.quarantine) continue;
+    const routine = await budget.step('no-show-quarantine', () => getRoutine(routineId));
+    // Guarded on the state that was read, so two ticks produce one move and the
+    // loser is an ordinary outcome rather than an error.
+    if (!routine || routine.state !== 'ENABLED') continue;
+    const moved = await budget.step('no-show-quarantine', () => setRoutineState({
+      routineId,
+      from: 'ENABLED',
+      to: 'QUARANTINED',
+      reason: verdict.reason,
+    }));
+    if (moved) result.quarantinedForNoShow.push(routineId);
+  }
 
-    /*
-     * And a surface that has stopped answering stops being chosen.
-     *
-     * `shouldQuarantine` has stated this fleet's rule since Step 11 — repeated
-     * no-shows take a surface out of routing, because a session that starts and
-     * never arrives is a permission or connector fault that will repeat for ever
-     * at one activation each — and its only caller in the repository was
-     * `fleet scale-advice`, which prints a line. **A mechanism nothing calls is
-     * not a mechanism**, and no surface has ever been quarantined for not
-     * answering.
-     *
-     * Wiring it up as it stood would not have helped, and that is the half only a
-     * pool shows: its input was `fleet_routines.consecutive_no_shows`, which an
-     * arrival clears for every Routine bound to the same worker. A Factory pool
-     * is exactly that arrangement, so one dead account's counter is reset by its
-     * healthy siblings and it is fired at for ever. `unansweredFiresByRoutine`
-     * is the per-surface fact instead, derived from the ledger rows the reopen
-     * above has just written.
-     *
-     * Only no-shows are decided here. A fire the provider *refused* for a reason
-     * that is not a rate limit is quarantined immediately, at the fire, further
-     * down this function — so `consecutiveFailures` is deliberately passed as
-     * zero rather than re-deciding a question that branch has already answered.
-     *
-     * The answering transition is `fleet set-state`, and it is reachable without
-     * touching the database — §24's rule that an escalation needs one.
-     */
-    const newestNoShow =
-      (
-        await getDb().get<{ newest: string | null }>(
-          "SELECT MAX(at) AS newest FROM bin_events WHERE event_type = 'DISPATCH_NO_SHOW'",
-        )
-      )?.newest ?? '';
-    const unansweredDue =
-      !unansweredMark ||
-      unansweredMark.newest !== newestNoShow ||
-      Date.now() - unansweredMark.at >= UNANSWERED_BACKSTOP_MS;
-    const unanswered = unansweredDue ? await unansweredFiresByRoutine() : new Map<string, number>();
-    if (unansweredDue) unansweredMark = { newest: newestNoShow, at: Date.now() };
-    for (const [routineId, count] of unanswered) {
-      const verdict = shouldQuarantine({ consecutiveNoShows: count, consecutiveFailures: 0 });
-      if (!verdict.quarantine) continue;
-      const routine = await getRoutine(routineId);
-      // Guarded on the state that was read, so two ticks produce one move and the
-      // loser is an ordinary outcome rather than an error.
-      if (!routine || routine.state !== 'ENABLED') continue;
-      const moved = await setRoutineState({
-        routineId,
-        from: 'ENABLED',
-        to: 'QUARANTINED',
-        reason: verdict.reason,
-      });
-      if (moved) result.quarantinedForNoShow.push(routineId);
-    }
-
-    /*
-     * The connector lifecycle, on the same tick: attribute OAuth clients and
-     * Routines to their logical connectors from recorded evidence, and put back a
-     * surface whose no-show quarantine was its connector's and whose connector has
-     * since been re-authorized. Both are derivations over rows, so they reach the
-     * connectors that existed before this code did; neither may stop a dispatch.
-     */
-    if (Date.now() - lastConnectorReconcile > CONNECTOR_RECONCILE_EVERY_MS) {
-      lastConnectorReconcile = Date.now();
-      try {
-        await reconcileConnectorBindings();
-        const { clearStaleConnectorBindings } = await import('../fleet/connectorBinding.ts');
-        await clearStaleConnectorBindings();
-      } catch {
-        // Evidence, not a precondition. The next pass retries it.
-      }
-    }
+  /*
+   * The connector lifecycle, on the same tick: attribute OAuth clients and
+   * Routines to their logical connectors from recorded evidence, and put back a
+   * surface whose no-show quarantine was its connector's and whose connector has
+   * since been re-authorized. Both are derivations over rows, so they reach the
+   * connectors that existed before this code did; neither may stop a dispatch.
+   */
+  if (Date.now() - lastConnectorReconcile > CONNECTOR_RECONCILE_EVERY_MS) {
+    lastConnectorReconcile = Date.now();
     try {
-      result.recoveredAfterReauth = await recoverReauthorizedSurfaces();
-    } catch {
-      result.recoveredAfterReauth = [];
-    }
-    /*
-     * Who actually arrived (`services/fleet/arrivalIdentity.ts`): a Routine whose
-     * fired session authenticated as another worker is stopped at the first one,
-     * and comes back by itself once an operator has registered it for the worker
-     * it was proven to run as. Evidence and derivations; neither may stop a
-     * dispatch.
-     */
-    try {
-      const { adoptSwitchedIdentities, quarantineWrongWorkerSurfaces, recoverRebindedSurfaces } = await import(
-        '../fleet/arrivalIdentity.ts'
-      );
-      result.adoptedIdentities = (await adoptSwitchedIdentities()).filter((d) => d.adopted).map((d) => d.routineId);
-      result.quarantinedForWrongWorker = await quarantineWrongWorkerSurfaces();
-      result.recoveredAfterRebind = await recoverRebindedSurfaces();
-    } catch {
-      // The next pass retries it.
-    }
-    /*
-     * Recovery probes (`services/fleet/recoveryProbe.ts`): settle any whose
-     * session has arrived or whose window has closed. A probe that proves a
-     * healthy connector lifts the quarantine Brain derived; one that proves
-     * nothing attaches nothing and charges nothing. Cheap when none is live.
-     */
-    try {
-      const { settleRecoveryProbes } = await import('../fleet/recoveryProbe.ts');
-      await settleRecoveryProbes();
+      await budget.step('connector-reconcile', () => reconcileConnectorBindings());
+      const { clearStaleConnectorBindings } = await import('../fleet/connectorBinding.ts');
+      await budget.step('connector-reconcile', () => clearStaleConnectorBindings());
     } catch {
       // Evidence, not a precondition. The next pass retries it.
     }
-    /*
-     * And a quarantine Brain derived is asked about again by itself, on a
-     * bounded backoff, one probe in the Brain at a time — so a surface that went
-     * quiet for a reason that has since cleared (a Claude-side outage, a usage
-     * limit, a connector the owner already fixed) comes back without anybody
-     * remembering to probe it. `services/fleet/autoRecovery.ts`.
-     */
-    try {
-      const { autoProbeQuarantinedSurfaces } = await import('../fleet/autoRecovery.ts');
-      result.autoProbe = await autoProbeQuarantinedSurfaces();
-    } catch {
-      result.autoProbe = null;
-    }
-  });
+  }
+  try {
+    result.recoveredAfterReauth = await budget.step('reauth-recovery', () => recoverReauthorizedSurfaces());
+  } catch {
+    result.recoveredAfterReauth = [];
+  }
+  /*
+   * Who actually arrived (`services/fleet/arrivalIdentity.ts`): a Routine whose
+   * fired session authenticated as another worker is stopped at the first one,
+   * and comes back by itself once an operator has registered it for the worker
+   * it was proven to run as. Evidence and derivations; neither may stop a
+   * dispatch.
+   */
+  try {
+    const { adoptSwitchedIdentities, quarantineWrongWorkerSurfaces, recoverRebindedSurfaces } = await import(
+      '../fleet/arrivalIdentity.ts'
+    );
+    result.adoptedIdentities = (await budget.step('arrival-identity', () => adoptSwitchedIdentities())).filter((d) => d.adopted).map((d) => d.routineId);
+    result.quarantinedForWrongWorker = await budget.step('arrival-identity', () => quarantineWrongWorkerSurfaces());
+    result.recoveredAfterRebind = await budget.step('arrival-identity', () => recoverRebindedSurfaces());
+  } catch {
+    // The next pass retries it.
+  }
+  /*
+   * Recovery probes (`services/fleet/recoveryProbe.ts`): settle any whose
+   * session has arrived or whose window has closed. A probe that proves a
+   * healthy connector lifts the quarantine Brain derived; one that proves
+   * nothing attaches nothing and charges nothing. Cheap when none is live.
+   */
+  try {
+    const { settleRecoveryProbes } = await import('../fleet/recoveryProbe.ts');
+    await budget.step('recovery-probes', async () => await settleRecoveryProbes());
+  } catch {
+    // Evidence, not a precondition. The next pass retries it.
+  }
+  /*
+   * And a quarantine Brain derived is asked about again by itself, on a
+   * bounded backoff, one probe in the Brain at a time — so a surface that went
+   * quiet for a reason that has since cleared (a Claude-side outage, a usage
+   * limit, a connector the owner already fixed) comes back without anybody
+   * remembering to probe it. `services/fleet/autoRecovery.ts`.
+   */
+  try {
+    const { autoProbeQuarantinedSurfaces } = await import('../fleet/autoRecovery.ts');
+    result.autoProbe = await budget.step('auto-recovery', () => autoProbeQuarantinedSurfaces());
+  } catch {
+    result.autoProbe = null;
+  }
 
   // Ensure intent for everything a worker could be given — which is not the
   // same set as "READY". A bin whose worker died is claimable the moment its
@@ -806,12 +816,10 @@ async function dispatchPass(
   // advances the generation supersedes this one through the ordinary path.
   // Bins out of attempts are excluded by the same query, because firing at a
   // bin no worker is allowed to take burns an activation for nothing.
-  await budget.step('ensure-intents', async () => {
-    for (const bin of await listDispatchableBinHeads(200, { onlyWithoutIntent: true })) {
-      if (options.projectIds && !options.projectIds.includes(bin.projectId)) continue;
-      if (await ensureDispatchIntent(bin)) result.intentsCreated += 1;
-    }
-  });
+  for (const bin of await budget.step('ensure-intents', () => listDispatchableBinHeads(200, { onlyWithoutIntent: true }))) {
+    if (options.projectIds && !options.projectIds.includes(bin.projectId)) continue;
+    if (await budget.step('ensure-intents', () => ensureDispatchIntent(bin))) result.intentsCreated += 1;
+  }
 
   // Nothing configured is a normal state, not an error: a deployment without a
   // trigger still runs, still accepts workers that arrive by other means, and
