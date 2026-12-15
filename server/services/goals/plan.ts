@@ -3597,8 +3597,12 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   }
   trace('strategies and market tests');
   const rounds = await recentGoalRounds(target.projectId, goal.id);
+  trace('pathway research rounds read');
   const found = considered.filter((one) => !isArrangementId(one.opportunityId));
   const permissionsMissing = await missingPermissions(target.projectId);
+  trace('pathway permissions read');
+  const pathwayCapabilities = await brainCapabilities(target.projectId, target.currency);
+  trace('pathway capabilities read');
   // The reasoning loop reads what the plan composed; it decides nothing the plan already decides (§93).
   const pathways = readPathways({
     modelled: [...model.considered, ...(model.estimates ?? [])],
@@ -3608,7 +3612,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     permissionsMissing,
     rounds,
     now,
-    capabilities: await brainCapabilities(target.projectId, target.currency),
+    capabilities: pathwayCapabilities,
     // The owner fulfils only where the goal states their hours or its words offer their labour (glass balls M5).
     ownerWorks: (target.hoursCeiling ?? 0) > 0 || goalOwnerLabour({ ...goal, target: { resources: target.resources } }).offered,
   });
@@ -7333,7 +7337,7 @@ async function composedGoalArrangements(goal: Workstream, target: TargetReading,
   const trace = planTrace('construct');
   const constructionInput = await constructionInputFor(goal, target, now, bestReachCents);
   trace('construction input');
-  const constructed = await constructArrangements(constructionInput);
+  const constructed = await constructArrangements(constructionInput, trace);
   trace(`composed ${constructed.length}`);
   const arrangements = constructed.filter((one) => namesABuyerPopulation(one.demand.name));
   trace(`over a population ${arrangements.length}`);
