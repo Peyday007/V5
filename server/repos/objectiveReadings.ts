@@ -84,6 +84,16 @@ export async function getObjectiveReadingByKey(goalId: string, readingKey: strin
   return row ? mapReading(row) : null;
 }
 
+/** Read one stored objective artifact in the authorized goal's project. */
+export async function getProjectObjectiveReading(projectId: string, goalId: string, readingId: string): Promise<ObjectiveReadingRecord | null> {
+  const row = await getDb().get<GoalObjectiveReadingRow>(
+    `SELECT r.* FROM goal_objective_readings r JOIN workstreams w ON w.id = r.workstream_id
+      WHERE w.project_id = ? AND r.workstream_id = ? AND r.id = ?`,
+    [projectId, goalId, readingId],
+  );
+  return row ? mapReading(row) : null;
+}
+
 /**
  * The reading that answers a key: the newest of the key's own row and its re-reads (`<key>~<n>`), and how many there
  * are. A DEGRADED reading is a failure to read, never a plan, so `planObjective` reads its key again under the next
