@@ -405,11 +405,29 @@ export function brainCpu(input: { loop: number; processCoreSeconds: number; seco
 /** The most callers seen waiting for a connection since the last step, sampled by every slot. */
 let peakWaiting = 0;
 let peakControlWaiting = 0;
+/**
+ * The lane's busy slots beside the workload connections in use, summed over every sample since the
+ * last step (`readConnectionLoad`). Taken where `peakWaiting` is: every slot's claim and every step.
+ */
+let connectionLoad: ConnectionLoad = { samples: 0, busySlots: 0, inUse: 0 };
 function samplePools(): void {
-  const pools = databasePoolReadings();
-  if (!pools) return;
-  peakWaiting = Math.max(peakWaiting, pools.workload.waiting);
-  peakControlWaiting = Math.max(peakControlWaiting, pools.control?.waiting ?? 0);
+  const readings = databasePoolReadings();
+  if (!readings) return;
+  peakWaiting = Math.max(peakWaiting, readings.workload.waiting);
+  peakControlWaiting = Math.max(peakControlWaiting, readings.control?.waiting ?? 0);
+  let busySlots = 0;
+  for (const p of pools.values()) busySlots += p.busy;
+  if (busySlots <= 0) return;
+  connectionLoad.samples += 1;
+  connectionLoad.busySlots += busySlots;
+  connectionLoad.inUse += Math.max(0, readings.workload.total - readings.workload.idle);
+}
+
+/** The step's connection load, and a fresh window for the next one. */
+function readConnectionLoad(): ConnectionLoad {
+  const load = connectionLoad;
+  connectionLoad = { samples: 0, busySlots: 0, inUse: 0 };
+  return load;
 }
 
 function readPressure(): Pressure {
@@ -661,6 +679,8 @@ export interface PoolOptions {
    * on Postgres (the test cluster's pool of 2 reads a share of 3 per model: Postgres suite on 7fbce5c).
    */
   poolMax?: number | null;
+  /** Test seam: the step's connection load (`slotsPerConnection`), instead of this process's own samples. */
+  connectionLoad?: () => ConnectionLoad;
 }
 let poolOptions: PoolOptions = {};
 
@@ -715,6 +735,8 @@ function fill(pool: ModelPool, config: LaneConfig, open: number = pool.target): 
 export interface ControlReading {
   waiting: number;
   pressure: Pressure;
+  /** The slots per connection the step's share cap applied (`laneSlotsPerConnection`). */
+  perConnection: number;
   /**
    * `route` is the slot as the model that answers it now: the slot alone, or
    * `slot → fallback (why)` while a GPU slot is answered by its fallback (`routeLabel`).
@@ -722,13 +744,60 @@ export interface ControlReading {
   models: Array<{ model: string; route: string; target: number; running: number; busy: number; stableHigh: number; window: Window; reason: string }>;
 }
 
-/** Slots per connection the lane may hold across all its models. */
+/**
+ * Slots per connection the lane may hold across all its models, unless the pool's own readings
+ * show it carrying more (`slotsPerConnection`). The floor of the budget, never raised by a guess.
+ */
 export const SLOTS_PER_DB_CONNECTION = 3;
 
+/** One step's samples of the lane's busy slots and the workload connections in use beside them. */
+export interface ConnectionLoad {
+  samples: number;
+  busySlots: number;
+  inUse: number;
+}
+
+/** Samples a step needs before its connection load is evidence: fewer is one moment, not a window. */
+export const CONNECTION_LOAD_MIN_SAMPLES = 8;
+
+/**
+ * How many of the lane's slots one workload connection carries, measured, or null when the step
+ * gives no evidence. Pure.
+ *
+ * Production, 2026-12 (OPERATOR:RECURRING_OPERATIONAL_FAILURE:71893dd30167e7d2): "8365 items
+ * waiting, current pool 8, 24 workers". 24 is exactly `poolMax × SLOTS_PER_DB_CONNECTION` = 8 × 3:
+ * the lane's throughput was the fixed multiple, not anything the pool measured. A slot spends almost
+ * all of its time on a model call over HTTP and holds a connection only for its claim and its
+ * submissions, so the multiple a pool carries is a reading — busy slots over connections in use,
+ * summed over the step's samples — and every connection in use counts, the lane's or not, so the
+ * reading can only understate what the lane alone costs. Under contention or saturation it is
+ * ignored (`laneSlotsPerConnection`): a full pool measures its queue, not its room.
+ */
+export function slotsPerConnection(load: ConnectionLoad): number | null {
+  if (load.samples < CONNECTION_LOAD_MIN_SAMPLES || load.busySlots <= 0) return null;
+  // Slots busy while no connection was in use carried no load at all: read as one connection, the most cautious.
+  return load.busySlots / Math.max(load.samples, load.inUse);
+}
+
+/**
+ * The slots per connection the share cap applies this step. Pure.
+ *
+ * `SLOTS_PER_DB_CONNECTION` while the database is contended or saturated, or the load is unmeasured;
+ * otherwise the measured multiple when it is higher (§78: a throttle binds only while capacity is
+ * contended). Growth past the old budget still passes every other control — doubling at most, the
+ * growth gate, the safety ceiling — and the first contended step holds it, a saturated one halves it.
+ */
+export function laneSlotsPerConnection(input: { pressure: Pick<Pressure, 'db' | 'dbContended'>; load: ConnectionLoad }): number {
+  if (input.pressure.db || input.pressure.dbContended) return SLOTS_PER_DB_CONNECTION;
+  const measured = slotsPerConnection(input.load);
+  if (measured === null) return SLOTS_PER_DB_CONNECTION;
+  return Math.max(SLOTS_PER_DB_CONNECTION, Math.floor(measured));
+}
+
 /** One model's share of the slots the database pool can carry, or null when the pool is not measured. Pure in its inputs. */
-export function slotShare(models: number, poolMax: number | null = databasePoolReadings()?.workload.max ?? null): number | null {
+export function slotShare(models: number, poolMax: number | null = databasePoolReadings()?.workload.max ?? null, perConnection: number = SLOTS_PER_DB_CONNECTION): number | null {
   if (!poolMax || poolMax <= 0 || models <= 0) return null;
-  return Math.max(MIN_TARGET, Math.floor((poolMax * SLOTS_PER_DB_CONNECTION) / models));
+  return Math.max(MIN_TARGET, Math.floor((poolMax * perConnection) / models));
 }
 
 /**
@@ -742,11 +811,12 @@ export function slotShare(models: number, poolMax: number | null = databasePoolR
  * the H200 at 12 of its 128 sequences (5.5–8.9 in flight, PR #1270). Each step bounds a model
  * by the total less the others' current targets, so their sum never passes the budget.
  */
-export function poolShare(input: { gpu: boolean; models: number; othersTarget: number; poolMax?: number | null; gpuBeside?: boolean }): number | null {
+export function poolShare(input: { gpu: boolean; models: number; othersTarget: number; poolMax?: number | null; gpuBeside?: boolean; perConnection?: number }): number | null {
   const poolMax = input.poolMax === undefined ? (databasePoolReadings()?.workload.max ?? null) : input.poolMax;
-  const even = slotShare(input.models, poolMax);
+  const perConnection = input.perConnection ?? SLOTS_PER_DB_CONNECTION;
+  const even = slotShare(input.models, poolMax, perConnection);
   if (even === null || !poolMax) return null;
-  const left = Math.max(MIN_TARGET, poolMax * SLOTS_PER_DB_CONNECTION - input.othersTarget);
+  const left = Math.max(MIN_TARGET, poolMax * perConnection - input.othersTarget);
   if (input.gpu) return Math.max(MIN_TARGET, left);
   // A free model keeps its even share unless a GPU beside it may hold the rest of the budget.
   return input.gpuBeside ? Math.min(even, left) : even;
@@ -848,7 +918,9 @@ async function runControlStep(gen: number): Promise<ControlReading | null> {
   if (gen !== generation) return null;
   const waiting = demand.total;
   const pressure = poolOptions.pressure ? poolOptions.pressure() : readPressure();
-  const reading: ControlReading = { waiting, pressure, models: [] };
+  const load = poolOptions.connectionLoad ? poolOptions.connectionLoad() : readConnectionLoad();
+  const perConnection = laneSlotsPerConnection({ pressure, load });
+  const reading: ControlReading = { waiting, pressure, perConnection, models: [] };
   // One read of the recorded measurement per step, shared by every model's growth gate.
   const { gateGrowth, readStageCapacity } = await import('./stageCapacity.ts');
   const stages = await (poolOptions.stageReading ?? (() => readStageCapacity()))().catch(() => null);
@@ -906,11 +978,13 @@ async function runControlStep(gen: number): Promise<ControlReading | null> {
     // lane's slots together stay within a multiple of the pool's own ceiling.
     const othersTarget = [...pools.values()].reduce((sum, p) => (p === pool ? sum : sum + p.target), 0);
     const gpuBeside = !!config.runpod && [...pools.values()].some((p) => p !== pool && isRunpodSlot(p.worker.model));
-    const share = poolShare({ gpu: !!gpu, models: pools.size, othersTarget, gpuBeside, ...(poolOptions.poolMax !== undefined ? { poolMax: poolOptions.poolMax } : {}) });
+    const share = poolShare({ gpu: !!gpu, models: pools.size, othersTarget, gpuBeside, perConnection, ...(poolOptions.poolMax !== undefined ? { poolMax: poolOptions.poolMax } : {}) });
     if (share !== null && decision.target > share) {
       // The cap bounds the step; it does not erase why the step was taken (the gate's
       // measured constraint stays on the record beside it).
-      decision = { ...decision, target: share, reason: `${decision.reason}; held to its share of the database pool (${share} of ${share + othersTarget} slots)`, stable: false };
+      decision = { ...decision, target: share, reason: `${decision.reason}; held to its share of the database pool (${share} of ${share + othersTarget} slots at ${perConnection} per connection)`, stable: false };
+    } else if (perConnection > SLOTS_PER_DB_CONNECTION && decision.target > pool.target) {
+      decision = { ...decision, reason: `${decision.reason}; database pool measured carrying ${perConnection} slots per connection uncontended` };
     }
     if (decision.stable) pool.stableHigh = Math.max(pool.stableHigh, peak);
     pool.peakBusy = pool.busy;
@@ -934,7 +1008,7 @@ async function runControlStep(gen: number): Promise<ControlReading | null> {
         workloadClass: pool.worker.model,
         outcome: decision.target > pool.target ? 'GROW' : 'SHRINK',
         reason: `${pool.target} -> ${decision.target}: ${decision.reason}`.slice(0, 340) + (granted.applied && !decision.reason.includes(`(allocation ${grant!.fingerprint})`) ? ` (allocation ${grant!.fingerprint})` : ''),
-        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false, ...(pressure.databaseSample ? { databaseSample: pressure.databaseSample } : {}) },
+        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false, ...(pressure.databaseSample ? { databaseSample: pressure.databaseSample } : {}), perConnection, connectionLoad: load },
         evidenceClass: 'MEASURED',
       });
     }
