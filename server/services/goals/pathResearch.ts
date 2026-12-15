@@ -688,12 +688,19 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
 }
 
 /**
- * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
+ *
+ * A DONE mission's open question is the application pass's (`applyResearchAnswers`) first: it runs every tick, so a
+ * finding that settles the field lands well inside REASK_AFTER_MS. A question still OPEN that long after its mission
+ * finished is one the findings did not settle (the pass reports it `unanswered` and leaves the need open), and nothing
+ * else ever asks it again: `startDependentWork` skips a need that has a candidate, and this pass called it "with the
+ * application pass" for ever. Production held "Delivery for …" open that way on 65 of 353 openings
+ * (ORIGINATED:UNMET_NEED:field-delivery). It is re-asked here like any other ended attempt — by the next method on
+ * the evidence it rests on, at most MAX_ASKINGS times (`nextApproach`).
  */
 async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
+  if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
   return { reason: ending.reason };
 }
