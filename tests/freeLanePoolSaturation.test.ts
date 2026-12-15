@@ -33,12 +33,21 @@ import {
 } from '../server/services/freeLane/worker.ts';
 import { resetSearchState } from '../server/services/sources/discover.ts';
 import {
+  CONNECTION_LOAD_MIN_SAMPLES,
   controlStep,
   HOLD_RESUME_STAGGER_MS,
   IDLE_SLEEP_MS,
+  laneSlotsPerConnection,
+  lastControlReading,
+  poolShare,
+  SLOTS_PER_DB_CONNECTION,
   slotPauseMs,
+  slotShare,
+  slotsPerConnection,
   startAdaptivePool,
   stopAdaptivePool,
+  type ConnectionLoad,
+  type Pressure,
 } from '../server/services/freeLane/capacity.ts';
 import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
@@ -419,4 +428,119 @@ describe('the free lane under a saturated Brain database pool', () => {
       globalThis.setTimeout = realSetTimeout;
     }
   });
+});
+
+/*
+ * Review finding F2 (OPERATOR:RECURRING_OPERATIONAL_FAILURE:71893dd30167e7d2): the share cap's
+ * slots per connection may rise above SLOTS_PER_DB_CONNECTION from measured load. The recorded
+ * failure was the lane meeting a full pool of 8 at exactly 8 × 3 = 24 slots, so raising that
+ * multiple is safe only while every guard that returns it to 3 holds. These pin each one.
+ */
+describe('the measured slots per connection, on the pool whose saturation is the recorded failure', () => {
+  const calm: Pressure = { db: false, dbContended: false, lagMs: 5, cpu: 0.1 };
+  const contended: Pressure = { ...calm, dbContended: true };
+  const saturated: Pressure = { ...calm, db: true };
+  // Twelve slots busy beside two connections in use, every sample of a full window: six per connection.
+  const roomy: ConnectionLoad = { samples: CONNECTION_LOAD_MIN_SAMPLES, busySlots: 12 * CONNECTION_LOAD_MIN_SAMPLES, inUse: 2 * CONNECTION_LOAD_MIN_SAMPLES };
+
+  it('reads nothing from a window too short, or one with no busy slot', () => {
+    expect(slotsPerConnection({ ...roomy, samples: CONNECTION_LOAD_MIN_SAMPLES - 1 })).toBeNull();
+    expect(slotsPerConnection({ samples: 0, busySlots: 0, inUse: 0 })).toBeNull();
+    expect(slotsPerConnection({ ...roomy, busySlots: 0 })).toBeNull();
+    expect(slotsPerConnection(roomy)).toBe(6);
+  });
+
+  it('rises above the old budget only while the database is neither contended nor saturated', () => {
+    expect(laneSlotsPerConnection({ pressure: calm, load: roomy })).toBe(6);
+    expect(laneSlotsPerConnection({ pressure: contended, load: roomy })).toBe(SLOTS_PER_DB_CONNECTION);
+    expect(laneSlotsPerConnection({ pressure: saturated, load: roomy })).toBe(SLOTS_PER_DB_CONNECTION);
+    expect(laneSlotsPerConnection({ pressure: { ...saturated, dbContended: true }, load: roomy })).toBe(SLOTS_PER_DB_CONNECTION);
+    // Too few samples is one moment, not a window: the old budget.
+    expect(laneSlotsPerConnection({ pressure: calm, load: { ...roomy, samples: CONNECTION_LOAD_MIN_SAMPLES - 1 } })).toBe(SLOTS_PER_DB_CONNECTION);
+    expect(laneSlotsPerConnection({ pressure: calm, load: { samples: 0, busySlots: 0, inUse: 0 } })).toBe(SLOTS_PER_DB_CONNECTION);
+  });
+
+  it('never falls below the old budget, and never above what the lane itself kept busy', () => {
+    // A pool carrying fewer slots per connection than the floor keeps the floor: a reading never lowers the budget.
+    expect(laneSlotsPerConnection({ pressure: calm, load: { samples: 10, busySlots: 10, inUse: 80 } })).toBe(SLOTS_PER_DB_CONNECTION);
+    for (const busy of [1, 4, 24, 96, 1000]) {
+      for (const inUse of [0, 1, 8, 64]) {
+        const load = { samples: 10, busySlots: busy * 10, inUse: inUse * 10 };
+        const measured = slotsPerConnection(load)!;
+        // Busy slots over connections in use, never more than the lane's own mean busy slots: slots
+        // busy while no connection was in use read as one connection, the most cautious reading.
+        expect(measured).toBeLessThanOrEqual(busy);
+        const applied = laneSlotsPerConnection({ pressure: calm, load });
+        expect(applied).toBeGreaterThanOrEqual(SLOTS_PER_DB_CONNECTION);
+        expect(applied).toBeLessThanOrEqual(Math.max(SLOTS_PER_DB_CONNECTION, busy));
+        expect(Number.isInteger(applied)).toBe(true);
+      }
+    }
+  });
+
+  it('at the old budget the cap is the recorded 24 slots on a pool of 8, and a measured multiple scales it', () => {
+    expect(slotShare(1, 8)).toBe(8 * SLOTS_PER_DB_CONNECTION);
+    expect(slotShare(2, 8)).toBe(12);
+    expect(slotShare(2, 8, 6)).toBe(24);
+    expect(poolShare({ gpu: false, models: 2, othersTarget: 12, poolMax: 8 })).toBe(12);
+    expect(poolShare({ gpu: false, models: 2, othersTarget: 24, poolMax: 8, perConnection: 6 })).toBe(24);
+    // The GPU takes only what the others leave of the same budget, at whichever multiple applies.
+    expect(poolShare({ gpu: true, models: 2, othersTarget: 12, poolMax: 8 })).toBe(12);
+    expect(poolShare({ gpu: true, models: 2, othersTarget: 12, poolMax: 8, perConnection: 6 })).toBe(36);
+    // An unmeasured pool caps nothing, at either multiple.
+    expect(poolShare({ gpu: false, models: 2, othersTarget: 0, poolMax: null, perConnection: 6 })).toBeNull();
+  });
+
+  it('a real control step returns the lane to the old budget on its first contended, saturated or unmeasured step', async () => {
+    stopAdaptivePool();
+    await fragmentQueued(1);
+    await fragmentQueued(2);
+    await getDb().run('DELETE FROM free_lane_capacity', []);
+    // Learned 48 each before a restart: the lane resumes at 24 per model, above the old 12-per-model share.
+    await getDb().run(
+      "INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES ('brain-a', 48, 48, '2026-12-01T00:00:00Z', 't'), ('brain-b', 48, 48, '2026-12-01T00:00:00Z', 't')",
+      [],
+    );
+    let pressure: Pressure = calm;
+    let load: ConnectionLoad = { samples: CONNECTION_LOAD_MIN_SAMPLES, busySlots: 24 * CONNECTION_LOAD_MIN_SAMPLES, inUse: 4 * CONNECTION_LOAD_MIN_SAMPLES };
+    const before = lastControlReading();
+    startAdaptivePool({
+      config: CONFIG, completer, fetchSource, search: async () => [],
+      pressure: () => pressure, connectionLoad: () => load, grants: async () => [], startedAt: 0, poolMax: 8,
+    }, 60_000);
+    for (let i = 0; i < 200 && lastControlReading() === before; i += 1) await new Promise((r) => setTimeout(r, 25));
+    const uncontended = lastControlReading()!;
+    expect(uncontended).not.toBe(before);
+    // Six per connection measured, uncontended: the budget is 8 × 6 = 48, and the resumed 24 per model fits it.
+    expect(uncontended.perConnection).toBe(6);
+    const total = (r: typeof uncontended) => r.models.reduce((sum, m) => sum + m.target, 0);
+    expect(total(uncontended)).toBeLessThanOrEqual(8 * 6);
+    expect(Math.max(...uncontended.models.map((m) => m.target))).toBeGreaterThan(12);
+
+    for (const step of [
+      { pressure: contended, load },
+      { pressure: saturated, load },
+      { pressure: calm, load: { ...load, samples: CONNECTION_LOAD_MIN_SAMPLES - 1 } },
+    ]) {
+      pressure = step.pressure;
+      load = step.load;
+      const reading = (await controlStep())!;
+      expect(reading.perConnection).toBe(SLOTS_PER_DB_CONNECTION);
+      // Back inside the budget the recorded failure was measured at: 8 connections × 3 = 24 slots.
+      expect(total(reading)).toBeLessThanOrEqual(8 * SLOTS_PER_DB_CONNECTION);
+      for (const model of reading.models) expect(model.target).toBeLessThanOrEqual(12);
+      // Restore the higher reading for the next guard, so each one is shown pulling it back on its own.
+      pressure = calm;
+      load = { samples: CONNECTION_LOAD_MIN_SAMPLES, busySlots: 24 * CONNECTION_LOAD_MIN_SAMPLES, inUse: 4 * CONNECTION_LOAD_MIN_SAMPLES };
+      await getDb().run("UPDATE free_lane_capacity SET target = 48, stable_high = 48", []);
+      stopAdaptivePool();
+      const again = lastControlReading();
+      startAdaptivePool({
+        config: CONFIG, completer, fetchSource, search: async () => [],
+        pressure: () => pressure, connectionLoad: () => load, grants: async () => [], startedAt: 0, poolMax: 8,
+      }, 60_000);
+      for (let i = 0; i < 200 && lastControlReading() === again; i += 1) await new Promise((r) => setTimeout(r, 25));
+      expect(lastControlReading()!.perConnection).toBe(6);
+    }
+  }, 30_000);
 });
