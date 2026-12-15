@@ -47,6 +47,7 @@ import {
   coolingForEveryModel,
   ensureFreeWorkers,
   takeOne,
+  brainHoldRemainingMs,
   discoverCandidates,
   freeLaneSkips,
   runpodEligibleFreeLaneLeases,
@@ -690,6 +691,30 @@ const sleep = (ms: number): Promise<void> =>
     t.unref?.();
   });
 
+/** Spacing between slots' first claim passes after a database hold ends. Exported for tests. */
+export const HOLD_RESUME_STAGGER_MS = 500;
+
+/**
+ * How long a slot waits before its next claim pass. Pure.
+ *
+ * Review finding F1 (OPERATOR:RECURRING_OPERATIONAL_FAILURE:71893dd30167e7d2): the lane's database
+ * hold (`noteBrainUnavailable`, 15 s doubling to 120 s) did not govern the slots production runs. A
+ * slot whose pass found the pool full slept the fixed `IDLE_SLEEP_MS`, unrelated to the hold: it
+ * outlasted a 15 s hold and was shorter than a 30–120 s one, and every slot that failed in the same
+ * instant woke in the same instant, so the saturated pool met the whole lane again at once. Now a
+ * slot waits out whatever hold is in force — including one that just finished a job, which used to
+ * go straight to its next claim — and the slots resume one `HOLD_RESUME_STAGGER_MS` apart (capped
+ * at `IDLE_SLEEP_MS`), so the first to wake probes the pool and, if it is still full, re-arms the
+ * hold for the rest before they reach it. Outside a hold nothing changes: an empty pass sleeps
+ * `IDLE_SLEEP_MS`, a claimed one goes straight on.
+ */
+export function slotPauseMs(input: { claimed: boolean; holdRemainingMs: number; slot: number }): number {
+  if (input.holdRemainingMs > 0) {
+    return input.holdRemainingMs + Math.min(IDLE_SLEEP_MS, Math.max(0, input.slot) * HOLD_RESUME_STAGGER_MS);
+  }
+  return input.claimed ? 0 : IDLE_SLEEP_MS;
+}
+
 /** One slot: take jobs until the pool's target no longer includes it. */
 async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<void> {
   // An idle timer can wake after a stop and start have installed a new pool.
@@ -713,14 +738,16 @@ async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<voi
       let result: Awaited<ReturnType<typeof takeOne>> = { claimed: null, ok: false, ms: 0 };
       try {
         result = await takeOne(base);
-        // Nothing for this model's own roles: take the other model's, so idle capacity is used.
-        if (!result.claimed && current()) result = await takeOne({ ...base, spillover: true });
+        // Nothing for this model's own roles: take the other model's, so idle capacity is used —
+        // unless this pass put the lane on hold, when the spillover pass would only be skipped.
+        if (!result.claimed && current() && brainHoldRemainingMs() === 0) result = await takeOne({ ...base, spillover: true });
       } catch (error) {
         console.warn('[free-lane] slot failed:', (error as Error).message);
       } finally {
         pool.busy -= 1;
       }
-      if (!result.claimed && current()) await sleep(IDLE_SLEEP_MS);
+      const pause = slotPauseMs({ claimed: result.claimed !== null, holdRemainingMs: brainHoldRemainingMs(), slot: k });
+      if (pause > 0 && current()) await sleep(pause);
     }
   } finally {
     pool.running -= 1;
