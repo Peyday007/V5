@@ -137,6 +137,12 @@ async function retire(): Promise<void> {
   console.log(`EVAL retire ${run}: ${done} goal(s) cancelled across ${projects.size} project(s)`);
 }
 
+/** An older reading keeps the revision that produced it, even after a new image serves. */
+function producerCodeRevision(provenance: unknown): string | null {
+  const revision = (provenance as { codeRevision?: unknown } | null | undefined)?.codeRevision;
+  return typeof revision === 'string' && /^[a-f0-9]{40}$/i.test(revision) ? revision : null;
+}
+
 /** Report measured fields only. Stored drafts, review text and findings stay out of this summary. */
 function groundingSummary(value: unknown) {
   if (!value || typeof value !== 'object') return undefined;
@@ -216,6 +222,7 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
       project: project.id, goal: goal.id, goalCreatedAt: goal.created_at, status,
       retryAt: status === 'SAME_INPUT_RETRY_WAITING' && retryAt !== null ? new Date(retryAt).toISOString() : null,
       id: reading?.id ?? null, verdict: reading?.verdict, chosenStrategy: reading?.chosenStrategy,
+      producerCodeRevision: producerCodeRevision(reading?.decision.provenance),
       createdAt: reading?.createdAt, elapsedMs: reading?.decision.elapsedMs, failedRound: reading?.decision.failedRound,
       closedCaseGrounding: groundingSummary(reading?.decision.closedCaseGrounding),
       closedCaseGroundingRetry: groundingSummary(reading?.decision.closedCaseGroundingRetry),
@@ -364,6 +371,7 @@ async function read(): Promise<void> {
         const { id, verdict, chosenStrategy, decision, createdAt } = objectiveReading;
         console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({
           id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound,
+          producerCodeRevision: producerCodeRevision(decision.provenance),
           closedCaseGrounding: groundingSummary(decision.closedCaseGrounding),
           closedCaseGroundingRetry: groundingSummary(decision.closedCaseGroundingRetry),
           modelAttempts: objectiveReading.calls.attempts, error: objectiveReading.error,
