@@ -77,6 +77,7 @@ function read(input: { portfolio: GoalPortfolio | null; pathways: TransactionPat
 const ready = pathwayOf(opening('ready', true), null, ctx);
 const bare = pathwayOf(opening('bare', false, 10_000), null, ctx);
 const bare2 = pathwayOf(opening('bare2', false, 75), null, ctx);
+const ready2 = pathwayOf(opening('ready2', true, 1_200), null, ctx);
 
 describe('one source for the plan\'s outcome figures', () => {
   it('reads the outcome from the combination the acceptance holds, never from portfolio.best when that is another plan', () => {
@@ -109,7 +110,12 @@ describe('one source for the plan\'s outcome figures', () => {
 
   it('gives a pathways candidate the engine\'s median for its exact members, and none from the contribution bounds', () => {
     const leading = { members: ['bare', 'bare2'], net: { p10: 368, p50: 10_000, p90: 10_000 }, gross: { p10: 0, p50: 10_000, p90: 10_000 }, coverage: 1, ifLeadGroupFails: 0, groups: [], capital: 0 };
-    const pathways = { portfolio: { leading }, pathways: [bare, bare2] } as unknown as PathwayReading;
+    /*
+     * Two executable legs. This read 'bare' and 'bare2', which have no channel and no fulfiller. Since glass balls M3
+     * (2026-12-05) those are admitted to no combination, so the leading pair is never held. The subject here is where
+     * the candidate's median comes from, which the admission does not touch.
+     */
+    const pathways = { portfolio: { leading: { ...leading, members: ['ready', 'ready2'] } }, pathways: [ready, ready2] } as unknown as PathwayReading;
     // No priced combination and no strategy: the candidate is the pathways' leading combination.
     const unsimulated = judgeAcceptance({ achieved: false, chosen: null, portfolio: null, measuredChance: null, considered: [], pathways });
     expect(unsimulated.candidate?.source).toBe('PATHWAYS');
@@ -191,7 +197,12 @@ describe('complete feasibility before acceptance', () => {
     const chosen = { key: 's', label: 'Bare plan', verdict: 'NEEDS_EVIDENCE', opportunityIds: ['bare'], links: [], constraintsFailed: [], sweep: { goalMetShare: 1, settledP50: 12_000, settledP90: 12_000, infeasibleShare: 0, probabilistic: false }, conservativeSettled: 12_000, chainComplete: true, nextTest: null } as never;
     const strong = { estimate: 1, lowerBound: 0.91, upperBound: 1, sampleSize: 40, cohort: 'accepted plans' };
     const a = judgeAcceptance({ achieved: false, chosen, portfolio: null, measuredChance: strong, considered: [{ opportunityId: 'bare', missing: [] }], pathways: { ...leading, pathways: [bare] } as unknown as PathwayReading });
-    expect(a.status).toBe('CANDIDATE_ONLY');
+    /*
+     * Was CANDIDATE_ONLY with the bare plan held. Since glass balls M3 (2026-12-05) a leg with no channel, no price or
+     * no fulfiller is admitted to no combination, so no candidate is held at all: still not accepted, and stricter.
+     */
+    expect(a.status).toBe('NO_CANDIDATE');
+    expect(a.candidate).toBeNull();
     expect(a.shortfalls.join(' ')).toMatch(/every chain link established, but counts money from legs that cannot be executed yet/);
     const ok = judgeAcceptance({ achieved: false, chosen: { ...(chosen as object), opportunityIds: ['ready'] } as never, portfolio: null, measuredChance: strong, considered: [{ opportunityId: 'ready', missing: [] }], pathways: { ...leading, pathways: [ready] } as unknown as PathwayReading });
     expect(ok.status).toBe('ACCEPTED');

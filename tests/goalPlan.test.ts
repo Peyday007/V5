@@ -379,6 +379,12 @@ describe('when a plan is due (pure)', () => {
 });
 
 
+/**
+ * A named carrier who does the work. The tests that sell an opening or combine several name one, because since glass
+ * balls M3 (2026-12-05) a leg with nobody to fulfil it is sold in no combination and held in no plan (`legAdmissionOf`).
+ */
+const CARRIER = { who: 'A partner carrier', kind: 'PERSON' } as const;
+
 /** A one-off opening: one buyer, one deal, no deliverable of Brain's required. */
 async function oneOff(input: { title: string; priceCents: number; days?: number | null; hours?: number; costCents?: number; capitalCents?: number; fulfilledBy?: { who: string; kind: 'PERSON' | 'EVIDENCE' | 'RECOMMENDATION' } }): Promise<CashOpportunity> {
   const o = await createOpportunity({
@@ -776,7 +782,7 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
   it('judges every opening it holds, not only the few the simulation fits', async () => {
     // One more than the engine fits, so the judgement covers what the simulation leaves out.
     const held = MAX_MODEL_OPPORTUNITIES + 1;
-    for (let i = 0; i < held; i += 1) await oneOff({ title: `Opening ${i}`, priceCents: 200_000 + i });
+    for (let i = 0; i < held; i += 1) await oneOff({ title: `Opening ${i}`, priceCents: 200_000 + i, fulfilledBy: CARRIER });
     const reading = (await readGoalPlan({ goalId: await goal(1_000_000), evaluations: 2_000 }))!;
     expect(reading.considered).toHaveLength(held);
     expect(reading.considered.filter((one) => one.modelled)).toHaveLength(MAX_MODEL_OPPORTUNITIES);
@@ -805,7 +811,7 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
   }, 180_000);
 
   it('sells an opening a responsible offer can be made on, with no market-test phase first (SQUEEZE, owner 2026-11-06)', async () => {
-    const o = await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0 });
+    const o = await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0, fulfilledBy: CARRIER });
     const id = await goal(1_000_000);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000, persist: true }))!;
     // A cash target with a deadline is a SQUEEZE goal: no market tests, sales.
@@ -852,7 +858,7 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
   });
 
   it('researches demand, price and market size for an opening while it is being sold, without holding the sale', async () => {
-    const o = await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0 });
+    const o = await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0, fulfilledBy: CARRIER });
     const id = await goal(1_000_000);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000, persist: true }))!;
     expect(reading.sales.map((one) => one.opportunityId)).toContain(o.id);
@@ -871,7 +877,7 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
   });
 
   it('asks to authorize one sale by its terms, and never makes that the goal\u2019s blocker (owner, 2026-11-07)', async () => {
-    const o = await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0 });
+    const o = await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0, fulfilledBy: CARRIER });
     const reading = (await readGoalPlan({ goalId: await goal(1_000_000), evaluations: 2_000 }))!;
     const blocker = reading.sales.find((one) => one.opportunityId === o.id)!.test.blocker ?? '';
     // What is sold, to whom, at what price, who fulfils it, the margin, when cash comes and what it adds.
@@ -880,7 +886,7 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
   });
 
   it('researches a small sale too: how many buyers exist is what could make it larger', async () => {
-    const o = await oneOff({ title: 'A small puzzle submission', priceCents: 5_000, capitalCents: 0 });
+    const o = await oneOff({ title: 'A small puzzle submission', priceCents: 5_000, capitalCents: 0, fulfilledBy: CARRIER });
     const id = await goal(1_000_000);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000, persist: true }))!;
     expect(reading.sales.map((one) => one.opportunityId)).toContain(o.id);
@@ -894,9 +900,9 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
   });
 
   it('sells several independent openings at once, largest contribution first', async () => {
-    const small = await oneOff({ title: 'A small arrangement', priceCents: 5_000, capitalCents: 0 });
-    const large = await oneOff({ title: 'A large arrangement', priceCents: 300_000, capitalCents: 0 });
-    const mid = await oneOff({ title: 'A middling arrangement', priceCents: 80_000, capitalCents: 0 });
+    const small = await oneOff({ title: 'A small arrangement', priceCents: 5_000, capitalCents: 0, fulfilledBy: CARRIER });
+    const large = await oneOff({ title: 'A large arrangement', priceCents: 300_000, capitalCents: 0, fulfilledBy: CARRIER });
+    const mid = await oneOff({ title: 'A middling arrangement', priceCents: 80_000, capitalCents: 0, fulfilledBy: CARRIER });
     const reading = (await readGoalPlan({ goalId: await goal(1_000_000), evaluations: 2_000 }))!;
     const order = reading.sales.map((one) => one.opportunityId);
     expect(order).toEqual(expect.arrayContaining([small.id, large.id, mid.id]));

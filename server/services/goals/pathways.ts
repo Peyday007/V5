@@ -62,6 +62,7 @@ import { fulfillerParty } from '../../domain/operatingModel.ts';
 import type { CardContest, ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
 import { fulfillerIsATool } from '../cash/sourceFit.ts';
 import { fulfillerIsOwner } from '../cash/goalScenario.ts';
+import { buyerGroupTwins, type AdmissionLink, type LegAdmission } from './legAdmission.ts';
 import { agreedToward } from '../cash/towardTarget.ts';
 import { contactsWithin, payerNounWords } from '../cash/volume.ts';
 import type { VariableProvenance } from '../../domain/scenario.ts';
@@ -469,6 +470,10 @@ export interface TransactionPathway {
   executable: boolean;
   /** Why it is not executable, when it is not. */
   notExecutable: string[];
+  /** Whether any combination may count it (`legAdmissionOf`): the one admission rule the quant engine reads too. */
+  admission?: LegAdmission;
+  /** Another record of the same offering carries it (`buyerGroupTwins`): no combination counts this one beside it. */
+  sameOfferingAs?: string;
   /** A group whose members fail together: the same buyer kind, or the same supplier. */
   correlationGroup: string;
   /** Tally of the fourteen commercial facts; `rights` and `capacity` are marked on their own and read beside it. */
@@ -505,8 +510,14 @@ function columnStatus(provenance: VariableProvenance | undefined): FactStatus {
   return provenance === 'EVIDENCE' || provenance === 'HISTORICAL' ? 'PROVEN' : 'ESTIMATED';
 }
 
+/**
+ * A column a model filled with the word for nothing (glass balls N5, production wst_a532: cop_85178's channel read
+ * "null" and the leg read "gaps none"): it states nothing, so it is read as empty.
+ */
+const PLACEHOLDER = /^(?:null|undefined|none|n\/?a|unknown|tbd|to be determined|not stated|-+|\?+)\.?$/i;
+
 function textFact(value: string | null | undefined, basis: string, status: FactStatus = 'ESTIMATED'): PathFact {
-  const text = value?.trim() ? value.trim().slice(0, 240) : null;
+  const text = value?.trim() && !PLACEHOLDER.test(value.trim()) ? value.trim().slice(0, 240) : null;
   return text ? { value: text, low: null, high: null, status, basis } : { value: null, low: null, high: null, status: 'UNKNOWN', basis: `nothing on the card says ${basis}` };
 }
 
@@ -611,7 +622,7 @@ export function brainProduces(text: string, caps: BrainCapabilities | null): str
     if (new RegExp(`\\bvariant[ -]?${word.replace(/ /g, '[ -]?')}`, 'i').test(text) || /\bvariant\b/i.test(text)) return null;
     return `${format} (Brain's generator, solver-checked)`;
   }
-  if (/\b(?:transcri|audio|video|physical|deliver(?:y|ies) of goods|install)/i.test(text)) return null;
+  if (/\b(?:transcri|audio|video|physical|deliver(?:y|ies) of goods|install(?:s|ed|ing|ations?)?\b)/i.test(text)) return null;
   // Work done inside the buyer's own account is a service somebody operates, not a deliverable Brain hands over (glass balls M5).
   if (ACCOUNT_SERVICE.test(text)) return null;
   // What the work is done with is not what is sold: "GBP setup using Merchynt's Paige software" sells no software.
@@ -713,6 +724,94 @@ export function namesThePayer(fulfiller: string, payer: string | null | undefine
 const QUOTED_PARTY = /\b(?:quoted|quotes?|quotation)\b/i;
 
 /**
+ * The links a leg cannot transact without, read once from the modelled opening (glass balls M3): how the buyer is
+ * reached, who does the work, the price and the direct cost, and the net they leave. `pathwayOf` publishes them and
+ * `legAdmissionOf` admits or refuses the leg on them, so the pathway reading and every combination read one set of
+ * facts. Pure.
+ */
+export function linkFactsOf(one: ModelledOpportunity, capabilities: BrainCapabilities | null, ownerWorks?: boolean): {
+  channel: PathFact;
+  fulfiller: PathFact;
+  produces: string | null;
+  revenuePerDeal: PathFact;
+  fulfilmentCost: PathFact;
+  acquisitionCost: PathFact;
+  netLow: number | null;
+  netHigh: number | null;
+  netMid: number | null;
+} {
+  const o = one.opportunity;
+  const constructed = !!one.estimated;
+  const channel = textFact(o.reachableChannel, 'how the buyer is reached', columnStatus(one.columns?.reachableChannel));
+  const named: PathFact = one.fulfilledBy
+    ? { value: one.fulfilledBy.value.slice(0, 240), low: null, high: null, status: (one.fulfilledBy.provenance === 'EVIDENCE' || one.fulfilledBy.provenance === 'HISTORICAL' ? 'PROVEN' : 'ESTIMATED') as FactStatus, basis: 'the card names who does the work' }
+    : textFact(o.fulfillmentOwner, 'who does the work', columnStatus(one.columns?.fulfillmentOwner));
+  // A tool is not a fulfiller: "Klaviyo publishes a free plan …" names software the buyer operates, nobody who does the work (glass balls M5).
+  // The offer is read beside the name: an offer "using Merchynt's Paige" makes "Merchynt Paige" its instrument (glass balls M5, 2026-12-05 21:30Z).
+  if (named.status !== 'UNKNOWN' && fulfillerIsATool(String(named.value), { offer: `${o.offerScope ?? ''} ${o.title}` })) {
+    named.basis = `the card names a tool ("${String(named.value).slice(0, 80)}"), not a person or firm who does the work`;
+    named.value = null;
+    named.status = 'UNKNOWN';
+  }
+  /*
+   * The owner is a fulfiller only where somebody said the owner works on this goal (glass balls M5, 2026-12-05 21:30Z):
+   * "The owner, personally" is a route proposal's hypothesis, and what this company can do is established by a person,
+   * never derived (invariant 42). A goal that states none of the owner's hours and whose words offer no labour names
+   * nobody, unless a person put the owner on this card. Read only where the caller states the goal's terms.
+   */
+  if (named.status !== 'UNKNOWN' && ownerWorks === false && fulfillerIsOwner(String(named.value)) && one.fulfilledBy?.source?.note !== 'a person said so') {
+    named.basis = 'the card names the owner to do the work, but the goal states none of the owner\'s hours and no person said the owner would do it';
+    named.value = null;
+    named.status = 'UNKNOWN';
+  }
+  // The buyer is never its own fulfiller: a card naming the payer as who does the work names nobody (production, 2026-11-08).
+  if (named.status !== 'UNKNOWN' && namesThePayer(String(named.value), o.payer)) {
+    named.value = null;
+    named.status = 'UNKNOWN';
+    named.basis = 'the card names the buyer itself as who does the work, which names nobody';
+  }
+  // Brain's own proven capability is a fulfiller nobody needs to find (§93): estimated, because the buyer's bar is not established.
+  const delivery = one.delivery && /\b(?:Brain (?:itself )?(?:produces|makes|builds|delivers)|(?:produced|made|built|delivered) by Brain)\b/i.test(one.delivery) ? one.delivery : '';
+  const produces = constructed ? null : brainProduces(`${o.offerScope ?? ''} ${o.title} ${o.buyingSignal ?? ''} ${delivery}`, capabilities);
+  const fulfiller: PathFact =
+    named.status === 'UNKNOWN' && produces
+      ? { value: `Brain produces it: ${produces}`, low: null, high: null, status: 'ESTIMATED', basis: 'a capability Brain has proved it delivers; whether it meets this buyer\'s bar is not established' }
+      : named;
+  const revenuePerDeal = factOf(one.price);
+  const fulfilmentCost = factOf(one.directCost);
+  // Acquisition: owned outreach costs no cash; a paid channel's cost nobody has measured is unknown.
+  const paidChannel = /\b(?:ads?|advertis|sponsor|paid|lead fee|per lead)\b/i.test(o.reachableChannel ?? '');
+  const acquisitionCost: PathFact = channel.value !== null
+    ? paidChannel
+      ? { value: null, low: null, high: null, status: 'UNKNOWN', basis: 'a paid channel whose cost per customer nobody has measured' }
+      : { value: 0, low: 0, high: 0, status: 'ESTIMATED', basis: 'reached through an owned channel (email, form, listing): no cash cost per contact, only outreach capacity' }
+    : { value: null, low: null, high: null, status: 'UNKNOWN', basis: 'no channel yet, so no cost to reach a buyer' };
+  const netLow = lowOf(revenuePerDeal) !== null ? lowOf(revenuePerDeal)! - (highOf(fulfilmentCost) ?? lowOf(revenuePerDeal)!) - (acquisitionCost.high ?? 0) : null;
+  const netHigh = highOf(revenuePerDeal) !== null ? highOf(revenuePerDeal)! - (lowOf(fulfilmentCost) ?? 0) - (acquisitionCost.low ?? 0) : null;
+  const netMid = netCentreOf(revenuePerDeal, fulfilmentCost, acquisitionCost);
+  return { channel, fulfiller, produces, revenuePerDeal, fulfilmentCost, acquisitionCost, netLow, netHigh, netMid };
+}
+
+/** The admission of a leg from its link facts. Pure. */
+export function admissionFrom(facts: { channel: PathFact; revenuePerDeal: PathFact; fulfiller: PathFact; fulfilmentCost: PathFact; netHigh: number | null; contested: boolean }): LegAdmission {
+  const lacks: AdmissionLink[] = [];
+  if (facts.channel.status === 'UNKNOWN') lacks.push('CHANNEL');
+  if (facts.revenuePerDeal.status === 'UNKNOWN') lacks.push('PRICE');
+  if (facts.fulfiller.status === 'UNKNOWN') lacks.push('FULFILLER');
+  if (facts.contested) lacks.push('SOURCE_FIT');
+  const price = mid(facts.revenuePerDeal);
+  const cost = mid(facts.fulfilmentCost);
+  if ((facts.netHigh !== null && facts.netHigh <= 0) || (facts.fulfilmentCost.status !== 'UNKNOWN' && price !== null && cost !== null && cost >= price)) lacks.push('MARGIN');
+  return { admitted: lacks.length === 0, lacks };
+}
+
+/** Whether a modelled opening may enter any combination (`ADMISSION_LINKS`). Pure. */
+export function legAdmissionOf(one: ModelledOpportunity, capabilities: BrainCapabilities | null, ownerWorks?: boolean): LegAdmission {
+  const f = linkFactsOf(one, capabilities, ownerWorks);
+  return admissionFrom({ ...f, contested: (one.contested ?? []).length > 0 });
+}
+
+/**
  * A pathway's transaction model from what the plan composed for it. Pure.
  * `remaining` and `daysLeft` are the goal's; `outreach` is the shared capacity
  * the portfolio models; `permissionsMissing` what this project's authority and
@@ -730,54 +829,9 @@ export function pathwayOf(
   const motivation = constructed
     ? { value: null, low: null, high: null, status: 'UNKNOWN' as const, basis: 'no dated buying signal yet: the design is a hypothesis about why they would buy' }
     : textFact(o.buyingSignal ? `${o.buyingSignal}${o.signalObservedAt ? ` (observed ${o.signalObservedAt.slice(0, 10)})` : ''}` : null, 'why the buyer pays now', columnStatus(one.columns?.buyingSignal));
-  const channel = textFact(o.reachableChannel, 'how the buyer is reached', columnStatus(one.columns?.reachableChannel));
+  const { channel, fulfiller, produces, revenuePerDeal, fulfilmentCost, acquisitionCost, netLow, netHigh, netMid } = linkFactsOf(one, input.capabilities ?? null, input.ownerWorks);
   const offer = textFact(o.offerScope, 'the offer', columnStatus(one.columns?.offerScope));
-  const named: PathFact = one.fulfilledBy
-    ? { value: one.fulfilledBy.value.slice(0, 240), low: null, high: null, status: (one.fulfilledBy.provenance === 'EVIDENCE' || one.fulfilledBy.provenance === 'HISTORICAL' ? 'PROVEN' : 'ESTIMATED') as FactStatus, basis: 'the card names who does the work' }
-    : textFact(o.fulfillmentOwner, 'who does the work', columnStatus(one.columns?.fulfillmentOwner));
-  // A tool is not a fulfiller: "Klaviyo publishes a free plan …" names software the buyer operates, nobody who does the work (glass balls M5).
-  // The offer is read beside the name: an offer "using Merchynt's Paige" makes "Merchynt Paige" its instrument (glass balls M5, 2026-12-05 21:30Z).
-  if (named.status !== 'UNKNOWN' && fulfillerIsATool(String(named.value), { offer: `${o.offerScope ?? ''} ${o.title}` })) {
-    named.basis = `the card names a tool ("${String(named.value).slice(0, 80)}"), not a person or firm who does the work`;
-    named.value = null;
-    named.status = 'UNKNOWN';
-  }
-  /*
-   * The owner is a fulfiller only where somebody said the owner works on this goal (glass balls M5, 2026-12-05 21:30Z):
-   * "The owner, personally" is a route proposal's hypothesis, and what this company can do is established by a person,
-   * never derived (invariant 42). A goal that states none of the owner's hours and whose words offer no labour names
-   * nobody, unless a person put the owner on this card. Read only where the caller states the goal's terms.
-   */
-  if (named.status !== 'UNKNOWN' && input.ownerWorks === false && fulfillerIsOwner(String(named.value)) && one.fulfilledBy?.source?.note !== 'a person said so') {
-    named.basis = 'the card names the owner to do the work, but the goal states none of the owner\'s hours and no person said the owner would do it';
-    named.value = null;
-    named.status = 'UNKNOWN';
-  }
-  // The buyer is never its own fulfiller: a card naming the payer as who does the work names nobody (production, 2026-11-08).
-  if (named.status !== 'UNKNOWN' && namesThePayer(String(named.value), o.payer)) {
-    named.value = null;
-    named.status = 'UNKNOWN';
-    named.basis = 'the card names the buyer itself as who does the work, which names nobody';
-  }
-  // Brain's own proven capability is a fulfiller nobody needs to find (§93): estimated, because the buyer's bar is not established.
-  const produces = constructed ? null : brainProduces(`${o.offerScope ?? ''} ${o.title} ${o.buyingSignal ?? ''}`, input.capabilities ?? null);
-  const fulfiller: PathFact =
-    named.status === 'UNKNOWN' && produces
-      ? { value: `Brain produces it: ${produces}`, low: null, high: null, status: 'ESTIMATED', basis: 'a capability Brain has proved it delivers; whether it meets this buyer\'s bar is not established' }
-      : named;
   const acquisition = constructed ? { method: 'UNKNOWN' as AcquisitionMethod, basis: 'a constructed design: its buyers are not found yet' } : acquisitionOf(o.reachableChannel, o.buyingSignal ?? o.title);
-  const revenuePerDeal = factOf(one.price);
-  const fulfilmentCost = factOf(one.directCost);
-  // Acquisition: owned outreach costs no cash; a paid channel's cost nobody has measured is unknown.
-  const paidChannel = /\b(?:ads?|advertis|sponsor|paid|lead fee|per lead)\b/i.test(o.reachableChannel ?? '');
-  const acquisitionCost: PathFact = o.reachableChannel
-    ? paidChannel
-      ? { value: null, low: null, high: null, status: 'UNKNOWN', basis: 'a paid channel whose cost per customer nobody has measured' }
-      : { value: 0, low: 0, high: 0, status: 'ESTIMATED', basis: 'reached through an owned channel (email, form, listing): no cash cost per contact, only outreach capacity' }
-    : { value: null, low: null, high: null, status: 'UNKNOWN', basis: 'no channel yet, so no cost to reach a buyer' };
-  const netLow = lowOf(revenuePerDeal) !== null ? lowOf(revenuePerDeal)! - (highOf(fulfilmentCost) ?? lowOf(revenuePerDeal)!) - (acquisitionCost.high ?? 0) : null;
-  const netHigh = highOf(revenuePerDeal) !== null ? highOf(revenuePerDeal)! - (lowOf(fulfilmentCost) ?? 0) - (acquisitionCost.low ?? 0) : null;
-  const netMid = netCentreOf(revenuePerDeal, fulfilmentCost, acquisitionCost);
   const weakest = (a: FactStatus, b: FactStatus): FactStatus => (a === 'UNKNOWN' || b === 'UNKNOWN' ? 'UNKNOWN' : a === 'ESTIMATED' || b === 'ESTIMATED' ? 'ESTIMATED' : 'PROVEN');
   const netStatus: FactStatus = revenuePerDeal.status === 'UNKNOWN' ? 'UNKNOWN' : weakest(revenuePerDeal.status, fulfilmentCost.status === 'UNKNOWN' ? 'ESTIMATED' : fulfilmentCost.status);
   const net: PathFact = {
@@ -837,12 +891,13 @@ export function pathwayOf(
   const supply = !constructed && supplyWithoutBuyer(one);
   if (supply) gaps.push('SUPPLY_WITHOUT_BUYER');
   else if (buyer.status === 'UNKNOWN') gaps.push('NO_BUYER');
-  if (channel.status === 'UNKNOWN') gaps.push('NO_CHANNEL');
+  // The links every combination reads (`admissionFrom`): the pathway's gaps and the leg's admission are one reading.
+  const admission = admissionFrom({ channel, revenuePerDeal, fulfiller, fulfilmentCost, netHigh, contested: (one.contested ?? []).length > 0 });
+  if (admission.lacks.includes('CHANNEL')) gaps.push('NO_CHANNEL');
   if (offer.status === 'UNKNOWN') gaps.push('NO_OFFER');
-  if (revenuePerDeal.status === 'UNKNOWN') gaps.push('NO_PRICE');
-  if (fulfiller.status === 'UNKNOWN') gaps.push('NO_SUPPLIER');
-  if (netHigh !== null && netHigh <= 0) gaps.push('NO_MARGIN');
-  else if (fulfilmentCost.status !== 'UNKNOWN' && mid(revenuePerDeal) !== null && mid(fulfilmentCost)! >= mid(revenuePerDeal)!) gaps.push('NO_MARGIN');
+  if (admission.lacks.includes('PRICE')) gaps.push('NO_PRICE');
+  if (admission.lacks.includes('FULFILLER')) gaps.push('NO_SUPPLIER');
+  if (admission.lacks.includes('MARGIN')) gaps.push('NO_MARGIN');
   const settleLow = lowOf(daysToCash);
   if (daysToCash.status === 'UNKNOWN' || (settleLow !== null && settleLow > input.daysLeft - MIN_SALES_CYCLE_DAYS)) gaps.push('SLOW_OR_UNKNOWN_CASH');
   if (input.perArrangement !== null && capital.status !== 'UNKNOWN' && (lowOf(capital) ?? 0) > input.perArrangement) gaps.push('OVER_CAPITAL');
@@ -934,6 +989,7 @@ export function pathwayOf(
     gross,
     executable: notExecutable.length === 0,
     notExecutable,
+    admission,
     correlationGroup: correlationGroupOf(one),
     counts,
     ...(contests.length > 0 ? { contested: contests } : {}),
@@ -1542,8 +1598,14 @@ export function unfundedDeal(p: TransactionPathway, capitalCeiling: number | nul
 }
 
 export function combine(pathways: TransactionPathway[], input: { remaining: number; capitalCeiling: number | null; exclude?: Set<string> }): PathwayCombination | null {
+  /*
+   * Only admitted legs (glass balls M3: a channel, a price, a fulfiller, a source that fits, a margin — `admissionFrom`)
+   * and one record of each offering (M2: `sameOfferingAs`, from `buyerGroupTwins`). Before, the leading combination
+   * ranked every pathway by its contribution alone and led with legs nobody could reach or price (production
+   * wst_a532, wst_2e93, wst_5e3a), and counted one A+ offer from one fulfiller as two buyer groups (cop_d894, cop_82c0).
+   */
   const pool = pathways
-    .filter((p) => !input.exclude?.has(p.correlationGroup) && p.contribution.p90 > 0 && !p.gaps.includes('CLOSED') && !p.gaps.includes('NO_MARGIN') && !unfundedDeal(p, input.capitalCeiling))
+    .filter((p) => (p.admission?.admitted ?? true) && !p.sameOfferingAs && !input.exclude?.has(p.correlationGroup) && p.contribution.p90 > 0 && !p.gaps.includes('CLOSED') && !p.gaps.includes('NO_MARGIN') && !unfundedDeal(p, input.capitalCeiling))
     .sort((a, b) => b.contribution.p50 - a.contribution.p50 || b.contribution.p90 - a.contribution.p90);
   if (pool.length === 0) return null;
   const members: TransactionPathway[] = [];
@@ -1762,9 +1824,13 @@ export function readPathways(input: {
     return Math.max(c?.supportedReach ?? 0, c?.potentialReach ?? 0, one.price.high ?? one.price.value ?? 0);
   };
   const chosen = [...input.modelled].sort((a, b) => potential(b) - potential(a)).slice(0, MAX_PATHWAYS);
-  const pathways = chosen.map((one) =>
-    pathwayOf(one, judged.get(one.opportunity.id) ?? null, { remaining, daysLeft, currency: input.target.currency, perArrangement, outreachPerDay: outreach.high, permissionsMissing: input.permissionsMissing, now: input.now, capabilities: input.capabilities ?? null, ...(input.ownerWorks !== undefined ? { ownerWorks: input.ownerWorks } : {}) }),
-  );
+  // One record of each offering is counted (`buyerGroupTwins`), read over the same openings the quant engine reads.
+  const twins = buyerGroupTwins(input.modelled);
+  const pathways = chosen.map((one) => {
+    const p = pathwayOf(one, judged.get(one.opportunity.id) ?? null, { remaining, daysLeft, currency: input.target.currency, perArrangement, outreachPerDay: outreach.high, permissionsMissing: input.permissionsMissing, now: input.now, capabilities: input.capabilities ?? null, ...(input.ownerWorks !== undefined ? { ownerWorks: input.ownerWorks } : {}) });
+    const twin = twins.get(one.opportunity.id);
+    return twin ? { ...p, sameOfferingAs: twin } : p;
+  });
   const portfolio = livingPortfolio(pathways, { remaining, capitalCeiling: ceiling });
   const leaders = new Set(portfolio.leading?.members ?? []);
   const byId = new Map(pathways.map((p) => [p.opportunityId, p]));
@@ -1864,7 +1930,7 @@ export function renderPathways(
   out.push(`    portfolio ${reading.portfolio.note}`);
   if (lead) {
     out.push(`      leading ${lead.members.join(' + ')} · net bounds low/mid/high ${money(lead.net.p10)}/${money(lead.net.p50)}/${money(lead.net.p90)}, capped at the gap (gross mid ${money(lead.gross.p50)}) · ${Math.round(lead.coverage * 1000) / 10}% of the gap at mid · bounds, not percentiles: ${leadingRun ? `the simulation of exactly these legs settles p10/p50/p90 ${money(leadingRun.settledP10)}/${money(leadingRun.settledP50)}/${money(leadingRun.settledP90)} and reaches the target in ${Math.round(leadingRun.reach * 1000) / 10}% of worlds` : leadingRun === null ? 'the simulation did not run exactly these legs, so no p10/p50/p90 exists for them and no simulated figure elsewhere is theirs' : 'percentiles come only from the simulation'} · if its largest group fails ${money(lead.ifLeadGroupFails)} · capital ${lead.capital === null ? 'not established' : money(lead.capital)} · groups ${lead.groups.join(' / ')}`);
-  } else out.push('      leading none: no pathway has a positive contribution yet');
+  } else out.push('      leading none: no admitted pathway (a channel, a price, a fulfiller, a source that fits, a margin) has a positive contribution yet');
   const fb = reading.portfolio.fallback;
   if (fb) out.push(`      fallback ${fb.members.join(' + ')} · net p50 ${money(fb.net.p50)} · without the leader's group`);
   if (reading.portfolio.unfunded.length) out.push(`      unfunded ${reading.portfolio.unfunded.join(' + ')} · one deal costs more than the money behind the plan, on a price no buyer is shown paying: kept out of every combination`);
