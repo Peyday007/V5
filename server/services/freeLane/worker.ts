@@ -3484,6 +3484,8 @@ interface VerifierTurnMeter {
   // Turn-wide readings. No exact-item conclusion follows from an absent witness.
   producerTurns: number;
   producerScans: number;
+  producerLookup: { attempts: number; found: number; empty: number; noGrant: number; error: number; timeout: number };
+  lastProducerCapacityRefusal: { at: string; fragmentsInFlight: number; ordinaryLimit: number | 'unbounded'; keylessLimit?: number } | null;
   producerTurnsWithoutReadyType: number;
   producerTurnsWithoutSearchRoom: number;
   producerTurnsWithStandingRoomHeld: number;
@@ -3512,6 +3514,8 @@ function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: 
     workerIndex, spillover, turns: 0, verifyScans: 0, verifyScansCompleted: 0,
     standingScopedVerifyScans: 0, filteredVerifyScans: 0, standingOnlyVerifyScans: 0,
     standingOnlyVerifyReads: { cacheMiss: 0, empty: 0, rows: 0, transientFailure: 0 }, verifierOffers: 0, standingVerifierOffers: 0,
+    producerLookup: { attempts: 0, found: 0, empty: 0, noGrant: 0, error: 0, timeout: 0 },
+    lastProducerCapacityRefusal: null,
     producerTurns: 0, producerScans: 0, producerTurnsWithoutReadyType: 0, producerTurnsWithoutSearchRoom: 0, producerTurnsWithStandingRoomHeld: 0,
     otherClaimsBeforeVerify: 0, failuresBeforeVerify: 0, lastFailureBeforeVerify: null, latest: turn,
   };
@@ -3525,6 +3529,7 @@ export function standingVerifierTurnReadings(): VerifierTurnMeter[] {
   return [...verifierTurnMeters.values()].map((meter) => ({
     ...meter,
     standingOnlyVerifyReads: { ...meter.standingOnlyVerifyReads },
+    producerLookup: { ...meter.producerLookup },
     latest: { ...meter.latest },
   }));
 }
@@ -3991,16 +3996,22 @@ let ordinaryAfterBootstrap = false;
 let nextStandingBootstrapLookupAt = 0;
 
 /** The timed lookup never claims; only its caller can pass the packet to the normal claim path. */
-async function claimStandingBootstrap(askPacket: (packet: string) => Promise<ClaimedWork | undefined>): Promise<ClaimedWork | undefined> {
+async function claimStandingBootstrap(askPacket: (packet: string) => Promise<ClaimedWork | undefined>,
+    meter?: VerifierTurnMeter): Promise<ClaimedWork | undefined> {
   if (ordinaryAfterBootstrap) {
     ordinaryAfterBootstrap = false;
     return undefined;
   }
   if (standingBootstrapRead || Date.now() < nextStandingBootstrapLookupAt) return undefined;
 
+  if (meter) meter.producerLookup.attempts += 1;
+  let miss: 'empty' | 'noGrant' | 'error' = 'empty';
   const read = (async () => {
     const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
-    if (!grant) return null;
+    if (!grant) {
+      miss = 'noGrant';
+      return null;
+    }
     const now = queueNow();
     const packet = await getDb().get<{ id: string }>(
       `SELECT m.orchestration_id AS id
@@ -4020,7 +4031,10 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
       [SYSTEM_COMMERCIAL_PROJECT_ID, grant.id, now, now, now],
     );
     return packet?.id ?? null;
-  })().catch(() => null);
+  })().catch(() => {
+    miss = 'error';
+    return null;
+  });
 
   standingBootstrapRead = read;
   let expired = false;
@@ -4035,6 +4049,7 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
   const packet = await Promise.race([read, deadline]);
   clearTimeout(timer);
   try {
+    if (meter) meter.producerLookup[expired ? 'timeout' : packet === null ? miss : 'found'] += 1;
     if (packet === null) {
       // Share the scope refresh cadence for misses only. No approval is carried to a later turn.
       nextStandingBootstrapLookupAt = Date.now() + FREE_LANE_SCOPE_REFRESH_MS;
@@ -4380,7 +4395,8 @@ async function takeOneWith(
   const shifts = await researchShiftsInForce();
   // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
   const standingRoomHeld = standingFragmentOpportunity?.active() === true;
-  const fragmentsFed = !standingRoomHeld && fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
+  const ordinaryLimit = standingRoomHeld ? null : fragmentSearchRoom();
+  const fragmentsFed = ordinaryLimit !== null && fragmentAdmissible(fragmentsInFlight, ordinaryLimit);
   if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
     const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
     skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
@@ -4389,16 +4405,27 @@ async function takeOneWith(
     reading.meter.producerTurns += 1;
     if (!waiting.has('RESEARCH_FRAGMENT')) reading.meter.producerTurnsWithoutReadyType += 1;
     else if (standingRoomHeld) reading.meter.producerTurnsWithStandingRoomHeld += 1;
-    else if (!fragmentsFed) reading.meter.producerTurnsWithoutSearchRoom += 1;
+    else if (!fragmentsFed && ordinaryLimit !== null) {
+      reading.meter.producerTurnsWithoutSearchRoom += 1;
+      reading.meter.lastProducerCapacityRefusal = { at: reading.turn.at, fragmentsInFlight, ordinaryLimit };
+    }
   }
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
   if (reading) reading.turn.canAskVerify = asks.some((types) => types.includes('RESEARCH_VERIFY'));
   if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
-      waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT')) &&
-      fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) {
-    one = await claimStandingBootstrap((packet) => ask(['RESEARCH_FRAGMENT'], packet));
+      waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT'))) {
+    const keylessLimit = fragmentSearchRoom({});
+    if (fragmentAdmissible(fragmentsInFlight, keylessLimit)) {
+      one = await claimStandingBootstrap((packet) => ask(['RESEARCH_FRAGMENT'], packet), reading?.meter);
+    } else if (reading) {
+      reading.meter.lastProducerCapacityRefusal = {
+        at: reading.turn.at, fragmentsInFlight,
+        ordinaryLimit: ordinaryLimit === null || !Number.isFinite(ordinaryLimit) ? 'unbounded' : ordinaryLimit,
+        keylessLimit,
+      };
+    }
   }
 
   for (const types of one ? [] : asksByPriority(asks, waiting)) {
