@@ -512,7 +512,7 @@ describe('the planning cycle on real Brain services', () => {
       // Check the adapted MCP tool response after JSON serialization, including transport escaping.
       const wire = JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
       expect(Buffer.byteLength(wire)).toBeLessThan(24 * 1024);
-      return (result as { value: { objectiveReceipt: {
+      return (result as unknown as { value: { objectiveReceipt: {
         encoding: string; data: string; sha256: string; byteOffset: number; nextByteOffset: number | null; totalBytes: number;
       } } }).value.objectiveReceipt;
     };
