@@ -25,7 +25,7 @@ import { raiseNeed } from '../server/services/cash/needs.ts';
 import { reconcileDiscoverableGaps, startDependentWork } from '../server/services/cash/operate.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { REASK_AFTER_MS, askForField, linkOfField, researchGoalPaths, researchMayAnswer } from '../server/services/goals/pathResearch.ts';
+import { CARD_REASKS_PER_PASS, REASK_AFTER_MS, askForField, linkOfField, researchGoalPaths, researchMayAnswer } from '../server/services/goals/pathResearch.ts';
 import { getOpportunity } from '../server/repos/cashPortfolio.ts';
 import { isTestFirstPlay } from '../server/services/cash/tier.ts';
 import type { PathResearchReading } from '../server/services/goals/pathResearch.ts';
@@ -245,5 +245,57 @@ describe('field-delivery: research never stands in for a test-first play’s cap
     expect(trace.some((line) => / delivery: not asked — a test-first play/.test(line))).toBe(true);
     // Nothing raised in its place: the only delivery question is operate.ts's own, untouched.
     expect((await deliveryNeeds(id, 'OPEN')).map((one) => one.id)).toEqual([first]);
+  });
+});
+
+/*
+ * Review F1: the re-ask reached only openings a goal plan's reading weighs with FULFILMENT missing, at most four per goal.
+ * Most of production's 65 "Delivery for …" questions sat on openings no plan considers (a resale listing, a bug bounty, a
+ * job posting), so their finished-but-unanswered research was never asked again. The pass now asks the card's own
+ * question again on those openings too — same key, the next method, bounded per pass.
+ */
+describe('field-delivery: a card question on an opening no goal plan considers is asked again', () => {
+  it('reproduces the finding: operate.ts’s delivery question outside every plan, research DONE a day ago, is re-asked', async () => {
+    const title = 'Resale listing nobody planned';
+    const id = await opening(title);
+    const first = await operateDeliveryQuestion(id, title);
+    const finished = new Date('2026-12-01T00:00:00.000Z');
+    await researchFinished(first, finished);
+    const trace: string[] = [];
+    // The plan considers nothing: before the change the pass never looked at this opening.
+    const raised = await researchGoalPaths({ reading: reading([]), projectId, now: new Date(finished.getTime() + REASK_AFTER_MS + HOUR), dryRun: false, trace });
+    expect(trace.some((line) => / delivery: card question asked again \((OTHER_SOURCES|COMPARABLES)\)/.test(line))).toBe(true);
+    const all = await deliveryNeeds(id);
+    expect(all.find((one) => one.id === first)!.state).toBe('WITHDRAWN');
+    const open = all.filter((one) => one.state === 'OPEN');
+    expect(open).toHaveLength(1);
+    expect(raised).toContain(open[0]!.id);
+    expect(open[0]!.requestKey).toBe(`question:${id}:delivery`);
+    // Still operate.ts's card question, asked a different way.
+    expect(open[0]!.blockedAction).toBe(`Delivery for "${title}"`);
+    expect(open[0]!.nextStep).toMatch(/Do not repeat that approach|comparable published cases/);
+  });
+
+  it('not within the day, not a test-first play, and not beyond the per-pass bound', async () => {
+    const finished = new Date('2026-12-01T00:00:00.000Z');
+    const fresh = await opening('Finished an hour ago');
+    const freshNeed = await operateDeliveryQuestion(fresh, 'Finished an hour ago');
+    await researchFinished(freshNeed, new Date(finished.getTime() + REASK_AFTER_MS));
+    const play = await opening('Monthly blog posts nobody planned', ['PRODUCE_ARTICLE']);
+    const playNeed = await operateDeliveryQuestion(play, 'Monthly blog posts nobody planned');
+    await researchFinished(playNeed, finished);
+    const stale: string[] = [];
+    for (let i = 0; i < CARD_REASKS_PER_PASS + 1; i += 1) {
+      const id = await opening(`Unplanned opening ${i}`);
+      await researchFinished(await operateDeliveryQuestion(id, `Unplanned opening ${i}`), finished);
+      stale.push(id);
+    }
+    const trace: string[] = [];
+    await researchGoalPaths({ reading: reading([]), projectId, now: new Date(finished.getTime() + REASK_AFTER_MS + HOUR), dryRun: false, trace });
+    expect((await deliveryNeeds(fresh, 'OPEN')).map((one) => one.id)).toEqual([freshNeed]);
+    expect((await deliveryNeeds(play, 'OPEN')).map((one) => one.id)).toEqual([playNeed]);
+    let reasked = 0;
+    for (const id of stale) if ((await deliveryNeeds(id, 'WITHDRAWN')).length > 0) reasked += 1;
+    expect(reasked).toBe(CARD_REASKS_PER_PASS);
   });
 });

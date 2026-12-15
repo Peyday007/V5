@@ -38,7 +38,7 @@ import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions } from '../cash/operate.ts';
 import { isTestFirstPlay } from '../cash/tier.ts';
-import { parseBlockerKey, type CashOpportunity } from '../../domain/types.ts';
+import { parseBlockerKey, type CashNeed, type CashOpportunity } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
 /**
@@ -662,6 +662,129 @@ export async function researchGoalPaths(input: {
     if (actedHere) openings += 1;
   }
   note(`live path questions ${openHere} of ${questionCap}; openings researched ${openings} of ${openingCap}`);
+  raised.push(
+    ...(await reaskEndedCardQuestions({
+      projectId: input.projectId,
+      open,
+      considered: ids,
+      now,
+      cap: CARD_REASKS_PER_PASS + spare,
+      note,
+      ...(input.dryRun ? { dryRun: true } : {}),
+      ...(input.goalId ? { goalId: input.goalId } : {}),
+      ...(input.remedyInstruction ? { remedyInstruction: input.remedyInstruction } : {}),
+    })),
+  );
+  return raised;
+}
+
+/** At most this many card questions on openings outside the plan's reading are asked again per pass, plus one per spare surface. */
+export const CARD_REASKS_PER_PASS = 2;
+
+/**
+ * The card's own questions (operate.ts, `question:<opening>:<field>`) on openings no goal plan considers, asked again
+ * once their research ended without an answer (ORIGINATED:UNMET_NEED:field-delivery, review F1).
+ *
+ * The loop above reaches an opening only while a goal plan's reading weighs it with the link missing, at most
+ * PATH_RESEARCH_OPENINGS per goal. Most openings whose "Delivery for …" stood open were in no plan at all (a resale
+ * listing, a bug bounty, a job posting): operate.ts raised their question once, `startDependentWork` launched it once,
+ * the research finished without settling it, and nothing ever asked it again. Here each such question is asked again
+ * exactly as the loop would — same request key, the next method by `nextApproach` (so at most MAX_ASKINGS times on
+ * unchanged evidence), the stale need withdrawn — and nothing else changes: the evidence gate decides the answer, a
+ * goal's terms still refuse an opening they exclude, a test-first play's delivery is never asked of research, and a
+ * deep dive keeps its own questions. Bounded per pass so it cannot crowd the plan's own research.
+ */
+async function reaskEndedCardQuestions(args: {
+  projectId: string;
+  open: readonly CashNeed[];
+  considered: ReadonlySet<string>;
+  now: Date;
+  cap: number;
+  note: (line: string) => void;
+  dryRun?: boolean;
+  goalId?: string;
+  remedyInstruction?: string;
+}): Promise<string[]> {
+  const raised: string[] = [];
+  let asked = 0;
+  for (const need of args.open) {
+    if (asked >= args.cap) break;
+    if (!need.opportunityId || args.considered.has(need.opportunityId) || !need.requestKey) continue;
+    const field = need.requestKey.slice(questionKey(need.opportunityId, '').length);
+    if (need.requestKey !== questionKey(need.opportunityId, field) || field.includes(':')) continue;
+    const ask = askForField(field);
+    if (!ask) continue;
+    const ended = await endedWithoutAnswer(need.candidateId, args.now);
+    if (!ended) continue;
+    const opportunity = await getOpportunity(need.opportunityId);
+    if (!opportunity || diveOwnsItsQuestions(opportunity) || !researchMayAnswer(opportunity, field)) continue;
+    const label = `${opportunity.title.slice(0, 60)} ${field}`;
+    const known = await cardFact(opportunity.id, field);
+    if (known && known.value !== null && known.kind !== 'RECOMMENDATION') continue;
+    if (args.goalId) {
+      const { goalTermsRefusal } = await import('../research/researchOperation.ts');
+      if (await goalTermsRefusal(opportunity, args.now, [args.goalId])) continue;
+    }
+    const key = need.requestKey;
+    const history = await attemptHistory(opportunity.id, field, key);
+    let alive = false;
+    for (const a of history.attempts.filter((x) => x.state === 'OPEN' && x.needId !== need.id)) {
+      if (!(await endedWithoutAnswer(a.candidateId, args.now))) alive = true;
+    }
+    if (alive) continue;
+    const approach = nextApproach(history.attempts, history.evidence);
+    if (!approach.method) {
+      args.note(`${label}: card question exhausted — ${approach.why}`);
+      continue;
+    }
+    asked += 1;
+    if (args.dryRun) {
+      args.note(`${label}: card question would be asked again (${approach.method})`);
+      continue;
+    }
+    let nextStep =
+      approach.method === 'DIRECT'
+        ? approach.newEvidence.length
+          ? `${ask} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
+          : ask
+        : differentMethod(ask, approach.method === 'OTHER_SOURCES' ? 2 : 3, ended.reason);
+    if (args.remedyInstruction?.trim()) nextStep = `${nextStep} ${args.remedyInstruction.trim()}`;
+    const closed = await closeNeed({
+      needId: need.id,
+      to: 'WITHDRAWN',
+      resolution: `Its research ended without an answer (${ended.reason}); asked again: ${approach.why}.`,
+      actorUserId: 'BRAIN',
+    });
+    if (!closed.ok) continue;
+    const again = await raiseNeed({
+      projectId: args.projectId,
+      opportunityId: opportunity.id,
+      actorRef: 'BRAIN',
+      blockedAction: need.blockedAction,
+      whyItMatters: need.whyItMatters,
+      recommendedPath: nextStep,
+      setupEffort: need.setupEffort,
+      nextStep,
+      completionCondition: need.completionCondition ?? `The ${field} is recorded on this card.`,
+      blocksState: need.blocksState ?? 'EXECUTING',
+      requestKey: key,
+      blockerKey: parseBlockerKey(`FIELD:${field}`),
+    });
+    if (!again.ok) {
+      args.note(`${label}: card question refused — ${again.reason}`);
+      continue;
+    }
+    raised.push(again.value.id);
+    await recordCashEvent({
+      projectId: args.projectId,
+      opportunityId: opportunity.id,
+      kind: RESEARCH_ATTEMPT_EVENT,
+      actorRef: 'BRAIN',
+      summary: `Research on the ${field} (${approach.method}): ${approach.why.slice(0, 200)}`,
+      detail: { needId: again.value.id, field, link: linkOfField(field), method: approach.method, evidenceDigest: approach.digest, evidenceItems: history.evidence.length, tried: approach.tried, newEvidence: approach.newEvidence, why: approach.why },
+    });
+    args.note(`${label}: card question asked again (${approach.method})`);
+  }
   return raised;
 }
 
