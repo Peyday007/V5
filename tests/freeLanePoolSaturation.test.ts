@@ -19,8 +19,10 @@ import {
   BRAIN_HOLD_MS,
   brainHoldRemainingMs,
   brainHoldSkipCount,
+  brainHoldStreakCount,
   ensureFreeWorkers,
   freeLaneSkips,
+  noteBrainAnswered,
   noteBrainUnavailable,
   resetBrainHold,
   resetFreeLaneFitness,
@@ -186,6 +188,65 @@ describe('the free lane under a saturated Brain database pool', () => {
     expect(brainHoldRemainingMs()).toBe(0);
   });
 
+  it('ends the doubling streak through takeOne itself once a pass is answered, including one with nothing to claim', async () => {
+    const id = await fragmentQueued(1);
+    const workers = await ensureFreeWorkers(CONFIG);
+    let clock = 5_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const pass = () => takeOne({ workers, worker: workers[0]!, index: 0, completer, fetchSource, search: async () => [], config: CONFIG });
+
+    // Two holds that each ended into a pool still full: the streak is two, the next hold would be four times the shortest.
+    const full = vi.spyOn(queue, 'claimWork').mockImplementation(async () => { throw new Error(POOL_FULL); });
+    await expect(pass()).rejects.toThrow(/no free connection/);
+    clock += brainHoldRemainingMs(clock);
+    await expect(pass()).rejects.toThrow(/no free connection/);
+    expect(brainHoldStreakCount()).toBe(2);
+
+    // Inside the hold a pass is skipped without asking Brain, and that is not an answer.
+    const skipped = await pass();
+    expect(skipped.claimed).toBeNull();
+    expect(brainHoldStreakCount()).toBe(2);
+
+    // The hold ends and Brain answers a pass that finds nothing queued: the streak ends there.
+    clock += brainHoldRemainingMs(clock);
+    full.mockRestore();
+    const nothing = vi.spyOn(queue, 'claimWork').mockImplementation(async () => []);
+    const answered = await pass();
+    expect(nothing).toHaveBeenCalled();
+    nothing.mockRestore();
+    expect(answered.claimed).toBeNull();
+    expect(brainHoldStreakCount()).toBe(0);
+
+    // So the next saturation is held for the shortest time again, not four times it.
+    vi.spyOn(queue, 'claimWork').mockImplementation(async () => { throw new Error(POOL_FULL); });
+    await expect(pass()).rejects.toThrow(/no free connection/);
+    expect(brainHoldRemainingMs(clock)).toBe(BRAIN_HOLD_MS);
+    // None of it charged the waiting item.
+    expect(await getWorkItem(id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+  });
+
+  it('ends the streak on a pass Brain answered that returned before any claim (no project to claim for)', async () => {
+    const workers = await ensureFreeWorkers(CONFIG);
+    let clock = 9_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    // Two holds that ended into a pool still full.
+    noteBrainUnavailable(new Error(POOL_FULL), clock);
+    clock += brainHoldRemainingMs(clock);
+    noteBrainUnavailable(new Error(POOL_FULL), clock);
+    clock += brainHoldRemainingMs(clock);
+    expect(brainHoldStreakCount()).toBe(2);
+
+    // Nothing is queued anywhere: the pass reads the worker's projects, finds none and returns
+    // before it reaches a claim. Brain answered it all the same.
+    const claims = vi.spyOn(queue, 'claimWork');
+    const result = await takeOne({ workers, worker: workers[0]!, index: 0, completer, fetchSource, search: async () => [], config: CONFIG });
+    expect(result.claimed).toBeNull();
+    expect(claims).not.toHaveBeenCalled();
+    expect(brainHoldStreakCount()).toBe(0);
+    noteBrainUnavailable(new Error(POOL_FULL), clock);
+    expect(brainHoldRemainingMs(clock)).toBe(BRAIN_HOLD_MS);
+  });
+
   it('holds longer while the pool stays full, never past the ceiling, and starts short again once Brain answers', () => {
     const t0 = 1_000_000;
     expect(noteBrainUnavailable(new Error('HTTP 429 from provider'), t0)).toBe(false);
@@ -205,6 +266,15 @@ describe('the free lane under a saturated Brain database pool', () => {
       now += brainHoldRemainingMs(now);
     }
     expect(lengths).toEqual([2, 4, 8, 8, 8, 8].map((x) => Math.min(BRAIN_HOLD_MAX_MS, BRAIN_HOLD_MS * x)));
+
+    // An answer inside a hold does not end the streak: the hold is still running.
+    noteBrainAnswered(now - 1);
+    expect(brainHoldStreakCount()).toBeGreaterThan(0);
+    // Once the hold is over, Brain answering a pass ends the streak, and the next hold is the shortest.
+    noteBrainAnswered(now);
+    expect(brainHoldStreakCount()).toBe(0);
+    noteBrainUnavailable(new Error(POOL_FULL), now);
+    expect(brainHoldRemainingMs(now)).toBe(BRAIN_HOLD_MS);
 
     // A statement whose outcome is unknown still holds new claims (it is never retried: invariant 26).
     resetBrainHold();

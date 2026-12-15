@@ -1877,9 +1877,21 @@ export function brainHoldRemainingMs(now: number = Date.now()): number {
   return Math.max(0, brainHeldUntil - now);
 }
 
-/** Brain answered a whole claim pass: the next hold starts from the shortest again. */
-function noteBrainAnswered(now: number = Date.now()): void {
+/**
+ * Brain answered a whole claim pass: the next hold starts from the shortest again.
+ *
+ * Called by `takeOne` for every pass that returned rather than threw — including one that
+ * returned early (no project, every route refused, nothing to claim) — because each of those
+ * read Brain's database and was answered. A pass skipped by the hold itself returns while the
+ * hold is still running, so it never ends the streak. Exported for tests.
+ */
+export function noteBrainAnswered(now: number = Date.now()): void {
   if (now >= brainHeldUntil) brainHoldStreak = 0;
+}
+
+/** The current run of holds that ended into a pool still full. Exported for tests. */
+export function brainHoldStreakCount(): number {
+  return brainHoldStreak;
 }
 
 /** How many claim passes a hold has skipped. Exported for tests. */
@@ -3928,6 +3940,8 @@ export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork 
   const reading = startVerifierTurn(input);
   try {
     const result = await takeOneWith(input, slot, reading);
+    // Brain answered this pass, however it ended: the next hold starts short again.
+    noteBrainAnswered();
     if (reading) reading.turn.stage = 'FINISHED';
     return result;
   } catch (error) {
@@ -4360,7 +4374,6 @@ async function takeOneWith(
         }
       }
       const result = await claim(excludeResearchProducer);
-      noteBrainAnswered();
       if (reading && verifying) reading.meter.verifyScansCompleted += 1;
       return result;
     };
