@@ -326,6 +326,7 @@ export type DispatchTickPhase =
   | 'program-unblock'
   | 'supersede'
   | 'delivery-proof'
+  | 'delivery-evidence'
   | 'snapshot'
   | 'rearm'
   | 'reopen-no-shows'
@@ -616,17 +617,31 @@ async function dispatchPass(
    * has just failed is not. A failure here never stops dispatch: a probe that
    * cannot be settled now is asked again next tick.
    */
-  await budget.step('delivery-proof', async (signal) => {
+  await budget.step('delivery-proof', async () => {
     try {
       const { settleDeliveryProofs } = await import('./deliveryProof.ts');
       await settleDeliveryProofs();
-      if (signal.aborted) return;
-      // Real deliveries already in the ledger prove their surfaces, once per process.
-      const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
-      await backfillDeliveryEvidenceOnce();
     } catch (error) {
       console.warn('[dispatch] delivery proof settlement failed:', (error as Error).message);
     }
+  });
+
+  /*
+   * Real deliveries already in the ledger prove their surfaces, once per process — as housekeeping, never on the fire
+   * path. This is the cause of the recorded stall (EXECUTION:dispatch_tick_stuck, attempt 3), read from production
+   * rather than guessed: the stalls were measured "after a restart" (execution-reliability WORK-RECORD §13,
+   * `DISPATCH_TICK_STUCK:STALLED=2`; §15, `STALLED=2` in the hour after the 08fbbbb boot), each lasted minutes and then
+   * cleared by itself, and the one long walk that runs only on a process's first tick is this backfill — which
+   * `deliveryEvidence.ts` already records holding the first tick's liveness for eight minutes (Deploy 43193124644).
+   * It was awaited inside `delivery-proof`, so every deploy's first tick held the loop for as long as the walk took; and
+   * under the tick budget the same walk would be detached there, every later tick settling at `delivery-proof` without
+   * firing — the stall hidden, not removed. Here it is a bounded pass: detached by name if it overruns, never started
+   * beside itself, and the tick goes on to fire. Asked every tick, it is a no-op once this process's walk has begun.
+   * The walk itself was made cheaper at the same cause: each session is resolved once per walk, not once per event.
+   */
+  await budget.housekeeping('delivery-evidence', async () => {
+    const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
+    await backfillDeliveryEvidenceOnce();
   });
 
   /*
