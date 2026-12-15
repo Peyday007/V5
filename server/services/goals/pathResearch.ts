@@ -248,6 +248,19 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
         'Name who would actually deliver this to the buyer — a provider, studio, contractor, platform or tool — with its published ' +
         'terms or quote, how many orders it can take and how fast, and what it requires of the seller, each with its source and date.',
     },
+    /*
+     * How the work is actually done is the card's load-bearing `delivery` field (card.ts, owner BRAIN_RESEARCH), and its
+     * answer lands on `delivery_method` through the evidence gate (answers.ts COLUMN). With no question here the field
+     * had no research path at all: operate.ts raised "Delivery for …" on every opening and nothing could ever answer it,
+     * so 65 of 353 openings stayed not-ready for ever (ORIGINATED:UNMET_NEED:field-delivery).
+     */
+    {
+      field: 'delivery',
+      ask:
+        'Say how the work is actually done, step by step, from the buyer’s order to the buyer accepting it: what is produced and ' +
+        'how it reaches the buyer, the access, accounts, licences, tools or equipment each step needs, and the inputs the customer ' +
+        'must supply — each from a published source (the buyer’s own brief, listing, terms or a comparable provider’s process) with its date.',
+    },
   ],
 };
 
