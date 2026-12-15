@@ -8,14 +8,17 @@
  *
  * - a once-a-minute housekeeping pass that never answers is detached at its own bound, recorded by name, and never
  *   started a second time beside itself, while the tick goes on to the fire path;
- * - a phase on the fire path that never answers ends the tick at its budget, recorded by phase, and the next tick runs
- *   the same phase again — no DISPATCH_TICK_STUCK, no DISPATCH_TICK_ABANDONED.
+ * - a phase on the fire path that does not answer ends the tick at its budget, recorded by phase — no
+ *   DISPATCH_TICK_STUCK, no DISPATCH_TICK_ABANDONED — and, because stopping waiting is not cancelling, the work it
+ *   stopped waiting for is detached: no later tick starts that phase beside it (each would hold another connection or
+ *   lock behind the first), they settle there at once, it is recorded once, and the phase runs again as soon as the
+ *   first run settles.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 
-const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0 }));
+const calls = vi.hoisted(() => ({ brainOnly: 0, settle: 0, backfill: 0, releaseHungSettle: (): void => undefined }));
 
 // A housekeeping pass that never answers.
 vi.mock('../server/services/bins/brainOnly.ts', () => ({
@@ -25,11 +28,14 @@ vi.mock('../server/services/bins/brainOnly.ts', () => ({
   },
 }));
 
-// A fire-path phase whose first call never answers and whose later calls do.
+// A fire-path phase whose first call does not answer until the test releases it, and whose later calls do.
 vi.mock('../server/services/dispatch/deliveryProof.ts', () => ({
   settleDeliveryProofs: () => {
     calls.settle += 1;
-    return calls.settle === 1 ? new Promise(() => undefined) : Promise.resolve([]);
+    if (calls.settle > 1) return Promise.resolve([]);
+    return new Promise((resolve) => {
+      calls.releaseHungSettle = () => resolve([]);
+    });
   },
 }));
 vi.mock('../server/services/dispatch/deliveryEvidence.ts', () => ({
@@ -43,6 +49,7 @@ import {
   DISPATCH_HOUSEKEEPING_PASS_MS,
   DISPATCH_TICK_BUDGET_MS,
   DISPATCH_TICK_STUCK_MS,
+  detachedDispatchPhases,
   dispatchTickPhase,
   startDispatcher,
   stopDispatcher,
@@ -72,7 +79,7 @@ describe('a dispatch tick is held to its budget', () => {
     expect(DISPATCH_HOUSEKEEPING_PASS_MS).toBeLessThan(DISPATCH_TICK_BUDGET_MS);
   });
 
-  it('detaches a hung housekeeping pass by name, ends a hung fire-path phase at the budget, and the next tick runs it', async () => {
+  it('detaches a hung housekeeping pass by name, ends a hung fire-path phase at the budget, never stacks it, and runs it again once it settles', async () => {
     await freshProject();
     const budgetMs = 4_000;
     const started = Date.now();
@@ -87,8 +94,23 @@ describe('a dispatch tick is held to its budget', () => {
     expect(Date.now() - started).toBeLessThan(DISPATCH_TICK_STUCK_MS);
     expect((await events('DISPATCH_TICK_BUDGET_SPENT'))[0]?.reason).toContain('delivery-proof');
 
-    // The next tick runs the same phase again and goes past it.
+    // The work the budget stopped waiting for is still running, so it is detached rather than forgotten.
+    expect(detachedDispatchPhases()).toContain('delivery-proof');
+    // Later ticks reach the phase and settle there without starting it beside the run still holding it: the refusal
+    // is recorded once, however many ticks reach it, and no second budget is spent waiting behind the same work.
+    expect(await until(async () => (await events('DISPATCH_PHASE_STILL_RUNNING')).length > 0, 10_000)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(calls.settle).toBe(1);
+    expect(calls.backfill).toBe(0);
+    const stillRunning = await events('DISPATCH_PHASE_STILL_RUNNING');
+    expect(stillRunning).toHaveLength(1);
+    expect(stillRunning[0]?.reason).toContain('delivery-proof');
+    expect(await events('DISPATCH_TICK_BUDGET_SPENT')).toHaveLength(1);
+
+    // Once the first run settles the phase is released, and the next tick runs it again and goes past it.
+    calls.releaseHungSettle();
     expect(await until(() => calls.settle >= 2 && calls.backfill >= 1, 15_000)).toBe(true);
+    expect(detachedDispatchPhases()).not.toContain('delivery-proof');
     // And the tick in flight settles: once the timer stops, the loop is idle rather than held.
     stopDispatcher();
     expect(await until(() => dispatchTickPhase() === 'idle', 15_000)).toBe(true);
