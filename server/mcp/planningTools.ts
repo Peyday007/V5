@@ -466,8 +466,9 @@ const reportTool: McpTool = {
     'outcome: a measured base rate or UNKNOWN), external waits, the calibration that would make an UNKNOWN known, and `whatIf` per ' +
     'real resource change (another session, more GPU concurrency, another GPU, another card or model, CPU) with its incremental cost. ' +
     'Every figure says whether it is MEASURED, DERIVED, FORECAST or UNKNOWN, and its source. ' +
-    'With objective_reading_id, read the stored checked objective receipt instead. Start at byte_offset 0 and follow nextByteOffset. ' +
-    'Decode data from base64 and concatenate the bytes before parsing UTF-8 JSON. Use the same sha256 across pages. Citation refs are not source snapshots.',
+    'With objective_reading_id, read the stored checked objective receipt instead. Small receipts return a JSON object in data. ' +
+    'For a base64-utf8-json export, start at byte_offset 0 and follow nextByteOffset, decoding and concatenating data before parsing UTF-8 JSON. ' +
+    'Use the same sha256 across pages. Citation refs are not source snapshots.',
   inputSchema: {
     type: 'object',
     properties: {

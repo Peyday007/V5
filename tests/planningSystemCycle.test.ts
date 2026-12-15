@@ -513,17 +513,25 @@ describe('the planning cycle on real Brain services', () => {
       const wire = JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
       expect(Buffer.byteLength(wire)).toBeLessThan(24 * 1024);
       return (result as unknown as { value: { objectiveReceipt: {
-        encoding: string; data: string; sha256: string; byteOffset: number; nextByteOffset: number | null; totalBytes: number;
-      } } }).value.objectiveReceipt;
+        sha256: string; byteOffset: number; nextByteOffset: number | null; totalBytes: number;
+      } & ({ encoding: 'json'; data: Record<string, unknown> } | { encoding: 'base64-utf8-json'; data: string }) } }).value.objectiveReceipt;
     };
     const readReceipt = async (readingId: string) => {
       const first = await readPage(readingId, 0);
+      if (first.encoding === 'json') {
+        const bytes = Buffer.from(JSON.stringify(first.data));
+        expect(first.nextByteOffset).toBeNull();
+        expect(bytes.length).toBe(first.totalBytes);
+        expect(createHash('sha256').update(bytes).digest('hex')).toBe(first.sha256);
+        return { value: first.data, pageCount: 1, totalBytes: first.totalBytes };
+      }
       expect(first.encoding).toBe('base64-utf8-json');
       const chunks = [Buffer.from(first.data, 'base64')];
       let next = first.nextByteOffset;
       while (next !== null) {
         const page = await readPage(readingId, next);
         expect(page.byteOffset).toBe(next);
+        if (page.encoding !== 'base64-utf8-json') throw new Error('An export page returned the wrong encoding');
         expect(page.sha256).toBe(first.sha256);
         expect(page.totalBytes).toBe(first.totalBytes);
         chunks.push(Buffer.from(page.data, 'base64'));
@@ -535,6 +543,8 @@ describe('the planning cycle on real Brain services', () => {
       return { value: JSON.parse(bytes.toString('utf8')), pageCount: chunks.length, totalBytes: first.totalBytes };
     };
     try {
+      const inline = await readPage(reading.id, 0);
+      expect(inline).toMatchObject({ encoding: 'json', nextByteOffset: null, data: { readingId: reading.id, checked: { strategy: checked } } });
       const result = await readReceipt(reading.id);
       expect(result.value).toMatchObject({
         goalId: goal.id, readingId: reading.id, interpretation, checkedStatus: 'SELECTED',
@@ -566,6 +576,7 @@ describe('the planning cycle on real Brain services', () => {
       };
       const { reading: later } = await insertObjectiveReading({ ...interrupted, readingKey: 'later-degraded-receipt' });
       expect(await readReceipt(reading.id)).toEqual(result);
+      expect((await readPage(later.id, 0)).encoding).toBe('base64-utf8-json');
       const degraded = await readReceipt(later.id);
       expect(degraded.totalBytes).toBeGreaterThan(256 * 1024);
       expect(degraded.pageCount).toBeGreaterThan(1);

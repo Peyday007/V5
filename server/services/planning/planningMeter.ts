@@ -396,6 +396,7 @@ export async function gpuReading(now: Date = new Date()): Promise<MeterInput['gp
   };
 }
 
+const OBJECTIVE_RECEIPT_INLINE_BYTES = 8 * 1024;
 const OBJECTIVE_RECEIPT_PAGE_BYTES = 12 * 1024;
 
 function retainedRejectedStrategy(reading: ObjectiveReadingRecord, critique: unknown[] | null, row: Partial<JudgedStrategy> | null) {
@@ -434,7 +435,7 @@ export async function readCheckedObjectiveReceipt(projectId: string, goalId: str
   const { interpretation } = reading;
   const hasInterpretation = interpretation && typeof interpretation === 'object' &&
     !Array.isArray(interpretation) && Object.keys(interpretation).length > 0;
-  const bytes = Buffer.from(JSON.stringify({
+  const receipt = {
     goalId,
     readingId: reading.id,
     readAt: reading.createdAt,
@@ -455,9 +456,11 @@ export async function readCheckedObjectiveReceipt(projectId: string, goalId: str
       deliverableReview: checked.deliverableReview ?? null,
     } : null,
     critique,
-  }), 'utf8');
+  };
+  const bytes = Buffer.from(JSON.stringify(receipt), 'utf8');
   if (byteOffset >= bytes.length) return { outOfRange: true } as const;
   const end = Math.min(byteOffset + OBJECTIVE_RECEIPT_PAGE_BYTES, bytes.length);
+  const inline = byteOffset === 0 && bytes.length <= OBJECTIVE_RECEIPT_INLINE_BYTES;
   return {
     goalId,
     readingId: reading.id,
@@ -465,8 +468,7 @@ export async function readCheckedObjectiveReceipt(projectId: string, goalId: str
     nextByteOffset: end < bytes.length ? end : null,
     totalBytes: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex'),
-    encoding: 'base64-utf8-json',
-    data: bytes.subarray(byteOffset, end).toString('base64'),
+    ...(inline ? { encoding: 'json', data: receipt } : { encoding: 'base64-utf8-json', data: bytes.subarray(byteOffset, end).toString('base64') }),
   };
 }
 
