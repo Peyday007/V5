@@ -162,14 +162,47 @@ describe('field-delivery: a delivery question whose research finished unanswered
     const trace: string[] = [];
     await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now: new Date(finished.getTime() + HOUR), dryRun: false, trace });
     expect(trace.some((line) => / delivery: asked/.test(line))).toBe(false);
+    // It reached the field and left it to the application pass, rather than never reaching it at all.
+    expect(trace.some((line) => / delivery: ended less than a day ago, or its finished research is with the application pass/.test(line))).toBe(true);
     const open = await deliveryNeeds(id, 'OPEN');
     expect(open.map((one) => one.id)).toEqual([first]);
   });
 
-  it('an opening whose delivery a source already established is not asked again', async () => {
-    const id = await opening('Already delivered the same way');
-    await recordCardFact({ projectId, opportunityId: id, field: 'delivery', kind: 'EVIDENCE', value: 'Remote: the buyer uploads the brief; the report is emailed', claimId: `clm_delivery_${id}`, decidedBy: 'BRAIN' });
-    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now: new Date(), dryRun: false });
-    expect((await deliveryNeeds(id)).map((one) => one.requestKey)).not.toContain(`question:${id}:delivery`);
+  it('an opening whose delivery a source already established is not asked again, while one beside it is', async () => {
+    /*
+     * The skip alone guards nothing: before the change the pass never reached the delivery field at all, so "not
+     * asked" held vacuously (repair-F3). Both openings here carry production's state — operate.ts's launched question,
+     * its research DONE a day ago — and the pass must reach the delivery field on both: re-asking the one nothing
+     * established, and recognising the other by its recorded fact rather than re-asking it.
+     */
+    const establishedTitle = 'Already delivered the same way';
+    const openTitle = 'Delivery never described';
+    const established = await opening(establishedTitle);
+    const open = await opening(openTitle);
+    const finished = new Date('2026-12-01T00:00:00.000Z');
+    const establishedNeed = await operateDeliveryQuestion(established, establishedTitle);
+    const openNeed = await operateDeliveryQuestion(open, openTitle);
+    await researchFinished(establishedNeed, finished);
+    await researchFinished(openNeed, finished);
+    await recordCardFact({ projectId, opportunityId: established, field: 'delivery', kind: 'EVIDENCE', value: 'Remote: the buyer uploads the brief; the report is emailed', claimId: `clm_delivery_${established}`, decidedBy: 'BRAIN' });
+    const trace: string[] = [];
+    await researchGoalPaths({
+      reading: reading([considered(established, ['FULFILMENT'], 10_000), considered(open, ['FULFILMENT'], 10_000)]),
+      projectId,
+      now: new Date(finished.getTime() + REASK_AFTER_MS + HOUR),
+      dryRun: false,
+      trace,
+      // operate.ts's other card questions on two openings already fill the busy-fleet cap of live path questions; idle
+      // research surfaces lift it, so the delivery field of both openings is reached in one pass.
+      spare: 4,
+    });
+    // The one nothing established is asked again (fails before the change: the pass never reached the field).
+    expect(trace.some((line) => line.startsWith(`Opening ${open}`) && / delivery: asked \(/.test(line))).toBe(true);
+    expect((await deliveryNeeds(open, 'OPEN')).map((one) => one.id)).not.toContain(openNeed);
+    // The established one reached the delivery field and was skipped because of its fact, not because nothing asks it.
+    expect(trace.some((line) => line.startsWith(`Opening ${established}`) && /delivery: already established \(Remote: the buyer uploads/.test(line))).toBe(true);
+    expect(trace.some((line) => line.startsWith(`Opening ${established}`) && / delivery: asked/.test(line))).toBe(false);
+    // Nothing new was raised on it, and its own question was not withdrawn to be asked again.
+    expect((await deliveryNeeds(established)).map((one) => [one.id, one.state])).toEqual([[establishedNeed, 'OPEN']]);
   });
 });
