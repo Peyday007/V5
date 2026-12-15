@@ -143,10 +143,26 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   const replacementResearch = await claimResearch(replacement!.id, replacementProducer!.workerId);
   expect(await releaseWork(replacementResearch, 'PRIVATE_REPLACEMENT_RESEARCH')).toMatchObject({ ok: true });
   await getDb().run('UPDATE work_items SET lease_expires_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', unrelatedResearch.workItemId]);
+  // Many newer terminal rows must neither displace the live producer nor grow the report.
+  for (let index = 0; index < 12; index += 1) {
+    const history = await enqueueWork({
+      projectId, orchestrationId, fragmentId: replacement!.id, workType: 'RESEARCH_FRAGMENT', createdByType: 'SYSTEM',
+    });
+    await cancelWork(history.id, 'Fixture bounds producer history');
+  }
+  // A malformed ledger row from another project may never supply the latest receipt.
+  await getDb().run(
+    `INSERT INTO work_leases (id, work_item_id, project_id, attempt_number, lease_generation, worker_id, claimed_at, expires_at)
+     VALUES ('wls_scope_fixture', ?, ?, 1, 100, ?, ?, ?)`,
+    [unrelatedResearch.workItemId, fixture.project.id, oldProducer.id, '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z'],
+  );
   const final = read();
+  expect(final).toContain('producer queue receipts 8 shown, 8 omitted');
+  expect(final.split('\n').filter((line) => /^      producer queue wki_/.test(line))).toHaveLength(8);
+  expect(final).not.toContain('latest lease generation 100');
   expect(final).toContain(`producer queue ${unrelatedResearch.workItemId} LEASED_EXPIRED · queue ready yes`);
   expect(final).toContain(`producer queue ${replacementResearch.workItemId} QUEUED · queue ready yes`);
-  const [producerLedger] = await listLeases(replacementResearch.workItemId);
+  const producerLedger = (await listLeases(replacementResearch.workItemId)).find((lease) => lease.projectId === projectId);
   expect(final).toContain(`latest lease generation 1 worker ${replacementProducer!.workerId} claimed ${producerLedger!.claimedAt}`);
   expect(final).toContain(`ended ${producerLedger!.endedAt} outcome RELEASED`);
   expect(final).not.toContain(replacementResearch.leaseId);
