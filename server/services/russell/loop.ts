@@ -4449,8 +4449,15 @@ export function createGoalPlanningPass(
       };
       return result;
     } catch (error) {
+      let failureKind: ReturnType<typeof classifyInfraFailure> = null;
+      try {
+        failureKind = classifyInfraFailure(error);
+      } catch {
+        // Thrown values may have unreadable properties. Preserve the original failure.
+      }
       goalPlanningRuntime.lastObjective = {
         at: new Date().toISOString(), outcome: 'THREW', read: null, goalId: null, verdict: null, skipped: null,
+        failureKind: failureKind ?? 'UNKNOWN',
       };
       throw error;
     }

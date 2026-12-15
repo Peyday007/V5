@@ -6,6 +6,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { getDb } from '../../db/database.ts';
+import type { InfraFailureKind } from '../../db/infra.ts';
 import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import type { DurationSample } from '../../domain/deadlinePlan.ts';
@@ -89,6 +90,7 @@ export const goalPlanningRuntime: {
   previousPass?: Readonly<PlanningPassReceipt>;
   lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
   lastObjective: {
+    failureKind?: InfraFailureKind | 'UNKNOWN';
     at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;
     verdict: string | null; skipped: string | null;
   } | null;
