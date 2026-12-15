@@ -246,6 +246,8 @@ export interface TickResult {
   unrouted: Record<string, number>;
   /** Registered Routines whose secret this deployment does not hold. */
   missingSecrets: number;
+  /** The phase in which this tick spent its budget, if it did; such a tick is a defect, not a clean settle. */
+  budgetSpentIn?: DispatchTickPhase;
 }
 
 /**
@@ -292,12 +294,32 @@ let lastModelOutputPass = 0;
  * phase that held it written down. The budget sits above production's slowest pass (about a minute) and below
  * `DISPATCH_TICK_STUCK_MS`, so the stuck/abandon supervision remains the backstop and should never be reached.
  *
+ * **The cause, reassessed from the production records (attempt 3, repair).** The stalls were not a statement that never
+ * answered. Every recorded occurrence settled by itself a little past the five-minute bound (45 of 45 recovered
+ * automatically; "held the loop 6 min"), and they cluster where `objectives/programs/execution-reliability/WORK-RECORD.md`
+ * §13–§15 observed them: in the hour after a restart (the 580/h re-arm wave) and inside the database-pressure episode.
+ * Each statement is bounded (`statement_timeout`, `query_timeout` = it + 15 s, a 10 s pool checkout), but a tick is not
+ * one statement: it is per-item loops — up to 200 bins through `ensureDispatchIntent`, every quarantine candidate, every
+ * burst intent — each item several bounded statements. Under pressure each takes seconds, and a sum of bounded waits
+ * with no deadline between them is unbounded: that is the held loop. Stopping *waiting* at the budget (attempt 3's first
+ * form, a `Promise.race`) does not fix it: the loop's work goes on issuing statements after the tick released the guard,
+ * beside the next tick — the overlap `tickOverlap.test.ts` forbids, and more of the pool pressure that made it slow.
+ *
+ * So the deadline is checked where the cause is: between items. `checkpoint` is called after every item of every
+ * per-item loop on the tick, and throws once the budget is spent, so the work itself stops — not only the wait for it.
+ * `step`, when the budget runs out with a phase in flight, waits `DISPATCH_STEP_GRACE_MS` (one item's statements) for
+ * that phase to reach its checkpoint and stop; only work that has no checkpoint (another module's single pass) is ever
+ * detached, and it is named as such. A tick that spends its budget is a defect, not a clean settle: it is reported to
+ * failure memory as `dispatch_tick_stuck` with its phase, and it does not resolve the open tick findings.
+ *
  * The once-a-minute housekeeping passes do not own the fire path, so each is bounded far tighter
  * (`DISPATCH_HOUSEKEEPING_PASS_MS`): one that overruns is recorded with its name and left to finish on its own, and the
  * same pass is not started again while that one is still running — a slow pass can neither hold the tick nor stack.
  */
 export const DISPATCH_TICK_BUDGET_MS = 3 * 60_000;
 export const DISPATCH_HOUSEKEEPING_PASS_MS = 60_000;
+/** How long a phase in flight at the budget is given to reach its next checkpoint and stop (one item's statements). */
+export const DISPATCH_STEP_GRACE_MS = 60_000;
 
 export type DispatchTickPhase =
   | 'idle'
@@ -328,7 +350,8 @@ export function dispatchTickPhase(): DispatchTickPhase {
 
 /** A tick's budget ran out in `phase`: the tick stops there and settles with what it did. */
 export class DispatchTickBudgetSpent extends Error {
-  constructor(readonly phase: DispatchTickPhase) {
+  /** Whether the phase's work stopped (it reached a checkpoint or settled), or was still running when the tick ended. */
+  constructor(readonly phase: DispatchTickPhase, readonly stopped = true) {
     super(`the dispatch tick spent its budget in phase ${phase}`);
     this.name = 'DispatchTickBudgetSpent';
   }
@@ -337,6 +360,8 @@ export class DispatchTickBudgetSpent extends Error {
 interface TickBudget {
   /** Run one phase of the tick; throws `DispatchTickBudgetSpent` if the budget is spent before or during it. */
   step<T>(phase: DispatchTickPhase, work: () => Promise<T>): Promise<T>;
+  /** Called after every item of a per-item loop: throws `DispatchTickBudgetSpent` once the budget is spent. */
+  checkpoint(phase: DispatchTickPhase): void;
   /** Run one housekeeping pass, bounded on its own; never throws, never holds the tick past its bound. */
   housekeeping(phase: DispatchTickPhase, work: () => Promise<unknown>): Promise<void>;
 }
@@ -379,14 +404,29 @@ function waitBounded<T>(
   });
 }
 
-function tickBudget(signal: AbortSignal | undefined, housekeepingPassMs: number): TickBudget {
+function tickBudget(signal: AbortSignal | undefined, housekeepingPassMs: number, stepGraceMs: number): TickBudget {
   return {
     async step(phase, work) {
       currentPhase = phase;
       if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
-      const outcome = await waitBounded(work(), signal, null);
-      if (!outcome.settled) throw new DispatchTickBudgetSpent(phase);
-      return outcome.value;
+      const running = work();
+      const outcome = await waitBounded(running, signal, null);
+      if (outcome.settled) return outcome.value;
+      // The budget ran out with this phase in flight. Its loops check the budget after every item, so it stops at its
+      // next checkpoint: wait (bounded) for that, rather than release the loop beside work still issuing statements.
+      const stopped = await waitBounded(
+        running.then(
+          () => undefined,
+          () => undefined,
+        ),
+        undefined,
+        stepGraceMs,
+      );
+      throw new DispatchTickBudgetSpent(phase, stopped.settled);
+    },
+    checkpoint(phase) {
+      currentPhase = phase;
+      if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
     },
     async housekeeping(phase, work) {
       currentPhase = phase;
@@ -417,20 +457,37 @@ function tickBudget(signal: AbortSignal | undefined, housekeepingPassMs: number)
 }
 
 export async function dispatchTick(
-  options: { burst?: number; projectIds?: string[]; signal?: AbortSignal; housekeepingPassMs?: number } = {},
+  options: {
+    burst?: number;
+    projectIds?: string[];
+    signal?: AbortSignal;
+    housekeepingPassMs?: number;
+    stepGraceMs?: number;
+  } = {},
 ): Promise<TickResult> {
   const result: TickResult = emptyTickResult();
-  const budget = tickBudget(options.signal, options.housekeepingPassMs ?? DISPATCH_HOUSEKEEPING_PASS_MS);
+  const budget = tickBudget(
+    options.signal,
+    options.housekeepingPassMs ?? DISPATCH_HOUSEKEEPING_PASS_MS,
+    options.stepGraceMs ?? DISPATCH_STEP_GRACE_MS,
+  );
   try {
     return await dispatchPass(options, result, budget);
   } catch (error) {
     if (!(error instanceof DispatchTickBudgetSpent)) throw error;
+    result.budgetSpentIn = error.phase;
+    const how = error.stopped ? 'its work stopped at a checkpoint' : 'its work had no checkpoint and was detached still running';
     await recordBinEvent({
       eventType: 'DISPATCH_TICK_BUDGET_SPENT',
       outcome: 'PARTIAL',
-      reason: `a dispatch tick spent its budget in phase ${error.phase}; it settled with its unclaimed intents left for the next tick`,
-      measures: { phase: error.phase, fired: result.fired, failed: result.failed },
+      reason: `a dispatch tick spent its budget in phase ${error.phase}; ${how}; it settled with its unclaimed intents left for the next tick`,
+      measures: { phase: error.phase, stopped: error.stopped ? 1 : 0, fired: result.fired, failed: result.failed },
     }).catch(() => undefined);
+    // Not a clean settle: the defect stays visible in failure memory, named by phase, for the next investigation.
+    reportTickDefect(
+      'dispatch_tick_stuck',
+      `A dispatch tick spent its budget in phase ${error.phase} (${how}).`,
+    );
     return result;
   } finally {
     currentPhase = 'idle';
@@ -700,6 +757,7 @@ async function dispatchPass(
     const unanswered = unansweredDue ? await unansweredFiresByRoutine() : new Map<string, number>();
     if (unansweredDue) unansweredMark = { newest: newestNoShow, at: Date.now() };
     for (const [routineId, count] of unanswered) {
+      budget.checkpoint('fleet-health');
       const verdict = shouldQuarantine({ consecutiveNoShows: count, consecutiveFailures: 0 });
       if (!verdict.quarantine) continue;
       const routine = await getRoutine(routineId);
@@ -714,6 +772,7 @@ async function dispatchPass(
       });
       if (moved) result.quarantinedForNoShow.push(routineId);
     }
+    budget.checkpoint('fleet-health');
 
     /*
      * The connector lifecycle, on the same tick: attribute OAuth clients and
@@ -732,6 +791,7 @@ async function dispatchPass(
         // Evidence, not a precondition. The next pass retries it.
       }
     }
+    budget.checkpoint('fleet-health');
     try {
       result.recoveredAfterReauth = await recoverReauthorizedSurfaces();
     } catch {
@@ -744,6 +804,7 @@ async function dispatchPass(
      * it was proven to run as. Evidence and derivations; neither may stop a
      * dispatch.
      */
+    budget.checkpoint('fleet-health');
     try {
       const { adoptSwitchedIdentities, quarantineWrongWorkerSurfaces, recoverRebindedSurfaces } = await import(
         '../fleet/arrivalIdentity.ts'
@@ -760,6 +821,7 @@ async function dispatchPass(
      * healthy connector lifts the quarantine Brain derived; one that proves
      * nothing attaches nothing and charges nothing. Cheap when none is live.
      */
+    budget.checkpoint('fleet-health');
     try {
       const { settleRecoveryProbes } = await import('../fleet/recoveryProbe.ts');
       await settleRecoveryProbes();
@@ -773,6 +835,7 @@ async function dispatchPass(
      * limit, a connector the owner already fixed) comes back without anybody
      * remembering to probe it. `services/fleet/autoRecovery.ts`.
      */
+    budget.checkpoint('fleet-health');
     try {
       const { autoProbeQuarantinedSurfaces } = await import('../fleet/autoRecovery.ts');
       result.autoProbe = await autoProbeQuarantinedSurfaces();
@@ -792,6 +855,8 @@ async function dispatchPass(
   // bin no worker is allowed to take burns an activation for nothing.
   await budget.step('ensure-intents', async () => {
     for (const bin of await listDispatchableBinHeads(200, { onlyWithoutIntent: true })) {
+      // After every bin, never between its read and its write: the rest of the page is the next tick's.
+      budget.checkpoint('ensure-intents');
       if (options.projectIds && !options.projectIds.includes(bin.projectId)) continue;
       if (await ensureDispatchIntent(bin)) result.intentsCreated += 1;
     }
@@ -1491,7 +1556,7 @@ function settle(tick: Promise<unknown>): void {
  */
 export function startDispatcher(
   intervalMs = DISPATCH_TICK_MS,
-  bounds: { budgetMs?: number; housekeepingPassMs?: number } = {},
+  bounds: { budgetMs?: number; housekeepingPassMs?: number; stepGraceMs?: number } = {},
 ): void {
   if (timer) return;
   timer = setInterval(() => {
@@ -1503,9 +1568,15 @@ export function startDispatcher(
     runningSince = Date.now();
     currentSettled = false;
     let failed = false;
+    let spent = false;
     const budget = startTickBudget(bounds.budgetMs ?? DISPATCH_TICK_BUDGET_MS);
     const signal = budget.controller.signal;
-    const tick: Promise<unknown> = withActivity('dispatch:tick', () => dispatchTick({ signal, housekeepingPassMs: bounds.housekeepingPassMs }))
+    const tick: Promise<unknown> = withActivity('dispatch:tick', () =>
+      dispatchTick({ signal, housekeepingPassMs: bounds.housekeepingPassMs, stepGraceMs: bounds.stepGraceMs }),
+    )
+      .then((outcome) => {
+        spent = outcome.budgetSpentIn !== undefined;
+      })
       .catch(async (error: unknown) => {
         failed = true;
         const reason = error instanceof Error ? error.message : String(error);
@@ -1516,7 +1587,8 @@ export function startDispatcher(
         running = false;
         budget.release();
         // Only the tick holding the loop speaks for it: an abandoned tick that wakes late proves nothing.
-        if (!failed && tick === current) resolveTickDefects();
+        // A tick that spent its budget did not settle cleanly: it resolves nothing.
+        if (!failed && !spent && tick === current) resolveTickDefects();
         settle(tick);
         // Supervision reads the database, so it runs when a tick settles, never beside a hung one (§129; 2026-12-02:
         // the coordinator's report-due check stacked statements behind a stuck tick and dispatchTickStuck saw them).
