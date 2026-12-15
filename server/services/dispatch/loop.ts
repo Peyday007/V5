@@ -857,8 +857,8 @@ async function dispatchPass(
    * nothing attaches nothing and charges nothing. Cheap when none is live.
    */
   try {
-    const { settleRecoveryProbes } = await budget.step('recovery-probes', () => import('../fleet/recoveryProbe.ts'));
-    await budget.step('recovery-probes', () => settleRecoveryProbes());
+    const { settleRecoveryProbes } = await budget.step('recovery-probes', async () => await import('../fleet/recoveryProbe.ts'));
+    await budget.step('recovery-probes', async () => await settleRecoveryProbes());
   } catch {
     // Evidence, not a precondition. The next pass retries it.
   }
