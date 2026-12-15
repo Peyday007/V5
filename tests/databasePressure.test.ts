@@ -208,6 +208,22 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     expect(throttleUnderPressure('goal-plans', now + SHEDDING_THROTTLE_INTERVAL_MS)).toBe('THROTTLED');
   });
 
+  it('records only a bounded category when an objective throws', async () => {
+    const errors = [
+      [new Error('(ECHECKOUTTIMEOUT) private provider request'), 'POOLER_CHECKOUT_TIMEOUT'],
+      [new Error('private objective contents'), 'UNKNOWN'],
+      [Object.defineProperty(new Error(), 'message', { get() { throw new Error('unreadable'); } }), 'UNKNOWN'],
+    ] as const;
+    for (const [error, failureKind] of errors) {
+      const run = createGoalPlanningPass(undefined, async () => { throw error; });
+      await expect(run({ objectiveRelief: true })).rejects.toBe(error);
+      expect(goalPlanningRuntime.lastObjective).toEqual({
+        at: expect.any(String), outcome: 'THREW', read: null, goalId: null,
+        verdict: null, skipped: null, failureKind,
+      });
+    }
+  });
+
   it('gives free-form planning a turn under sustained pressure without spending a second read', async () => {
     const calls: string[] = [];
     let due = true;
