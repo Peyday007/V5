@@ -10,7 +10,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { childArgs, failureReason, finishesWithin, goalsChildHeapMb, memoryDeferral, procAvailableMb, runBoundedChild, type MemoryGuard } from '../scripts/boundedChild.ts';
 import { checkGoals, planGoal, type ReadChildren } from '../scripts/goals.ts';
@@ -130,6 +130,54 @@ describe('the goals release check and plan, against children that stand in for t
     const out = io();
     expect(await checkGoals(['g-ok'], out)).toBe(true);
     expect(out.text().trimEnd().split('\n').at(-1)).toBe('GOALS: OK');
+  });
+
+  it('resumes an incomplete same-revision manifest without rechecking its terminal prefix', async () => {
+    const first = io();
+    const revision = 'a'.repeat(40);
+    const start = 5_000;
+    const clock = vi.fn()
+      .mockReturnValueOnce(start)
+      .mockReturnValueOnce(start + 1)
+      .mockReturnValue(start + 26 * 60_000);
+    expect(await checkGoals([], first, { revision, now: clock })).toBe(false);
+    expect(first.text()).toContain('GOALS: INTEGRITY INCOMPLETE');
+    const receipt = /^GOALS_INTEGRITY_CHECKPOINT (.*)$/m.exec(first.text())?.[1];
+    expect(receipt).toBeDefined();
+
+    const changed = io();
+    expect(await checkGoals([], changed, { revision: 'b'.repeat(40), resume: receipt })).toBe(false);
+    expect(changed.text()).not.toContain('INTEGRITY g-oom');
+
+    const resumed = io();
+    expect(await checkGoals([], resumed, { revision, resume: receipt })).toBe(false);
+    expect(resumed.text()).not.toContain('INTEGRITY g-ok OK check');
+    expect(resumed.text()).toMatch(/^INTEGRITY g-oom ERROR .*/m);
+    expect(resumed.text()).toContain('INTEGRITY g-after OK check');
+    expect(resumed.text().trimEnd().split('\n').at(-1)).toBe('GOALS: INTEGRITY FAILED');
+  });
+
+  it.each(['OK', 'FAILED'] as const)('requires a full manifest and retains %s from a previous slice', async (status) => {
+    const revision = 'a'.repeat(40);
+    const checkpoint = { revision, ids: ['g-ok', 'g-after'], results: [status] };
+    const out = io();
+    expect(await checkGoals([], out, { revision, resume: JSON.stringify(checkpoint) })).toBe(status === 'OK');
+    expect(out.text()).not.toContain('INTEGRITY g-ok OK check');
+    expect(out.text()).toContain('INTEGRITY g-after OK check');
+    expect(out.text()).toContain(`GOALS_INTEGRITY_COVERAGE ${JSON.stringify({ ...checkpoint, results: [status, 'OK'] })}`);
+    expect(out.text().trimEnd().split('\n').at(-1)).toBe(status === 'OK' ? 'GOALS: OK' : 'GOALS: INTEGRITY FAILED');
+  });
+
+  it('retains a memory-deferred goal as incomplete without losing the existing failure', async () => {
+    const revision = 'a'.repeat(40);
+    const resume = JSON.stringify({ revision, ids: ['g-oom', 'g-after'], results: ['FAILED'] });
+    const out = Object.assign(io(), {
+      memoryGuard: { availableMb: () => 0, headroomMb: 1, waitMs: 0, sacrifice: () => undefined },
+    });
+    expect(await checkGoals([], out, { revision, resume })).toBe(false);
+    expect(out.text()).toContain('INTEGRITY g-after INCOMPLETE deferred:');
+    expect(out.text()).toContain(`GOALS_INTEGRITY_CHECKPOINT ${resume}`);
+    expect(out.text().trimEnd().split('\n').at(-1)).toBe('GOALS: INTEGRITY INCOMPLETE');
   });
 
   it('fails a plan read that outgrew its heap, saying so', async () => {
