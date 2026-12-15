@@ -576,7 +576,13 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
         projectIds.length !== 1 || projectIds[0] !== SYSTEM_COMMERCIAL_PROJECT_ID)) {
     return [];
   }
-  const tier = input.standingVerifierFallback ? cachedLiveGoalWorkItemClause() : await liveGoalWorkItemClause();
+  // An explicit packet makes this tier constant throughout the ranked page.
+  // Keep the standing fallback's cache requirement and global cross-packet ordering.
+  const tier = input.standingVerifierFallback
+    ? cachedLiveGoalWorkItemClause()
+    : input.orchestrationId
+      ? { sql: '(1 = 0)', params: [] }
+      : await liveGoalWorkItemClause();
   if (!tier) {
     input.onStandingVerifierRead?.('cacheMiss');
     return [];
