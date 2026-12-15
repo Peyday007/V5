@@ -32,6 +32,14 @@ import {
   takeOne,
 } from '../server/services/freeLane/worker.ts';
 import { resetSearchState } from '../server/services/sources/discover.ts';
+import {
+  controlStep,
+  HOLD_RESUME_STAGGER_MS,
+  IDLE_SLEEP_MS,
+  slotPauseMs,
+  startAdaptivePool,
+  stopAdaptivePool,
+} from '../server/services/freeLane/capacity.ts';
 import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 
@@ -122,6 +130,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  stopAdaptivePool();
   vi.restoreAllMocks();
   resetBrainHold();
   resetSearchState();
@@ -326,5 +335,88 @@ describe('the free lane under a saturated Brain database pool', () => {
     // A statement whose outcome is unknown still holds new claims (it is never retried: invariant 26).
     resetBrainHold();
     expect(noteBrainUnavailable(new Error('The database did not answer in time.'), t0)).toBe(true);
+  });
+  it('pauses a slot for the hold in force, staggered by slot, and only outside a hold for the idle or claimed cases', () => {
+    // Outside a hold nothing changes: an empty pass sleeps the idle interval, a claimed one goes straight on.
+    expect(slotPauseMs({ claimed: false, holdRemainingMs: 0, slot: 0 })).toBe(IDLE_SLEEP_MS);
+    expect(slotPauseMs({ claimed: true, holdRemainingMs: 0, slot: 7 })).toBe(0);
+    // Inside a hold every slot waits it out — a slot that just finished a job too — and they resume apart.
+    const hold = 4 * BRAIN_HOLD_MS;
+    for (const claimed of [false, true]) {
+      expect(Array.from({ length: 4 }, (_, slot) => slotPauseMs({ claimed, holdRemainingMs: hold, slot })))
+        .toEqual([0, 1, 2, 3].map((k) => hold + k * HOLD_RESUME_STAGGER_MS));
+    }
+    // The stagger never adds more than one idle interval, and a negative index is read as the first slot.
+    expect(slotPauseMs({ claimed: false, holdRemainingMs: hold, slot: 10_000 })).toBe(hold + IDLE_SLEEP_MS);
+    expect(slotPauseMs({ claimed: false, holdRemainingMs: hold, slot: -3 })).toBe(hold);
+    // A hold longer than the old fixed sleep is waited out in full (the round-1 finding: it was not).
+    expect(slotPauseMs({ claimed: false, holdRemainingMs: BRAIN_HOLD_MAX_MS, slot: 0 })).toBeGreaterThan(IDLE_SLEEP_MS);
+  });
+
+  it('keeps every running slot of the adaptive pool asleep until the hold ends, then resumes them staggered', async () => {
+    await fragmentQueued(1);
+    await fragmentQueued(2);
+    await fragmentQueued(3);
+    // Holds that already ended into a pool still full: the next one is the longest, well past the old fixed sleep.
+    let past = Date.now() - 10 * BRAIN_HOLD_MAX_MS;
+    for (let k = 0; k < 3; k += 1) {
+      noteBrainUnavailable(new Error(POOL_FULL), past);
+      past += brainHoldRemainingMs(past);
+    }
+    expect(brainHoldStreakCount()).toBe(3);
+    expect(brainHoldRemainingMs()).toBe(0);
+
+    let claimPasses = 0;
+    const claim = vi.spyOn(queue, 'claimWork').mockImplementation(async () => {
+      claimPasses += 1;
+      throw new Error(POOL_FULL);
+    });
+    // A slot's sleep is the only long timer the lane sets; record it with when it was set instead of running it.
+    const realSetTimeout = globalThis.setTimeout;
+    const sleeps: Array<{ at: number; delay: number; wake: () => void }> = [];
+    const recording = ((fn: () => void, delay?: number, ...rest: unknown[]) => {
+      if ((delay ?? 0) > 10_000) {
+        sleeps.push({ at: Date.now(), delay: delay!, wake: fn });
+        return { unref() { return this; }, ref() { return this; }, hasRef: () => false, refresh() { return this; }, [Symbol.toPrimitive]: () => 0 };
+      }
+      return realSetTimeout(fn, delay, ...rest);
+    }) as unknown as typeof setTimeout;
+    globalThis.setTimeout = recording;
+    try {
+      startAdaptivePool({
+        completer, fetchSource, search: async () => [], config: CONFIG,
+        pressure: () => ({ db: false, lagMs: 0, cpu: 0 }), poolMax: null, grants: async () => [], stageReading: async () => null,
+      }, 60_000);
+      await vi.waitFor(async () => {
+        expect((await controlStep())?.models.every((m) => m.running > 0 && m.busy === 0)).toBe(true);
+        expect(sleeps.length).toBeGreaterThanOrEqual(2);
+      }, { timeout: 10_000 });
+
+      // The pool met the full database: the lane is held for the longest hold, not the old fixed sleep.
+      const heldUntil = Date.now() + brainHoldRemainingMs();
+      expect(brainHoldRemainingMs()).toBeGreaterThan(IDLE_SLEEP_MS);
+      // No slot wakes before the hold ends, and the slots wake apart rather than together.
+      for (const s of sleeps) expect(s.at + s.delay).toBeGreaterThanOrEqual(heldUntil - 5);
+      const offsets = new Set(sleeps.map((s) => Math.round((s.at + s.delay - heldUntil) / HOLD_RESUME_STAGGER_MS)));
+      expect(offsets.size).toBeGreaterThan(1);
+      // While every slot sleeps the hold out, the saturated pool is asked for nothing more.
+      const passesAtHold = claimPasses;
+      expect(passesAtHold).toBeGreaterThan(0);
+      await controlStep();
+      expect(claimPasses).toBe(passesAtHold);
+
+      // The hold ends with Brain answering: the slots wake and claim the waiting items again.
+      claim.mockRestore();
+      resetBrainHold();
+      const before = sleeps.length;
+      for (const s of sleeps.slice(0, before)) s.wake();
+      await vi.waitFor(async () => {
+        const leased = await getDb().all<{ n: number }>("SELECT COUNT(*) AS n FROM work_items WHERE lease_generation > 0", []);
+        expect(Number(leased[0]!.n)).toBeGreaterThan(0);
+      }, { timeout: 10_000 });
+    } finally {
+      stopAdaptivePool();
+      globalThis.setTimeout = realSetTimeout;
+    }
   });
 });

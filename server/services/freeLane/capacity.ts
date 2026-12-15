@@ -63,7 +63,7 @@ export const MIN_TARGET = 1;
 const START_TARGET = 2;
 const WINDOW_MS = 3 * 60_000;
 const CONTROL_MS = 30_000;
-const IDLE_SLEEP_MS = 20_000;
+export const IDLE_SLEEP_MS = 20_000;
 /** Mean event-loop lag over a control window above which every model's slots halve. */
 export const LAG_SHRINK_MS = 1_000;
 /**
