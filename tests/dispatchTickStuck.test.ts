@@ -11,6 +11,37 @@ import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { DISPATCH_TICK_ABANDON_MS, DISPATCH_TICK_STUCK_MS, startDispatcher, stopDispatcher } from '../server/services/dispatch/loop.ts';
 
+/**
+ * Every module the tick loads lazily, loaded before the clock is faked. A first-time module load is real I/O that the
+ * faked clock does not drive: one left to a tick after the abandonment could still be loading when the closing window
+ * ran out, or two ticks' first loads of modules that import each other waited on each other, so the clean settle that
+ * closes the findings was never observed (a 30 s timeout on the base commit as well).
+ */
+async function preloadTickModules(): Promise<void> {
+  // One at a time: concurrent first loads of modules that import each other can wait on each other in the test runner.
+  for (const load of [
+    () => import('../server/repos/bins.ts'),
+    () => import('../server/repos/workQueue.ts'),
+    () => import('../server/services/bins/brainOnly.ts'),
+    () => import('../server/services/coordinator/coordinator.ts'),
+    () => import('../server/services/factory/program/unblock.ts'),
+    () => import('../server/services/factory/stranded.ts'),
+    () => import('../server/services/failureMemory/guard.ts'),
+    () => import('../server/services/fleet/autoRecovery.ts'),
+    () => import('../server/services/fleet/connectorBinding.ts'),
+    () => import('../server/services/fleet/recoveryProbe.ts'),
+    () => import('../server/services/freeLane/coverage.ts'),
+    () => import('../server/services/improvement/activation.ts'),
+    () => import('../server/services/infra/incidents.ts'),
+    () => import('../server/services/research/auditAdmission.ts'),
+    () => import('../server/services/dispatch/deliveryEvidence.ts'),
+    () => import('../server/services/dispatch/deliveryProof.ts'),
+    () => import('../server/services/dispatch/scaler.ts'),
+  ]) {
+    await load();
+  }
+}
+
 afterEach(() => {
   stopDispatcher();
   vi.useRealTimers();
@@ -20,6 +51,7 @@ afterEach(() => {
 describe('a dispatch tick that never settles', () => {
   it('is recorded once as stuck, holds the guard while it may still be slow, and is abandoned past the hung bound', async () => {
     await freshProject();
+    await preloadTickModules();
     const db = getDb();
     const original = db.all.bind(db);
     let hung = false;
