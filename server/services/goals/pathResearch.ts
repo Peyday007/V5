@@ -250,9 +250,10 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
     },
     /*
      * How the work is actually done is the card's load-bearing `delivery` field (card.ts, owner BRAIN_RESEARCH), and its
-     * answer lands on `delivery_method` through the evidence gate (answers.ts COLUMN). With no question here the field
-     * had no research path at all: operate.ts raised "Delivery for …" on every opening and nothing could ever answer it,
-     * so 65 of 353 openings stayed not-ready for ever (ORIGINATED:UNMET_NEED:field-delivery).
+     * answer lands on `delivery_method` through the evidence gate (answers.ts COLUMN). operate.ts already raises
+     * "Delivery for …" under this same key (`questionKey(opening, 'delivery')`) and `startDependentWork` launches it once.
+     * This entry is not a second route: it lets this pass find that one question when its research has ended without an
+     * answer (`endedWithoutAnswer`) and ask it again by the next method, under the same key, withdrawing the stale one.
      */
     {
       field: 'delivery',
@@ -688,12 +689,20 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
 }
 
 /**
- * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
+ *
+ * A DONE mission's open question is the application pass's (`applyResearchAnswers`) for REASK_AFTER_MS, and no longer.
+ * That pass runs every tick and resolves the need the moment a gated claim lands on the card; a question still OPEN a
+ * day after its mission finished is one the pass left open — nothing it found supports an answer, or every claim was
+ * refused. Nothing else ever asks it again: `startDependentWork` launches a need once, and operate.ts raises nothing on
+ * a key that is still open. So this returned null for it for ever, and every card field asked that way stayed blank
+ * beside a finished mission (ORIGINATED:UNMET_NEED:field-delivery — "Delivery for …" open on 65 of 353 openings, each
+ * asked once, its research DONE, never asked again). It is now an ending like a failed mission's: the next method
+ * (`nextApproach`) asks it differently, bounded by MAX_ASKINGS on unchanged evidence, and the evidence gate is unchanged.
  */
 async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
+  if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
   return { reason: ending.reason };
 }
