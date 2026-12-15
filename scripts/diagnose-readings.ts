@@ -488,6 +488,7 @@ async function liveness(): Promise<void> {
   console.log(`DIAGNOSE: liveness ${rows.length} process(es)`);
   const newest = rows[0];
   let latestTurns: unknown[] | null = null;
+  let latestProducerAdmissions: unknown[] | null = null;
   for (const row of rows) {
     const lived = Math.round((Date.parse(row.alive_at) - Date.parse(row.started_at)) / 60_000);
     console.log(`  ${row.instance_id} started ${row.started_at} last alive ${row.alive_at} (${lived} min)`);
@@ -507,6 +508,9 @@ async function liveness(): Promise<void> {
         console.log(`    standingVerifierAdmission: ${JSON.stringify(witness)}`);
       }
     }
+    if (row === newest && Array.isArray(readings['standingProducerAdmission'])) {
+      latestProducerAdmissions = readings['standingProducerAdmission'];
+    }
     if (row === newest && Array.isArray(readings['standingVerifierTurns'])) {
       latestTurns = readings['standingVerifierTurns'];
     }
@@ -516,6 +520,10 @@ async function liveness(): Promise<void> {
   }
   // Keep the current pre-offer evidence within the workflow's tail even when
   // older processes have full admission lists. Zero turns is a valid reading.
+  if (newest && latestProducerAdmissions) {
+    console.log(`  standingProducerAdmission: ${newest.instance_id} last alive ${newest.alive_at} (${latestProducerAdmissions.length} item/worker witness(es))`);
+    for (const witness of latestProducerAdmissions) console.log(`    standingProducerAdmission: ${JSON.stringify(witness)}`);
+  }
   if (newest && latestTurns) {
     console.log(`  standingVerifierTurns: ${newest.instance_id} last alive ${newest.alive_at} (${latestTurns.length} role reading(s))`);
     for (const turn of latestTurns) console.log(`    standingVerifierTurn: ${JSON.stringify(turn)}`);

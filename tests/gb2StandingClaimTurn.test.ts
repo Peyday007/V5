@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { getLayer } from '../server/repos/layers.ts';
 import { registerRunArtifact, targetVersionForRun } from '../server/services/runArtifacts.ts';
 import { freeLaneSkips } from '../server/services/freeLane/worker.ts';
 import { createProject, getProject } from '../server/repos/projects.ts';
 import { cancelWork } from '../server/repos/workQueue.ts';
-import { standingVerifierAdmissionReadings, standingVerifierTurnReadings } from '../server/services/freeLane/worker.ts';
+import { standingProducerAdmissionReadings, standingVerifierAdmissionReadings, standingVerifierTurnReadings } from '../server/services/freeLane/worker.ts';
 import { processReadings } from '../server/services/infra/incidents.ts';
 import { setTimeout as waitForAsyncWork } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ import { advancePacket, concludeUnworkablePackets } from '../server/services/res
 import { judgeCandidate } from '../server/services/russell/planning.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 import { resetSearchState, SEARCH_OUTAGE_FRAGMENTS, webSearch } from '../server/services/sources/discover.ts';
-import { freshProject, teardown } from './helpers.ts';
+import { freshProject, teardown, testDatabaseKind } from './helpers.ts';
 import { createWorker } from '../server/repos/identity.ts';
 import { getMissionByOrchestration } from '../server/repos/russellMissions.ts';
 import { getReservation, revokeGoal } from '../server/repos/russellAuthority.ts';
@@ -42,6 +43,33 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await teardown();
 });
+
+it.skipIf(testDatabaseKind !== 'sqlite')('retains current standing producer witnesses and turn counters in the liveness workflow tail', async () => {
+  await freshProject();
+  const witnesses = Array.from({ length: 32 }, (_, index) => ({ workItemId: `wki_current_${index}`, stage: 'REFUSED' }));
+  const turns = Array.from({ length: 4 }, (_, index) => ({ workerIndex: index, producerScans: index + 1 }));
+  const db = getDb();
+  for (let index = 1; index <= 6; index += 1) {
+    const at = `2026-12-0${index}T00:00:00.000Z`;
+    const readings = index === 6 ? { standingProducerAdmission: witnesses, standingVerifierTurns: turns } : {
+      standingProducerAdmission: [{ workItemId: 'wki_historical_producer' }],
+      standingVerifierAdmission: Array.from({ length: 32 }, () => ({ workItemId: 'wki_historical_verifier' })),
+    };
+    await db.run('INSERT INTO runtime_liveness (instance_id, started_at, alive_at, readings) VALUES (?, ?, ?, ?)',
+      [`fixture-${index}`, at, at, JSON.stringify(readings)]);
+  }
+  const file = (await db.all<{ file: string }>('PRAGMA database_list')).find((row) => row.file)!.file;
+  const lines = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/diagnose-readings.ts', 'liveness'], {
+    env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file, BRAIN_STORAGE_PROVIDER: 'local' },
+    encoding: 'utf8', timeout: 15_000,
+  }).trimEnd().split('\n');
+  expect(lines.length).toBeGreaterThan(60);
+  const tail = lines.slice(-60).join('\n');
+  expect(tail).toContain('standingProducerAdmission: fixture-6');
+  expect(tail).not.toContain('wki_historical_producer');
+  for (const witness of witnesses) expect(tail).toContain(`standingProducerAdmission: ${JSON.stringify(witness)}`);
+  for (const turn of turns) expect(tail).toContain(`standingVerifierTurn: ${JSON.stringify(turn)}`);
+}, 30_000);
 
 it('distinguishes a missing bounded rank snapshot from an empty standing SQL page', async () => {
   await freshProject();
@@ -174,6 +202,8 @@ async function checkStandingResearchTurn(purpose: 'BOOTSTRAP' | 'SCAN') {
   );
   try {
     const ordinaryTurn = await takeOne(input);
+    expect(standingProducerAdmissionReadings().find((entry) => entry.workItemId === reserved.bootstrap.id)).toBeUndefined();
+
     expect(ordinaryTurn.claimed).toMatchObject({ projectId, leaseGeneration: 1 });
     expect(ordinary.map((item) => item.id)).toContain(ordinaryTurn.claimed!.workItemId);
     expect(standingVerifierTurnReadings()).toContainEqual(expect.objectContaining({
@@ -218,6 +248,32 @@ async function checkStandingResearchTurn(purpose: 'BOOTSTRAP' | 'SCAN') {
   const nextTurn = await takeOne(input);
   expect(nextTurn.claimed).toMatchObject({ projectId });
   expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ leaseGeneration: 1 });
+  if (purpose === 'SCAN') {
+    vi.spyOn(Date, 'now').mockImplementation(() => actualNow() + startOffset + 6 * 60_000);
+    await db.run("UPDATE work_items SET state = 'QUEUED', available_at = ? WHERE id = ?", ['2000-01-01T00:00:00.000Z', reserved.bootstrap.id]);
+    const producerTurn = () => standingVerifierTurnReadings().find((entry) => entry.workerIndex === 0 && !entry.spillover)!;
+    const heldBefore = producerTurn().producerTurnsWithStandingRoomHeld;
+    const capacityBefore = producerTurn().producerTurnsWithoutSearchRoom;
+    const scannedBefore = producerTurn().producerScans;
+    expect(await useStandingFragmentOpportunity(() => true, 30_000, async () => {
+      await takeOne(input);
+      return true;
+    })).toBe(true);
+    expect(producerTurn().producerTurnsWithStandingRoomHeld).toBe(heldBefore + 1);
+    expect(producerTurn().producerTurnsWithoutSearchRoom).toBe(capacityBefore);
+    expect(producerTurn().producerScans).toBe(scannedBefore);
+    for (let failure = 0; failure < ROUTE_FAILURE_LIMIT; failure += 1) {
+      recordRouteOutcome('free-fixture', { ok: false, why: 'model call failed [provider availability]: fixture hold' });
+    }
+    await takeOne(input);
+    expect(standingProducerAdmissionReadings()).toContainEqual(expect.objectContaining({
+      workItemId: reserved.bootstrap.id, leaseGeneration: 1, stage: 'REFUSED', reason: 'ROUTE_HELD_OR_COOLING',
+    }));
+    const ownTurn = standingVerifierTurnReadings().find((entry) => entry.workerIndex === 0 && !entry.spillover);
+    expect(ownTurn?.producerTurns).toBeGreaterThan(0);
+    expect(ownTurn?.producerScans).toBeGreaterThan(0);
+    resetRouteHealth();
+  }
 }
 
 async function ordinaryResearch(projectId: string, layerId: string) {

@@ -3399,6 +3399,9 @@ export function freeLaneSkips(): Record<string, number> {
 }
 
 type StandingVerifierAdmissionRefusal =
+  | 'SEARCH_CAPACITY'
+  | 'STANDING_ROOM_HELD'
+  | 'NO_PRODUCER_ROLE'
   | 'OTHER_ROLE'
   | 'NO_AUTHORIZED_ROUTE'
   | 'NO_INDEPENDENT_MODEL'
@@ -3428,24 +3431,30 @@ type StandingVerifierAdmissionReading = StandingVerifierAdmissionDecision & {
 const STANDING_VERIFIER_READING_LIMIT = 32;
 const standingVerifierReadings = new Map<string, StandingVerifierAdmissionReading>();
 
-function noteStandingVerifierAdmission(
-  item: WorkItemRow, workerId: string, spillover: boolean, decision: StandingVerifierAdmissionDecision, route?: string,
+const standingProducerReadings = new Map<string, StandingVerifierAdmissionReading>();
+
+function noteStandingAdmission(
+  readings: Map<string, StandingVerifierAdmissionReading>, item: WorkItemRow, workerId: string, spillover: boolean, decision: StandingVerifierAdmissionDecision, route?: string,
 ): void {
   const key = `${item.id}|${workerId}`;
-  if ((standingVerifierReadings.get(key)?.leaseGeneration ?? -1) > item.lease_generation) return;
-  standingVerifierReadings.delete(key);
-  standingVerifierReadings.set(key, {
+  if ((readings.get(key)?.leaseGeneration ?? -1) > item.lease_generation) return;
+  readings.delete(key);
+  readings.set(key, {
     ...decision, workItemId: item.id, leaseGeneration: item.lease_generation,
     workerId, spillover, route, at: new Date().toISOString(),
   });
-  if (standingVerifierReadings.size > STANDING_VERIFIER_READING_LIMIT) {
-    const oldest = standingVerifierReadings.keys().next();
-    if (!oldest.done) standingVerifierReadings.delete(oldest.value);
+  if (readings.size > STANDING_VERIFIER_READING_LIMIT) {
+    const oldest = readings.keys().next();
+    if (!oldest.done) readings.delete(oldest.value);
   }
 }
 
 export function standingVerifierAdmissionReadings(): StandingVerifierAdmissionReading[] {
   return [...standingVerifierReadings.values()].reverse();
+}
+
+export function standingProducerAdmissionReadings(): StandingVerifierAdmissionReading[] {
+  return [...standingProducerReadings.values()].reverse();
 }
 
 // Four process-lifetime entries: each native worker's own and spillover turn.
@@ -3472,6 +3481,12 @@ interface VerifierTurnMeter {
   standingOnlyVerifyReads: { cacheMiss: number; empty: number; rows: number; transientFailure: number };
   verifierOffers: number;
   standingVerifierOffers: number;
+  // Turn-wide readings. No exact-item conclusion follows from an absent witness.
+  producerTurns: number;
+  producerScans: number;
+  producerTurnsWithoutReadyType: number;
+  producerTurnsWithoutSearchRoom: number;
+  producerTurnsWithStandingRoomHeld: number;
   otherClaimsBeforeVerify: number;
   failuresBeforeVerify: number;
   lastFailureBeforeVerify: VerifierTurnStage | null;
@@ -3497,6 +3512,7 @@ function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: 
     workerIndex, spillover, turns: 0, verifyScans: 0, verifyScansCompleted: 0,
     standingScopedVerifyScans: 0, filteredVerifyScans: 0, standingOnlyVerifyScans: 0,
     standingOnlyVerifyReads: { cacheMiss: 0, empty: 0, rows: 0, transientFailure: 0 }, verifierOffers: 0, standingVerifierOffers: 0,
+    producerTurns: 0, producerScans: 0, producerTurnsWithoutReadyType: 0, producerTurnsWithoutSearchRoom: 0, producerTurnsWithStandingRoomHeld: 0,
     otherClaimsBeforeVerify: 0, failuresBeforeVerify: 0, lastFailureBeforeVerify: null, latest: turn,
   };
   meter.turns += 1;
@@ -4093,12 +4109,16 @@ async function takeOneWith(
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
     const standingCheck = systemCommercial && checkingRole(item);
+    const standingFragment = systemCommercial && item.work_type === 'RESEARCH_FRAGMENT';
     if (reading && item.work_type === 'RESEARCH_VERIFY') {
       reading.meter.verifierOffers += 1;
       if (standingVerifier) reading.meter.standingVerifierOffers += 1;
     }
     const observe = (decision: StandingVerifierAdmissionDecision, route?: string) => {
-      if (standingVerifier) noteStandingVerifierAdmission(item, worker.workerId, input.spillover === true, decision, route);
+      if (standingVerifier || standingFragment) {
+        noteStandingAdmission(standingVerifier ? standingVerifierReadings : standingProducerReadings,
+          item, worker.workerId, input.spillover === true, decision, route);
+      }
     };
     const refuse = (reason: string, witness: StandingVerifierAdmissionRefusal, route?: string) => {
       observe({ stage: 'REFUSED', reason: witness }, route);
@@ -4121,12 +4141,11 @@ async function takeOneWith(
     const preferredRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
     if (!preferredRoute) return refuse('no authorized free model route for system commercial discovery', 'NO_AUTHORIZED_ROUTE');
     const isFragment = item.work_type === 'RESEARCH_FRAGMENT';
-    const standingFragment = systemCommercial && isFragment;
     if (standingFragment && !canResearchStanding) {
-      return { ok: false, reason: 'standing research requires a reserved independent free verifier' };
+      return refuse('standing research requires a reserved independent free verifier', 'NO_PRODUCER_ROLE');
     }
     if (isFragment && !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
-      return { ok: false, reason: SEARCH_CANNOT_FEED };
+      return refuse(SEARCH_CANNOT_FEED, 'SEARCH_CAPACITY');
     }
     /*
      * Another model takes this item only if it could take it now: its route not
@@ -4263,9 +4282,9 @@ async function takeOneWith(
       // Recheck after the awaited rules and reserve before the queue CAS so
       // concurrent claimants cannot all use the same remaining search room.
       if (isFragment) {
-        if (standingFragmentOpportunity?.active() ||
-            !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
-          return { ok: false, reason: SEARCH_CANNOT_FEED };
+        if (standingFragmentOpportunity?.active()) return refuse(SEARCH_CANNOT_FEED, 'STANDING_ROOM_HELD');
+        if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
+          return refuse(SEARCH_CANNOT_FEED, 'SEARCH_CAPACITY');
         }
         fragmentSlot.held = true;
         fragmentsInFlight += 1;
@@ -4312,6 +4331,7 @@ async function takeOneWith(
     });
     const scan = async (excludeResearchProducer = false) => {
       const verifying = types.includes('RESEARCH_VERIFY');
+      if (reading && standingScope && canResearchStanding && types.includes('RESEARCH_FRAGMENT')) reading.meter.producerScans += 1;
       if (reading) {
         reading.turn.stage = 'ASK';
         if (verifying) {
@@ -4359,10 +4379,17 @@ async function takeOneWith(
   // the free lane's compute and not only bins (RES-07, review F1).
   const shifts = await researchShiftsInForce();
   // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
-  const fragmentsFed = !standingFragmentOpportunity?.active() && fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
+  const standingRoomHeld = standingFragmentOpportunity?.active() === true;
+  const fragmentsFed = !standingRoomHeld && fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
   if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
     const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
     skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
+  }
+  if (reading && standingScope && canResearchStanding) {
+    reading.meter.producerTurns += 1;
+    if (!waiting.has('RESEARCH_FRAGMENT')) reading.meter.producerTurnsWithoutReadyType += 1;
+    else if (standingRoomHeld) reading.meter.producerTurnsWithStandingRoomHeld += 1;
+    else if (!fragmentsFed) reading.meter.producerTurnsWithoutSearchRoom += 1;
   }
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
