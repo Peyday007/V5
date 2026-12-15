@@ -37,6 +37,8 @@ import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions } from '../cash/operate.ts';
+import { isTestFirstPlay } from '../cash/tier.ts';
+import type { CashOpportunity } from '../../domain/types.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
@@ -254,15 +256,40 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
      * had no research path at all: operate.ts raised "Delivery for …" on every opening and nothing could ever answer it,
      * so 65 of 353 openings stayed not-ready for ever (ORIGINATED:UNMET_NEED:field-delivery).
      */
+    /*
+     * Its source is this opening's own publication, never a comparable provider's process: how somebody else does the
+     * work says nothing about this one, and the column it lands on is read as answered by every qualification bar that
+     * counts `delivery`. It asks what the work requires, never whether anybody — Brain included — can do it; that is
+     * `deliveryReading`'s, and a test-first play's delivery is never asked here (`researchesDelivery`).
+     */
     {
       field: 'delivery',
       ask:
         'Say how the work is actually done, step by step, from the buyer’s order to the buyer accepting it: what is produced and ' +
         'how it reaches the buyer, the access, accounts, licences, tools or equipment each step needs, and the inputs the customer ' +
-        'must supply — each from a published source (the buyer’s own brief, listing, terms or a comparable provider’s process) with its date.',
+        'must supply — each quoted from this opening’s own published source (the buyer’s brief, listing, solicitation or terms) with its ' +
+        'date. Another provider’s process is not this opening’s delivery and is not an answer, and nothing here may say whether ' +
+        'anybody can deliver it.',
     },
   ],
 };
+
+/**
+ * Fields whose answer must come from this opening's own publication. A comparable case answers what buyers like these
+ * pay or how often they say yes; it cannot say how this opening's work is done, so the COMPARABLES method is never
+ * dispatched for these — the question is exhausted instead, and the field stays unknown.
+ */
+export const OWN_SOURCE_ONLY_FIELDS: ReadonlySet<string> = new Set(['delivery']);
+
+/**
+ * Whether path research may ask an opening's `delivery` (pure). Not on a test-first play: its delivery bar
+ * (`TEST_FIRST_QUALIFICATION`) is answered only by Brain's own capability reading (`deliveryReading`), and a researched
+ * `delivery_method` fills the same card entry the bar counts — so asking it there would let a published description
+ * stand in for "Brain can deliver it", which is lowering that bar.
+ */
+export function researchesDelivery(opportunity: CashOpportunity): boolean {
+  return !isTestFirstPlay(opportunity);
+}
 
 /** The chain link a research field's answer establishes, or null for a field no link asks (pure). */
 export function linkOfField(field: string): ChainLink | null {
@@ -511,6 +538,10 @@ export async function researchGoalPaths(input: {
     let actedHere = false;
     for (const { field, ask } of asks) {
       if (openHere >= questionCap && !sold) break;
+      if (field === 'delivery' && !researchesDelivery(opportunity)) {
+        note(`${one.title.slice(0, 60)} delivery: not asked — a test-first play's delivery is Brain's own capability reading, never research`);
+        continue;
+      }
       const measured = priority.get(`${one.opportunityId}:${field}`);
       // A sale's demand, price and market size are researched beside it whatever the run ranked them.
       if (measured && measured.decision !== 'RESEARCH_FIRST' && !sold) {
@@ -566,6 +597,10 @@ export async function researchGoalPaths(input: {
       const approach = nextApproach(history.attempts, history.evidence);
       if (!approach.method) {
         note(`${one.title.slice(0, 60)} ${field}: exhausted — ${approach.why}`);
+        continue;
+      }
+      if (approach.method === 'COMPARABLES' && OWN_SOURCE_ONLY_FIELDS.has(field)) {
+        note(`${one.title.slice(0, 60)} ${field}: exhausted — only this opening's own publication can answer it, and comparable cases cannot (${approach.why})`);
         continue;
       }
       if (input.dryRun) {

@@ -1,10 +1,14 @@
 /**
- * ORIGINATED:UNMET_NEED:field-delivery — "Delivery for …" open on 65 of 353 openings, answered by nothing.
+ * ORIGINATED:UNMET_NEED:field-delivery — "Delivery for …" open on 65 of 353 openings.
  *
- * The card's load-bearing `delivery` field (card.ts, owner BRAIN_RESEARCH) is answered through the research path, and its
- * answer lands on `delivery_method` (answers.ts COLUMN). But `researchGoalPaths` turned an opening's missing links into
- * questions through a table whose FULFILMENT entry asked only `fulfillment`: no question on `delivery` was ever raised, so
- * the FIELD:delivery need operate.ts raised on every opening could never be settled and the opening was never ready.
+ * The card's load-bearing `delivery` field (card.ts, owner BRAIN_RESEARCH) is asked by operate.ts on every opening under
+ * `question:<opening>:delivery`, and an answer lands on `delivery_method` (answers.ts COLUMN). `researchGoalPaths` asks
+ * the same field under the same key from the FULFILMENT link.
+ *
+ * A researched `delivery_method` fills the engine card entry every qualification bar counting `delivery` reads — the
+ * test-first bar included, which is meant to rest on Brain's own capability reading (`deliveryReading`, tier.ts). So the
+ * ask takes only this opening's own publication, is never put to a test-first play, and is never answered from
+ * comparable cases: none of them may let a description of somebody else's work stand in for that bar (review finding F4).
  *
  * These drive the real pass over real opening rows and assert the needs it raises.
  */
@@ -13,9 +17,12 @@ import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
-import { createOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, getOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
-import { linkOfField, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { getDb } from '../server/db/database.ts';
+import { isTestFirstPlay } from '../server/services/cash/tier.ts';
+import { linkOfField, researchGoalPaths, researchesDelivery } from '../server/services/goals/pathResearch.ts';
 import type { PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ChainLink, ConsideredOpening } from '../server/services/goals/plan.ts';
 
@@ -31,8 +38,9 @@ beforeEach(async () => {
   cashModeId = (await getCashMode(projectId))!.id;
 });
 
-async function opening(title: string): Promise<string> {
+async function opening(title: string, requiredCapabilities: string[] = []): Promise<string> {
   const o = await createOpportunity({
+    requiredCapabilities,
     projectId,
     cashModeId,
     ownerUserId: userId,
@@ -94,4 +102,53 @@ describe('field-delivery: the research path asks how the work is actually done',
     await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now, dryRun: false });
     expect((await openQuestions(id)).map((one) => one.requestKey)).not.toContain(`question:${id}:delivery`);
   });
+});
+
+describe('field-delivery: a researched delivery never stands in for Brain\'s capability reading (F4)', () => {
+  it('asks only for this opening\'s own published source, never a comparable provider\'s process', async () => {
+    const id = await opening('Monthly bookkeeping for a named clinic');
+    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now, dryRun: false });
+    const delivery = (await openQuestions(id)).find((one) => one.requestKey === `question:${id}:delivery`)!;
+    expect(delivery.nextStep).toMatch(/this opening’s own published source/);
+    expect(delivery.nextStep).toMatch(/Another provider’s process is not this opening’s delivery/);
+    expect(delivery.nextStep).not.toMatch(/comparable provider/);
+  });
+
+  it('reproduces the failure: a test-first play, whose delivery bar is Brain\'s own reading, is not asked its delivery', async () => {
+    const id = await opening('Weekly newsletter drafts for a named agency', ['PRODUCE_NEWSLETTER']);
+    // The bar this guards: delivery is one of the two facts a test-first play qualifies on, and the reading answers it.
+    expect(isTestFirstPlay((await getOpportunity(id))!)).toBe(true);
+    expect(researchesDelivery((await getOpportunity(id))!)).toBe(false);
+    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now, dryRun: false });
+    const keys = (await openQuestions(id)).map((one) => one.requestKey);
+    // Before the fix the published-description question was raised here, and its answer filled the bar's own entry.
+    expect(keys).not.toContain(`question:${id}:delivery`);
+    // Who fulfils it is still a published fact and still asked.
+    expect(keys).toContain(`question:${id}:fulfillment`);
+  });
+
+  it('never answers delivery from comparable cases: after the direct and other-source attempts it is exhausted', async () => {
+    const id = await opening('Service contract with published scope');
+    const key = `question:${id}:delivery`;
+    const DAY = 24 * 60 * 60 * 1000;
+    let at = Date.parse('2026-11-20T00:00:00.000Z');
+    const pass = () => researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now: new Date(at), dryRun: false });
+    const deliveryNeeds = async () => (await listNeeds({ projectId })).filter((n) => n.opportunityId === id && n.requestKey === key);
+    await pass();
+    for (let round = 0; round < 2; round += 1) {
+      const open = (await deliveryNeeds()).filter((n) => n.state === 'OPEN');
+      expect(open).toHaveLength(1);
+      // Its research is turned away with nothing found.
+      const idea = await createCandidate({ projectId, title: 't', statement: 's' });
+      await setNeedCandidate(open[0]!.id, idea.id);
+      await getDb().run(`UPDATE russell_candidates SET state = 'PARKED', updated_at = ? WHERE id = ?`, [new Date(at).toISOString(), idea.id]);
+      at += 2 * DAY;
+      await pass();
+    }
+    const all = await deliveryNeeds();
+    // DIRECT, then OTHER_SOURCES; the third method would answer from comparable cases, so nothing is dispatched.
+    expect(all).toHaveLength(2);
+    expect(all.some((n) => /Do not repeat that approach/.test(n.nextStep ?? ''))).toBe(true);
+    expect(all.some((n) => /comparable published cases/.test(n.nextStep ?? ''))).toBe(false);
+  }, 60_000);
 });
