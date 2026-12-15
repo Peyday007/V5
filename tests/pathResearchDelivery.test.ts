@@ -1,28 +1,39 @@
 /**
- * ORIGINATED:UNMET_NEED:field-delivery — "Delivery for …" open on 65 of 353 openings, answered by nothing.
+ * ORIGINATED:UNMET_NEED:field-delivery — "Delivery for …" open on 65 of 353 openings, settled by nothing.
  *
- * The card's load-bearing `delivery` field (card.ts, owner BRAIN_RESEARCH) is answered through the research path, and its
- * answer lands on `delivery_method` (answers.ts COLUMN). But `researchGoalPaths` turned an opening's missing links into
- * questions through a table whose FULFILMENT entry asked only `fulfillment`: no question on `delivery` was ever raised, so
- * the FIELD:delivery need operate.ts raised on every opening could never be settled and the opening was never ready.
+ * The production state, reproduced through the real entry points rather than assumed:
  *
- * These drive the real pass over real opening rows and assert the needs it raises.
+ *  1. operate.ts (`reconcileDiscoverableGaps`) raises the card's load-bearing `delivery` question on every opening —
+ *     blockedAction `Delivery for "<title>"`, requestKey `question:<id>:delivery`, blockerKey `FIELD:delivery`;
+ *  2. `startDependentWork` launches it as research (the need gains a candidate);
+ *  3. the research finishes (mission DONE) and its findings do not settle the field, so the application pass leaves the
+ *     need OPEN.
+ *
+ * From there nothing ever asked again: `startDependentWork` skips a need that already has a candidate, and the path
+ * research pass read a DONE mission's open question as "with the application pass" for ever. These assert that the pass
+ * now re-asks it, by a different method, once the application pass has had its day — and not before.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
-import { createOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { raiseNeed } from '../server/services/cash/needs.ts';
+import { reconcileDiscoverableGaps, startDependentWork } from '../server/services/cash/operate.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
-import { linkOfField, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
+import { parseBlockerKey } from '../server/domain/types.ts';
+import { REASK_AFTER_MS, linkOfField, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
 import type { PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ChainLink, ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
 let userId = '';
 let cashModeId = '';
-const now = new Date();
+let n = 0;
+const HOUR = 60 * 60 * 1000;
 
 beforeEach(async () => {
   projectId = (await freshProject()).project.id;
@@ -64,34 +75,101 @@ function reading(openings: ConsideredOpening[], remainingCents = 1_000_000): Pat
   return { considered: openings, target: { remainingCents }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
 }
 
-async function openQuestions(id: string) {
-  return (await listNeeds({ projectId, states: ['OPEN'] })).filter((one) => one.opportunityId === id);
+const deliveryNeeds = async (id: string, state?: string) =>
+  (await listNeeds({ projectId })).filter((one) => one.opportunityId === id && one.blockerKey === 'FIELD:delivery' && (!state || one.state === state));
+
+/**
+ * operate.ts's own "Delivery for …" question on this opening, launched by `startDependentWork`. Raised through the real
+ * card pass when that pass asks it here; otherwise in exactly the shape that pass writes (the opening's other facts
+ * decide whether the card pass asks this opening at all, which is not what this test is about).
+ */
+async function operateDeliveryQuestion(id: string, title: string): Promise<string> {
+  await reconcileDiscoverableGaps(projectId);
+  let [need] = await deliveryNeeds(id, 'OPEN');
+  if (!need) {
+    const raised = await raiseNeed({
+      projectId,
+      opportunityId: id,
+      actorRef: 'BRAIN',
+      blockedAction: `Delivery for "${title}"`,
+      whyItMatters: 'This card cannot be tested without it.',
+      recommendedPath: 'Say how the work is actually done, and what access and customer inputs it needs.',
+      setupEffort: 'One bounded look.',
+      nextStep: 'Say how the work is actually done, and what access and customer inputs it needs.',
+      completionCondition: 'The delivery is recorded on this card.',
+      blocksState: 'EXECUTING',
+      requestKey: `question:${id}:delivery`,
+      blockerKey: parseBlockerKey('FIELD:delivery'),
+    });
+    expect(raised.ok).toBe(true);
+    [need] = await deliveryNeeds(id, 'OPEN');
+  }
+  expect(need!.requestKey).toBe(`question:${id}:delivery`);
+  expect(need!.blockedAction).toMatch(/^Delivery for "/);
+  await startDependentWork(projectId);
+  let launched = (await deliveryNeeds(id, 'OPEN'))[0]!;
+  if (!launched.candidateId) {
+    const idea = await createCandidate({ projectId, title: launched.blockedAction, statement: 'How is the work done?' });
+    await setNeedCandidate(launched.id, idea.id);
+    launched = (await deliveryNeeds(id, 'OPEN'))[0]!;
+  }
+  expect(launched.candidateId).toBeTruthy();
+  return launched.id;
 }
 
-describe('field-delivery: the research path asks how the work is actually done', () => {
+/** The research that question launched finishes at `at`, and its findings settle nothing (the need stays OPEN). */
+async function researchFinished(needId: string, at: Date): Promise<void> {
+  const need = (await listNeeds({ projectId })).find((one) => one.id === needId)!;
+  const iso = at.toISOString();
+  await getDb().run(
+    `INSERT INTO russell_missions (id, project_id, candidate_id, objective, why_now, state, idempotency_key, created_at, updated_at, completed_at)
+     VALUES (?, ?, ?, 'how the work is done', 'the card needs it', 'DONE', ?, ?, ?, ?)`,
+    [`rms_delivery_${++n}`, projectId, need.candidateId, `key_delivery_${n}`, iso, iso, iso],
+  );
+}
+
+describe('field-delivery: a delivery question whose research finished unanswered is asked again', () => {
   it('the delivery field establishes the FULFILMENT link', () => {
-    // Before the change no link asked it: linkOfField returned null and the plan's own research priority dropped it.
     expect(linkOfField('delivery')).toBe('FULFILMENT');
   });
 
-  it('reproduces the failure: an opening missing FULFILMENT with no delivery method is asked for its delivery', async () => {
-    const id = await opening('Vertical mechanical service contract');
-    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now, dryRun: false });
-    const asked = await openQuestions(id);
-    const delivery = asked.find((one) => one.requestKey === `question:${id}:delivery`);
-    // Before the change only `fulfillment` was raised; the card's `delivery` field had no question that could settle it.
-    expect(delivery).toBeDefined();
-    expect(delivery!.blockerKey).toBe('FIELD:delivery');
-    expect(delivery!.nextStep).toMatch(/how the work is actually done/);
-    expect(delivery!.nextStep).toMatch(/inputs the customer/);
-    // The fulfiller is still asked beside it: one link, two load-bearing fields.
-    expect(asked.map((one) => one.requestKey)).toContain(`question:${id}:fulfillment`);
+  it('reproduces the failure: operate.ts’s launched delivery question, research DONE a day ago, is re-asked by another method', async () => {
+    const title = 'Vertical mechanical service contract';
+    const id = await opening(title);
+    const first = await operateDeliveryQuestion(id, title);
+    const finished = new Date('2026-12-01T00:00:00.000Z');
+    await researchFinished(first, finished);
+    const trace: string[] = [];
+    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now: new Date(finished.getTime() + REASK_AFTER_MS + HOUR), dryRun: false, trace });
+    // Before the change: "delivery: … its finished research is with the application pass", for ever.
+    expect(trace.some((line) => / delivery: asked \((OTHER_SOURCES|COMPARABLES)\)/.test(line))).toBe(true);
+    const all = await deliveryNeeds(id);
+    expect(all.find((one) => one.id === first)!.state).toBe('WITHDRAWN');
+    const open = all.filter((one) => one.state === 'OPEN');
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(first);
+    expect(open[0]!.requestKey).toBe(`question:${id}:delivery`);
+    // Not the method that already ended without an answer.
+    expect(open[0]!.nextStep).toMatch(/Do not repeat that approach|comparable published cases/);
+  });
+
+  it('within the day the application pass owns it: not re-asked while its findings may still land', async () => {
+    const title = 'Just finished';
+    const id = await opening(title);
+    const first = await operateDeliveryQuestion(id, title);
+    const finished = new Date('2026-12-01T00:00:00.000Z');
+    await researchFinished(first, finished);
+    const trace: string[] = [];
+    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now: new Date(finished.getTime() + HOUR), dryRun: false, trace });
+    expect(trace.some((line) => / delivery: asked/.test(line))).toBe(false);
+    const open = await deliveryNeeds(id, 'OPEN');
+    expect(open.map((one) => one.id)).toEqual([first]);
   });
 
   it('an opening whose delivery a source already established is not asked again', async () => {
     const id = await opening('Already delivered the same way');
     await recordCardFact({ projectId, opportunityId: id, field: 'delivery', kind: 'EVIDENCE', value: 'Remote: the buyer uploads the brief; the report is emailed', claimId: `clm_delivery_${id}`, decidedBy: 'BRAIN' });
-    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now, dryRun: false });
-    expect((await openQuestions(id)).map((one) => one.requestKey)).not.toContain(`question:${id}:delivery`);
+    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now: new Date(), dryRun: false });
+    expect((await deliveryNeeds(id)).map((one) => one.requestKey)).not.toContain(`question:${id}:delivery`);
   });
 });
