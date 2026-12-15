@@ -538,12 +538,14 @@ export function producersOfRow(reason: string | null, measures: unknown, fallbac
 export const PROVENANCE_WINDOW_MS = 7 * 86_400_000;
 const PROVENANCE_TTL_MS = 5 * 60_000;
 let provenance: { at: number; byKey: Map<string, Set<string>> } | null = null;
+let provenanceRefresh: Promise<void> | null = null;
 /** Producing items this process submitted since the last read, so a fresh fragment's check sees it at once. */
 const producedHere = new Map<string, Set<string>>();
 
 /** Tests: forget what was read about producers. */
 export function resetProvenance(): void {
   provenance = null;
+  provenanceRefresh = null;
   producedHere.clear();
 }
 
@@ -562,30 +564,46 @@ export async function producerModels(
   const key = producedKey(item.work_type, item.fragment_id ?? null, item.orchestration_id ?? null);
   if (!key) return null;
   if (!provenance || now - provenance.at >= PROVENANCE_TTL_MS) {
-    const rows = await getDb().all<{ work_type: string; fragment_id: string | null; orchestration_id: string | null; reason: string | null; measures: string | null }>(
-      `SELECT w.work_type, w.fragment_id, w.orchestration_id, e.reason, e.measures FROM bin_events e
-         JOIN work_items w ON w.id = e.work_item_id
-        WHERE e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' AND e.at >= ?
-          AND w.work_type IN ('RESEARCH_FRAGMENT', 'RESEARCH_SYNTHESIZE')`,
-      [new Date(now - PROVENANCE_WINDOW_MS).toISOString()],
-    );
-    const byKey = new Map<string, Set<string>>();
-    for (const row of rows) {
-      const rowKey = producedKey(row.work_type, row.fragment_id, row.orchestration_id);
-      if (!rowKey) continue;
-      let measures: unknown = null;
-      try {
-        measures = row.measures ? JSON.parse(row.measures) : null;
-      } catch {
-        measures = null;
-      }
-      const models = producersOfRow(row.reason, measures, config.fallbackModel ?? null);
-      if (models) addTo(byKey, rowKey, models);
+    if (!provenanceRefresh) {
+      const refresh = (async () => {
+        const rows = await getDb().all<{ work_type: string; fragment_id: string | null; orchestration_id: string | null; reason: string | null; measures: string | null }>(
+          `SELECT w.work_type, w.fragment_id, w.orchestration_id, e.reason, e.measures FROM bin_events e
+             JOIN work_items w ON w.id = e.work_item_id
+            WHERE e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' AND e.at >= ?
+              AND w.work_type IN ('RESEARCH_FRAGMENT', 'RESEARCH_SYNTHESIZE')`,
+          [new Date(now - PROVENANCE_WINDOW_MS).toISOString()],
+        );
+        const byKey = new Map<string, Set<string>>();
+        for (const row of rows) {
+          const rowKey = producedKey(row.work_type, row.fragment_id, row.orchestration_id);
+          if (!rowKey) continue;
+          let measures: unknown = null;
+          try {
+            measures = row.measures ? JSON.parse(row.measures) : null;
+          } catch {
+            measures = null;
+          }
+          const models = producersOfRow(row.reason, measures, config.fallbackModel ?? null);
+          if (models) addTo(byKey, rowKey, models);
+        }
+        return byKey;
+      })().then((byKey) => {
+        if (provenanceRefresh !== refresh) return;
+        provenance = { at: now, byKey };
+        // The outcome write can lag a local submission. Retire only local
+        // entries whose models are all confirmed in the refreshed receipts.
+        for (const [localKey, models] of producedHere) {
+          const confirmed = byKey.get(localKey);
+          if (confirmed && [...models].every((model) => confirmed.has(model))) producedHere.delete(localKey);
+        }
+      }).finally(() => {
+        if (provenanceRefresh === refresh) provenanceRefresh = null;
+      });
+      provenanceRefresh = refresh;
     }
-    provenance = { at: now, byKey };
-    producedHere.clear();
+    await provenanceRefresh;
   }
-  const read = provenance.byKey.get(key);
+  const read = provenance?.byKey.get(key);
   const here = producedHere.get(key);
   if (!read && !here) return null;
   return new Set([...(read ?? []), ...(here ?? [])]);
