@@ -88,10 +88,30 @@ describe('field-delivery: the research path asks how the work is actually done',
     expect(asked.map((one) => one.requestKey)).toContain(`question:${id}:fulfillment`);
   });
 
-  it('an opening whose delivery a source already established is not asked again', async () => {
-    const id = await opening('Already delivered the same way');
-    await recordCardFact({ projectId, opportunityId: id, field: 'delivery', kind: 'EVIDENCE', value: 'Remote: the buyer uploads the brief; the report is emailed', claimId: `clm_delivery_${id}`, decidedBy: 'BRAIN' });
-    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now, dryRun: false });
-    expect((await openQuestions(id)).map((one) => one.requestKey)).not.toContain(`question:${id}:delivery`);
+  it('an opening whose delivery a source already established is not asked again, while one beside it is', async () => {
+    /*
+     * The skip alone guards nothing: before the change no opening was ever asked its delivery, so "not asked" held
+     * vacuously. The established opening is read beside one that is not, in the same pass, and the pass must reach the
+     * delivery field on both — asking the open one and recognising the established one by its recorded fact.
+     */
+    const established = await opening('Already delivered the same way');
+    const open = await opening('Delivery never described');
+    await recordCardFact({ projectId, opportunityId: established, field: 'delivery', kind: 'EVIDENCE', value: 'Remote: the buyer uploads the brief; the report is emailed', claimId: `clm_delivery_${established}`, decidedBy: 'BRAIN' });
+    const trace: string[] = [];
+    await researchGoalPaths({
+      reading: reading([considered(established, ['FULFILMENT'], 10_000), considered(open, ['FULFILMENT'], 10_000)]),
+      projectId,
+      now,
+      trace,
+      dryRun: false,
+    });
+    // The open opening is asked its delivery: the field has a research path (fails before the change).
+    expect((await openQuestions(open)).map((one) => one.requestKey)).toContain(`question:${open}:delivery`);
+    // The established one reached the delivery field and was skipped because of its fact, not because nothing asks it.
+    expect(trace.some((line) => line.startsWith(`Opening ${established}`) && /delivery: already established \(Remote: the buyer uploads/.test(line))).toBe(true);
+    const askedEstablished = (await openQuestions(established)).map((one) => one.requestKey);
+    expect(askedEstablished).not.toContain(`question:${established}:delivery`);
+    // Its fulfiller, which no fact established, is still asked: the skip is per field, not per opening.
+    expect(askedEstablished).toContain(`question:${established}:fulfillment`);
   });
 });
