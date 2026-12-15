@@ -196,6 +196,12 @@ export function endsBurst(bin: Pick<Bin, 'pinnedRoutineId'>, refusal: RoutingRef
 }
 
 export interface TickResult {
+  /**
+   * The phase in which this tick spent its budget, if it did. Such a tick settled only because it stopped waiting: it
+   * is the recorded stall (`dispatch_tick_stuck`) bounded, not a clean settle, so it reports that defect and never
+   * closes it.
+   */
+  budgetSpentIn?: DispatchTickPhase;
   superseded: number;
   /**
    * Intents whose surface-specific backoff was put back because the fleet changed.
@@ -425,6 +431,16 @@ export async function dispatchTick(
     return await dispatchPass(options, result, budget);
   } catch (error) {
     if (!(error instanceof DispatchTickBudgetSpent)) throw error;
+    result.budgetSpentIn = error.phase;
+    /*
+     * Spending the budget is the stall the supervisor records, ended sooner — not evidence that it cleared. It is
+     * reported to failure memory under the same operation, with its phase, so a hang that recurs every tick keeps the
+     * finding open and counted instead of being verified closed by the tick that gave up on it.
+     */
+    reportTickDefect(
+      'dispatch_tick_stuck',
+      `A dispatch tick spent its budget without settling, in phase ${error.phase}.`,
+    );
     await recordBinEvent({
       eventType: 'DISPATCH_TICK_BUDGET_SPENT',
       outcome: 'PARTIAL',
@@ -1503,9 +1519,13 @@ export function startDispatcher(
     runningSince = Date.now();
     currentSettled = false;
     let failed = false;
+    let spentIn: DispatchTickPhase | undefined;
     const budget = startTickBudget(bounds.budgetMs ?? DISPATCH_TICK_BUDGET_MS);
     const signal = budget.controller.signal;
     const tick: Promise<unknown> = withActivity('dispatch:tick', () => dispatchTick({ signal, housekeepingPassMs: bounds.housekeepingPassMs }))
+      .then((result) => {
+        spentIn = result.budgetSpentIn;
+      })
       .catch(async (error: unknown) => {
         failed = true;
         const reason = error instanceof Error ? error.message : String(error);
@@ -1515,8 +1535,9 @@ export function startDispatcher(
       .finally(() => {
         running = false;
         budget.release();
-        // Only the tick holding the loop speaks for it: an abandoned tick that wakes late proves nothing.
-        if (!failed && tick === current) resolveTickDefects();
+        // Only the tick holding the loop speaks for it: an abandoned tick that wakes late proves nothing, and a tick that
+        // spent its budget settled by giving up, which is the stall itself rather than its clearing.
+        if (!failed && spentIn === undefined && tick === current) resolveTickDefects();
         settle(tick);
         // Supervision reads the database, so it runs when a tick settles, never beside a hung one (§129; 2026-12-02:
         // the coordinator's report-due check stacked statements behind a stuck tick and dispatchTickStuck saw them).
