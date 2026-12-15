@@ -37,7 +37,8 @@ import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions } from '../cash/operate.ts';
-import { parseBlockerKey } from '../../domain/types.ts';
+import { isTestFirstPlay } from '../cash/tier.ts';
+import { parseBlockerKey, type CashOpportunity } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
 /**
@@ -254,16 +255,31 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
      * "Delivery for …" under this same key (`questionKey(opening, 'delivery')`) and `startDependentWork` launches it once.
      * This entry is not a second route: it lets this pass find that one question when its research has ended without an
      * answer (`endedWithoutAnswer`) and ask it again by the next method, under the same key, withdrawing the stale one.
+     * It is never asked of a test-first play (`researchMayAnswer`): there delivery is Brain's own capability reading.
      */
     {
       field: 'delivery',
       ask:
         'Say how the work is actually done, step by step, from the buyer’s order to the buyer accepting it: what is produced and ' +
         'how it reaches the buyer, the access, accounts, licences, tools or equipment each step needs, and the inputs the customer ' +
-        'must supply — each from a published source (the buyer’s own brief, listing, terms or a comparable provider’s process) with its date.',
+        'must supply — each from this opening’s own published source (the buyer’s brief, listing or terms) with its date. Another ' +
+        'provider’s process is not how this opening is delivered: say so rather than offering it as the answer.',
     },
   ],
 };
+
+/**
+ * Whether research may answer this field of this opening at all (pure).
+ *
+ * A low-cost email play qualifies on `delivery` read from Brain's own capability reading and nothing else
+ * (tier.ts TEST_FIRST_QUALIFICATION, `deliveryReading`): "we can deliver" is a reading, never anybody's word. A
+ * researched `delivery_method` lands on the same card field the tier reads, so asking research for it — above all from
+ * another provider's process (repair F4) — would let a published sentence stand where the capability reading is the bar.
+ * Such a question is not asked, and the capability gap stays the need it already is.
+ */
+export function researchMayAnswer(opportunity: CashOpportunity, field: string): boolean {
+  return !(field === 'delivery' && isTestFirstPlay(opportunity));
+}
 
 /** The chain link a research field's answer establishes, or null for a field no link asks (pure). */
 export function linkOfField(field: string): ChainLink | null {
@@ -271,6 +287,11 @@ export function linkOfField(field: string): ChainLink | null {
   return null;
 }
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
+
+/** The words research is asked a field in, or null for a field no link asks (pure). */
+export function askForField(field: string): string | null {
+  return ASK_BY_FIELD.get(field)?.ask ?? null;
+}
 
 /**
  * The card fields the adopted plan's research priority asks of one opening
@@ -512,6 +533,10 @@ export async function researchGoalPaths(input: {
     let actedHere = false;
     for (const { field, ask } of asks) {
       if (openHere >= questionCap && !sold) break;
+      if (!researchMayAnswer(opportunity, field)) {
+        note(`${one.title.slice(0, 60)} ${field}: not asked — a test-first play's delivery is Brain's capability reading, never a researched source`);
+        continue;
+      }
       const measured = priority.get(`${one.opportunityId}:${field}`);
       // A sale's demand, price and market size are researched beside it whatever the run ranked them.
       if (measured && measured.decision !== 'RESEARCH_FIRST' && !sold) {

@@ -25,7 +25,9 @@ import { raiseNeed } from '../server/services/cash/needs.ts';
 import { reconcileDiscoverableGaps, startDependentWork } from '../server/services/cash/operate.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { REASK_AFTER_MS, linkOfField, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
+import { REASK_AFTER_MS, askForField, linkOfField, researchGoalPaths, researchMayAnswer } from '../server/services/goals/pathResearch.ts';
+import { getOpportunity } from '../server/repos/cashPortfolio.ts';
+import { isTestFirstPlay } from '../server/services/cash/tier.ts';
 import type { PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ChainLink, ConsideredOpening } from '../server/services/goals/plan.ts';
 
@@ -42,8 +44,9 @@ beforeEach(async () => {
   cashModeId = (await getCashMode(projectId))!.id;
 });
 
-async function opening(title: string): Promise<string> {
+async function opening(title: string, requiredCapabilities?: string[]): Promise<string> {
   const o = await createOpportunity({
+    ...(requiredCapabilities ? { requiredCapabilities } : {}),
     projectId,
     cashModeId,
     ownerUserId: userId,
@@ -204,5 +207,43 @@ describe('field-delivery: a delivery question whose research finished unanswered
     expect(trace.some((line) => line.startsWith(`Opening ${established}`) && / delivery: asked/.test(line))).toBe(false);
     // Nothing new was raised on it, and its own question was not withdrawn to be asked again.
     expect((await deliveryNeeds(established)).map((one) => [one.id, one.state])).toEqual([[establishedNeed, 'OPEN']]);
+  });
+});
+
+/*
+ * Repair F4: a test-first play qualifies on `delivery` from Brain's own capability reading only (tier.ts
+ * TEST_FIRST_QUALIFICATION), and a researched `delivery_method` lands on the same card field the tier reads. So the
+ * delivery ask must never be put to research for such a play, and must never offer another provider's process as the
+ * answer for any opening — either would let a published sentence stand where the capability reading is the bar.
+ */
+describe('field-delivery: research never stands in for a test-first play’s capability reading', () => {
+  it('the delivery ask does not accept another provider’s process as this opening’s delivery', () => {
+    const ask = askForField('delivery')!;
+    expect(ask).not.toMatch(/comparable provider/i);
+    expect(ask).toMatch(/this opening’s own published source/);
+  });
+
+  it('a test-first play’s delivery is not researchable; an ordinary opening’s is', async () => {
+    const play = (await getOpportunity(await opening('Monthly blog posts', ['PRODUCE_ARTICLE'])))!;
+    expect(isTestFirstPlay(play)).toBe(true);
+    expect(researchMayAnswer(play, 'delivery')).toBe(false);
+    expect(researchMayAnswer(play, 'fulfillment')).toBe(true);
+    const ordinary = (await getOpportunity(await opening('Mechanical service contract')))!;
+    expect(isTestFirstPlay(ordinary)).toBe(false);
+    expect(researchMayAnswer(ordinary, 'delivery')).toBe(true);
+  });
+
+  it('reproduces the finding: a test-first play’s unanswered delivery question is not re-asked of research', async () => {
+    const title = 'Monthly blog posts for dentists';
+    const id = await opening(title, ['PRODUCE_ARTICLE']);
+    const first = await operateDeliveryQuestion(id, title);
+    const finished = new Date('2026-12-01T00:00:00.000Z');
+    await researchFinished(first, finished);
+    const trace: string[] = [];
+    await researchGoalPaths({ reading: reading([considered(id, ['FULFILMENT'], 10_000)]), projectId, now: new Date(finished.getTime() + REASK_AFTER_MS + HOUR), dryRun: false, trace });
+    expect(trace.some((line) => / delivery: asked/.test(line))).toBe(false);
+    expect(trace.some((line) => / delivery: not asked — a test-first play/.test(line))).toBe(true);
+    // Nothing raised in its place: the only delivery question is operate.ts's own, untouched.
+    expect((await deliveryNeeds(id, 'OPEN')).map((one) => one.id)).toEqual([first]);
   });
 });
