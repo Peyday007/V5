@@ -1051,7 +1051,7 @@ async function ask(
     try {
       text = await completer({ ...config, timeoutMs: 180_000 }, model, SYSTEM, asked, { maxTokens: 8000, ...(options.json ? { json: true } : {}) });
     } catch (error) {
-      const message = String((error as Error).message ?? error);
+      const message = String((error as { message?: unknown } | null | undefined)?.message ?? error);
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
       // calls are failing, that is the cause, and the reason says so.
@@ -4527,7 +4527,22 @@ async function takeOneWith(
     completer: (async (_config, model, system, prompt, options) => {
       await checkSystemGrant();
       if (systemCommercialFreeLaneRoute(config, model) !== model) throw new Error('System commercial discovery requires a free model route.');
-      return input.completer({ ...config, runpod: null, fallbackModel: null }, model, system, prompt, options);
+      const transport = { ...config, runpod: null, fallbackModel: null };
+      if (one.workType !== 'RESEARCH_FRAGMENT') return input.completer(transport, model, system, prompt, options);
+      const sentAt = performance.now();
+      try {
+        return await input.completer(transport, model, system, prompt, options);
+      } catch (error) {
+        const reason = String((error as { message?: unknown } | null | undefined)?.message ?? error);
+        if (classifyRouteFailure(reason) !== 'provider availability') throw error;
+        const elapsedMs = Math.round(performance.now() - sentAt);
+        const requestedOutputTokens = options?.maxTokens ?? 2_000;
+        throw new Error(
+          `${reason} (request chars ${system.length + prompt.length}; requested output tokens ${requestedOutputTokens}; ` +
+          `transport deadline ${transport.timeoutMs}ms; elapsed ${elapsedMs}ms)`,
+          { cause: error },
+        );
+      }
     }) as Completer,
     fetchSource: async (url: string) => {
       await checkSystemGrant();
