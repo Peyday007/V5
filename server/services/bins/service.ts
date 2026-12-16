@@ -85,6 +85,7 @@ import {
   releaseWork,
   getWorkItemRow,
   listWorkItemsForBin,
+  MAX_LEASE_MS,
   type ClaimScope,
 } from '../../repos/workQueue.ts';
 import { evaluateContract, hashUnitValue, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
@@ -2074,6 +2075,46 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
           reason:
             `Its packet ${full.orchestrationId} is ${packet!.status} and has items under live leases, so it is ` +
             'progressing; each completed item gives this bin an attempt back. Not a decision for a person.',
+        });
+        continue;
+      }
+    }
+    /*
+     * The same fact for a plan review or verification bin, which has no packet:
+     * its one item is often claimed directly (`brain_claim_work`, which
+     * `reviewBin` deliberately leaves open), and that claim never touches the
+     * bin's attempt count until the item completes and credits one back. 36 of
+     * 43 PLAN_REVIEW bins ended NEEDS_HUMAN in a week with "The PLAN_CONTINUE
+     * item is not complete" while that item was moving. Left and named while a
+     * live lease holds it; a lapsed lease escalates exactly as before.
+     *
+     * The bin is already out of attempts, so the grace is one lease and no
+     * more: one maximum lease window (`MAX_LEASE_MS`) measured from when the
+     * current holder took it (`leased_at`, which a heartbeat does not move). A
+     * holder that keeps heartbeating without ever completing would otherwise
+     * keep the bin from a person indefinitely; past that window it escalates.
+     */
+    if (full.completionContract === 'PLAN_REVIEW_V1') {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const graceFloorIso = new Date(nowMs - MAX_LEASE_MS).toISOString();
+      const held = (await listWorkItemsForBin(confinementFor(full))).find(
+        (item) =>
+          item.state === 'LEASED' &&
+          item.leaseExpiresAt !== null &&
+          item.leaseExpiresAt > nowIso &&
+          item.leasedAt !== null &&
+          item.leasedAt > graceFloorIso,
+      );
+      if (held) {
+        report.healthy += 1;
+        report.details.push({
+          binId: bin.id,
+          disposition: 'WORK_IN_PROGRESS_ELSEWHERE',
+          reason:
+            `Its ${held.workType} item ${held.id} is under a live lease taken at ${held.leasedAt} until ` +
+            `${held.leaseExpiresAt}, so it is progressing; the item completing gives this bin an attempt back. ` +
+            'Not a decision for a person unless that lease outlives one maximum lease window.',
         });
         continue;
       }

@@ -884,12 +884,63 @@ async function evaluateFactoryDelivery(bin: Bin): Promise<ContractVerdict> {
 async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
   const items = await listWorkItemsForBin({ id: bin.id, orchestrationId: null });
   const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
-  const observed = { items: items.length, open: open.length };
-  if (items.length === 0) return refuse('HUMAN', ['The bin carries no review item, so there is nothing to review.'], observed);
+  if (items.length === 0) {
+    return refuse('HUMAN', ['The bin carries no review item, so there is nothing to review.'], { items: 0, open: 0 });
+  }
+  /*
+   * An item no reassignment can advance — it FAILED, or it is waiting with its
+   * own attempts spent, so the queue will never hand it out again — is not a
+   * reason to retry the bin. Production 2026-12: 36 of 43 PLAN_REVIEW bins were
+   * reassigned until their six attempts ran out on the same unchanged RETRY,
+   * and only then reached a person. The decision is the same; it is reached at
+   * once, naming the item that needs it. The bar is unchanged: only SUCCEEDED
+   * or CANCELLED items satisfy the bin.
+   *
+   * The reason still opens with the class sentence the RETRY carries — "The
+   * <type> item is not complete" — so a count of this failure class by its
+   * recorded reason text (how the failure pattern was measured) includes these
+   * early decisions beside the exhausted-bin ones rather than reading them as a
+   * different class and overstating the improvement. What makes it stuck
+   * (FAILED, or its own attempts spent) follows that sentence.
+   */
+  const stuck = open.filter(
+    (item) => item.state === 'FAILED' || (item.state === 'QUEUED' && item.attemptCount >= item.maxAttempts),
+  );
+  const observed = { items: items.length, open: open.length, stuck: stuck.length };
+  if (stuck.length) {
+    return refuse(
+      'HUMAN',
+      stuck.map((item) =>
+        item.state === 'FAILED'
+          ? `The ${item.workType} item is not complete and cannot be: item ${item.id} FAILED, so no worker can complete it and retrying the bin cannot satisfy it.`
+          : `The ${item.workType} item is not complete and cannot be: item ${item.id} used all ${item.maxAttempts} of its attempts and the queue will not hand it out again, so retrying the bin cannot satisfy it.`,
+      ),
+      observed,
+    );
+  }
   if (open.length) {
-    return refuse('RETRY', [`The ${open.map((item) => item.workType).join(', ')} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`], observed);
+    /*
+     * The instruction must be the one that item's completion guard accepts. A
+     * PLAN_CONTINUE item completes only after its holder records planning work
+     * on the goal (`continuationRecordedBy`): a revision, or research. Told to
+     * record a review instead — which that guard never reads — workers did so
+     * until the bin was out of attempts ("The PLAN_CONTINUE item is not
+     * complete").
+     */
+    return refuse('RETRY', open.map((item) => planItemInstruction(item.workType)), observed);
   }
   return satisfied(observed);
+}
+
+function planItemInstruction(workType: string): string {
+  if (workType === 'PLAN_CONTINUE') {
+    return (
+      'The PLAN_CONTINUE item is not complete: claim it with brain_bin_next_item, do the planning actions its payload lists — ' +
+      'record brain_planning_submit_revision for the goal (or research or a route record for it) as the item\'s holder — ' +
+      'then brain_complete_work. A review or a verification does not complete it.'
+    );
+  }
+  return `The ${workType} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`;
 }
 
 const EVALUATORS: Record<string, Evaluator> = {
