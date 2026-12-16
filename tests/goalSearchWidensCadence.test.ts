@@ -16,13 +16,14 @@
  * goal's first read is real. Every later read fails, which is the held-back
  * re-read, and the fleet has no spare surface.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
+import { cashEventsOfKindInProject } from '../server/repos/cashMode.ts';
 import { closeRound, listRounds } from '../server/repos/cashDiscovery.ts';
 import { cashSpareSurfaces } from '../server/services/cash/researchRoom.ts';
-import { MAX_LIVE_GOAL_ROUNDS } from '../server/services/cash/discovery.ts';
+import { GOAL_DISCOVERY_REFUSED_EVENT, MAX_LIVE_GOAL_ROUNDS } from '../server/services/cash/discovery.ts';
 import type { CashDiscoveryRound } from '../server/domain/types.ts';
 
 type ReadPlan = typeof import('../server/services/goals/plan.ts').readGoalPlan;
@@ -31,6 +32,12 @@ const MIN = 60_000;
 let projectId = '';
 let userId = '';
 let goalId = '';
+
+const focusBefore = process.env['BRAIN_CASH_RESEARCH_MAX'];
+afterEach(() => {
+  if (focusBefore === undefined) delete process.env['BRAIN_CASH_RESEARCH_MAX'];
+  else process.env['BRAIN_CASH_RESEARCH_MAX'] = focusBefore;
+});
 
 beforeEach(async () => {
   const fixture = await freshProject();
@@ -142,6 +149,37 @@ describe('a short goal whose plan is not re-read keeps widening its search with 
 
     // And the next one waits out the interval again: no spare surface means one base-cap ask per interval, not per pass.
     expect((await pass(widenedAt! + 5 * MIN, readPlan)).widened).toBe(false);
+  });
+
+  it('an ask the gate refused does not restart the floor: the goal gets its round once the gate clears, not a whole interval later (F2)', async () => {
+    const { GOAL_WIDEN_FLOOR_MS, GOAL_TOP_UP_MS } = await import('../server/services/goals/plan.ts');
+    expect(await cashSpareSurfaces(projectId)).toBe(0);
+    const readPlan = await firstReadOnly();
+    const t0 = Date.now();
+    expect((await pass(t0, readPlan)).widened).toBe(true);
+    await settleAll();
+    const afterFirst = (await goalRounds()).length;
+
+    // A gate closes (routine focus with a ceiling of 0, which also stops constructed rounds): the floor's ask past its interval is refused, opens nothing, and says why.
+    process.env['BRAIN_CASH_RESEARCH_MAX'] = '0';
+    // The pass at the refresh interval spends itself on the scheduled re-read, which fails; the next is the floor's.
+    expect((await pass(t0 + GOAL_WIDEN_FLOOR_MS + MIN, readPlan)).widened).toBe(false);
+    const askedAt = t0 + GOAL_WIDEN_FLOOR_MS + 3 * MIN;
+    expect((await pass(askedAt, readPlan)).widened).toBe(true);
+    expect((await goalRounds()).length).toBe(afterFirst);
+    const refusals = (await cashEventsOfKindInProject(projectId, GOAL_DISCOVERY_REFUSED_EVENT)).filter((e) => (e.detail as Record<string, unknown>)?.goalId === goalId);
+    expect(refusals.some((e) => (e.detail as Record<string, unknown>).reason === 'FOCUS')).toBe(true);
+
+    // The gate opens again. Within the top-up cadence of the refused ask, the goal is not asked again (no per-pass hammering)...
+    delete process.env['BRAIN_CASH_RESEARCH_MAX'];
+    expect((await pass(askedAt + MIN, readPlan)).widened).toBe(false);
+    // ...and once it has passed, the refused ask did not restart the floor: the goal is given a round now, not GOAL_WIDEN_FLOOR_MS after the refusal.
+    const retryAt = askedAt + GOAL_TOP_UP_MS + MIN;
+    expect(retryAt - askedAt).toBeLessThan(GOAL_WIDEN_FLOOR_MS);
+    expect((await pass(retryAt, readPlan)).widened).toBe(true);
+    expect((await goalRounds()).length).toBeGreaterThan(afterFirst);
+    // A widening that opened a round restarts the floor as before.
+    expect((await pass(retryAt + GOAL_TOP_UP_MS + MIN, readPlan)).widened).toBe(false);
   });
 
   it('never adds rounds past the goal\'s live cap however many floor intervals pass', async () => {

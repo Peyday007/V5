@@ -6822,8 +6822,23 @@ export const GOAL_TOP_UP_MS = 5 * 60_000;
  * re-read makes (spare 0); the openers keep every cap, cool-off and gate.
  */
 export const GOAL_WIDEN_FLOOR_MS = PLAN_REFRESH_MS;
-/** When `widenGoalSearch` last ran for a goal in this process. */
+/**
+ * When `widenGoalSearch` last gave the goal a new round in this process. The
+ * floor is measured from the last widening that opened something (the "last
+ * success" gauge), never from the last ask: an ask refused by a held cap, a
+ * cool-off or a closed gate gave the goal nothing, so it must not restart the
+ * interval (finding F2, 2026-12-16).
+ */
 const lastWidened = new Map<string, number>();
+/**
+ * When the floor last asked for a goal and nothing opened. A fruitless ask is
+ * repeated at the top-up cadence, so the goal gets its round within
+ * GOAL_TOP_UP_MS of the refusing cap, cool-off or gate clearing, instead of a
+ * whole floor interval later. No gate is lowered: the openers still refuse
+ * while the gate holds, and each refusal is recorded with its reason
+ * (`CASH_GOAL_DISCOVERY_REFUSED`).
+ */
+const lastFruitlessAsk = new Map<string, number>();
 
 /**
  * When the goal last widened: this process's record, else the newest round the
@@ -6996,6 +7011,7 @@ export function forgetGoalReadings(): void {
   lastReadings.clear();
   lastTopUp.clear();
   lastWidened.clear();
+  lastFruitlessAsk.clear();
   lastInputs.clear();
   lastReadAt.clear();
   lastFailedAt.clear();
@@ -7017,7 +7033,6 @@ export function forgetGoalReadings(): void {
 async function widenGoalSearch(goalId: string, reading: PlanReading, now: Date, spare: number): Promise<{ asked: number; constructed: number; researched: number; opened: string[] }> {
   const goal = await getWorkstream(goalId);
   if (!goal) return { asked: 0, constructed: 0, researched: 0, opened: [] };
-  lastWidened.set(goalId, now.getTime());
   const opened: string[] = [];
   let asked = 0;
   const attempts = 1 + spare;
@@ -7074,6 +7089,13 @@ async function widenGoalSearch(goalId: string, reading: PlanReading, now: Date, 
   // The openings a planning session's current revision rests on, for the evidence its estimates stand in for.
   const planOpenings = await (await import('../planning/sessionPlanning.ts')).revisionPlanOpenings(goal.id).catch(() => []);
   const researched = (await researchGoalPaths({ reading, projectId: reading.target.projectId, now, spare, remedyInstruction, planOpenings, goalId: goal.id })).length;
+  // The floor's gauge moves only when the goal was given a new round (F2); a fruitless ask is retried at the top-up cadence.
+  if (asked + constructed.length > 0) {
+    lastWidened.set(goalId, now.getTime());
+    lastFruitlessAsk.delete(goalId);
+  } else {
+    lastFruitlessAsk.set(goalId, now.getTime());
+  }
   return { asked, constructed: constructed.length, researched, opened };
 }
 
@@ -7932,7 +7954,11 @@ export async function advanceGoalPlans(
         const toppedUp = lastTopUp.get(id) ?? 0;
         const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
         const topUpDue = now.getTime() - toppedUp >= GOAL_TOP_UP_MS;
-        const floorDue = !!held?.needsMoreOpenings && !pastDue && now.getTime() - (await lastWidenedAt(id)) >= GOAL_WIDEN_FLOOR_MS;
+        const floorDue =
+          !!held?.needsMoreOpenings &&
+          !pastDue &&
+          now.getTime() - (await lastWidenedAt(id)) >= GOAL_WIDEN_FLOOR_MS &&
+          now.getTime() - (lastFruitlessAsk.get(id) ?? 0) >= GOAL_TOP_UP_MS;
         if (held?.needsMoreOpenings && !pastDue && (topUpDue || floorDue)) {
           const spare = await cashSpareSurfaces(held.target.projectId);
           if (!mayBegin()) break;
