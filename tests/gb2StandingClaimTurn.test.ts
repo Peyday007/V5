@@ -1634,6 +1634,7 @@ it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
     expect(receipt).toMatchObject({ outcome: 'RELEASED_TRANSIENT' });
     expect(receipt?.reason).toContain('(standing source discovery)');
     expect(receipt?.reason).toContain(reason);
+    expect(receipt?.reason).toMatch(/request chars [1-9]\d*; requested output tokens 8000; transport deadline 30000ms; elapsed \d+ms/);
   },
 );
 
@@ -1663,3 +1664,34 @@ it('extracts and files evidence from keyless search after a standing discovery t
   expect(result).toMatchObject({ ok: true, claimed: { workItemId: reserved.bootstrap.id } });
   expect((await listClaimsForFragment(reserved.bootstrap.fragmentId!)).length).toBeGreaterThan(0);
 });
+
+it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
+  'persists the standing extraction transport footprint after %s',
+  async (reason) => {
+    const { reserved } = await claimFixture();
+    const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'extraction-fixture-a,extraction-fixture-b' })!;
+    const workers = await ensureFreeWorkers(config);
+    const extraction = vi.fn(async (_config: Parameters<Completer>[0], _model: string, _system: string, _prompt: string) => { throw reason; });
+    const completer: Completer = async (lane, model, system, prompt) => prompt.includes('Extract the material claims')
+      ? extraction(lane, model, system, prompt)
+      : JSON.stringify({ urls: [url] });
+    const search = async () => [url];
+    const result = await takeOne({
+      config, workers, worker: workers[0]!, index: 0, completer, fetchSource: readSource, search,
+      systemCommercialIo: { fetchSource: readSource, search },
+    });
+
+    expect(result).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id } });
+    expect(extraction).toHaveBeenCalledTimes(1);
+    expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+    const [,, system, prompt] = extraction.mock.calls[0]!;
+    const receipt = await getDb().get<{ outcome: string; reason: string }>(
+      "SELECT outcome, reason FROM bin_events WHERE work_item_id = ? AND event_type = 'FREE_LANE_ITEM'",
+      [reserved.bootstrap.id],
+    );
+    expect(receipt).toMatchObject({ outcome: 'RELEASED_TRANSIENT' });
+    expect(receipt?.reason).toContain(reason);
+    expect(receipt?.reason).toContain(`request chars ${system.length + prompt.length}; requested output tokens 8000; transport deadline 30000ms`);
+    expect(receipt?.reason).toMatch(/elapsed \d+ms\) \(standing claims extraction\)$/);
+  },
+);
