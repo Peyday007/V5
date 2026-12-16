@@ -165,6 +165,40 @@ function boundsFromReading(reading: PlanReadingRecord | null): Map<string, { low
   return out;
 }
 
+/*
+ * Research dispatch outcomes (M-NO-OUTCOME-PROGRESS, STAGNATION). This module owns research allocation, so it owns what
+ * a refused dispatch means: the version of the need the refusal was judged on, and whether that refusal still describes
+ * the need. Planning's continuation (`sessionPlanning.ts`) only records each dispatch in its PLANNING_CONTINUATION event
+ * and asks here, so a need that changed after its refusal is a new question (dispatched again) while an unchanged one is
+ * not re-sent — re-sending it is refused again and is activity, not progress. Pure functions over recorded events.
+ */
+
+/** The version of a need a research dispatch was judged on: a change to any of these makes it a different question. */
+export function needVersion(need: { state: string; occurrence: number; updatedAt: string; candidateId: string | null }): string {
+  return `${need.state}|${need.occurrence}|${need.updatedAt}|${need.candidateId ?? ''}`;
+}
+
+export type RefusedDispatch = { needVersion: string | null; at: string };
+
+/** Each need's latest research dispatch recorded by a continuation, when that dispatch was REFUSED. */
+export function refusedResearchDispatches(records: { detail: Record<string, unknown>; createdAt: string }[]): Map<string, RefusedDispatch> {
+  const latest = new Map<string, RefusedDispatch | null>();
+  for (const e of records) {
+    if (e.detail['phase'] !== 'QUEUED' || !Array.isArray(e.detail['research'])) continue;
+    for (const r of e.detail['research'] as { needId?: unknown; outcome?: unknown; needVersion?: unknown }[]) {
+      if (typeof r.needId !== 'string') continue;
+      latest.set(r.needId, r.outcome === 'REFUSED' ? { needVersion: typeof r.needVersion === 'string' ? r.needVersion : null, at: e.createdAt } : null);
+    }
+  }
+  return new Map([...latest].flatMap(([k, v]) => (v ? [[k, v] as const] : [])));
+}
+
+/** Whether a recorded refusal still describes the need: it has not changed since it was refused. */
+export function refusalStillHolds(refused: RefusedDispatch, need: { state: string; occurrence: number; updatedAt: string; candidateId: string | null }): boolean {
+  // A refusal recorded before the version was stamped holds while the need was last written no later than the refusal.
+  return refused.needVersion !== null ? refused.needVersion === needVersion(need) : need.updatedAt <= refused.at;
+}
+
 /**
  * The goal's own terms as research selection applies them (audit F-03). Read through the existing readers: the goal
  * contract (`currentContract`, the session's interpretation of the owner's words, stand-ins already nulled) when one

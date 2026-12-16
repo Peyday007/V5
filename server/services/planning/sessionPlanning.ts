@@ -2589,9 +2589,21 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
   }
   const { getNeed } = await import('../../repos/cashPortfolio.ts');
   const { researchAlive, MAX_ASKINGS } = await import('../goals/pathResearch.ts');
+  const continuationEvents = await events(goalId, PLANNING_EVENTS.continuation);
+  // What a refused research dispatch still means is the research owner's judgement (`researchOperation.ts`); planning only
+  // records the continuation events it reads. Loaded on demand, as every research module here is.
+  const { refusedResearchDispatches, refusalStillHolds } = await import('../research/researchOperation.ts');
+  // M-NO-OUTCOME-PROGRESS (STAGNATION): a parked question whose last dispatch the research owner REFUSED, on a need that
+  // has not changed since, is exhausted by that recorded attempt (`settle`) and never re-sent — re-sending it is refused
+  // again and only adds activity. A need that changed after the refusal (reopened, re-asked) is a different question:
+  // its earlier refusals are no longer attempts on it, so it is dispatched again. A refusal never becomes an allocation.
+  const refusedDispatches = refusedResearchDispatches(continuationEvents);
+  const changedSinceRefusal = new Set<string>();
   const questions: ContinuationFacts['questions'] = [];
   for (const q of await openQuestions(goalId)) {
     const need = await getNeed(q.needId);
+    const refused = q.parked && need ? refusedDispatches.get(q.needId) : undefined;
+    if (refused && need && !refusalStillHolds(refused, need)) changedSinceRefusal.add(q.needId);
     questions.push({ needId: q.needId, opportunityId: q.opportunityId, field: q.field, parked: q.parked, researchAlive: q.parked ? false : await researchAlive(need?.candidateId ?? null), occurrence: need?.occurrence ?? 1, maxAskings: MAX_ASKINGS });
   }
   const pending: ContinuationFacts['pending'] = [];
@@ -2615,7 +2627,7 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     }
     authority = { kind, gap, action, granted };
   }
-  const records = (await events(goalId, PLANNING_EVENTS.continuation)).map((e) => e.detail);
+  const records = continuationEvents.map((e) => e.detail);
   const stopReviews = (await events(goalId, PLANNING_EVENTS.stopReview)).map((e) => e.detail as unknown as ContinuationFacts['stopReviews'][number]);
   // F-15: whether the current revision compared arrangements, or only channel variants of its own offer.
   const arrangements = current
@@ -2636,12 +2648,47 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     pending,
     authority,
     stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause } : null,
-    attempts: attemptsOf(records, items),
+    attempts: attemptsOf(records, items).filter((t) => !(t.terminal && t.key.startsWith('research:') && changedSinceRefusal.has(t.ref))),
     stopReviews,
     reviewHeldOutage: !!reviewHold?.outage,
     defects: instructionHeld ?? refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
   };
-  return { ...planningContinuationOf(facts), facts, projectId, authorPrincipal };
+  return { ...unansweredObjectionHolds(planningContinuationOf(facts), stopReviews), facts, projectId, authorPrincipal };
+}
+
+/*
+ * M-NO-OUTCOME-PROGRESS (STAGNATION), the stop-challenge loop. An independent reviewer objects to a proposed stop
+ * (REVISE); the objection is queued to a session (ANSWER_STOP_OBJECTION); the session's item ends with nothing changed —
+ * no new revision, no new opening, no new evidence — so the objection is exhausted on unchanged inputs. The stop key is
+ * a digest of the revision and the exhausted work, so it is the *same* stop, and the pure derivation proposes it again
+ * for the next round: a new challenge item, another REVISE, another objection item, another exhausted answer, for ever.
+ * Every turn records PLANNING_STOP_REVIEW and PLANNING_CONTINUATION events (STATE, QUEUED) and none records a revision,
+ * check, review or final — activity without outcome (production: 9 planning events a day, no outcome for 108 h, on a
+ * NO_PLAN finding). Re-proposing an identical stop to a fresh reviewer after its objection went unanswered is retrying
+ * the same approach on the same evidence (§15, invariant 16).
+ *
+ * So the stop is not challenged again: planning is BLOCKED on the objection with its evidence, and resumes the moment
+ * its inputs change — a revision (new stop key), a new opening, new evidence or a goal term makes new work. Nothing is
+ * forced into success (no STOPPED without an independent PASS) and no evidence bar or review is lowered: an objection
+ * that stands is never stepped past. A challenge already dispatched for this round is left to finish.
+ */
+export function unansweredObjectionHolds(c: PlanningContinuation, stopReviews: ContinuationFacts['stopReviews']): PlanningContinuation {
+  if (c.status !== 'STOP_PROPOSED' || !c.stopKey) return c;
+  const answered = c.actions.find((a) => a.kind === 'ANSWER_STOP_OBJECTION' && a.state === 'EXHAUSTED');
+  const challenge = c.actions.find((a) => a.kind === 'CHALLENGE_STOP');
+  if (!answered || !challenge || challenge.state !== 'READY') return c;
+  const objection = stopReviews.filter((r) => r.stopKey === c.stopKey && r.independent && r.verdict === 'REVISE').pop();
+  const by = objection?.reviewer ?? answered.subject;
+  const resumeWhen = `a revision that answers independent reviewer ${by}'s objection (${(objection?.reasons ?? answered.resolves).slice(0, 200)}), or new evidence, a new opening or a changed goal term that changes what is useful`;
+  const held = { ...challenge, state: 'BLOCKED' as const, why: `the stop was objected to by independent reviewer ${by} and the objection was answered with nothing changed (${answered.why.slice(0, 200)}); challenging the identical stop again is not progress`, dependency: { kind: 'RESOURCE' as const, ref: c.stopKey, resumeWhen } };
+  return {
+    ...c,
+    status: 'BLOCKED',
+    continues: false,
+    reason: `the proposed stop was objected to by independent reviewer ${by} and nothing changed since: planning waits on a revision that answers the objection, never on another challenge of the same stop`,
+    actions: c.actions.map((a) => (a === challenge ? held : a)),
+    resumeWhen: [resumeWhen],
+  };
 }
 
 /**
@@ -2650,7 +2697,7 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
  * challenge is asked once per proposed stop and round. Nothing is queued while a session is still constructing
  * (no stop point yet): that work is the session's in hand.
  */
-export async function continuePlanning(goalId: string): Promise<{ continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown }> {
+export async function continuePlanning(goalId: string): Promise<{ continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; needVersion?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown }> {
   // Instruction fidelity (§128): a contract carrying a stand-in or an inherited limit is corrected before the work resumes.
   await correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   // Research's handoff reaches planning as a recorded decision on each opening it handed over (release 04).
@@ -2666,7 +2713,7 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
     await reportFailure({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', goalId, operation: 'retire_unbound_verifications', message: String((e as Error)?.message ?? e).slice(0, 300), workRef: goalId } as never).catch(() => null);
   });
   const c = await planningContinuation(goalId);
-  const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
+  const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; needVersion?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
   const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };
   const memory = await import('../failureMemory/cycles.ts');
   // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass.
@@ -2689,11 +2736,16 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const readyResearch = c.actions.filter((x) => x.kind === 'RESEARCH_QUESTION' && x.state === 'READY');
   const researchGov = readyResearch.length ? await (await fidelity()).governing().catch(() => null) : null;
   const researchHeld = readyResearch.length ? await refereeHold(goalId, 'dispatch_research', 'EXECUTION', { kind: 'TASK', ref: `research-dispatch:${goalId}:${digestOf(readyResearch.map((a) => a.key).sort()).slice(0, 16)}`, carries: researchGov ? { intentId: researchGov.intentId, version: researchGov.version, digest: researchGov.digest } : null, optimizes: 'PLAN_CONSTRUCTION' }) : null;
+  // A refused dispatch is recorded with the need version it was judged on; that recorded attempt exhausts the question
+  // (`settle`), so an unchanged refused need is never dispatched again and a changed one is a new question.
+  const { needVersion } = await import('../research/researchOperation.ts');
   for (const a of researchHeld ? [] : readyResearch) {
     const need = await getNeed(a.subject);
     if (!need) continue;
     const r = await startNeedWork(need, 'RESEARCH');
-    queued.research.push({ key: a.key, needId: need.id, outcome: r.kind, ...(r.kind === 'REFUSED' ? { reason: r.reason } : {}), ...(r.kind === 'ALLOCATED' ? { candidateId: r.candidateId } : {}) });
+    // The version the refusal was judged on is recorded with it, so the next pass knows whether it still holds.
+    const judged = r.kind === 'REFUSED' ? await getNeed(need.id) : null;
+    queued.research.push({ key: a.key, needId: need.id, outcome: r.kind, ...(r.kind === 'REFUSED' ? { reason: r.reason, needVersion: needVersion(judged ?? need) } : {}), ...(r.kind === 'ALLOCATED' ? { candidateId: r.candidateId } : {}) });
   }
 
   // The session's own work: one item per set of ready actions, keyed by them.
