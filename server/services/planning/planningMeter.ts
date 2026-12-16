@@ -5,13 +5,14 @@
  * PLANNING_FORECAST event when the forecast changed, so later finishes can measure the estimate's bias.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { getDb } from '../../db/database.ts';
 import type { InfraFailureKind } from '../../db/infra.ts';
-import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
+import { getProjectObjectiveReading, latestObjectiveReading, type ObjectiveReadingRecord } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import type { DurationSample } from '../../domain/deadlinePlan.ts';
 import { digestOf } from '../../domain/sessionPlanning.ts';
-import type { ObjectiveSelectionReceipt } from '../goals/objectivePlan.ts';
+import type { JudgedStrategy, ObjectiveSelectionReceipt } from '../goals/objectivePlan.ts';
 import {
   ACTION_WORK,
   planningMeter,
@@ -392,6 +393,82 @@ export async function gpuReading(now: Date = new Date()): Promise<MeterInput['gp
     jobsPerRunningHour: status.work.jobsPerRunningHour24h,
     concurrencyTarget: status.work.slotTarget,
     source: `gpuStatus (read ${status.readAt})`,
+  };
+}
+
+const OBJECTIVE_RECEIPT_INLINE_BYTES = 8 * 1024;
+const OBJECTIVE_RECEIPT_PAGE_BYTES = 12 * 1024;
+
+function retainedRejectedStrategy(reading: ObjectiveReadingRecord, critique: unknown[] | null, row: Partial<JudgedStrategy> | null) {
+  const { decision } = reading;
+  const failed = decision.failedRound as { stage?: string; round?: number } | undefined;
+  const unavailable = decision.unavailable as { role?: string } | undefined;
+  const iterations = Array.isArray(decision.iterations) ? decision.iterations : [];
+  const context = decision.checkedRepairContext;
+  if (reading.verdict !== 'DEGRADED' || reading.chosenStrategy || decision.suppliedOrdinalRedo !== true ||
+      typeof context !== 'string' || !/^[a-f0-9]{64}$/.test(context) ||
+      failed?.stage !== 're-critique' || unavailable?.role !== 'CRITIC' ||
+      !Number.isSafeInteger(failed.round) || failed.round === undefined || failed.round < 2 ||
+      row?.status !== 'REJECTED' || row.strategy?.key !== 'S1' || row.uncritiquedRevision?.key !== 'S1') return null;
+
+  // Failed re-critique restores strategy from the last check and stores the
+  // attempted revision separately. Require the matching completed round.
+  const round = failed.round - 1;
+  if (iterations.length !== round || iterations.at(-1)?.round !== round || iterations.at(-1)?.stopped) return null;
+  const archived = (critique as ({ round?: number; findings?: { strategy?: string }[] } | null)[] | null)
+    ?.find((entry) => entry?.round === round);
+  if (!Array.isArray(archived?.findings) || !archived.findings.some((finding) => finding?.strategy === 'S1')) return null;
+  return { row, round };
+}
+
+/** An exact checked receipt for the project-authorized report tool. Citation refs are not source snapshots. */
+export async function readCheckedObjectiveReceipt(projectId: string, goalId: string, readingId: string, byteOffset: number) {
+  const reading = await getProjectObjectiveReading(projectId, goalId, readingId);
+  if (!reading) return null;
+  const critique = Array.isArray(reading.critique) && reading.critique.length ? reading.critique : null;
+  const strategies = Array.isArray(reading.strategies) ? reading.strategies as (Partial<JudgedStrategy> | null)[] : [];
+  const chosen = critique && reading.chosenStrategy && reading.verdict !== 'DEGRADED'
+    ? strategies.find((row) => row?.status === 'SURVIVED' && row.strategy?.key === reading.chosenStrategy)
+    : undefined;
+  const retained = strategies.length === 1 ? retainedRejectedStrategy(reading, critique, strategies[0] ?? null) : null;
+  const checked = chosen ?? retained?.row;
+  const { interpretation } = reading;
+  const hasInterpretation = interpretation && typeof interpretation === 'object' &&
+    !Array.isArray(interpretation) && Object.keys(interpretation).length > 0;
+  const receipt = {
+    goalId,
+    readingId: reading.id,
+    readAt: reading.createdAt,
+    verdict: reading.verdict,
+    inputsDigest: reading.inputsDigest,
+    schedulerTurn: reading.decision.schedulerTurn ?? null,
+    provenance: reading.decision.provenance ?? null,
+    interpretation: hasInterpretation ? interpretation : null,
+    chosenStrategy: reading.chosenStrategy,
+    checkedStatus: chosen ? 'SELECTED' : retained ? 'LAST_CHECKED_REJECTED' : 'UNAVAILABLE',
+    checked: checked?.strategy ? {
+      strategy: checked.strategy,
+      status: checked.status,
+      round: retained?.round ?? null,
+      findings: checked.findings ?? null,
+      refuted: checked.refuted ?? null,
+      rejectedBecause: checked.rejectedBecause ?? null,
+      deliverableReview: checked.deliverableReview ?? null,
+    } : null,
+    critique,
+  };
+  const bytes = Buffer.from(JSON.stringify(receipt), 'utf8');
+  if (byteOffset >= bytes.length) return { outOfRange: true } as const;
+  const end = Math.min(byteOffset + OBJECTIVE_RECEIPT_PAGE_BYTES, bytes.length);
+  const inline = byteOffset === 0 && bytes.length <= OBJECTIVE_RECEIPT_INLINE_BYTES;
+  return {
+    goalId,
+    readingId: reading.id,
+    byteOffset,
+    nextByteOffset: end < bytes.length ? end : null,
+    totalBytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    ...(inline ? { encoding: 'json', data: receipt } : { encoding: 'base64-utf8-json', data: bytes.subarray(byteOffset, end).toString('base64') }),
   };
 }
 
