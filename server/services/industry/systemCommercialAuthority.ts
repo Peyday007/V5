@@ -2,10 +2,11 @@ import { getDb } from '../../db/database.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../../domain/systemCommercialScope.ts';
 import type { Project, RussellGoal } from '../../domain/types.ts';
 import { getCashMode } from '../../repos/cashMode.ts';
-import { listEventsByEntity, recordEvent } from '../../repos/events.ts';
+import { recordEvent } from '../../repos/events.ts';
 import { provisionSystemCommercialFilingLayer } from '../../repos/layers.ts';
 import { createProject, getProject, getProjectBySlug } from '../../repos/projects.ts';
-import { ALWAYS_PROHIBITED, authorityNow, createGoal, getGoal } from '../../repos/russellAuthority.ts';
+import { ALWAYS_PROHIBITED, authorityNow, createGoal, getGoal, mapGoal } from '../../repos/russellAuthority.ts';
+import { parseJson } from '../../repos/util.ts';
 import { systemCommercialDiscoveryEnabled } from './systemCommercialControl.ts';
 
 const PROJECT_NAME = 'GB2 Standing Commercial Research';
@@ -27,16 +28,15 @@ function isDedicatedProject(project: Project | null): boolean {
     project.status === 'ACTIVE' && project.northStar === null;
 }
 
+const DISABLED_ATTRIBUTION_SQL =
+  `SELECT u.id FROM users u WHERE u.id = ? AND u.kind = 'SYSTEM' AND u.disabled_at IS NOT NULL
+     AND u.is_brain_admin = 0 AND u.email IS NULL AND u.password_verifier IS NULL AND u.pin_verifier IS NULL
+     AND u.created_by_type = 'SYSTEM' AND u.created_by_id = ?
+     AND NOT EXISTS (SELECT 1 FROM user_passkeys p WHERE p.user_id = u.id)
+     AND NOT EXISTS (SELECT 1 FROM project_memberships m WHERE m.principal_type = 'HUMAN' AND m.principal_id = u.id AND m.revoked_at IS NULL)`;
+
 async function hasDisabledAttribution(): Promise<boolean> {
-  const found = await getDb().get<{ id: string }>(
-    `SELECT u.id FROM users u WHERE u.id = ? AND u.kind = 'SYSTEM' AND u.disabled_at IS NOT NULL
-       AND u.is_brain_admin = 0 AND u.email IS NULL AND u.password_verifier IS NULL AND u.pin_verifier IS NULL
-       AND u.created_by_type = 'SYSTEM' AND u.created_by_id = ?
-       AND NOT EXISTS (SELECT 1 FROM user_passkeys p WHERE p.user_id = u.id)
-       AND NOT EXISTS (SELECT 1 FROM project_memberships m WHERE m.principal_type = 'HUMAN' AND m.principal_id = u.id AND m.revoked_at IS NULL)`,
-    [ACTOR_ID, POLICY],
-  );
-  return found !== undefined && found !== null;
+  return (await getDb().get<{ id: string }>(DISABLED_ATTRIBUTION_SQL, [ACTOR_ID, POLICY])) != null;
 }
 
 function hasExactGrantTerms(goal: RussellGoal | null): goal is RussellGoal {
@@ -50,21 +50,30 @@ function hasExactGrantTerms(goal: RussellGoal | null): goal is RussellGoal {
     goal.maxMissions === 0 && goal.maxFragments === 0 && goal.maxProbes === 0;
 }
 
-async function hasOwnerDecisionEvent(): Promise<boolean> {
-  const events = await listEventsByEntity('RUSSELL_GOAL', GRANT_ID);
-  return events.some((event) => event.projectId === SYSTEM_COMMERCIAL_PROJECT_ID &&
-    event.eventType === 'RUSSELL_AUTHORITY_GRANTED' && event.payload['surface'] === POLICY &&
-    event.payload['systemActorId'] === ACTOR_ID && event.payload['ownerDecision'] === OWNER_DECISION &&
-    event.payload['releaseAcknowledgement'] === RELEASE_ACKNOWLEDGEMENT);
-}
-
-/** Read the reserved grant directly without considering other project grant history. */
+/** Read all authority prerequisites from one fresh database statement before each protected operation. */
 export async function getActiveSystemCommercialDiscoveryGrant(projectId: string): Promise<RussellGoal | null> {
   if (!systemCommercialDiscoveryEnabled() || projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return null;
-  const grant = await getGoal(GRANT_ID);
-  if (!hasExactGrantTerms(grant) || !isDedicatedProject(await getProject(projectId)) ||
-      await getCashMode(projectId) || !(await hasDisabledAttribution()) || !(await hasOwnerDecisionEvent())) return null;
-  return grant;
+  const rows = await getDb().all<Parameters<typeof mapGoal>[0] & { owner_event_payload: string }>(
+    `SELECT g.*, e.payload AS owner_event_payload
+       FROM russell_goals g
+       JOIN projects p ON p.id = g.project_id
+       JOIN project_events e ON e.entity_type = 'RUSSELL_GOAL' AND e.entity_id = g.id
+        AND e.project_id = p.id AND e.event_type = 'RUSSELL_AUTHORITY_GRANTED'
+      WHERE g.id = ? AND p.id = ? AND p.slug = ? AND p.purpose = 'PROJECT'
+        AND p.status = 'ACTIVE' AND p.north_star IS NULL
+        AND NOT EXISTS (SELECT 1 FROM cash_modes c WHERE c.project_id = p.id)
+        AND EXISTS (${DISABLED_ATTRIBUTION_SQL})`,
+    [GRANT_ID, projectId, SYSTEM_COMMERCIAL_PROJECT_SLUG, ACTOR_ID, POLICY],
+  );
+  if (rows.length === 0) return null;
+  const grant = mapGoal(rows[0]!);
+  if (!hasExactGrantTerms(grant) || !systemCommercialDiscoveryEnabled()) return null;
+  const recorded = rows.some((row) => {
+    const payload = parseJson<Record<string, unknown>>(row.owner_event_payload, {});
+    return payload['surface'] === POLICY && payload['systemActorId'] === ACTOR_ID &&
+      payload['ownerDecision'] === OWNER_DECISION && payload['releaseAcknowledgement'] === RELEASE_ACKNOWLEDGEMENT;
+  });
+  return recorded ? grant : null;
 }
 
 export async function isSystemCommercialDiscoveryGrant(projectId: string, grantId: string): Promise<boolean> {

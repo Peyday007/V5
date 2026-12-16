@@ -1,3 +1,4 @@
+import { getDb } from '../server/db/database.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
 import { listEventsByEntity } from '../server/repos/events.ts';
@@ -38,4 +39,26 @@ it('provisions once with owner provenance, and never renews a revoked system gra
   expect(await provisionSystemCommercialDiscoveryAuthority()).toBeNull();
   expect(await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID)).toBeNull();
   expect(await getGoal(grant!.id)).toMatchObject({ state: 'REVOKED' });
+});
+
+it('reads standing authority fresh in one statement per source and still requires owner provenance', async () => {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  await freshProject();
+  const granted = (await provisionSystemCommercialDiscoveryAuthority())!;
+  const db = getDb();
+  const get = vi.spyOn(db, 'get');
+  const all = vi.spyOn(db, 'all');
+  try {
+    const reads = await Promise.all(Array.from({ length: 6 }, () => getActiveSystemCommercialDiscoveryGrant(granted.projectId)));
+    expect(reads.map((grant) => grant?.id)).toEqual(Array(6).fill(granted.grantId));
+    expect(get.mock.calls.length + all.mock.calls.length).toBe(6);
+    await db.run(
+      "DELETE FROM project_events WHERE entity_type = 'RUSSELL_GOAL' AND entity_id = ? AND event_type = 'RUSSELL_AUTHORITY_GRANTED'",
+      [granted.grantId],
+    );
+    expect(await getActiveSystemCommercialDiscoveryGrant(granted.projectId)).toBeNull();
+  } finally {
+    get.mockRestore();
+    all.mockRestore();
+  }
 });

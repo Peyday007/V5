@@ -50,7 +50,7 @@ export function authorityNow(): string {
   return nowIso();
 }
 
-function mapGoal(row: RussellGoalRow): RussellGoal {
+export function mapGoal(row: RussellGoalRow): RussellGoal {
   return {
     id: row.id,
     projectId: row.project_id,
