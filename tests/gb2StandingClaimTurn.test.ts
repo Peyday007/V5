@@ -1609,3 +1609,57 @@ it('admits a ready standing SCAN producer continuation after its mission hold la
   expect((await take()).claimed).toMatchObject({ workItemId: next.id });
 
 });
+
+it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
+  'hands back standing discovery after one provider refusal: %s',
+  async (reason) => {
+    const { reserved } = await claimFixture();
+    const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'outage-fixture-a,outage-fixture-b' })!;
+    const workers = await ensureFreeWorkers(config);
+    const completer = vi.fn(async () => { throw new Error(reason); });
+    const search = vi.fn(async () => []);
+    const result = await takeOne({
+      config, workers, worker: workers[0]!, index: 0, completer, fetchSource: readSource, search,
+      systemCommercialIo: { fetchSource: readSource, search },
+    });
+
+    expect(result).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id } });
+    expect(completer).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalled();
+    expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+    const receipt = await getDb().get<{ outcome: string; reason: string }>(
+      "SELECT outcome, reason FROM bin_events WHERE work_item_id = ? AND event_type = 'FREE_LANE_ITEM'",
+      [reserved.bootstrap.id],
+    );
+    expect(receipt).toMatchObject({ outcome: 'RELEASED_TRANSIENT' });
+    expect(receipt?.reason).toContain('(standing source discovery)');
+    expect(receipt?.reason).toContain(reason);
+  },
+);
+
+it('extracts and files evidence from keyless search after a standing discovery timeout', async () => {
+  const { reserved } = await claimFixture();
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fallback-fixture-a,fallback-fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const phases: string[] = [];
+  const completer: Completer = async (_config, _route, _system, prompt) => {
+    if (!prompt.includes('Extract the material claims')) {
+      phases.push('discovery');
+      throw new Error('The operation was aborted due to timeout');
+    }
+    phases.push('extraction');
+    return JSON.stringify({ claims: [
+      evidence(structure, prompt, 'sub_structure', 'SUB_INDUSTRY', 'manufacturing'),
+      evidence(payment, prompt, 'money_path', 'TRANSACTION_TYPE', 'purchase orders for fabricated components'),
+    ] });
+  };
+  const search = vi.fn(async () => [url]);
+  const result = await takeOne({
+    config, workers, worker: workers[0]!, index: 0, completer, fetchSource: readSource, search,
+    systemCommercialIo: { fetchSource: readSource, search },
+  });
+
+  expect(phases).toEqual(['discovery', 'extraction']);
+  expect(result).toMatchObject({ ok: true, claimed: { workItemId: reserved.bootstrap.id } });
+  expect((await listClaimsForFragment(reserved.bootstrap.fragmentId!)).length).toBeGreaterThan(0);
+});

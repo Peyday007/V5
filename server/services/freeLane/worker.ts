@@ -1033,7 +1033,7 @@ export function hostClass(url: string): 'official' | 'reference' | 'commercial' 
  */
 interface AskOptions {
   json?: boolean;
-  requestTooLargePhase?: 'standing source discovery' | 'standing claims extraction';
+  standingResearchPhase?: 'standing source discovery' | 'standing claims extraction';
   shape?: { miss: (parsed: Record<string, unknown>) => string | null; repair: (why: string) => string };
 }
 
@@ -1055,17 +1055,24 @@ async function ask(
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
       // calls are failing, that is the cause, and the reason says so.
-      if (options.requestTooLargePhase && /^cheap lane HTTP 413\b/.test(message)) {
+      if (options.standingResearchPhase && /^cheap lane HTTP 413\b/.test(message)) {
         const characters = SYSTEM.length + asked.length;
         // The provider refused the request size. Repeating the same brief
         // cannot help, and cutting its evidence would change what was asked.
         onFail(modelCallFailure(
-          `${message} (${options.requestTooLargePhase}; ${characters} input characters; 8000 requested completion tokens before fitting)`,
+          `${message} (${options.standingResearchPhase}; ${characters} input characters; 8000 requested completion tokens before fitting)`,
           gpuDown(model),
         ));
         return null;
       }
-      onFail(modelCallFailure(message, gpuDown(model)));
+      const failure = modelCallFailure(message, gpuDown(model));
+      if (options.standingResearchPhase && providerOwnCause(failure) === 'provider availability') {
+        // Let the existing lease refund and route cooldown see an outage
+        // before spending another full deadline on the same route and input.
+        onFail(modelCallFailure(`${message} (${options.standingResearchPhase})`, gpuDown(model)));
+        return null;
+      }
+      onFail(failure);
       continue;
     }
     const parsed = firstJson(text);
@@ -2040,6 +2047,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     return hosts.length > 0 ? `Brain cannot reach these hosts at all, so name no page on them: ${JSON.stringify(hosts)}. ` : '';
   };
   // 1. Candidates: the model names primary pages it knows; Wikipedia's search adds up to three. Brain opens them all.
+  let standingDiscoveryOutage = false;
   const plan = await ask(
     ctx.completer,
     ctx.config,
@@ -2053,9 +2061,10 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
       unreachableNote() +
       'Reply as {"urls":["https://..."],"searches":["two or three short web search phrases, under ten words each, naming the subject the question is about and the fact it asks (a price, rate, term or count)"]}.',
     standing ? (why) => {
-      if (why.includes('(standing source discovery;')) ctx.why = why;
+      standingDiscoveryOutage = providerOwnCause(why) === 'provider availability';
+      if (standingDiscoveryOutage || why.includes('(standing source discovery;')) ctx.why = why;
     } : undefined,
-    standing ? { requestTooLargePhase: 'standing source discovery' } : undefined,
+    standing ? { standingResearchPhase: 'standing source discovery' } : undefined,
   );
   const urlsOf = (answer: Record<string, unknown> | null): string[] =>
     Array.isArray(answer?.['urls']) ? (answer!['urls'] as unknown[]).filter((u): u is string => typeof u === 'string') : [];
@@ -2129,7 +2138,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
   const fromSearch = new Set(searched);
   await open(keep([...searched, ...urlsOf(plan)]));
   // A second round: show the model what Brain could not open and ask for other pages.
-  if (readable.length < 2) {
+  if (readable.length < 2 && !standingDiscoveryOutage) {
     const retry = await askFor(
       ctx,
       `Research brief:\n${JSON.stringify(brief, null, 1)}\n\nBrain could not open these pages (missing, blocked or ` +
@@ -2138,9 +2147,10 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
         'terms pages and stable pages of trade bodies and regulators that report on it over guessed deep links, and never a ' +
         'home, about, contact, login or search page or an unrelated statistics table, which states no fact about the question. ' +
         'Reply as {"urls":["https://..."]}.',
+      standing ? { standingResearchPhase: 'standing source discovery' } : undefined,
     );
     await open(keep(urlsOf(retry)));
-  } else if (ctx.usage) {
+  } else if (readable.length >= 2 && ctx.usage) {
     // Enough pages were read on the first round, so the second round's model call was not needed.
     ctx.usage.modelCallsAvoided += 1;
   }
@@ -2178,7 +2188,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     JSON.stringify(lanes.map((l) => l.id)) +
     '; state geography/timeframe limits inside the claim. Include no claim the sources do not support. ' +
     `Reply as {"claims":[...]} where each claim has "source", "sentences" and the fields of: ${JSON.stringify(claimSchema)}`;
-  const answer = await askFor(ctx, prompt, standing ? { requestTooLargePhase: 'standing claims extraction' } : undefined);
+  const answer = await askFor(ctx, prompt, standing ? { standingResearchPhase: 'standing claims extraction' } : undefined);
   const laneIds = new Set(lanes.map((l) => l.id));
   const onlyLane = laneIds.size === 1 ? [...laneIds][0]! : null;
   /*
