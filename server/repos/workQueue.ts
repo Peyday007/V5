@@ -439,6 +439,8 @@ export interface ClaimInput {
   credentialId?: string | null;
   /** Server-side free-lane caller only. External connectors cannot claim this project. */
   systemCommercialFreeLane?: true;
+  /** Existing native standing producer preference over one queued continuation. */
+  standingProducerReplacementId?: string;
   /** One filtered native verifier page after a full window of producer-principal refusals. */
   excludeResearchProducer?: boolean;
   /** An extra already-scoped native verifier page after the spillover turn found no work. */
@@ -571,6 +573,10 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
   const seen: string[] = [];
   const filterResearchProducer = input.systemCommercialFreeLane && input.excludeResearchProducer &&
     input.workTypes?.length === 1 && input.workTypes[0] === 'RESEARCH_VERIFY';
+  if (input.standingProducerReplacementId &&
+      (!input.systemCommercialFreeLane || input.credentialId || !input.admit || limit !== 1 ||
+        !input.orchestrationId || input.workTypes?.length !== 1 || input.workTypes[0] !== 'RESEARCH_FRAGMENT' ||
+        !projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID))) return [];
   if (input.standingVerifierFallback &&
       (!filterResearchProducer || input.credentialId || !input.admit || limit !== 1 ||
         projectIds.length !== 1 || projectIds[0] !== SYSTEM_COMMERCIAL_PROJECT_ID)) {
@@ -606,6 +612,10 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
     if (input.orchestrationId) {
       typeClause += ' AND orchestration_id = ?';
       params.push(input.orchestrationId);
+    }
+    if (input.standingProducerReplacementId) {
+      typeClause += " AND id = ? AND project_id = ? AND state = 'QUEUED'";
+      params.push(input.standingProducerReplacementId, SYSTEM_COMMERCIAL_PROJECT_ID);
     }
     if (input.bundleKey) {
       typeClause += ' AND bundle_key = ?';
