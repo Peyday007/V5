@@ -423,13 +423,19 @@ describe('a project member is not an administrator', () => {
   });
 
   it('cannot turn on paid overages for the whole installation', async () => {
-    for (const identity of [{ cookie: aliceCookie }, { bearer: workerCredential }]) {
-      const result = await call('POST', '/api/providers/connections/antigravity/paid-overage', {
-        ...identity,
-        body: { enabled: true },
-      });
-      expect(result.status).toBe(404);
-    }
+    const result = await call('POST', '/api/providers/connections/antigravity/paid-overage', {
+      cookie: aliceCookie,
+      body: { enabled: true },
+    });
+    expect(result.status).toBe(404);
+  });
+
+  it('refuses a worker credential that tries to enable paid overages', async () => {
+    const result = await call('POST', '/api/providers/connections/antigravity/paid-overage', {
+      bearer: workerCredential,
+      body: { enabled: true },
+    });
+    expect(result.status).toBe(404);
   });
 
   it('cannot administer a project it merely owns elsewhere', async () => {
