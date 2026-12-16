@@ -848,15 +848,17 @@ export async function runResearchFunnel(
    * is an intermediate milestone (clear a queue, finish research, a score) is held rather than optimized.
    */
   const gate = await import('../intent/gate.ts');
-  const { milestoneOf } = await import('../../domain/instructionFidelity.ts');
+  const { milestoneEvidence } = await import('../../domain/instructionFidelity.ts');
   const intentId = deps.intentId ?? gate.RESEARCH_INTENT;
   const purpose = deps.purpose ?? (await goalWords(goalId));
+  // What the pass optimizes, and the goal's own words it was read from, so a hold names the phrase it rests on.
+  const milestone = milestoneEvidence(purpose);
   const ctx = { cycle: 'RESEARCH' as const, entryPoint: 'ASSIGNMENT' as const, stage: 'BEFORE_WORK' as const, operation: 'research_funnel', goalId, projectId };
   const dispatch = await gate.transition(
     ctx,
     { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `goal ${goalId}: its stored words and terms` }], producer: 'research funnel', ...(deps.carries !== undefined ? { intent: deps.carries } : {}) },
     intentId,
-    { kind: 'RESEARCH', ref: `research:${goalId}:funnel`, optimizes: milestoneOf(purpose), ...(deps.carries !== undefined ? { carries: deps.carries } : {}) },
+    { kind: 'RESEARCH', ref: `research:${goalId}:funnel`, optimizes: milestone?.subject ?? null, optimizesBecause: milestone?.phrase ?? null, ...(deps.carries !== undefined ? { carries: deps.carries } : {}) },
   );
   if (!dispatch.allowed) return held(goalId, dispatch, intentId);
   const header = dispatch.intent!;
@@ -964,6 +966,14 @@ export async function runResearchFunnel(
 /** The goal's own words: what the referee reads to judge what a pass would optimize. Never another goal's. */
 async function goalWords(goalId: string): Promise<string> {
   const row = await getDb().get<{ title: string | null; intent: string | null }>('SELECT title, intent FROM workstreams WHERE id = ?', [goalId]).catch(() => undefined);
+  return storedGoalWords(row);
+}
+
+/**
+ * The words the funnel judges, from a goal's stored `title` and `intent` exactly as the row holds them (pure), so a test
+ * can judge a recorded goal's own words through the same join production uses rather than a paraphrase of them.
+ */
+export function storedGoalWords(row: { title: string | null; intent: string | null } | undefined): string {
   return [row?.title, row?.intent].filter(Boolean).join(' — ');
 }
 

@@ -13,6 +13,7 @@
  *  - `proposeRequirement` validates and stores a requirement (refused proposals are kept with their refusal).
  *  - `bindArtifact` / `fidelityStatus` keep and read what depends on which intent version.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -408,11 +409,12 @@ export async function referee(ctx: GateContext & { stage: import('../../domain/i
   if (v.verdict === 'REJECTED' && v.firstDivergence) {
     const first = v.firstDivergence;
     const rerun = first.code === 'STALE_INTENT' || first.code === 'WRONG_DIGEST' || first.code === 'UNBOUND_ARTIFACT';
+    const probe = currentDeliberateProbe();
     try {
       const { applyChecks } = await import('../failureMemory/guard.ts');
       await applyChecks(
         { cycle: ctx.cycle, entryPoint: ctx.entryPoint, goalId: ctx.goalId ?? null, projectId: ctx.projectId ?? null, operation: ctx.operation, workRef: ctx.workRef ?? null },
-        [{ checkId: 'INTENT_REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', outcome: rerun ? 'PREVENTED' : 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `REJECTED ${subject.kind} ${subject.ref} at ${first.stage}: ${first.code} — ${first.detail} (route: ${first.routeTo})`.slice(0, 1500), evidence: { verdict: v, firstBlockedTransition: `${ctx.operation}@${ctx.entryPoint}` } }],
+        [{ checkId: 'INTENT_REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', outcome: rerun || probe ? 'PREVENTED' : 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `${probe ? `deliberate probe (${probe}): ` : ''}REJECTED ${subject.kind} ${subject.ref} at ${first.stage}: ${first.code} — ${first.detail} (route: ${first.routeTo})`.slice(0, 1500), evidence: { verdict: v, firstBlockedTransition: `${ctx.operation}@${ctx.entryPoint}`, ...(probe ? { probe } : {}) } }],
       );
     } catch (error) {
       console.warn(`instruction referee: recording ${subject.ref}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
@@ -424,6 +426,24 @@ export async function referee(ctx: GateContext & { stage: import('../../domain/i
     }
   }
   return v;
+}
+
+/**
+ * A deliberate probe of the referee (Admin `research enforce` submits a pass whose stated end is a milestone, on purpose,
+ * to show it is held). Production 2026-12-02 01:45Z: that hold was recorded as a DETECTED software failure on the real
+ * goal (FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE) and routed to engineering, so every run of
+ * the probe commissioned a repair of the gate for doing its job. A rejection made inside `asDeliberateProbe` is still
+ * judged, kept and enforced exactly as any other — the transition is held and the verdict stored — but it is recorded as
+ * PREVENTED (the gate stopped the unfaithful work) and names the probe, so the failure memory does not investigate it.
+ * A rejection outside a probe is unchanged: DETECTED and routed.
+ */
+const deliberateProbe = new AsyncLocalStorage<string>();
+export function asDeliberateProbe<T>(probe: string, fn: () => Promise<T>): Promise<T> {
+  return deliberateProbe.run(probe, fn);
+}
+/** The deliberate probe this call runs inside, or null for ordinary work. */
+export function currentDeliberateProbe(): string | null {
+  return deliberateProbe.getStore() ?? null;
 }
 
 /** One rerun per goal per spacing: a finalization the rerun reaches is judged again, and must not loop on itself. */
