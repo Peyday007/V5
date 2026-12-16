@@ -1695,3 +1695,34 @@ it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
     expect(receipt?.reason).toMatch(/elapsed \d+ms\) \(standing claims extraction\)$/);
   },
 );
+
+it.each(['stop', 'revoke'] as const)('blocks the next provider operation on an admitted standing lease after %s', async (change) => {
+  const { reserved } = await claimFixture();
+  const grant = (await getActiveSystemCommercialDiscoveryGrant(reserved.projectId))!;
+  const config = laneConfig({
+    BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1',
+    BRAIN_CHEAP_LLM_MODELS: 'mid-lease-fixture-a,mid-lease-fixture-b',
+  })!;
+  const workers = await ensureFreeWorkers(config);
+  const completer = vi.fn(async () => {
+    if (change === 'stop') {
+      vi.stubEnv('BRAIN_GB2_STOP', '1');
+    } else {
+      expect(await revokeGoal({ goalId: grant.id, actorUserId: grant.ownerUserId, reason: 'Fixture revocation' })).toBe(true);
+    }
+    return JSON.stringify({ urls: [url] });
+  });
+  const search = vi.fn(async () => [url]);
+  const fetchSource = vi.fn(readSource);
+
+  const result = await takeOne({
+    config, workers, worker: workers[0]!, index: 0, completer, fetchSource, search,
+    systemCommercialIo: { fetchSource, search },
+  });
+
+  expect(result).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id } });
+  expect(completer).toHaveBeenCalledTimes(1);
+  expect(search).not.toHaveBeenCalled();
+  expect(fetchSource).not.toHaveBeenCalled();
+  expect(await getActiveSystemCommercialDiscoveryGrant(reserved.projectId)).toBeNull();
+});
