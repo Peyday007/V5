@@ -3991,12 +3991,12 @@ async function systemCommercialWorkGrant(orchestrationId: string | null): Promis
 }
 
 const STANDING_BOOTSTRAP_LOOKUP_MS = 1_000;
-let standingBootstrapRead: Promise<string | null> | null = null;
+let standingBootstrapRead: Promise<{ id: string; replacement_id?: string | null } | null> | null = null;
 let ordinaryAfterBootstrap = false;
 let nextStandingBootstrapLookupAt = 0;
 
 /** The timed lookup never claims; only its caller can pass the packet to the normal claim path. */
-async function claimStandingBootstrap(askPacket: (packet: string) => Promise<ClaimedWork | undefined>,
+async function claimStandingBootstrap(askPacket: (packet: string, replacementId?: string) => Promise<ClaimedWork | undefined>,
     meter?: VerifierTurnMeter): Promise<ClaimedWork | undefined> {
   if (ordinaryAfterBootstrap) {
     ordinaryAfterBootstrap = false;
@@ -4013,24 +4013,41 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
       return null;
     }
     const now = queueNow();
-    const packet = await getDb().get<{ id: string }>(
-      `SELECT m.orchestration_id AS id
+    const packet = await getDb().get<{ id: string; replacement_id?: string | null }>(
+      `SELECT m.orchestration_id AS id, replacement.id AS replacement_id
          FROM industry_rounds r
          JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
          JOIN russell_budget_reservations held ON held.id = m.reservation_id AND held.goal_id = m.goal_id
+         -- Ordinary native claims already allow this work under the active grant.
+         -- Give an exhausted fragment's queued SCAN replacement the same alternating
+         -- preference after lapse, without changing the reservation or granting a slot.
+         LEFT JOIN work_items replacement ON held.expires_at <= ? AND r.purpose = 'SCAN'
+           AND replacement.orchestration_id = m.orchestration_id AND replacement.project_id = r.project_id
+           AND replacement.work_type = 'RESEARCH_FRAGMENT' AND replacement.state = 'QUEUED'
+           AND replacement.available_at <= ? AND replacement.attempt_count < replacement.max_attempts
+           AND EXISTS (
+             SELECT 1 FROM work_items spent
+              WHERE spent.orchestration_id = replacement.orchestration_id AND spent.project_id = replacement.project_id
+                AND spent.fragment_id = replacement.fragment_id AND spent.work_type = replacement.work_type
+                AND spent.created_at <= replacement.created_at
+                AND spent.state = 'FAILED' AND spent.failure_category = 'ATTEMPTS_EXHAUSTED'
+                AND spent.attempt_count >= spent.max_attempts
+           )
         WHERE r.project_id = ? AND r.state = 'OPEN'
           AND ((r.purpose = 'BOOTSTRAP' AND r.node_id IS NULL AND r.bucket_id IS NULL)
             OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
           AND r.opportunity_id IS NULL AND r.cash_mode_id IS NULL
           AND m.goal_id = ? AND m.state IN ('PLANNED', 'LAUNCHING', 'RUNNING')
-          AND held.kind = 'MISSION' AND held.state = 'HELD' AND held.expires_at > ?
-          AND EXISTS (SELECT 1 FROM work_items
+          AND held.kind = 'MISSION' AND held.state = 'HELD'
+          AND (replacement.id IS NOT NULL OR (held.expires_at > ? AND EXISTS (
+            SELECT 1 FROM work_items
              WHERE project_id = r.project_id AND orchestration_id = m.orchestration_id
-               AND work_type = 'RESEARCH_FRAGMENT' AND ${CLAIMABLE_SQL})
-        ORDER BY r.opened_at, r.id LIMIT 1`,
-      [SYSTEM_COMMERCIAL_PROJECT_ID, grant.id, now, now, now],
+               AND work_type = 'RESEARCH_FRAGMENT' AND ${CLAIMABLE_SQL}
+          )))
+        ORDER BY r.opened_at, r.id, replacement.priority DESC, replacement.available_at, replacement.created_at, replacement.id LIMIT 1`,
+      [now, now, SYSTEM_COMMERCIAL_PROJECT_ID, grant.id, now, now, now],
     );
-    return packet?.id ?? null;
+    return packet ?? null;
   })().catch(() => {
     miss = 'error';
     return null;
@@ -4056,7 +4073,7 @@ async function claimStandingBootstrap(askPacket: (packet: string) => Promise<Cla
       return undefined;
     }
     ordinaryAfterBootstrap = true;
-    return await askPacket(packet);
+    return await askPacket(packet.id, packet.replacement_id ?? undefined);
   } finally {
     // Other slots can work ordinary items, but do not overlap the scoped offer or its timed-out read.
     if (expired) void read.then(() => { standingBootstrapRead = null; });
@@ -4311,7 +4328,7 @@ async function takeOneWith(
     return admitted;
   };
   const ask = async (
-    types: FreeLaneWorkType[], orchestrationId: string | null, standingMode?: 'spillover' | 'preferred',
+    types: FreeLaneWorkType[], orchestrationId: string | null, standingMode?: 'spillover' | 'preferred', replacementId?: string,
   ): Promise<ClaimedWork | undefined> => {
     const standingOnly = standingMode !== undefined;
     let declined = 0;
@@ -4323,6 +4340,7 @@ async function takeOneWith(
       scopes: standingOnly && standingScope ? [standingScope] : scopes,
       workTypes: [...types],
       orchestrationId,
+      standingProducerReplacementId: replacementId,
       limit: 1,
       leaseMs: LEASE_MS,
       excludeResearchProducer,
@@ -4418,7 +4436,7 @@ async function takeOneWith(
       waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT'))) {
     const keylessLimit = fragmentSearchRoom({});
     if (fragmentAdmissible(fragmentsInFlight, keylessLimit)) {
-      one = await claimStandingBootstrap((packet) => ask(['RESEARCH_FRAGMENT'], packet), reading?.meter);
+      one = await claimStandingBootstrap((packet, replacementId) => ask(['RESEARCH_FRAGMENT'], packet, undefined, replacementId), reading?.meter);
     } else if (reading) {
       reading.meter.lastProducerCapacityRefusal = {
         at: reading.turn.at, fragmentsInFlight,

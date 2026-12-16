@@ -28,7 +28,7 @@ import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 import { resetSearchState, SEARCH_OUTAGE_FRAGMENTS, webSearch } from '../server/services/sources/discover.ts';
 import { freshProject, teardown, testDatabaseKind } from './helpers.ts';
 import { createWorker } from '../server/repos/identity.ts';
-import { getMissionByOrchestration } from '../server/repos/russellMissions.ts';
+import { getMissionByOrchestration, renewLiveMissionReservations } from '../server/repos/russellMissions.ts';
 import { getReservation, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { takePairProbe, unfitNow, useStandingFragmentOpportunity } from '../server/services/freeLane/worker.ts';
 import { getActiveSystemCommercialDiscoveryGrant } from '../server/services/industry/systemCommercialAuthority.ts';
@@ -1517,4 +1517,95 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
     [reserved.bootstrap.id],
   );
   expect(outcome?.reason).toMatch(/HTTP 413.*standing claims extraction.*[0-9]+ input characters/);
+});
+
+it('admits a ready standing SCAN producer continuation after its mission hold lapses', async () => {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  // Earlier cases advance the shared lookup cooldown with a mocked clock.
+  const realTime = Date.now.bind(Date);
+  let offset = 3_600_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => realTime() + offset);
+  const ordinary = await freshProject();
+  const { closeIndustryRound, createNode } = await import('../server/repos/industry.ts');
+  const { projectId } = (await provisionSystemCommercialDiscoveryAuthority())!;
+  const [bootstrap] = (await runIndustryKernel(projectId)).opened;
+  await closeIndustryRound({ id: bootstrap!.roundId, to: 'HARVESTED', found: 1 });
+  await createNode({ projectId, parentId: null, kind: 'SECTOR', name: 'Manufacturing', origin: 'SEED' });
+  const [scan] = (await runIndustryKernel(projectId)).opened;
+  expect(scan).toMatchObject({ purpose: 'SCAN' });
+  await judgeCandidate(scan!.candidateId);
+  const candidate = (await getCandidate(scan!.candidateId))!;
+  const { mission } = await launch({ ...(candidate.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>), candidateId: candidate.id });
+  const orchestrationId = mission!.orchestrationId!;
+  const reservationId = mission!.reservationId!;
+  const [initial] = await listWorkItemsForOrchestration(orchestrationId);
+  await getDb().run(
+    "UPDATE work_items SET state = 'FAILED', failure_category = 'ATTEMPTS_EXHAUSTED', attempt_count = max_attempts WHERE id = ?",
+    [initial!.id],
+  );
+  await advancePacket(orchestrationId);
+  const replacement = (await listWorkItemsForOrchestration(orchestrationId)).find(
+    (item) => item.workType === 'RESEARCH_FRAGMENT' && item.fragmentId === initial!.fragmentId && item.state === 'QUEUED',
+  );
+  expect(replacement).toBeDefined();
+
+  const aged = new Date(Date.now() - 7 * 3_600_000).toISOString();
+  await getDb().run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [aged, orchestrationId]);
+  await getDb().run('UPDATE work_items SET created_at = ? WHERE orchestration_id = ?', [aged, orchestrationId]);
+  await getDb().run(
+    'UPDATE work_items SET attempt_count = 1, lease_generation = 11 WHERE id = ?', [replacement!.id],
+  );
+  await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [aged, reservationId]);
+
+  expect(await renewLiveMissionReservations(10)).not.toContain(reservationId);
+  expect(await getReservation(reservationId)).toMatchObject({ state: 'HELD', expiresAt: aged });
+  expect(await getActiveSystemCommercialDiscoveryGrant(projectId)).toBeTruthy();
+
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const meter = () => standingVerifierTurnReadings().find((entry) => entry.workerIndex === 0 && !entry.spillover)?.producerLookup;
+  const enqueueOrdinary = await ordinaryResearch(ordinary.project.id, ordinary.layers[0]!.id);
+  const first = await enqueueOrdinary(9);
+  const next = await enqueueOrdinary(9);
+  await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?', [aged, first.id]);
+  const search = async () => [];
+  let markEntered!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const completer: Completer = async () => {
+    markEntered();
+    await gate;
+    throw new Error('fixture provider unavailable');
+  };
+  vi.spyOn(await import('../server/services/sources/discover.ts'), 'fragmentSearchRoom').mockReturnValue(1);
+  const take = () => takeOne({
+    worker: workers[0]!, workers, index: 0, config,
+    completer, fetchSource: readSource, search, systemCommercialIo: { fetchSource: readSource, search },
+  });
+  await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?',
+    ['9999-01-01T00:00:00.000Z', replacement!.id]);
+  const occupied = take();
+  try {
+    await Promise.race([entered, occupied.then(() => { throw new Error('turn exited without occupying test slot'); })]);
+    expect(await getWorkItem(first.id)).toMatchObject({ state: 'LEASED' });
+    await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?', [aged, replacement!.id]);
+    const saturated = meter()?.attempts ?? 0;
+    expect((await take()).claimed).toBeNull();
+    expect(meter()?.attempts ?? 0).toBe(saturated);
+  } finally {
+    release();
+    await occupied;
+  }
+
+  offset += 61_000;
+  const beforeReopen = meter() ?? { attempts: 0, found: 0 };
+  const reopened = await take();
+  expect(meter()).toMatchObject({ attempts: beforeReopen.attempts + 1, found: beforeReopen.found + 1 });
+  expect(reopened.claimed).toMatchObject({ workItemId: replacement!.id, leaseGeneration: 12 });
+  expect(await getReservation(reservationId)).toMatchObject({ state: 'HELD', expiresAt: aged });
+  // The offline failures above must not leave the single fixture route cooling.
+  resetRouteHealth();
+  expect((await take()).claimed).toMatchObject({ workItemId: next.id });
+
 });
