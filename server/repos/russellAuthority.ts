@@ -50,7 +50,7 @@ export function authorityNow(): string {
   return nowIso();
 }
 
-export function mapGoal(row: RussellGoalRow): RussellGoal {
+function mapGoal(row: RussellGoalRow): RussellGoal {
   return {
     id: row.id,
     projectId: row.project_id,
@@ -268,6 +268,41 @@ export async function liveGoalNamed(projectId: string, name: string): Promise<Ru
 export async function getGoal(id: string): Promise<RussellGoal | null> {
   const rows = await getDb().all<RussellGoalRow>('SELECT * FROM russell_goals WHERE id = ?', [id]);
   return rows[0] ? mapGoal(rows[0]) : null;
+}
+
+const DISABLED_STANDING_ATTRIBUTION_SQL =
+  `SELECT u.id FROM users u WHERE u.id = ? AND u.kind = 'SYSTEM' AND u.disabled_at IS NOT NULL
+     AND u.is_brain_admin = 0 AND u.email IS NULL AND u.password_verifier IS NULL AND u.pin_verifier IS NULL
+     AND u.created_by_type = 'SYSTEM' AND u.created_by_id = ?
+     AND NOT EXISTS (SELECT 1 FROM user_passkeys p WHERE p.user_id = u.id)
+     AND NOT EXISTS (SELECT 1 FROM project_memberships m WHERE m.principal_type = 'HUMAN' AND m.principal_id = u.id AND m.revoked_at IS NULL)`;
+
+export async function hasDisabledStandingAttribution(actorId: string, policy: string): Promise<boolean> {
+  return (await getDb().get<{ id: string }>(DISABLED_STANDING_ATTRIBUTION_SQL, [actorId, policy])) != null;
+}
+
+/** Read a dedicated standing grant and its recorded provenance from the same fresh database statement. */
+export async function readDedicatedStandingGrant(input: {
+  grantId: string; projectId: string; projectSlug: string; actorId: string; policy: string;
+}): Promise<{ grant: RussellGoal; ownerEvents: Record<string, unknown>[] } | null> {
+  const rows = await getDb().all<RussellGoalRow & { owner_event_payload: string }>(
+    `SELECT g.*, e.payload AS owner_event_payload
+       FROM russell_goals g
+       JOIN projects p ON p.id = g.project_id
+       JOIN project_events e ON e.entity_type = 'RUSSELL_GOAL' AND e.entity_id = g.id
+        AND e.project_id = p.id AND e.event_type = 'RUSSELL_AUTHORITY_GRANTED'
+      WHERE g.id = ? AND p.id = ? AND p.slug = ? AND p.purpose = 'PROJECT'
+        AND p.status = 'ACTIVE' AND p.north_star IS NULL
+        AND NOT EXISTS (SELECT 1 FROM cash_modes c WHERE c.project_id = p.id)
+        AND EXISTS (${DISABLED_STANDING_ATTRIBUTION_SQL})`,
+    [input.grantId, input.projectId, input.projectSlug, input.actorId, input.policy],
+  );
+  const first = rows[0];
+  if (!first) return null;
+  return {
+    grant: mapGoal(first),
+    ownerEvents: rows.map((row) => parseJson<Record<string, unknown>>(row.owner_event_payload, {}) ?? {}),
+  };
 }
 
 /**
