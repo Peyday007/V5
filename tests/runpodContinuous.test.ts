@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetRunpod, setRunpodUrlOverride, type Fetch } from '../server/services/cheap/runpod.ts';
 import {
+  BALANCE_READ_MS,
   CONTINUOUS_IDLE_STOP_MS,
   DEFAULT_CONTINUOUS_RECIPE,
   MIN_ACTION_GAP_MS,
@@ -247,6 +248,24 @@ describe('refusal above the authorized rate', () => {
 });
 
 describe('the balance through replenishment', () => {
+  it('leaves a stopped pod stopped when a previously available balance becomes unreadable', async () => {
+    const pod = { status: 'EXITED', vllm: false, costPerHr: 2.19 };
+    const { calls, fetchImpl } = fakeRunpod(pod);
+    let t = 10 * H;
+    let balance: number | null = 142;
+    const deps = { ...quiet, config, fetchImpl, now: () => t, force: true, balance: async () => balance };
+    await superviseRunpodPod({ waiting: 0, inFlight: 0 }, deps);
+    t += BALANCE_READ_MS;
+    balance = null;
+    const refused = await superviseRunpodPod({ waiting: 12, inFlight: 0 }, deps);
+    expect(refused?.decision).toMatchObject({ action: 'NONE', reason: expect.stringContaining('balance is unavailable') });
+    expect(calls.filter((c) => c.url.endsWith('/start'))).toHaveLength(0);
+    t += BALANCE_READ_MS;
+    balance = 142;
+    expect((await superviseRunpodPod({ waiting: 12, inFlight: 0 }, deps))?.decision.action).toBe('START');
+    expect(calls.filter((c) => c.url.endsWith('/start'))).toHaveLength(1);
+  });
+
   it('keeps running under the $75 replenishment trigger and stops only near RunPod\'s zero', () => {
     expect(balanceRestriction(auth, 142)).toBeNull();
     expect(balanceRestriction(auth, 74)).toMatchObject({ stop: false });
