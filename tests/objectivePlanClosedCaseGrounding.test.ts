@@ -6,7 +6,7 @@ import { insertIntent } from '../server/repos/intents.ts';
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream } from '../server/repos/register.ts';
 import type { Completer } from '../server/services/cheap/lane.ts';
-import { advanceObjectivePlans, laneObjectiveModel, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
+import { advanceObjectivePlans, interpretObjective, laneObjectiveModel, OBJECTIVE_DEGRADED_RETRY_MS, planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
 import { freshProject, teardown } from './helpers.ts';
 
 // Exact held-out observatory objective and leading stored candidate from production reading gor_b9e90f555eed43b4a198.
@@ -1328,4 +1328,39 @@ describe('closed-case critical path lower bound', () => {
       await teardown();
     }
   });
+});
+
+it('reads the supplied vault transfer as a self-contained schedule repair', async () => {
+  const { project } = await freshProject();
+  const intent = "Produce one executable plan to transfer two simulated archive boxes in a fictional training vault by the end of slot 8, inclusive. All case facts below are authoritative and sufficient. Use no outside research, contacts, or purchases. Each slot is one hour. Imani and Ren are available in every slot and each can do only one task at a time. A single scanner can serve one task per slot and is unavailable in slots 4 and 5. A single lift can serve one task per slot. Tasks occupy the named people and equipment for their whole duration. Each task is mandatory exactly once. The seven tasks are A through G. A is a two-consecutive-slot inventory of box Alpha done by Imani with no equipment. B is a one-slot scan of Alpha, after A, done by Ren with the scanner. C is a one-slot seal of Alpha, after B, done by Imani with the lift in slot 5 only. D is a one-slot inventory of box Delta done by Ren with no equipment. E is a one-slot scan of Delta, after D, done by Ren with the scanner and allowed only in slot 3 or 6. F is a one-slot transfer of Delta, after E, done by Imani with the lift. G is a one-slot joint sign-off, after both C and F, done by Imani and Ren together with no equipment. A successor starts strictly later than its predecessor finishes. The candidate to critique and repair says A uses slots 1 and 2, B uses slot 3, C uses slot 5, D uses slot 1, E uses slot 3, F uses slot 5, and G uses slot 5. Treat this only as the initial candidate. Identify consequential defects, then provide a dependency-ordered revised schedule showing each task, start and finish slots, dependencies, named resources, total hours by person and equipment, and a check of each operating constraint. Supply one fully checked schedule by the inclusive deadline.";
+  const goal = await createWorkstream({
+    projectId: project.id, title: 'Vault transfer', intent, purpose: 'CAPABILITY', createdByUserId: null,
+  });
+  const model: ObjectiveModel = async () => '{}';
+  const { reading } = (await planObjective(goal.id, { model, construction: false }))!;
+  expect(reading.interpretation).toMatchObject({
+    commercial: false, industry: null,
+    successMeasure: { statement: expect.stringContaining('by the end of slot 8') },
+    constraints: expect.arrayContaining([expect.objectContaining({ slotCount: 8 })]),
+  });
+  expect(reading.decision).toMatchObject({ suppliedOrdinalRedo: true });
+});
+
+it('keeps the supplied schedule boundary for paraphrases and commercial or multiple-result briefs', async () => {
+  const { project } = await freshProject();
+  const intent = crateTransferIntent.replace(
+    'Give a dependency-ordered schedule with the total duration and checks.',
+    'Identify consequential defects, then provide a dependency-ordered revised schedule with timing and checks. Return a single checked schedule by the deadline.',
+  );
+  const model: ObjectiveModel = async () => '{}';
+  for (const [suffix, expected] of [['', true], [' Compare two alternative schedules.', undefined]] as const) {
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Crate transfer', intent: intent + suffix, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const { reading } = (await planObjective(goal.id, { model, construction: false }))!;
+    expect(reading.decision.suppliedOrdinalRedo).toBe(expected);
+  }
+  expect(interpretObjective({
+    title: 'Bring in $1,000 in 7 days', intent, outcome: null, dueAt: null,
+  }).commercial).toBe(true);
 });
