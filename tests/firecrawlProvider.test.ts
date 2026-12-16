@@ -4,7 +4,7 @@
  * its key, counted in credits before anything is sent, falling through on any
  * refusal, and its key in no detail it produces.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readSource, type AccessDeps } from '../server/services/sources/access.ts';
 import { firecrawlScrape, type FirecrawlScrapeEvent } from '../server/services/sources/firecrawl.ts';
 import type { Resolver, SourceFetch } from '../server/services/sources/fetchForWorker.ts';
@@ -17,6 +17,8 @@ import {
   type KeyedSearchEvent,
 } from '../server/services/sources/keyedSearch.ts';
 import { integration } from '../server/services/integrations/registry.ts';
+import { closeDatabase, getDb } from '../server/db/database.ts';
+import { freshProject, restartDatabase } from './helpers.ts';
 
 const FC_KEY = 'fc-0123456789abcdefTESTKEYnotreal';
 const G_KEY = 'AIzaSyTEST-not-a-real-key-0123456789abc';
@@ -60,7 +62,12 @@ const status = (code: number, body: unknown = { success: false, error: `bad key 
 let events: KeyedSearchEvent[] = [];
 const emit = (event: KeyedSearchEvent) => events.push(event);
 
-beforeEach(() => {
+beforeAll(async () => {
+  await freshProject();
+});
+
+beforeEach(async () => {
+  await getDb().run('DELETE FROM firecrawl_daily_credits WHERE used IS NOT NULL');
   resetKeyedSearchState();
   events = [];
 });
@@ -255,6 +262,52 @@ describe('the FIRECRAWL read route', () => {
     expect(recorded.map((e) => e.outcome)).toEqual(['READ', 'CEILING']);
     // A new UTC day opens it again.
     expect(await firecrawlScrape('https://example.com/next', { fetchImpl, env, nowMs: () => T0 + 24 * 3600_000, record: () => undefined })).not.toBeNull();
+  });
+
+  it('holds credits for an interrupted request across a database restart and a worker state reset', async () => {
+    const env = { ...FC_ENV, BRAIN_FIRECRAWL_DAILY_CEILING: '2' };
+    const timeout = (async () => {
+      throw Object.assign(new Error('provider outcome unavailable'), { name: 'TimeoutError' });
+    }) as unknown as typeof fetch;
+    await keyedSearch('uncertain', { fetchImpl: timeout, nowMs: () => T0, env, emit });
+    await restartDatabase();
+    resetKeyedSearchState();
+
+    const calls: Call[] = [];
+    const fetchImpl = fetchRouter({ scrape: scrapeOk() }, calls);
+    expect(await firecrawlScrape('https://example.com/a', {
+      fetchImpl, env, nowMs: () => T0, record: () => undefined,
+    })).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('closes the cutover UTC day when previous usage is unknown and resumes on the next day', async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    const endOfDay = Date.parse(`${day}T23:59:59.999Z`);
+    const calls: Call[] = [];
+    const fetchImpl = fetchRouter({ search: fcSearchOk }, calls);
+    expect(await keyedSearch('cutover', { fetchImpl, nowMs: () => endOfDay, env: FC_ENV, emit })).toBeNull();
+    expect(events[0]).toEqual(expect.objectContaining({ outcome: 'BUDGET_UNKNOWN' }));
+    expect(calls).toHaveLength(0);
+    expect(await keyedSearch('next day', { fetchImpl, nowMs: () => endOfDay + 1, env: FC_ENV, emit })).toHaveLength(2);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('sends no paid request when the credit ledger cannot be reached', async () => {
+    await closeDatabase();
+    try {
+      const calls: Call[] = [];
+      const fetchImpl = fetchRouter({ search: fcSearchOk, scrape: scrapeOk() }, calls);
+      expect(await keyedSearch('no ledger', { fetchImpl, nowMs: () => T0, env: FC_ENV, emit })).toBeNull();
+      expect(events[0]).toEqual(expect.objectContaining({ outcome: 'BUDGET_UNKNOWN' }));
+      resetKeyedSearchState();
+      expect(await firecrawlScrape('https://example.com/a', {
+        fetchImpl, env: FC_ENV, nowMs: () => T0, record: () => undefined,
+      })).toBeNull();
+      expect(calls).toHaveLength(0);
+    } finally {
+      await restartDatabase();
+    }
   });
 
   it('counts a timed-out scrape and rests after a refusal', async () => {
