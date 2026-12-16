@@ -157,6 +157,34 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     expect(report.requirements.map((row: { id: string }) => row.id)).toEqual(['R1', 'R2', 'R3']);
   });
 
+  it('runs the configured top-level Claude Stop to deliver a returned correction once', () => {
+    assign(TEN_K);
+    const l = ledger();
+    l.status = 'DONE';
+    l.trial = { captured: ['fixture-capture'] };
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(l));
+    const store = path.join(dir, 'trial');
+    const id = `${SID}-fixture`;
+    const claim = path.join(store, 'claims', id);
+    fs.mkdirSync(claim, { recursive: true });
+    fs.writeFileSync(path.join(claim, 'claim.json'), JSON.stringify({ id, claimedAt: new Date().toISOString() }));
+    fs.writeFileSync(path.join(claim, 'verdict.json'), JSON.stringify({
+      word: 'REJECT', findings: [{ requirementId: 'R3', status: 'NOT_MET', why: 'Record the transaction outcome.' }],
+    }));
+    const settings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8'));
+    const command = settings.hooks.Stop[0].hooks[0].command;
+    const stop = () => spawnSync('bash', ['-c', command], {
+      cwd: work, encoding: 'utf8',
+      env: { ...env, CLAUDE_PROJECT_DIR: ROOT, ENGINEERING_TRIAL_STORE: store },
+      input: JSON.stringify({ hook_event_name: 'Stop', session_id: SID }),
+    });
+    const first = stop();
+    expect(first.status).toBe(0);
+    expect(JSON.parse(first.stdout)).toMatchObject({ decision: 'block', reason: expect.stringContaining('R3 NOT_MET: Record the transaction outcome.') });
+    expect(ledger().status).toBe('ACTIVE');
+    expect(stop().stdout.trim()).toBe('');
+  });
+
   it('keeps the objective owned: the stop is refused, then WAITING (not DONE), and the next act after the wake re-arms it', () => {
     expect(assign(TEN_K).out).toContain('R3');
     expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([
@@ -521,13 +549,14 @@ describe('arming, cancelling and surviving a restart', () => {
 });
 
 describe('registration', () => {
-  it('uses the Ralph Loop plugin for continuation, registers its own hooks, and adds no Stop hook', () => {
+  it('keeps Ralph Loop for continuation and registers one project Stop hook for returned corrections', () => {
     const settings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8'));
     expect(settings.enabledPlugins['ralph-loop@claude-plugins-official']).toBe(true);
     expect(settings.extraKnownMarketplaces['claude-plugins-official'].source.repo).toBe('anthropics/claude-plugins-official');
-    expect(settings.hooks.Stop).toBeUndefined();
     const uses = (event: string) =>
       (settings.hooks[event] ?? []).filter((e: { hooks: { command: string }[] }) => e.hooks.some((h) => /finish-job\.mjs"? hook/.test(h.command)));
+    expect(settings.hooks.Stop).toHaveLength(1);
+    expect(uses('Stop')).toHaveLength(1);
     expect(uses('UserPromptSubmit')).toHaveLength(1);
     expect(uses('PreToolUse').map((e: { matcher: string }) => e.matcher)).toEqual(['*']);
     expect(uses('SessionStart').map((e: { matcher: string }) => e.matcher)).toEqual(['startup']);

@@ -2301,6 +2301,10 @@ function subagentStop(e) {
 export function hook(e) {
   const name = e.hook_event_name;
   if (name === 'SubagentStop') return subagentStop(e);
+  if (name === 'Stop') {
+    const correction = returnRejected(e.session_id);
+    return correction ? { code: 0, out: JSON.stringify({ decision: 'block', reason: correction }) } : { code: 0, out: '' };
+  }
   if (name === 'UserPromptSubmit') {
     const back = returnRejected(e.session_id);
     const ctx = [back, hookUserPrompt(e)].filter(Boolean).join('\n\n');
