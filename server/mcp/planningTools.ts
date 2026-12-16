@@ -5,7 +5,7 @@
  * project. Planning authority is all these grant — no tool here spends, contacts a buyer,
  * resumes a goal or writes a verified fact; a refusal names the exact scope it lacks.
  */
-import { authorize, MUTATING, READ_ONLY, optionalString, requiredString, type McpTool } from './toolkit.ts';
+import { authorize, MUTATING, READ_ONLY, optionalInteger, optionalString, requiredString, type McpTool } from './toolkit.ts';
 import { decideProjectAccess } from '../services/identity/policy.ts';
 import { invalidInput, notFoundError } from './errors.ts';
 import { getWorkstream } from '../repos/register.ts';
@@ -465,15 +465,37 @@ const reportTool: McpTool = {
     'work listed now, on the scheduler with current pool capacity and dependencies) apart from `outcome` (the requested planning ' +
     'outcome: a measured base rate or UNKNOWN), external waits, the calibration that would make an UNKNOWN known, and `whatIf` per ' +
     'real resource change (another session, more GPU concurrency, another GPU, another card or model, CPU) with its incremental cost. ' +
-    'Every figure says whether it is MEASURED, DERIVED, FORECAST or UNKNOWN, and its source.',
-  inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
+    'Every figure says whether it is MEASURED, DERIVED, FORECAST or UNKNOWN, and its source. ' +
+    'With objective_reading_id, read the stored checked objective receipt instead. Small receipts return a JSON object in data. ' +
+    'For a base64-utf8-json export, start at byte_offset 0 and follow nextByteOffset, decoding and concatenating data before parsing UTF-8 JSON. ' +
+    'Use the same sha256 across pages. Citation refs are not source snapshots.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      goal_id: { type: 'string' },
+      objective_reading_id: { type: 'string', pattern: '^gor_[a-f0-9]{20}$' },
+      byte_offset: { type: 'integer', minimum: 0 },
+    },
+    required: ['goal_id'],
+    additionalProperties: false,
+  },
   annotations: { title: 'Planning: report', ...READ_ONLY },
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
     await authorize(principal, projectId, 'READ', 'project:read');
     // Within the connector's 60 s: past 45 s the last completed report is returned with its age while the read finishes.
-    const { boundedPlanningReport } = await import('../services/planning/planningMeter.ts');
+    const { boundedPlanningReport, readCheckedObjectiveReceipt } = await import('../services/planning/planningMeter.ts');
+    if (args['objective_reading_id'] !== undefined || args['byte_offset'] !== undefined) {
+      const readingId = requiredString(args, 'objective_reading_id');
+      if (!/^gor_[a-f0-9]{20}$/.test(readingId)) throw invalidInput('objective_reading_id must be an objective reading ID.');
+      const offset = optionalInteger(args, 'byte_offset') ?? 0;
+      if (!Number.isSafeInteger(offset) || offset < 0) throw invalidInput('byte_offset must be a nonnegative safe integer.');
+      const receipt = await readCheckedObjectiveReceipt(projectId, goalId, readingId, offset);
+      if (!receipt) throw notFoundError();
+      if ('outOfRange' in receipt) throw invalidInput('byte_offset is beyond the stored receipt.');
+      return { projectId, value: { objectiveReceipt: receipt } };
+    }
     return { projectId, value: (await boundedPlanningReport(goalId)) as unknown as Record<string, unknown> };
   },
 };
