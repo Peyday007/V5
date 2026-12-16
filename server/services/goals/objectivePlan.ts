@@ -191,7 +191,7 @@ const ABSENT_MEASURE = /^\s*(?:there\s+is\s+)?no\s+(?:[a-z-]+\s+){0,2}(?:target|
 const FIRST_SALE = /\b(?:win|get|land|sign|close|find|secure|acquire)\s+(?:the|a|our|my|its)\s+first\s+(?:paying\s+)?(customer|client|buyer|sale|order|contract|subscriber)s?\b/i;
 /** Read the owner's explicit job and numbered cutoff from a bounded operational plan request. */
 function statedOperationalResult(clauses: string[]): string | null {
-  const request = /^(?:produce|prepare|create|design|develop|draft|write|make|build|provide)\s+(?:a|an|the)\s+(?:[a-z-]+\s+){0,2}plan\s+(?:for|to)\s+(.+?\s+(?:by|before)\s+(?:the\s+)?end\s+of\s+(?:slot|shift|stage|round|day|week|hour|minute)\s+[1-9]\d*)$/i;
+  const request = /^(?:produce|prepare|create|design|develop|draft|write|make|build|provide)\s+(?:a|an|the|one)\s+(?:[a-z-]+\s+){0,2}plan\s+(?:for|to)\s+(.+?\s+(?:by|before)\s+(?:the\s+)?end\s+of\s+(?:slot|shift|stage|round|day|week|hour|minute)\s+[1-9]\d*)$/i;
   const operation = /^(?:.+?\s+to\s+)?(?:mov(?:e|ing)|relocat(?:e|ing)|transfer(?:ring)?|cop(?:y|ying)|migrat(?:e|ing)|install(?:ing)?|assembl(?:e|ing)|deliver(?:ing)?|packag(?:e|ing)|seal(?:ing)?|restor(?:e|ing)|reconcil(?:e|ing)|validat(?:e|ing)|calibrat(?:e|ing))\s+/i;
   for (const clause of clauses) {
     const result = request.exec(clause)?.[1];
@@ -249,13 +249,16 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
   // "≤$200 before the first customer pays" is a limit until the first payment, not on the whole plan.
   const beforePayment = reading.beforeProof;
-  const industry = objectiveIndustry(text);
+  const explicitCommercial = reading.kind === 'CASH' || beforePayment !== null || SELLS.test(text) || GRANT_FUNDING.test(text);
+  // In a self-contained schedule repair, incidental resource prose is not an industry signal.
+  const suppliedSchedule = operationalResult !== null && suppliedOrdinalRedo(goal.intent, forbidsExternalResearch(goal.intent));
+  const industry = suppliedSchedule && !explicitCommercial ? null : objectiveIndustry(text);
   // An industry can describe an existing operation whose bills the owner wants to reduce.
   const reducingOperatingCosts = industry !== null && clauses.some((clause) => {
     const at = clause.search(OPERATING_COST_REDUCTION);
     return at >= 0 && !negated(clause, at);
   });
-  const commercial = reading.kind === 'CASH' || beforePayment !== null || SELLS.test(text) || GRANT_FUNDING.test(text) ||
+  const commercial = explicitCommercial ||
     (industry !== null && !reducingOperatingCosts);
   const conditionalOnly = capital !== null && beforePayment !== null && reading.capitalCeiling === null && capital.high === beforePayment;
   if (capital && !conditionalOnly) constraints.push({ id: 'budget', kind: 'BUDGET', statement: `spend at most ${usd(capital.high)}`, value: capital.high, unit: 'USD' });
@@ -1619,7 +1622,7 @@ export interface ObjectiveEvidence {
 }
 
 function casePremises(goalId: string, intent: string): ObjectiveEvidence[] {
-  const facts = /(?:^|[.!?]\s+)(?:all case facts follow and are authoritative|the supplied facts are the complete authoritative operating record)\.\s+(.+)/i.exec(intent)?.[1];
+  const facts = /(?:^|[.!?]\s+)(?:all case facts (?:follow and are authoritative|below are authoritative and sufficient)|the supplied facts are the complete authoritative operating record)\.\s+(.+)/i.exec(intent)?.[1];
   if (!facts) return [];
   const block = facts.split(/(?<=[.!?])\s+(?:the candidate\b|initial candidate\b|work out\b|give a\b)/i, 1)[0] ?? '';
   return block.split(/(?<=[.!?])\s+/).filter((line) => line.length <= 300).slice(0, 16)
@@ -1676,7 +1679,7 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
 function suppliedOrdinalRedo(intent: string, researchForbidden: boolean): boolean {
   const text = intent.replace(/\s+/g, ' ').trim();
   const explicitlySelfContained = /[.!?] no outside research, contacts, purchases, or additional data are needed[.!?]/i.test(text);
-  const request = /[.!?] (?:give|return|provide) a dependency[- ]ordered (?:revised )?schedule\b([^.!?]*)[.!?]?$/i.exec(text);
+  const request = /[.!?] (?:identify consequential defects, then )?(?:give|return|provide) a dependency[- ]ordered (?:revised )?schedule\b([^.!?]*)[.!?]?(?: (?:give|return|provide|supply) (?:one|a single) (?:fully )?checked schedule by the (?:inclusive )?deadline[.!?]?)?$/i.exec(text);
   return (researchForbidden || explicitlySelfContained) && !!request &&
     /[.!?] the candidate to critique and repair (?:says|proposes|is deliberately defective and proposes) [^.!?]+[.!?]/i.test(text) &&
     !/\b(?:alternatives?|variants?|options?|compar(?:e|ed|ing|ison|isons)|weigh (?:both|different)|or other solutions?|different (?:plans?|schedules?|strategies|mechanisms)|(?:two|three|four|multiple|several) (?:plans?|schedules?|strategies|mechanisms))\b/i.test(text) &&
@@ -1840,7 +1843,7 @@ export const OBJECTIVE_ASKS_PER_READ = 3;
 /** At most this many answers are given to a reading as evidence. */
 const OBJECTIVE_ANSWERS_MAX = 20;
 
-const NO_EXTERNAL_RESEARCH = /^(?:no (?:outside|external) research(?: or actions)?(?: (?:is|are) permitted)?|(?:do not|must not|never) (?:conduct|use) (?:outside|external) research)$/i;
+const NO_EXTERNAL_RESEARCH = /^(?:no (?:outside|external) research(?: or actions)?(?: (?:is|are) permitted)?|use no (?:outside|external) research, contacts, or purchases|(?:do not|must not|never) (?:conduct|use) (?:outside|external) research)$/i;
 
 // A conditional clause or a limit on the initial draft is no blanket prohibition.
 const forbidsExternalResearch = (intent: string): boolean =>
