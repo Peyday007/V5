@@ -3138,6 +3138,7 @@ async function concludeStalledPacket(
   packet: ResearchOrchestration,
   nowMs: number,
   failure: string | null,
+  retiredStandingProducer?: string,
 ): Promise<'FAILED' | 'NEEDS_HUMAN' | null> {
   const idleMs = nowMs - Date.parse(packet.updatedAt);
   if (!(idleMs >= PACKET_PROGRESS_DEADLINE_MS)) return null;
@@ -3147,11 +3148,11 @@ async function concludeStalledPacket(
   if (fragments.some((fragment) => fragment.nextRetryAt !== null && fragment.nextRetryAt > now)) return null;
 
   const fragmentAsks = fragments.some((fragment) => fragment.status === 'NEEDS_HUMAN');
-  const mission = fragmentAsks ? null : await getMissionByOrchestration(packet.id);
+  const mission = fragmentAsks || retiredStandingProducer ? null : await getMissionByOrchestration(packet.id);
   const needsPerson = fragmentAsks || mission !== null;
   const hours = Math.floor(idleMs / 3_600_000);
-  const reason =
-    `This packet sat ${packet.status} for ${hours} hour${hours === 1 ? '' : 's'} with no work queued ` +
+  const reason = retiredStandingProducer ??
+    (`This packet sat ${packet.status} for ${hours} hour${hours === 1 ? '' : 's'} with no work queued ` +
     `or leased, and advancing it ${failure ? `failed (${failure.slice(0, 300)})` : 'changed nothing'}. ` +
     `That is past the ${PACKET_PROGRESS_DEADLINE_MS / 3_600_000}-hour progress deadline, so it is ` +
     (fragmentAsks
@@ -3161,7 +3162,7 @@ async function concludeStalledPacket(
       ? `parked for the person behind mission ${mission.id}, whose card carries it, and it no ` +
         'longer holds a slot as live work. '
       : 'concluded here and no longer holds a slot for movement that will not come. ') +
-    'Nothing was synthesized, and every fragment, claim and attempt keeps its row.';
+    'Nothing was synthesized, and every fragment, claim and attempt keeps its row.');
   const to: 'FAILED' | 'NEEDS_HUMAN' = needsPerson ? 'NEEDS_HUMAN' : 'FAILED';
   const done = await getDb().run(
     `UPDATE research_orchestrations
@@ -3386,6 +3387,67 @@ export async function revisitStandingVerificationAfterStartup(workId: string, ma
   return await recoverStandingVerification({ expectedWorkId: workId, mayBegin });
 }
 
+class StandingScanSettlementRefused extends Error {}
+
+/** Settle one exhausted standing scan whose last producer can no longer use its expired hold. */
+async function settleStalledStandingScan(mayBegin = () => true): Promise<{ orchestrationId: string; retired: number } | null> {
+  if (!mayBegin() || !systemCommercialDiscoveryEnabled()) return null;
+  const db = getDb();
+  const now = authorityNow();
+  const cutoff = new Date(Date.parse(now) - STALLED_HOLD_HOURS * 3_600_000).toISOString();
+  return await db.transaction(async () => {
+    const candidate = await db.get<{ orchestration_id: string; fragment_id: string; work_id: string; grant_id: string }>(
+      `SELECT o.id AS orchestration_id, f.id AS fragment_id, w.id AS work_id, g.id AS grant_id
+         FROM industry_rounds r
+         JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
+         JOIN russell_goals g ON g.id = m.goal_id AND g.project_id = r.project_id
+         JOIN russell_budget_reservations h ON h.id = m.reservation_id AND h.goal_id = g.id
+         JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = m.project_id AND o.layer_id = m.layer_id
+         JOIN research_fragments f ON f.orchestration_id = o.id AND f.project_id = o.project_id AND f.layer_id = o.layer_id
+         JOIN work_items w ON w.fragment_id = f.id AND w.orchestration_id = o.id AND w.project_id = o.project_id
+         JOIN work_leases l ON l.work_item_id = w.id AND l.lease_generation = w.lease_generation
+        WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'SCAN' AND r.cash_mode_id IS NULL
+          AND m.state = 'RUNNING' AND g.state = 'ACTIVE'
+          AND h.kind = 'MISSION' AND h.state = 'HELD' AND h.idempotency_key = m.idempotency_key AND h.expires_at <= ?
+          AND o.status = 'RESEARCHING' AND o.provider = 'WORKER' AND o.updated_at < ? AND o.document_id IS NULL
+          AND o.approval_envelope_id = 'RUSSELL_CASH_DISCOVERY_V1' AND o.approval_envelope_authorized_by = g.created_by_user_id
+          AND f.status = 'QUEUED' AND f.attempt >= f.max_repairs
+          AND w.work_type = 'RESEARCH_FRAGMENT' AND w.state = 'QUEUED' AND w.updated_at < ? AND w.available_at <= ?
+          AND l.outcome = 'RELEASED' AND l.ended_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM work_leases active WHERE active.work_item_id = w.id AND active.ended_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM work_items other WHERE other.orchestration_id = o.id AND other.id <> w.id
+                            AND other.state IN ('QUEUED', 'LEASED'))
+          AND NOT EXISTS (SELECT 1 FROM research_fragments other WHERE other.orchestration_id = o.id AND other.id <> f.id
+                            AND (other.fragment_key <> f.fragment_key OR other.attempt >= f.attempt))
+          AND NOT EXISTS (SELECT 1 FROM research_claims claim WHERE claim.orchestration_id = o.id AND claim.accepted = 1)
+        ORDER BY o.updated_at, o.id LIMIT 1
+        ${db.dialect === 'postgres' ? 'FOR UPDATE OF r, m, g, h, o, f, w SKIP LOCKED' : ''}`,
+      [SYSTEM_COMMERCIAL_PROJECT_ID, now, cutoff, cutoff, queueNow()],
+    );
+    if (!candidate || !mayBegin()) return null;
+    const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
+    if (grant?.id !== candidate.grant_id || !mayBegin() || !systemCommercialDiscoveryEnabled()) return null;
+    const packet = await getOrchestration(candidate.orchestration_id);
+    if (!packet) return null;
+
+    const reason = 'This standing scan had an expired mission hold and a producer released without a result. ' +
+      'The producer remained queued past the six-hour stall limit and the fragment has no repairs left. ' +
+      'The scan ended without verified evidence. Nothing was synthesized, and the claims and attempts remain in the record.';
+    // The selected queue row is locked on Postgres and this is a write transaction on SQLite.
+    // Fencing an already released item leaves its previous lease and evidence intact.
+    if (!(await cancelWork(candidate.work_id, reason)).ok) return null;
+    await updateFragment(candidate.fragment_id, { status: 'BLOCKED', blockedReason: reason, completedAt: queueNow() });
+    const settled = await concludeStalledPacket(packet, Date.parse(now), null, reason);
+    if (settled !== 'FAILED' || !mayBegin() || !systemCommercialDiscoveryEnabled()) {
+      throw new StandingScanSettlementRefused();
+    }
+    return { orchestrationId: packet.id, retired: 1 };
+  }).catch((error: unknown) => {
+    if (error instanceof StandingScanSettlementRefused) return null;
+    throw error;
+  });
+}
+
 /**
  * Conclude a live packet that no worker can do anything more with.
  *
@@ -3546,6 +3608,8 @@ export async function concludeUnworkablePackets(
   }
   const strandedStanding = await recoverStandingVerification({ onPoolNotStarted, mayBegin });
   if (strandedStanding) out.push(strandedStanding);
+  const stalledScan = await settleStalledStandingScan(mayBegin);
+  if (stalledScan) out.push(stalledScan);
   // Same tick, same owner: a live packet with nothing outstanding and no recent
   // movement is advanced too. Not reported as retirement — nothing was retired.
   await advanceIdlePackets(limit);
