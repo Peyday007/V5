@@ -884,10 +884,40 @@ async function evaluateFactoryDelivery(bin: Bin): Promise<ContractVerdict> {
 async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
   const items = await listWorkItemsForBin({ id: bin.id, orchestrationId: null });
   const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
-  const observed = { items: items.length, open: open.length };
+  /*
+   * An open item is workable only while a worker can still take it: LEASED under a live lease (being worked,
+   * whatever its count), or QUEUED or lease-expired under its own attempt ceiling — the rule `claimWork` already
+   * applies (`CLAIMABLE_SQL`: an expired lease is reclaimable only while `attempt_count < max_attempts`). A FAILED
+   * item, a QUEUED one at its ceiling, or one whose lease lapsed on its last attempt can never be claimed again (the
+   * last waits only for the lease sweeper to write FAILED). Answering it "claim it" (RETRY) handed the bin to
+   * activation after activation that could do nothing, until its six attempts were spent and reconcileBins escalated
+   * it anyway: 46 of 114 PLAN_REVIEW bins in seven days (2026-12). It is the same decision, named at once and truly.
+   * The clock is read once, for the lease, so one evaluation judges every item at the same instant.
+   */
+  const nowIso = new Date().toISOString();
+  const unworkable = open.filter((item) => {
+    if (item.state === 'LEASED' && item.leaseExpiresAt !== null && item.leaseExpiresAt > nowIso) return false;
+    if (item.state !== 'QUEUED' && item.state !== 'LEASED') return true;
+    return item.attemptCount >= item.maxAttempts;
+  });
+  const observed = { items: items.length, open: open.length, unworkable: unworkable.length };
   if (items.length === 0) return refuse('HUMAN', ['The bin carries no review item, so there is nothing to review.'], observed);
+  if (open.length && unworkable.length === open.length) {
+    return refuse(
+      'HUMAN',
+      unworkable.map(
+        (item) =>
+          `The ${item.workType} item ${item.id} is ${item.state}${item.state === 'LEASED' ? ' under a lapsed lease' : ''} at ` +
+          `${item.attemptCount}/${item.maxAttempts} attempts, so no ` +
+          'worker can claim it and further assignments of this bin cannot complete it. Decide whether to re-queue the ' +
+          'item with a fresh attempt budget, or close the bin unfinished.',
+      ),
+      observed,
+    );
+  }
   if (open.length) {
-    return refuse('RETRY', [`The ${open.map((item) => item.workType).join(', ')} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`], observed);
+    const workable = open.filter((item) => !unworkable.includes(item));
+    return refuse('RETRY', [`The ${workable.map((item) => item.workType).join(', ')} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`], observed);
   }
   return satisfied(observed);
 }
