@@ -640,11 +640,26 @@ async function heldHandoffOnRecord(host: string, capability: string, boundary: s
 /*
  * A judgment that has not changed is not written again. The SOURCE_ACCESS row is
  * the record of every read; the ACQUISITION_JUDGMENT row records a decision, and a
- * decision repeated unchanged for the same caller, host and capability within one
- * refresh adds a write and no information. A changed route, outcome, boundary or
- * connector/script flag is written at once, so every change of decision is a row.
+ * decision repeated unchanged for the same caller, host and capability within the
+ * repeated-use window adds a write and no information. A changed route, outcome,
+ * boundary or connector/script flag is written at once, so every change of
+ * decision is a row. Held for the whole window, not one refresh: a refresh-long
+ * memory re-wrote every unchanged judgment every few minutes, and that volume is
+ * what timed out the read of these rows (ACQ-21-1). A restart writes each live
+ * decision once more, which bounds the rows by restarts, not by reads.
  */
 const lastJudgment = new Map<string, { signature: string; at: number }>();
+/** The most decisions held; the oldest is forgotten first, so a forgotten one is at worst written again. */
+const LAST_JUDGMENT_MAX = 5000;
+function rememberJudgment(key: string, value: { signature: string; at: number }): void {
+  lastJudgment.delete(key);
+  lastJudgment.set(key, value);
+  while (lastJudgment.size > LAST_JUDGMENT_MAX) {
+    const oldest = lastJudgment.keys().next().value;
+    if (oldest === undefined) break;
+    lastJudgment.delete(oldest);
+  }
+}
 
 
 export function resetSourceAccessMemory(): void {
@@ -735,6 +750,9 @@ function judgmentDeps(caller: string): RecordAcquisitionDeps {
     proposalOnRecord: heldProposalOnRecord,
     discoveryOnRecord: heldDiscoveryOnRecord,
     handoffOnRecord: heldHandoffOnRecord,
+    // The read path keeps its own record of the judgment last written (`lastJudgment`, below), so it
+    // adds no query per read to find one.
+    judgmentOnRecord: null,
     // A read path that is itself driven by injected readers runs no search of its own.
     discover: null,
     record: async (event) => {
@@ -743,11 +761,11 @@ function judgmentDeps(caller: string): RecordAcquisitionDeps {
         const key = `${caller}|${String(measures.host)}|${String(measures.capability)}`;
         const signature = JSON.stringify([event.outcome, event.provider, measures.reusableConnectorJustified, measures.convertToScript, measures.bespokeCrawlerMayBeProposed, measures.boundaries]);
         const prior = lastJudgment.get(key);
-        if (prior && prior.signature === signature && Date.now() - prior.at <= LEARN_REFRESH_MS) {
+        if (prior && prior.signature === signature && Date.now() - prior.at <= REPEATED_USE_WINDOW_MS) {
           dbLoad.judgmentsSkipped += 1;
           return;
         }
-        lastJudgment.set(key, { signature, at: Date.now() });
+        rememberJudgment(key, { signature, at: Date.now() });
       }
       dbLoad.writes += 1;
       await recordBinEvent(event);

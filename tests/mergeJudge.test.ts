@@ -720,7 +720,6 @@ describe('normal judge CLI failure paths keep safe evidence and their original e
 describe('scheduled merge review sees the complete backlog without a mass retry', () => {
   it('uses the oldest eligible work across pages, caps a sweep at three, and preserves targeted dispatch', async () => {
     const { execFileSync } = await import('node:child_process');
-    const { strict: assert } = await import('node:assert');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-plan-'));
     try {
       const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
@@ -762,12 +761,12 @@ else if (endpoint.includes('/pulls?')) {
         const result = fs.readFileSync(output, 'utf8').trim().split('=')[1]!;
         return JSON.parse(result).map((pr: {number: number}) => pr.number);
       };
-      assert.deepEqual(planned(), [4, 5, 6]);
-      assert.deepEqual(planned('', '', 102), [103, 104, 105]);
-      assert.deepEqual(planned('', '', 0, 6, 5), []);
-      assert.deepEqual(planned('', '', 0, 4, 6), [4, 5, 6]);
-      assert.deepEqual(planned('175', '', 2, 176), [175]);
-      assert.deepEqual(planned('', '174', 2, 176), [174]);
+      expect(planned()).toEqual([4, 5, 6]);
+      expect(planned('', '', 102)).toEqual([103, 104, 105]);
+      expect(planned('', '', 0, 6, 5)).toEqual([]);
+      expect(planned('', '', 0, 4, 6)).toEqual([4, 5, 6]);
+      expect(planned('175', '', 2, 176)).toEqual([175]);
+      expect(planned('', '174', 2, 176)).toEqual([174]);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }, 90_000);
 });

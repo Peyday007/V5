@@ -780,7 +780,78 @@ export interface RecordAcquisitionDeps {
   discoverInBackground?: boolean;
   /** Whether this handoff (host, capability, boundary) is already open on record inside the window. */
   handoffOnRecord?: (host: string, capability: string, boundary: string) => Promise<boolean>;
+  /**
+   * Whether the latest judgment on record inside the window for this caller, host, capability and
+   * discovery step already says this route and outcome. Defaults to a bounded read of the
+   * ACQUISITION_JUDGMENT rows; null when the caller keeps that record itself (the read path holds it).
+   */
+  judgmentOnRecord?: ((key: JudgmentKey) => Promise<boolean>) | null;
   caller?: string;
+}
+
+/** What makes one judgment the same judgment as another: who judged, of what, and what was decided. */
+export interface JudgmentKey {
+  caller: string;
+  host: string;
+  capability: string;
+  route: string | null;
+  outcome: string;
+  followsDiscovery: boolean;
+}
+
+/** How many of a host's judgment rows the dedupe read takes: a host's latest decisions, never the table. */
+const JUDGMENT_ROWS_MAX = 50;
+
+/**
+ * Whether the newest row for the key's caller, host, capability and discovery step (rows newest first)
+ * already records the key's route and outcome. A different route or outcome on the newest row — a
+ * changed decision — is not "on record", so every change of decision is written. Pure.
+ */
+export function judgmentOnRecordFromRows(
+  rows: readonly { provider: string | null; outcome: string | null; workload_class?: string | null; measures: string | null; at?: string | null }[],
+  key: JudgmentKey,
+): boolean {
+  // Rows stamped in the same instant have no order between them: the decision is on record only
+  // when every one of the newest agrees with it; otherwise it is written.
+  let newestAt: string | null | undefined;
+  let agreed = false;
+  for (const r of rows) {
+    if (r.workload_class != null && r.workload_class !== key.caller) continue;
+    let m: Record<string, unknown>;
+    try {
+      m = JSON.parse(r.measures ?? '{}') as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (typeof m.host !== 'string' || m.host.toLowerCase() !== key.host.toLowerCase()) continue;
+    if (m.capability !== key.capability || Boolean(m.followsDiscovery) !== key.followsDiscovery) continue;
+    if (newestAt !== undefined && (r.at ?? null) !== newestAt) break;
+    newestAt = r.at ?? null;
+    const route = typeof m.route === 'string' ? m.route : r.provider;
+    if ((route ?? null) !== key.route || r.outcome !== key.outcome) return false;
+    agreed = true;
+    // An undated row cannot be tied with another; the newest one decides alone.
+    if (newestAt === null) break;
+  }
+  return agreed;
+}
+
+/**
+ * The judgment already on record, read from that caller's and host's newest ACQUISITION_JUDGMENT rows
+ * inside the window — bounded by `at >=` and LIMIT, so it never scans the history. An unreadable
+ * record answers false: the judgment is written rather than lost.
+ */
+export async function readJudgmentOnRecord(key: JudgmentKey): Promise<boolean> {
+  try {
+    const since = new Date(Date.now() - REPEATED_USE_WINDOW_MS).toISOString();
+    const rows = await getDb().all<{ provider: string | null; outcome: string | null; workload_class: string | null; measures: string | null; at: string | null }>(
+      `SELECT provider, outcome, workload_class, measures, at FROM bin_events WHERE event_type = 'ACQUISITION_JUDGMENT' AND at >= ? AND workload_class = ? AND measures LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ${JUDGMENT_ROWS_MAX}`,
+      [since, key.caller, hostMeasuresPattern(key.host)],
+    );
+    return judgmentOnRecordFromRows(rows, key);
+  } catch {
+    return false;
+  }
 }
 
 /** A connector or script is proposed once per host and route per window, not once per read. */
@@ -848,6 +919,21 @@ export async function recordAcquisitionJudgment(
   }
 
   const writeJudgment = async (judgment: AcquisitionJudgment, ev: AcquisitionEvidence, extra: Record<string, unknown>): Promise<void> => {
+    // A decision repeated unchanged inside the window adds a row and no information (§61/§63): the row
+    // on record already says it. A changed decision, or a host with none on record, is always written.
+    // A judgment with no host has no key to be the same by, and is written.
+    if (host && deps.judgmentOnRecord !== null) {
+      const key: JudgmentKey = {
+        caller: workloadClass,
+        host,
+        capability: judgment.capability,
+        route: judgment.route ?? null,
+        outcome: judgment.outcome,
+        followsDiscovery: extra.followsDiscovery === true,
+      };
+      const onRecord = await (deps.judgmentOnRecord ?? readJudgmentOnRecord)(key).catch(() => false);
+      if (onRecord) return;
+    }
     await record({
       eventType: 'ACQUISITION_JUDGMENT',
       provider: judgment.route,
