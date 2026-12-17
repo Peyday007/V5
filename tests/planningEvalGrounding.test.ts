@@ -53,3 +53,28 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports bounded stored grounding outco
   expect(result('retry').producerCodeRevision).toBeNull();
   expect(result('legacy').producerCodeRevision).toBeNull();
 });
+
+it.skipIf(testDatabaseKind !== 'sqlite')('shows typed rejected-draft findings only for an explicitly selected objective case', async () => {
+  await freshProject();
+  const project = await createProject({ name: 'Planning evaluation bounded rejected' });
+  const goal = await createWorkstream({ projectId: project.id, title: 'Restore the exhibit',
+    intent: 'Restore the exhibit.', purpose: 'CAPABILITY', createdByUserId: null });
+  await insertObjectiveReading({ goalId: goal.id, readingKey: 'fixture', inputsDigest: 'fixture', verdict: 'NEEDS_EVIDENCE',
+    chosenStrategy: 'S1', interpretation: {}, strategies: [], critique: [], calls: {}, error: null, createdAt: new Date().toISOString(),
+    decision: { closedCaseGrounding: { strategy: 'S1', outcome: 'REVIEW_NOT_ACCEPTED', rejectedDraft: { totalFindings: 3, findings: [
+      { strategy: 'S1', kind: 'CONSTRAINT_CONFLICT', severity: 'MAJOR', by: 'MODEL', unknown: true, detail: 'unpublished-finding' },
+      { strategy: 'S2', kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', by: 'CODE' },
+      { strategy: 'S1', kind: 'unpublished-kind', severity: 'MAJOR', by: 'MODEL' },
+    ] } } } });
+  const file = (await getDb().all<{ file: string }>('PRAGMA database_list')).find((one) => one.file)!.file;
+  const read = (...flags: string[]) => execFileSync(process.execPath,
+    ['--import', 'tsx', 'scripts/planningEval.ts', 'read', '--run', 'bounded', '--objective-only', ...flags],
+    { env: { ...process.env, BRAIN_DATABASE_PROVIDER: 'sqlite', BRAIN_DB_PATH: file }, encoding: 'utf8', timeout: 15_000 });
+  expect(read()).not.toContain('EVAL_REJECTED_COMPLETION');
+  const exact = read('--case', 'rejected');
+  const marker = 'EVAL_REJECTED_COMPLETION rejected ';
+  expect(JSON.parse(exact.split('\n').find((line) => line.startsWith(marker))!.slice(marker.length))).toEqual({
+    strategy: 'S1', findings: [{ kind: 'CONSTRAINT_CONFLICT', severity: 'MAJOR', by: 'MODEL', unknown: true }],
+  });
+  expect(exact).not.toContain('unpublished-');
+});
