@@ -50,12 +50,14 @@ import {
   discoverExistingSources,
   discoveryFromRows,
   handoffKey,
+  readJudgmentOnRecord,
   recordAcquisitionJudgment,
   repeatedUseFromRows,
   REPEATED_USE_WINDOW_MS,
   SOURCE_DISCOVERY_EVENT,
   type AcquisitionEvidence,
   type AcquisitionNeed,
+  type JudgmentKey,
   type RecordAcquisitionDeps,
   type SourceDiscovery,
 } from './acquisition.ts';
@@ -505,7 +507,8 @@ const discoveriesInFlight = new Set<string>();
 let historyHandoffs = new Set<string>();
 
 /** What the history reads and writes cost the database since the last reset: the load this module adds, measured. */
-const dbLoad = { historyLoads: 0, queries: 0, writes: 0, judgmentsSkipped: 0 };
+/** `judgmentReads` counts the bounded judgment-on-record reads apart from the two history queries. */
+const dbLoad = { historyLoads: 0, queries: 0, writes: 0, judgmentsSkipped: 0, judgmentReads: 0 };
 export function sourceAccessDbLoad(): Readonly<typeof dbLoad> {
   return { ...dbLoad };
 }
@@ -645,6 +648,32 @@ async function heldHandoffOnRecord(host: string, capability: string, boundary: s
  * connector/script flag is written at once, so every change of decision is a row.
  */
 const lastJudgment = new Map<string, { signature: string; at: number }>();
+/**
+ * Across processes and refreshes the record itself answers whether an unchanged judgment is already
+ * written: once per caller, host, capability and judgment per refresh, a bounded read of that host's
+ * latest judgment (`readJudgmentOnRecord`), never a query per read. A write here forgets the answers
+ * for its caller, host and capability, so a judgment that changes back is written again.
+ */
+const judgmentOnRecordMemo = new Map<string, { onRecord: boolean; at: number }>();
+const judgmentScope = (caller: string, host: string, capability: string) => `${caller}|${host}|${capability}`;
+
+async function heldJudgmentOnRecord(key: JudgmentKey): Promise<boolean> {
+  const scope = judgmentScope(key.caller, key.host, key.capability);
+  // A judgment this process wrote in this refresh is the latest: the writer's own dedupe decides.
+  const prior = lastJudgment.get(scope);
+  if (prior && Date.now() - prior.at <= LEARN_REFRESH_MS) return false;
+  const full = `${scope}|${key.route ?? ''}|${key.outcome}|${key.followsDiscovery ? 1 : 0}`;
+  const memo = judgmentOnRecordMemo.get(full);
+  if (memo && Date.now() - memo.at <= LEARN_REFRESH_MS) {
+    if (memo.onRecord) dbLoad.judgmentsSkipped += 1;
+    return memo.onRecord;
+  }
+  dbLoad.judgmentReads += 1;
+  const onRecord = await readJudgmentOnRecord(key);
+  judgmentOnRecordMemo.set(full, { onRecord, at: Date.now() });
+  if (onRecord) dbLoad.judgmentsSkipped += 1;
+  return onRecord;
+}
 
 
 export function resetSourceAccessMemory(): void {
@@ -660,10 +689,12 @@ export function resetSourceAccessMemory(): void {
   browserRecords = new Map();
   robotsCache.clear();
   lastJudgment.clear();
+  judgmentOnRecordMemo.clear();
   dbLoad.historyLoads = 0;
   dbLoad.queries = 0;
   dbLoad.writes = 0;
   dbLoad.judgmentsSkipped = 0;
+  dbLoad.judgmentReads = 0;
 }
 
 /**
@@ -735,6 +766,7 @@ function judgmentDeps(caller: string): RecordAcquisitionDeps {
     proposalOnRecord: heldProposalOnRecord,
     discoveryOnRecord: heldDiscoveryOnRecord,
     handoffOnRecord: heldHandoffOnRecord,
+    judgmentOnRecord: heldJudgmentOnRecord,
     // A read path that is itself driven by injected readers runs no search of its own.
     discover: null,
     record: async (event) => {
@@ -748,6 +780,7 @@ function judgmentDeps(caller: string): RecordAcquisitionDeps {
           return;
         }
         lastJudgment.set(key, { signature, at: Date.now() });
+        for (const k of judgmentOnRecordMemo.keys()) if (k.startsWith(`${key}|`)) judgmentOnRecordMemo.delete(k);
       }
       dbLoad.writes += 1;
       await recordBinEvent(event);

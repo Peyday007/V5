@@ -720,7 +720,7 @@ describe('normal judge CLI failure paths keep safe evidence and their original e
 describe('scheduled merge review sees the complete backlog without a mass retry', () => {
   it('uses the oldest eligible work across pages, caps a sweep at three, and preserves targeted dispatch', async () => {
     const { execFileSync } = await import('node:child_process');
-    const { strict: assert } = await import('node:assert');
+    const assert: typeof import('node:assert').strict = (await import('node:assert')).strict;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-plan-'));
     try {
       const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
