@@ -139,3 +139,12 @@ Return the structured answer only:
   `fix`.
 
 `APPROVE` with any blocking finding is treated as `REQUEST_CHANGES`.
+
+A blocking finding must begin its `problem` with `Rule N:` (N is the applicable rule 1–6 above), then identify the
+concrete evidence in the supplied diff, file, or stated unmet requirement. The special owner-registration and
+adapter criteria still apply; link a failure to the governing numbered rule as well. Explain the actual consequence
+and what must be corrected. If evidence is missing, name precisely what is missing and which rule cannot be
+established. Do not invent requirements such as explanations for ordinary imports or stylistic preferences; those
+are non-blocking unless the diff actually violates a numbered rule. A REQUEST_CHANGES verdict must contain at
+least one blocking finding. Rule-free or malformed blocking findings hold the gate as an unavailable judgment, not
+as approval or a binding instruction to change code.

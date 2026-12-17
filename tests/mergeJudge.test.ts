@@ -33,9 +33,9 @@ describe('the merge judge never approves a change the owner must review', () => 
   });
   it('approves only an APPROVE with no blocking finding', () => {
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'non-blocking', problem: 'nit' }] }, [], 'success').event).toBe('APPROVE');
-    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'blocking', problem: 'unwired' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
-    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ problem: 'no severity' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
-    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 's', findings: [] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'blocking', problem: 'Rule 2: server/example.ts has no caller.' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ problem: 'no severity' }] }, [], 'success').event).toBe('COMMENT');
+    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 's', findings: [] }, [], 'success').event).toBe('COMMENT');
   });
   it('the workflow runs from production, holds the judge token only in the protected environment, and executes nothing from the pull request', () => {
     const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
@@ -43,7 +43,7 @@ describe('the merge judge never approves a change the owner must review', () => 
     expect(wf).toMatch(/schedule:/);
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
-    expect(wf).toMatch(/node trusted\/scripts\/merge-judge-openai\.mjs/);
+    expect(wf).toContain('bash trusted/.github/scripts/merge-judge-local.sh');
     expect(wf).not.toMatch(/npm (ci|install)|npx |node head\/|cd head|claude -p|codex exec/);
     expect(wf).toMatch(/node trusted\/scripts\/merge-judge\.mjs/);
   });
@@ -507,20 +507,23 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(fs.readFileSync('scripts/merge-judge.mjs', 'utf8')).toMatch(/loadAdapters\(dir = path\.join\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), 'owner-sources'\)\)/);
     for (const p of Object.keys(PROVIDER_HOSTS)) expect(wf).toContain(`${tokenVariable(p)}:`);
     const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Review as the judge')[0]!;
-    expect(judgeStep).toMatch(/CODEX_API_KEY: \$\{\{ secrets\.MERGE_JUDGE_CODEX_API_KEY \}\}/);
+    expect(judgeStep).not.toMatch(/secrets\.|--github-only|--openai-only/);
     expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
     expect(judgeStep).toContain('set -euo pipefail');
-    expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp');
+    expect(judgeStep).not.toContain('node trusted/scripts/merge-judge-openai.mjs --github-only');
     const localFallback = 'env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp';
     expect(judgeStep).toContain(localFallback);
     expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
-    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf(localFallback));
-    expect(judgeStep.indexOf(localFallback)).toBeLessThan(judgeStep.indexOf('--openai-only'));
+    expect(judgeStep).not.toContain('--github-only');
+    expect(judgeStep).not.toContain('--openai-only');
+    expect(judgeStep.split(localFallback)).toHaveLength(2);
     const localBackend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
     const launcher = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
     expect(launcher).toContain('env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope');
     expect(launcher.indexOf('--check-local-scope')).toBeLessThan(launcher.indexOf('llama-server'));
-    expect(localBackend).toContain("reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES'");
+    expect(localBackend).toContain("const decision = reviewFor(verdict, [], 'success')");
+    expect(localBackend).toContain("if (decision.event === 'COMMENT') throw");
+    expect(localBackend).toContain("if (decision.event === 'REQUEST_CHANGES')");
     expect(protectedFiles(OWNERS, ['.github/scripts/merge-judge-local.sh'], checkoutReader('.', '.'))).toEqual(['.github/scripts/merge-judge-local.sh']);
     expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [] }, [], 'failure').event).toBe('COMMENT');
@@ -568,9 +571,9 @@ describe('review sweep recovery uses real verdicts and the current trusted polic
   it('does not mistake a comment claiming approval for a submitted approval', () => {
     expect(reviewSweepDecision([comment('**Approved by the merge judge.**')], 'tonycapecod', head, policy, now).needed).toBe(true);
   });
-  it('three failed attempts back off and then become eligible without a push or an owner prompt', () => {
+  it('one failed attempt backs off and then becomes eligible without a push or an owner prompt', () => {
     const last = now - 1_000;
-    const failures = [3_000, 2_000, 1_000].map((ms) => comment('**Not judged** (provider unavailable)', policy, now - ms));
+    const failures = [comment('**Not judged** (provider unavailable)', policy, last)];
     expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'RETRY_BACKOFF', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
     expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, last + JUDGE_RETRY_COOLDOWN_MS)).toEqual({ needed: true, reason: 'RETRY_DUE', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
     failures.push(comment('**Not judged** (still unavailable)', policy, last + JUDGE_RETRY_COOLDOWN_MS));
@@ -733,9 +736,10 @@ const endpoint = args.find(a => a === 'user' || a.startsWith('repos/'));
 const repo = 'example/repo';
 if (endpoint === 'user') console.log('tonycapecod');
 else if (endpoint.includes('/pulls?')) {
-  let nums = Array.from({length: 175}, (_, i) => i + 1);
+  let nums = Array.from({length: Number(process.env.FIXTURE_COUNT || 175)}, (_, i) => i + 1);
   if (!endpoint.includes('direction=asc')) nums.reverse();
   if (!args.includes('--paginate')) nums = nums.slice(0, 100);
+  if (args.some(a => a.includes('requested_reviewers'))) nums = nums.filter(n => n >= Number(process.env.FIXTURE_REQUESTED_FROM || 1));
   console.log(nums.join('\\n'));
 } else {
   const n = Number(endpoint.match(/\\/pulls\\/(\\d+)/)[1]);
@@ -743,21 +747,34 @@ else if (endpoint.includes('/pulls?')) {
     // The first two are already judged; the third is a draft, so the sweep must continue through them.
     console.log(JSON.stringify([n <= Number(process.env.FIXTURE_REVIEWED_PREFIX || 2) ? [{user:{login:'tonycapecod'},commit_id:String(n),state:'APPROVED'}] : []]));
   } else {
-    console.log(JSON.stringify({state:'open',draft:n===3,base:{ref:'production'},head:{sha:String(n),ref:'work-'+n,repo:{full_name:repo}}}));
+    console.log(JSON.stringify({state:'open',draft:n===3,requested_reviewers:n>=Number(process.env.FIXTURE_REQUESTED_FROM || 1)?[{login:'tonycapecod'}]:[],base:{ref:'production'},head:{sha:String(n),ref:'work-'+n,repo:{full_name:repo}}}));
   }
 }
 `, { mode: 0o755 });
       const output = path.join(dir, 'output');
-      const planned = (input = '', event = '', reviewedPrefix = 2) => {
+      const planned = (input = '', event = '', reviewedPrefix = 2, requestedFrom = 1, count = 175) => {
         fs.writeFileSync(output, '');
-        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix) }, encoding: 'utf8' });
+        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix), FIXTURE_REQUESTED_FROM: String(requestedFrom), FIXTURE_COUNT: String(count) }, encoding: 'utf8' });
         const result = fs.readFileSync(output, 'utf8').trim().split('=')[1]!;
         return JSON.parse(result).map((pr: {number: number}) => pr.number);
       };
       assert.deepEqual(planned(), [4, 5, 6]);
       assert.deepEqual(planned('', '', 102), [103, 104, 105]);
-      assert.deepEqual(planned('175'), [175]);
-      assert.deepEqual(planned('', '174'), [174]);
+      assert.deepEqual(planned('', '', 0, 6, 5), []);
+      assert.deepEqual(planned('', '', 0, 4, 6), [4, 5, 6]);
+      assert.deepEqual(planned('175', '', 2, 176), [175]);
+      assert.deepEqual(planned('', '174', 2, 176), [174]);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }, 90_000);
+});
+
+describe('the cutover holds malformed findings rather than creating bogus rework', () => {
+  it('holds an unsupported rejection or approval with an ungrounded blocking finding; retains real rule violations', () => {
+    const verdict = (problem: string) => ({ verdict: 'REQUEST_CHANGES', summary: 'review', findings: [{ severity: 'blocking', problem }] });
+    expect(reviewFor(verdict('please explain the import'), [], 'success').event).toBe('COMMENT');
+    expect(reviewFor(verdict('Rule 7: an invented requirement'), [], 'success').event).toBe('COMMENT');
+    expect(reviewFor(verdict('Rule 3: tests/example.test.ts removes the guard assertion.'), [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ ...verdict('no rule'), verdict: 'APPROVE' }, [], 'success').event).toBe('COMMENT');
+    expect(reviewFor({ ...verdict('Rule 3: guard removed'), verdict: 'APPROVE' }, [], 'success').event).toBe('REQUEST_CHANGES');
+  });
 });

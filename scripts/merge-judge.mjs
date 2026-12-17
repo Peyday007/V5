@@ -548,7 +548,7 @@ export function reviewSweepDecision(reviews, judge, head, policyKey, now = Date.
   const current = comments.filter((r) => [...r.body.matchAll(POLICY_MARK)].at(-1)?.[1] === policyKey);
   if (current.some((r) => r.body.includes('**Owner review required.**'))) return { needed: false, reason: 'CURRENT_OWNER_GATE' };
   const failed = current.filter((r) => r.body.includes('**Not judged**'));
-  if (failed.length < 3) return { needed: true, reason: comments.length && !current.length ? 'POLICY_CHANGED' : 'UNJUDGED' };
+  if (!failed.length) return { needed: true, reason: comments.length && !current.length ? 'POLICY_CHANGED' : 'UNJUDGED' };
   const last = Math.max(...failed.map((r) => Date.parse(r.submitted_at)));
   if (!Number.isFinite(last)) return { needed: false, reason: 'UNKNOWN_FAILURE_TIME' };
   const retryAt = last + JUDGE_RETRY_COOLDOWN_MS;
@@ -600,6 +600,12 @@ export function reviewFor(v, protectedList, judgeOutcome) {
   }
   if (judgeOutcome !== 'success' || v.verdict === 'ERROR') {
     return { event: 'COMMENT', body: `${MARK}\n**Not judged** (${v.summary || `judge step ${judgeOutcome}`}). No approval; push again or re-run the Merge judge workflow.` };
+  }
+  // A rule-free blocking complaint is not a binding judgment. Hold the gate rather than
+  // turning an unsubstantiated rejection into approval or forcing irrelevant code churn.
+  if ((v.verdict === 'REQUEST_CHANGES' && !blocking.length) ||
+      blocking.some((f) => f.severity !== 'blocking' || !/^Rule [1-6]:\s+\S/i.test(f.problem ?? ''))) {
+    return { event: 'COMMENT', body: `${MARK}\n**Not judged** (blocking finding did not identify a governing rule and evidence). No approval; obtain a complete independent verdict.` };
   }
   if (v.verdict === 'APPROVE' && blocking.length === 0) {
     return { event: 'APPROVE', body: `${MARK}\n**Approved by the merge judge.** ${v.summary}${v.findings.length ? `\n\n${lines(v.findings)}` : ''}` };

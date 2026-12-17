@@ -107,7 +107,9 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
 async function localReview(instructions, input) {
   const verdict = JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model'));
   // Count the same blocking findings the production reviewer would count.
-  if (reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
+  const decision = reviewFor(verdict, [], 'success');
+  if (decision.event === 'COMMENT') throw new Error('The verdict was malformed or lacked a rule-linked blocking finding.');
+  if (decision.event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
   return verdict;
 }
 
