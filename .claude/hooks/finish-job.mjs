@@ -2051,6 +2051,12 @@ export function unfinishedReport(l) {
   const rows = new Map((l.lastCheck?.rows ?? []).map((row) => [row.id, row]));
   const returned = l.trial?.returned;
   const findings = new Map((returned?.findings ?? []).map((finding) => [finding.requirementId, finding]));
+  const requirements = new Map(l.requirements.map((requirement) => [requirement.id, requirement]));
+  for (const finding of findings.values()) {
+    if (finding.ownerQuote && !requirements.has(finding.requirementId)) {
+      requirements.set(finding.requirementId, { id: finding.requirementId, text: finding.ownerQuote, source: 'owner' });
+    }
+  }
   return {
     sessionId: l.sessionId,
     origin: l.continuation?.origin ?? l.sessionId,
@@ -2058,7 +2064,7 @@ export function unfinishedReport(l) {
     localStatus: l.status,
     checkedAt: l.lastCheck?.at ?? null,
     checkedRevision: l.lastCheck?.revision ?? null,
-    requirements: l.requirements.map((requirement) => {
+    requirements: [...requirements.values()].map((requirement) => {
       const row = rows.get(requirement.id);
       const finding = findings.get(requirement.id);
       const evidence = requirement.evidence ?? [];
