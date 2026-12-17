@@ -61,7 +61,14 @@ import { approveObjective } from './contract.ts';
 import { campaignSpecFor } from './remote.ts';
 import { INITIAL_LANE_TARGET } from './scheduler.ts';
 import { fleetSnapshot, sharedFleetSnapshot } from '../dispatch/candidates.ts';
-import { isFactorySurface, routeBin, surfaceIneligibility } from '../dispatch/router.ts';
+import {
+  isFactorySurface,
+  refusalEndsBurst,
+  routeBin,
+  surfaceIneligibility,
+  waitsForOperator,
+  type RoutingResult,
+} from '../dispatch/router.ts';
 
 /** The ledger kinds this module writes. */
 export const LINE_EVENT_KINDS = {
@@ -178,15 +185,80 @@ function inWorkingState(campaign: FactoryCampaign): boolean {
  * as working is one parked objective idling the whole line — rule 2 above, for
  * the state the campaign column does not show.
  */
-async function holdsSlot(campaign: FactoryCampaign): Promise<boolean> {
+async function holdsSlot(campaign: FactoryCampaign, held: ReadonlyMap<string, OperatorHold>): Promise<boolean> {
   if (!inWorkingState(campaign)) return false;
+  if (held.has(campaign.id)) return false;
   return (await parkedStageBin(campaign.id)) === null;
 }
 
-async function countWorking(campaigns: FactoryCampaign[]): Promise<number> {
+async function countWorking(campaigns: FactoryCampaign[], held: ReadonlyMap<string, OperatorHold>): Promise<number> {
   let n = 0;
-  for (const campaign of campaigns) if (await holdsSlot(campaign)) n += 1;
+  for (const campaign of campaigns) if (await holdsSlot(campaign, held)) n += 1;
   return n;
+}
+
+/** A working campaign whose every live stage bin the router refuses until an operator writes. */
+export interface OperatorHold {
+  binId: string;
+  refusal: string;
+  reason: string;
+}
+
+/**
+ * The working campaigns whose stage only an operator's write can move, read now.
+ *
+ * Recorded failure ROOT_CAUSE_CONFIRMED for dfx_3c36a2378748, "Factory idle":
+ * twelve Routines free and nothing running, beside a Factory bin refused
+ * `NO_SURFACE_SERVES_THIS_PROJECT`. The default admission limit is one, and that
+ * campaign read EXECUTING, so it held the only slot: every queued objective on a
+ * project a free Routine *does* serve waited behind a campaign no clock would
+ * move. That is rule 2 of this module — a campaign that cannot move does not
+ * hold a slot — for the state the campaign column does not show, exactly as
+ * `parkedStageBin` already does for a stage out of attempts.
+ *
+ * A campaign is held only when it has a live stage bin, no worker holds one,
+ * and the router refuses every one of them with a refusal that waits for an
+ * operator (`waitsForOperator`) and is about that bin rather than the whole
+ * fleet (`refusalEndsBurst` false): a capacity wait resolves by itself, and a
+ * fleet-wide refusal stops every other campaign too, so neither frees a slot.
+ * The router is asked with the same inputs the dispatcher passes, so there is
+ * no second definition of where a bin may go. Its files stay owned
+ * (`liveScopes` still reads its units), so nothing admitted beside it can
+ * collide with it, and it takes its slot back the moment the write lands.
+ */
+export async function operatorHeldCampaigns(
+  campaigns: FactoryCampaign[],
+  now: Date = new Date(),
+  fleet?: FleetReading,
+): Promise<Map<string, OperatorHold>> {
+  const held = new Map<string, OperatorHold>();
+  const working = campaigns.filter(inWorkingState);
+  if (working.length === 0) return held;
+  const nowIso = now.toISOString();
+  const snapshot = fleet ?? (nowIsLive(now) ? await sharedFleetSnapshot() : await fleetSnapshot(now));
+  if (snapshot.candidates.length === 0) return held;
+  const ids = new Set(working.map((campaign) => campaign.id));
+  const stageBins = (await listBins({ states: ['READY', 'LEASED'], limit: 500 })).filter(
+    (bin) => bin.factoryCampaignId !== null && ids.has(bin.factoryCampaignId),
+  );
+  const byCampaign = new Map<string, Bin[]>();
+  for (const bin of stageBins) {
+    byCampaign.set(bin.factoryCampaignId!, [...(byCampaign.get(bin.factoryCampaignId!) ?? []), bin]);
+  }
+  for (const [campaignId, bins] of byCampaign) {
+    let hold: OperatorHold | null = null;
+    for (const bin of bins) {
+      const leaseLive = bin.state === 'LEASED' && bin.leaseExpiresAt !== null && bin.leaseExpiresAt > nowIso;
+      const decision = leaseLive ? null : await routeNow(bin, snapshot, nowIso);
+      if (!decision || decision.ok || !waitsForOperator(decision.refusal) || refusalEndsBurst(decision.refusal)) {
+        hold = null;
+        break;
+      }
+      hold ??= { binId: bin.id, refusal: decision.refusal, reason: decision.reason };
+    }
+    if (hold) held.set(campaignId, hold);
+  }
+  return held;
 }
 
 
@@ -249,7 +321,8 @@ async function liveScopes(live: FactoryCampaign[]): Promise<Array<{ campaignId: 
 export async function admitQueued(): Promise<AdmissionReport> {
   const policy = await currentAdmissionPolicy();
   const live = await listLiveCampaigns();
-  let working = await countWorking(live);
+  const held = await operatorHeldCampaigns(live);
+  let working = await countWorking(live, held);
   const report: AdmissionReport = { policy, working, admitted: [], skipped: [] };
   if (working >= policy.maxActive) return report;
   const scopes = await liveScopes(live);
@@ -309,7 +382,7 @@ export async function admitQueued(): Promise<AdmissionReport> {
       },
     });
     report.admitted.push({ entryId: entry.id, changeRequestId: changeRequest.id, campaignId: campaign.id });
-    if (await holdsSlot(campaign)) working += 1;
+    if (await holdsSlot(campaign, held)) working += 1;
   }
   report.working = working;
   return report;
@@ -409,7 +482,7 @@ export const BLOCKER_WAIT: Record<FactoryBlockerKind, { wait: BlockerWait; remed
 export interface LineCampaign {
   campaign: FactoryCampaign;
   objective: string;
-  /** Holds an admission slot: in a working state and not parked on a person. */
+  /** Holds an admission slot: in a working state, not parked on a person, and not held by an operator-only router refusal. */
   working: boolean;
   bins: LineBin[];
   /** Null while it is moving. */
@@ -569,11 +642,18 @@ type FleetReading = Awaited<ReturnType<typeof fleetSnapshot>>;
  * counts no free surface, so there is nothing to ask.
  */
 async function routerWait(bin: Bin, fleet: FleetReading, nowIso: string): Promise<string | null> {
+  const decision = await routeNow(bin, fleet, nowIso);
+  if (!decision || decision.ok) return null;
+  return `no surface the router would place it on now (${decision.refusal}): ${decision.reason}`;
+}
+
+/** The router's decision for this bin over a snapshot, with the dispatcher's inputs; null with no candidate at all. */
+async function routeNow(bin: Bin, fleet: FleetReading, nowIso: string): Promise<RoutingResult | null> {
   if (fleet.candidates.length === 0) return null;
   const needsWeb = fleet.candidates.some((candidate) => candidate.webBlocked)
     ? await binNeedsWeb(bin).catch(() => true)
     : true;
-  const decision = routeBin({
+  return routeBin({
     bin,
     candidates: fleet.candidates,
     fleetPolicy: fleet.fleetPolicy,
@@ -582,8 +662,6 @@ async function routerWait(bin: Bin, fleet: FleetReading, nowIso: string): Promis
     now: nowIso,
     needsWeb,
   });
-  if (decision.ok) return null;
-  return `no surface the router would place it on now (${decision.refusal}): ${decision.reason}`;
 }
 
 type BinDispatches = Awaited<ReturnType<typeof listDispatchesForBin>>;
@@ -715,9 +793,11 @@ export async function readLine(now: Date = new Date(), options: { projectId?: st
     snapshot.candidates.map((candidate) => [candidate.routine.routineRef, candidate.routine.name]),
   );
 
+  const held = await operatorHeldCampaigns(live, now, snapshot);
   const campaigns: LineCampaign[] = [];
   for (const campaign of live) {
     const parked = inWorkingState(campaign) ? await parkedStageBin(campaign.id) : null;
+    const hold = held.get(campaign.id) ?? null;
     const campaignBins = lineBins.filter((bin) => bin.campaignId === campaign.id);
     let blocked: LineCampaign['blocked'] = null;
     if (campaign.state === 'BLOCKED' || campaign.state === 'AWAITING_RELEASE') {
@@ -738,6 +818,14 @@ export async function readLine(now: Date = new Date(), options: { projectId?: st
         remedy: 'Answer the bin (factory answer-bin) once the condition that stopped it is fixed.',
         since: parked.completedAt ?? parked.updatedAt ?? null,
       };
+    } else if (hold) {
+      blocked = {
+        wait: 'PERSON',
+        kind: hold.refusal,
+        detail: `The ${campaignBins.find((bin) => bin.binId === hold.binId)?.kind.toLowerCase() ?? 'stage'} bin ${hold.binId} is refused by the router until an operator writes; it holds no admission slot meanwhile.`,
+        remedy: hold.reason,
+        since: null,
+      };
     } else if (campaign.blockerKind) {
       // A derived annotation beside a truthful working state (§27): the stage is
       // waiting for a surface, and the tick takes the sentence away when it can move.
@@ -754,7 +842,7 @@ export async function readLine(now: Date = new Date(), options: { projectId?: st
     campaigns.push({
       campaign,
       objective: request?.objective ?? '',
-      working: inWorkingState(campaign) && parked === null,
+      working: inWorkingState(campaign) && parked === null && hold === null,
       bins: campaignBins.map((bin) => ({
         ...bin,
         lastRoutine: bin.lastRoutine ? routineNames.get(bin.lastRoutine) ?? 'a surface no longer registered' : null,
