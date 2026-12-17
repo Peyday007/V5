@@ -6843,13 +6843,17 @@ const lastFruitlessAsk = new Map<string, number>();
 /**
  * When the goal last widened: this process's record, else the newest round the
  * goal opened, so a restart does not read every goal as overdue at once.
+ * Exported for its test.
  */
-async function lastWidenedAt(goalId: string): Promise<number> {
+export async function lastWidenedAt(goalId: string): Promise<number> {
   const held = lastWidened.get(goalId);
   if (held !== undefined) return held;
+  // The goal id is a LIKE literal: goal ids carry `_` (`wst_…`), which unescaped
+  // matches any character and would read another goal's rounds as this one's.
+  const literal = `goal-${goalId}-`.replace(/[\\%_]/g, (c) => `\\${c}`);
   const row = await getDb().get<{ at: string | null }>(
-    `SELECT MAX(opened_at) AS at FROM cash_discovery_rounds WHERE bucket_id = ? OR bucket_id LIKE ?`,
-    [`goal-${goalId}`, `goal-${goalId}-%`],
+    `SELECT MAX(opened_at) AS at FROM cash_discovery_rounds WHERE bucket_id = ? OR bucket_id LIKE ? ESCAPE '\\'`,
+    [`goal-${goalId}`, `${literal}%`],
   );
   const at = row?.at ? Date.parse(row.at) : 0;
   const known = Number.isFinite(at) ? at : 0;

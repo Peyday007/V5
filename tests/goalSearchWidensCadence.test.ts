@@ -208,3 +208,29 @@ describe('a short goal whose plan is not re-read keeps widening its search with 
     }
   });
 });
+
+describe('the restart seed reads only this goal\'s rounds (repair-F3)', () => {
+  it('a bucket that differs from the goal id only where the id has `_` is not this goal\'s round', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const { lastWidenedAt, forgetGoalReadings } = await import('../server/services/goals/plan.ts');
+    expect(goalId).toContain('_');
+    const readPlan = await firstReadOnly();
+    await pass(Date.now(), readPlan);
+    const own = await goalRounds();
+    expect(own.length).toBeGreaterThan(0);
+    // Move every round the goal opened under a lookalike bucket: `_` → `X`, the one character an unescaped LIKE matches anywhere.
+    const lookalike = (bucket: string) => bucket.replace(`goal-${goalId}`, `goal-${goalId.replace(/_/g, 'X')}`);
+    for (const r of own) {
+      await getDb().run('UPDATE cash_discovery_rounds SET bucket_id = ? WHERE id = ?', [lookalike(r.bucketId), r.id]);
+    }
+    expect(await goalRounds()).toHaveLength(0);
+    // A restart: the process record is gone, so the seed comes from the rows.
+    forgetGoalReadings();
+    expect(await lastWidenedAt(goalId)).toBe(0);
+    // And the goal's own rounds are still read: put one back under its real bucket.
+    const first = own[0]!;
+    await getDb().run('UPDATE cash_discovery_rounds SET bucket_id = ? WHERE id = ?', [first.bucketId, first.id]);
+    forgetGoalReadings();
+    expect(await lastWidenedAt(goalId)).toBe(Date.parse(first.openedAt));
+  });
+});
