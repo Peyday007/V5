@@ -1045,6 +1045,8 @@ function passLimitMs(): number {
 
 // Keep completed project IDs for the current sweep, even when project priority changes.
 const industrySweepVisited = new Set<string>();
+// A completed standing round can reclaim one turn before this sweep ends.
+const standingIndustryRevisit = { pending: false, used: false };
 
 export async function runIndustryProjectSlice<Project extends { id: string }>(
   loadProjects: () => Promise<readonly Project[]>,
@@ -1052,20 +1054,33 @@ export async function runIndustryProjectSlice<Project extends { id: string }>(
   limitMs: number,
   visit: (project: Project) => Promise<void>,
   now: () => number = () => performance.now(),
+  standingRevisit?: { pending: boolean; used: boolean },
 ): Promise<number> {
   // Provisioning and listing projects share the hard pass budget. Preserve
   // time for the last in-flight project without forfeiting the first turn.
   const deadline = now() + limitMs;
   const yieldAt = deadline - Math.min(60_000, limitMs / 2);
   const projects = await loadProjects();
-  const pending = projects.filter((project) => !visited.has(project.id));
+  const pending = projects.filter((project) =>
+    !visited.has(project.id) ||
+    (project.id === SYSTEM_COMMERCIAL_PROJECT_ID && standingRevisit?.pending && !standingRevisit.used),
+  );
   for (const [index, project] of pending.entries()) {
     const at = now();
     if (at >= deadline || (index > 0 && at >= yieldAt)) return pending.length - index;
+    if (standingRevisit && project.id === SYSTEM_COMMERCIAL_PROJECT_ID) {
+      if (visited.has(project.id)) standingRevisit.used = true;
+      // Clear before the await so a later writeback survives this visit.
+      standingRevisit.pending = false;
+    }
     await visit(project);
     visited.add(project.id);
   }
   visited.clear();
+  if (standingRevisit) {
+    standingRevisit.pending = false;
+    standingRevisit.used = false;
+  }
   return 0;
 }
 
@@ -1410,7 +1425,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
               auditId: mission.auditId,
             },
           });
-          if (result.ok && !result.alreadyDone) report.wroteBack.push(mission.id);
+          if (result.ok && !result.alreadyDone) {
+            report.wroteBack.push(mission.id);
+            if (mission.projectId === SYSTEM_COMMERCIAL_PROJECT_ID && mission.candidateId &&
+                !standingIndustryRevisit.pending && !standingIndustryRevisit.used) {
+              const round = await industryRoundForCandidate(mission.candidateId);
+              if (round?.projectId === mission.projectId && round.cashModeId === null && round.state === 'OPEN') {
+                standingIndustryRevisit.pending = true;
+              }
+            }
+          }
         } catch (error) {
           report.passFailures.push({
             pass: 'writeback',
@@ -2739,7 +2763,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
         } finally {
           industryProgress.processed++;
         }
-      });
+      }, undefined, standingIndustryRevisit);
       if (remaining > 0) (report.deferred ??= []).push(`industry-kernels (${remaining} projects remain in this sweep)`);
     }, industryLimit, () => {
       const { projectId, phase, since, processed, total } = industryProgress;
