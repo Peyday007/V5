@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
+import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, reviewRequestLines, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -152,7 +152,7 @@ async function judge() {
   // Retain the human claims and exact PR identity. GitHub includes many unrelated API URLs and user metadata.
   const pr = JSON.parse(evidence['case/pr.json']);
   evidence['case/pr.json'] = {
-    number: pr.number, title: pr.title, body: pr.body, author: pr.user?.login,
+    number: pr.number, title: pr.title, body: pr.body, bodyLines: reviewRequestLines(pr.body), author: pr.user?.login,
     base: pr.base?.sha, head: pr.head?.sha,
   };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');

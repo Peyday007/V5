@@ -648,6 +648,12 @@ function hasChangedLine(diff, file, line, excerpt) {
   return false;
 }
 
+/** The same complete, trimmed body lines are shown to the judge and matched at the gate. */
+export function reviewRequestLines(body) {
+  if (typeof body !== 'string') return [];
+  return body.split(/\r?\n/).map((line, index) => ({ line: index + 1, text: line.trim() })).filter(({ text }) => text);
+}
+
 /** Bind a blocking claim to trusted case evidence, before any verdict can post. */
 export function hasSupportedReviewEvidence(verdict, { diff, files, body }) {
   if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !files.length) return false;
@@ -667,7 +673,7 @@ export function hasSupportedReviewEvidence(verdict, { diff, files, body }) {
     }
     if (finding.evidenceKind === 'MISSING_PATH') {
       return finding.rule === 1 && finding.line === null && !files.includes(finding.file) &&
-        typeof body === 'string' && body.split(/\r?\n/).some((line) => line.trim() === finding.evidenceExcerpt) &&
+        reviewRequestLines(body).some(({ text }) => text === finding.evidenceExcerpt) &&
         finding.evidenceExcerpt !== finding.file && finding.evidenceExcerpt.includes(finding.file);
     }
     return false;

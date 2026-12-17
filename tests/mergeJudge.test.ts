@@ -12,7 +12,7 @@ import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, inten
 // @ts-expect-error plain JavaScript module without type declarations
 import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
 // @ts-expect-error plain JavaScript module without type declarations
-import { hasSupportedReviewEvidence, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
+import { hasSupportedReviewEvidence, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -817,6 +817,11 @@ describe('binding findings require trusted case evidence', () => {
     expect(hasSupportedReviewEvidence(rejection([changed]), evidence)).toBe(true);
     expect(hasSupportedReviewEvidence(rejection([{ ...changed, line: 4, evidenceExcerpt: '-assert(guard);' }]), evidence)).toBe(true);
     expect(hasSupportedReviewEvidence(rejection([absent]), evidence)).toBe(true);
+    const body = `First line\r\n\r\n  ${mandatory}  \r\n`;
+    expect(reviewRequestLines(body)).toEqual([{ line: 1, text: 'First line' }, { line: 3, text: mandatory }]);
+    expect(hasSupportedReviewEvidence(rejection([absent]), { ...evidence, body })).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([{ ...absent, evidenceExcerpt: 'package.json' }]), { ...evidence, body })).toBe(false);
+
   });
 
   it('rejects malformed metadata, mismatched excerpts, lines, paths or requirement quotes and absent full diff', () => {
