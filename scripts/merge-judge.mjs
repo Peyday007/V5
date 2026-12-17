@@ -478,13 +478,16 @@ export const STRICT_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['severity', 'file', 'line', 'problem', 'fix'],
+        required: ['severity', 'file', 'line', 'problem', 'fix', 'rule', 'evidenceKind', 'evidenceExcerpt'],
         properties: {
           severity: { type: 'string', enum: ['blocking', 'non-blocking'] },
           file: { type: ['string', 'null'] },
           line: { type: ['integer', 'null'] },
           problem: { type: 'string' },
           fix: { type: ['string', 'null'] },
+          rule: { enum: [1, 2, 3, 4, 5, 6, null] },
+          evidenceKind: { enum: ['DIFF_LINE', 'MISSING_PATH', null] },
+          evidenceExcerpt: { type: ['string', 'null'] },
         },
       },
     },
@@ -508,6 +511,9 @@ export const SCHEMA = {
           line: { type: 'integer' },
           problem: { type: 'string' },
           fix: { type: 'string' },
+          rule: { enum: [1, 2, 3, 4, 5, 6] },
+          evidenceKind: { enum: ['DIFF_LINE', 'MISSING_PATH'] },
+          evidenceExcerpt: { type: 'string' },
         },
       },
     },
@@ -592,6 +598,92 @@ export function carriesSecret(text, secrets) {
     .some((x) => text.includes(x));
 }
 
+/** Check the exact changed line on its own side of a trusted unified diff. */
+function hasChangedLine(diff, file, line, excerpt) {
+  let source = null;
+  let target = null;
+  let oldLine = 0;
+  let newLine = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const row of diff.split('\n')) {
+    if (row.startsWith('diff --git ')) {
+      source = target = null;
+      oldLeft = newLeft = 0;
+      continue;
+    }
+    if (oldLeft || newLeft) {
+      const side = row[0];
+      if (side === '-' && oldLeft > 0) {
+        if (source === file && oldLine === line && row === excerpt) return true;
+        oldLine++;
+        oldLeft--;
+      } else if (side === '+' && newLeft > 0) {
+        if (target === file && newLine === line && row === excerpt) return true;
+        newLine++;
+        newLeft--;
+      } else if (side === ' ' && oldLeft > 0 && newLeft > 0) {
+        oldLine++;
+        newLine++;
+        oldLeft--;
+        newLeft--;
+      } else if (row !== '\\ No newline at end of file') {
+        oldLeft = newLeft = 0;
+      }
+      continue;
+    }
+    if (row.startsWith('--- a/')) source = row.slice(6);
+    if (row.startsWith('+++ b/')) target = row.slice(6);
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      oldLeft = Number(hunk[2] ?? 1);
+      newLine = Number(hunk[3]);
+      newLeft = Number(hunk[4] ?? 1);
+    }
+  }
+  return false;
+}
+
+/** Bind a blocking claim to trusted case evidence, before any verdict can post. */
+export function hasSupportedReviewEvidence(verdict, { diff, files, body }) {
+  if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !files.length) return false;
+  if (!['APPROVE', 'REQUEST_CHANGES'].includes(verdict?.verdict) ||
+      typeof verdict.summary !== 'string' || !Array.isArray(verdict.findings)) return false;
+  return verdict.findings.every((finding) => {
+    if (finding?.severity === 'non-blocking') return true;
+    if (finding?.severity !== 'blocking' || ![1, 2, 3, 4, 5, 6].includes(finding.rule) ||
+        typeof finding.problem !== 'string' || !finding.problem.startsWith(`Rule ${finding.rule}: `) ||
+        typeof finding.fix !== 'string' || !finding.fix.trim() || finding.fix.length > 600 ||
+        typeof finding.file !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(finding.file) ||
+        finding.file.split('/').some((part) => part === '.' || part === '..') ||
+        typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() || finding.evidenceExcerpt.length > 600) return false;
+    if (finding.evidenceKind === 'DIFF_LINE') {
+      return files.includes(finding.file) && Number.isSafeInteger(finding.line) && finding.line > 0 &&
+        hasChangedLine(diff, finding.file, finding.line, finding.evidenceExcerpt);
+    }
+    if (finding.evidenceKind === 'MISSING_PATH') {
+      return finding.rule === 1 && finding.line === null && !files.includes(finding.file) &&
+        typeof body === 'string' && body.split(/\r?\n/).some((line) => line.trim() === finding.evidenceExcerpt) &&
+        finding.evidenceExcerpt !== finding.file && finding.evidenceExcerpt.includes(finding.file);
+    }
+    return false;
+  });
+}
+
+export function supportedVerdictForCase(verdict, dir = 'case') {
+  let supported = false;
+  try {
+    const pr = JSON.parse(fs.readFileSync(path.join(dir, 'pr.json'), 'utf8'));
+    supported = !fs.existsSync(path.join(dir, 'truncated.txt')) && hasSupportedReviewEvidence(verdict, {
+      diff: fs.readFileSync(path.join(dir, 'diff.patch'), 'utf8'),
+      files: fs.readFileSync(path.join(dir, 'files.txt'), 'utf8').split('\n').filter(Boolean),
+      body: pr.body,
+    });
+  } catch { /* An unreadable case cannot establish its findings. */ }
+  return supported ? verdict : { verdict: 'ERROR', summary: 'blocking findings lacked exact case evidence or a concrete repair', findings: [] };
+}
+
 export function reviewFor(v, protectedList, judgeOutcome) {
   const blocking = (v.findings ?? []).filter((f) => f.severity !== 'non-blocking');
   const lines = (fs) => fs.map((f) => `- **${f.severity ?? 'blocking'}** ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\` ` : ''}${f.problem}${f.fix ? ` — fix: ${f.fix}` : ''}`).join('\n');
@@ -640,6 +732,7 @@ function main(argv) {
     let v;
     try { v = JSON.parse(fs.readFileSync(a, 'utf8')); } catch { v = { verdict: 'ERROR', summary: 'no verdict file', findings: [] }; }
     const prot = fs.existsSync(b) ? fs.readFileSync(b, 'utf8').split('\n').filter(Boolean) : [];
+    if (!prot.length && c === 'success' && v.verdict !== 'ERROR') v = supportedVerdictForCase(v);
     const review = withReviewPolicy(reviewFor(v, prot, c), d);
     // Never post a credential: the judge read files a prompt could have pointed it at.
     if (carriesSecret(JSON.stringify(review), [process.env.CODEX_API_KEY, process.env.GITHUB_MODELS_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {

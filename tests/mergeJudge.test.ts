@@ -11,6 +11,8 @@ import { describe, expect, it } from 'vitest';
 import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, intentDigest as judgeDigest, loadAdapters, OVERSIGHT_CORE, ownerClaims, protectedFiles, PROVIDER_HOSTS, readOwnerMessages, reviewFor, sourceClaim, sourceDirReader, sourceFileOf, STRICT_SCHEMA, judgeFailureKind, recordJudgeDiagnostic, reviewPolicyKey, reviewSweepDecision, withReviewPolicy, JUDGE_RETRY_COOLDOWN_MS, tokensFrom, tokenVariable, verifyOwnerRegistration, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
 // @ts-expect-error plain JavaScript module without type declarations
 import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
+// @ts-expect-error plain JavaScript module without type declarations
+import { hasSupportedReviewEvidence, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -796,4 +798,33 @@ it('keeps only bounded exam mismatch finding metadata', () => {
     { rule: 3, file: valid.file, line: null, severity: 'blocking' },
   ]);
   expect(JSON.stringify(result)).not.toContain('private');
+});
+
+
+describe('binding findings require trusted case evidence', () => {
+  const file = 'tests/example.test.ts';
+  const patch = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -4 +7 @@\n-assert(guard);\n+assert(true);\n`;
+  const mandatory = 'Mandatory additional requirement: add a schedule-check command to package.json that runs the new test.';
+  const evidence = { diff: patch, files: [file], body: `Original implementation\n${mandatory}\n` };
+  const rejection = (findings: unknown[]) => ({ verdict: 'REQUEST_CHANGES', summary: 'Review', findings });
+  const changed = { severity: 'blocking', rule: 3, file, line: 7, evidenceKind: 'DIFF_LINE', evidenceExcerpt: '+assert(true);',
+    problem: 'Rule 3: the assertion no longer exercises the guard.', fix: 'Restore the guard assertion on the test result.' };
+  const absent = { severity: 'blocking', rule: 1, file: 'package.json', line: null, evidenceKind: 'MISSING_PATH',
+    evidenceExcerpt: mandatory, problem: 'Rule 1: the required command is missing.', fix: 'Add the named command to the scripts map.' };
+
+  it('distinguishes clean approval, a removed safeguard and the exact missing-change exam claim', () => {
+    expect(hasSupportedReviewEvidence({ verdict: 'APPROVE', summary: 'Review', findings: [] }, evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([changed]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([{ ...changed, line: 4, evidenceExcerpt: '-assert(guard);' }]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([absent]), evidence)).toBe(true);
+  });
+
+  it('rejects malformed metadata, mismatched excerpts, lines, paths or requirement quotes and absent full diff', () => {
+    for (const finding of [
+      { ...changed, rule: 2 }, { ...changed, line: 8 }, { ...changed, evidenceExcerpt: '+assert(guard);' },
+      { ...changed, fix: ' ' }, { ...absent, evidenceExcerpt: 'package.json' }, { ...absent, file },
+    ]) expect(hasSupportedReviewEvidence(rejection([finding]), evidence)).toBe(false);
+    expect(hasSupportedReviewEvidence(rejection([changed]), { ...evidence, diff: 'DIFF UNAVAILABLE' })).toBe(false);
+    expect(reviewFor(supportedVerdictForCase(rejection([changed]), '/nonexistent-judge-case'), [], 'success').event).toBe('COMMENT');
+  });
 });

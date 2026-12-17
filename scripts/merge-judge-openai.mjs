@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, STRICT_SCHEMA } from './merge-judge.mjs';
+import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -105,7 +105,7 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
 }
 
 async function localReview(instructions, input) {
-  const verdict = JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model'));
+  const verdict = supportedVerdictForCase(JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model')));
   // Count the same blocking findings the production reviewer would count.
   const decision = reviewFor(verdict, [], 'success');
   if (decision.event === 'COMMENT') throw new Error('The verdict was malformed or lacked a rule-linked blocking finding.');

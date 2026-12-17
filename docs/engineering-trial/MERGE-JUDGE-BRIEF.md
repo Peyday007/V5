@@ -148,3 +148,12 @@ established. Do not invent requirements such as explanations for ordinary import
 are non-blocking unless the diff actually violates a numbered rule. A REQUEST_CHANGES verdict must contain at
 least one blocking finding. Rule-free or malformed blocking findings hold the gate as an unavailable judgment, not
 as approval or a binding instruction to change code.
+
+For a blocking finding also return the integer `rule`, `evidenceKind`, and `evidenceExcerpt`. Use
+`DIFF_LINE` for a changed line: quote the exact full line including its leading `+` or `-`.
+Set `file` and `line` to the path and line on the quoted side of the hunk. Use `MISSING_PATH`
+only for Rule 1 when the PR explicitly requires a file that is absent from the complete changed-file
+list. Quote the complete PR-body line containing the requirement and file name, without leading or trailing whitespace, and set `line` to null. State the smallest
+concrete repair in `fix`. These fields bind a finding to the case. You must still decide whether
+the evidence establishes the asserted violation and whether the repair addresses it. For a non-blocking
+finding set these three extra fields to null when they do not apply.
