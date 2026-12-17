@@ -50,7 +50,9 @@ import {
   discoverExistingSources,
   discoveryFromRows,
   handoffKey,
+  readJudgmentOnRecord,
   recordAcquisitionJudgment,
+  judgmentSignature,
   repeatedUseFromRows,
   REPEATED_USE_WINDOW_MS,
   SOURCE_DISCOVERY_EVENT,
@@ -505,7 +507,7 @@ const discoveriesInFlight = new Set<string>();
 let historyHandoffs = new Set<string>();
 
 /** What the history reads and writes cost the database since the last reset: the load this module adds, measured. */
-const dbLoad = { historyLoads: 0, queries: 0, writes: 0, judgmentsSkipped: 0 };
+const dbLoad = { historyLoads: 0, queries: 0, writes: 0, judgmentsSkipped: 0, judgmentReads: 0 };
 export function sourceAccessDbLoad(): Readonly<typeof dbLoad> {
   return { ...dbLoad };
 }
@@ -645,6 +647,8 @@ async function heldHandoffOnRecord(host: string, capability: string, boundary: s
  * connector/script flag is written at once, so every change of decision is a row.
  */
 const lastJudgment = new Map<string, { signature: string; at: number }>();
+/** The latest judgment this process wrote or found on record, per caller, host, capability and follow-up flag. */
+const heldJudgment = new Map<string, { signature: string; at: number }>();
 
 
 export function resetSourceAccessMemory(): void {
@@ -660,6 +664,8 @@ export function resetSourceAccessMemory(): void {
   browserRecords = new Map();
   robotsCache.clear();
   lastJudgment.clear();
+  heldJudgment.clear();
+  dbLoad.judgmentReads = 0;
   dbLoad.historyLoads = 0;
   dbLoad.queries = 0;
   dbLoad.writes = 0;
@@ -737,9 +743,33 @@ function judgmentDeps(caller: string): RecordAcquisitionDeps {
     handoffOnRecord: heldHandoffOnRecord,
     // A read path that is itself driven by injected readers runs no search of its own.
     discover: null,
+    // The held memory answers first, so a read costs no query while its judgment is fresh; once it
+    // is not, one bounded read of the record decides, so a restart or a refresh does not append an
+    // unchanged judgment again (probe r01.acq-21-1 timed out on one row per read).
+    judgmentOnRecord: async (event) => {
+      const measures = (event.measures ?? {}) as Record<string, unknown>;
+      const key = `${caller}|${String(measures.host)}|${String(measures.capability)}|${measures.followsDiscovery === true}`;
+      const signature = judgmentSignature(event.provider, event.outcome, measures);
+      const prior = heldJudgment.get(key);
+      if (prior && prior.signature === signature && Date.now() - prior.at <= LEARN_REFRESH_MS) {
+        dbLoad.judgmentsSkipped += 1;
+        return true;
+      }
+      dbLoad.judgmentReads += 1;
+      const onRecord = await readJudgmentOnRecord(event);
+      if (onRecord) {
+        heldJudgment.set(key, { signature, at: Date.now() });
+        dbLoad.judgmentsSkipped += 1;
+      }
+      return onRecord;
+    },
     record: async (event) => {
       const measures = (event.measures ?? {}) as Record<string, unknown>;
       if (event.eventType === 'ACQUISITION_JUDGMENT') {
+        heldJudgment.set(`${caller}|${String(measures.host)}|${String(measures.capability)}|${measures.followsDiscovery === true}`, {
+          signature: judgmentSignature(event.provider, event.outcome, measures),
+          at: Date.now(),
+        });
         const key = `${caller}|${String(measures.host)}|${String(measures.capability)}`;
         const signature = JSON.stringify([event.outcome, event.provider, measures.reusableConnectorJustified, measures.convertToScript, measures.bespokeCrawlerMayBeProposed, measures.boundaries]);
         const prior = lastJudgment.get(key);

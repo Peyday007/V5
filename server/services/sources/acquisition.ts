@@ -21,7 +21,7 @@
  * judgment is made from the evidence handed in.
  */
 import { getDb } from '../../db/database.ts';
-import { recordBinEvent } from '../../repos/bins.ts';
+import { recordBinEvent, type RecordBinEventInput } from '../../repos/bins.ts';
 import { ACCESS_METHODS } from './access.ts';
 import { METHOD_CLASSES, selectAccessMethod, type AccessEvidence, type MethodClass } from './accessMethods.ts';
 import { webSearch } from './discover.ts';
@@ -780,7 +780,71 @@ export interface RecordAcquisitionDeps {
   discoverInBackground?: boolean;
   /** Whether this handoff (host, capability, boundary) is already open on record inside the window. */
   handoffOnRecord?: (host: string, capability: string, boundary: string) => Promise<boolean>;
+  /**
+   * Whether this exact judgment (see `judgmentSignature`) is already the latest on record for its
+   * caller, host, capability and follow-up flag inside the window. True leaves the row unwritten;
+   * the judgment is still returned and still acted on. Defaults to a bounded read of the rows.
+   */
+  judgmentOnRecord?: (event: RecordBinEventInput) => Promise<boolean>;
   caller?: string;
+}
+
+/**
+ * What makes two ACQUISITION_JUDGMENT rows the same decision: the route, the outcome, the
+ * capability, the follow-up flag and what the decision proposes or stops at. The repetition
+ * counts are evidence that changes on every read and are deliberately not part of it.
+ */
+export function judgmentSignature(provider: string | null | undefined, outcome: string | null | undefined, measures: Record<string, unknown>): string {
+  return JSON.stringify([
+    provider ?? null,
+    outcome ?? null,
+    measures.capability ?? null,
+    measures.followsDiscovery === true,
+    measures.reusableConnectorJustified ?? null,
+    measures.convertToScript ?? null,
+    measures.bespokeCrawlerMayBeProposed ?? null,
+    measures.boundaries ?? null,
+    measures.handoff ?? null,
+  ]);
+}
+
+/** How many of a host's recent judgment rows the record check reads; never the whole history. */
+const JUDGMENT_ROWS_MAX = 50;
+
+/**
+ * Whether an unchanged judgment is already the latest on record (probe r01.acq-21-1 timed out on
+ * one ACQUISITION_JUDGMENT row per read). Only the latest row of the same caller, host, capability
+ * and follow-up flag counts, so a judgment that changed and changed back is written again. The read
+ * is bounded by the window and a LIMIT. A judgment with no host, or an unreadable record, is written
+ * (fail open): a judgment is never lost to a failed check.
+ */
+export async function readJudgmentOnRecord(event: RecordBinEventInput): Promise<boolean> {
+  const measures = (event.measures ?? {}) as Record<string, unknown>;
+  if (typeof measures.host !== 'string' || measures.host === '') return false;
+  const host = measures.host.toLowerCase();
+  try {
+    const since = new Date(Date.now() - REPEATED_USE_WINDOW_MS).toISOString();
+    const rows = await getDb().all<{ provider: string | null; outcome: string | null; measures: string | null }>(
+      `SELECT provider, outcome, measures FROM bin_events WHERE event_type = 'ACQUISITION_JUDGMENT' AND at >= ? AND workload_class = ? AND measures LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ${JUDGMENT_ROWS_MAX}`,
+      [since, event.workloadClass ?? null, hostMeasuresPattern(host)],
+    );
+    const followsDiscovery = measures.followsDiscovery === true;
+    for (const row of rows) {
+      let m: Record<string, unknown>;
+      try {
+        m = JSON.parse(row.measures ?? '{}') as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (typeof m.host !== 'string' || m.host.toLowerCase() !== host) continue;
+      if (m.capability !== measures.capability || (m.followsDiscovery === true) !== followsDiscovery) continue;
+      // The latest row of this stream decides: unchanged is on record, anything else is a change.
+      return judgmentSignature(row.provider, row.outcome, m) === judgmentSignature(event.provider, event.outcome, measures);
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /** A connector or script is proposed once per host and route per window, not once per read. */
@@ -848,7 +912,7 @@ export async function recordAcquisitionJudgment(
   }
 
   const writeJudgment = async (judgment: AcquisitionJudgment, ev: AcquisitionEvidence, extra: Record<string, unknown>): Promise<void> => {
-    await record({
+    const event: RecordBinEventInput = {
       eventType: 'ACQUISITION_JUDGMENT',
       provider: judgment.route,
       workloadClass,
@@ -875,7 +939,14 @@ export async function recordAcquisitionJudgment(
           : {}),
         ...extra,
       },
-    });
+    };
+    // An unchanged judgment already latest on record is not appended again (one row per read made the
+    // probe's 30-day read time out); a judgment with no host has no stream to compare and is written.
+    if (host) {
+      const onRecord = await (deps.judgmentOnRecord ?? readJudgmentOnRecord)(event).catch(() => false);
+      if (onRecord) return;
+    }
+    await record(event);
   };
 
   const actOn = async (judgment: AcquisitionJudgment, ev: AcquisitionEvidence): Promise<void> => {
