@@ -15,8 +15,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freshProject, teardown, type TestProject } from './helpers.ts';
 import { createUser, createWorker } from '../server/repos/identity.ts';
-import { approveChangeRequest, ensureCampaign, ensureChangeRequest } from '../server/repos/factory.ts';
-import { assignNextBin, listBins, putBinUnitResult } from '../server/repos/bins.ts';
+import { approveChangeRequest, ensureCampaign, ensureChangeRequest, listUnits } from '../server/repos/factory.ts';
+import { assignNextBin, finishBin, listBins, putBinUnitResult } from '../server/repos/bins.ts';
+import { listFactoryEvents } from '../server/repos/factoryFleet.ts';
 import { evaluateContract, readSubmittedPlan } from '../server/services/bins/contracts.ts';
 import { tickRemoteCampaign } from '../server/services/factory/remoteLoop.ts';
 
@@ -184,6 +185,58 @@ describe('FACTORY_PLAN_V1 reads a plan the way a worker wrote it', () => {
     expect(verdict.satisfied).toBe(false);
     expect(verdict.reasons.join(' ')).toContain('is not one of the repository');
   });
+});
+
+/**
+ * The recorded failure is not "the contract said no" — it is "the campaign never
+ * got its units". A verdict of satisfied is only half of that journey: the bin
+ * completes, and the next tick reads the same row again to install the plan. If
+ * that second reader is stricter than the contract, a wrapped plan satisfies the
+ * bin and then installs nothing, which is the same campaign stuck at PLANNING by
+ * another route. So each wrapping is carried to the end: contract, completion,
+ * tick, and the units and PLAN_INSTALLED row the campaign actually needs.
+ */
+describe('a wrapped plan that satisfies the contract is installed by the next tick', () => {
+  const plain = JSON.stringify(VALID_PLAN);
+  const cases: Record<string, string> = {
+    'a plain object': plain,
+    'a ```json fence': '```json\n' + JSON.stringify(VALID_PLAN, null, 2) + '\n```',
+    'a double-encoded JSON string': JSON.stringify(plain),
+    'a line of prose in front': 'Here is the plan:\n' + plain,
+  };
+
+  for (const [label, value] of Object.entries(cases)) {
+    it(`installs the units of a plan submitted as ${label}`, async () => {
+      await tickRemoteCampaign(campaignId);
+      const assigned = await assignNextBin({ workerId, projectIds: [fixture.project.id] });
+      expect(assigned?.bin.kind).toBe('FACTORY_PLAN');
+      const proof = {
+        binId: assigned!.bin.id,
+        leaseId: assigned!.leaseId,
+        leaseGeneration: assigned!.leaseGeneration,
+        workerId,
+      };
+      await putBinUnitResult({
+        binId: proof.binId,
+        unitKey: 'plan',
+        value,
+        contentHash: `h-${Math.random()}`,
+        leaseId: proof.leaseId,
+        leaseGeneration: proof.leaseGeneration,
+      });
+      const bin = (await listBins({ projectId: fixture.project.id })).find((b) => b.id === proof.binId)!;
+      const verdict = await evaluateContract(bin);
+      expect(verdict.reasons).toEqual([]);
+      expect(verdict.satisfied).toBe(true);
+      expect(await finishBin(proof, { state: 'COMPLETE', reason: 'planned' })).toBe('OK');
+
+      const report = await tickRemoteCampaign(campaignId);
+      expect(report.notes.join(' ')).not.toContain('completed with nothing to install');
+      expect(report.ingested).toContain(`plan:${proof.binId}`);
+      expect((await listUnits(campaignId)).map((unit) => unit.unitKey)).toEqual(['form-contract']);
+      expect(await listFactoryEvents(campaignId, { kinds: ['PLAN_INSTALLED'] })).toHaveLength(1);
+    });
+  }
 });
 
 describe('readSubmittedPlan', () => {
