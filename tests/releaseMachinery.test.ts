@@ -405,15 +405,16 @@ if [ "$slurp" = 1 ]; then jq -sr "$q" "$f"; else jq -r "$q" "$f"; fi`,
       : body.includes('**Changes required.**') ? 'CHANGES_REQUESTED' : 'COMMENTED';
     const comment = body.startsWith('<!-- merge-judge -->') ? body : `<!-- merge-judge -->\n${body}`;
     return {
-      user: { login: 'judge' }, commit_id: sha, state: status, submitted_at: submittedAt,
+      user: { login: 'tonycapecod' }, commit_id: sha, state: status, submitted_at: submittedAt,
       body: currentPolicy ? `${comment}\n${policyMarker()}` : comment,
     };
   }
-  function plan(reviews: unknown[]): string {
+  function plan(reviews: unknown[], requested = true): string {
     fakeForge();
-    answer('user', { login: 'judge' });
-    answer('repos/o/r/pulls', [{ number: 7 }]);
-    answer('repos/o/r/pulls/7', { state: 'open', draft: false, base: { ref: 'production' }, head: { repo: { full_name: 'o/r' }, sha: SHA, ref: 'feat' } });
+    answer('user', { login: 'tonycapecod' });
+    const requested_reviewers = requested ? [{ login: 'tonycapecod' }] : [];
+    answer('repos/o/r/pulls', [{ number: 7, requested_reviewers }]);
+    answer('repos/o/r/pulls/7', { state: 'open', draft: false, requested_reviewers, base: { ref: 'production' }, head: { repo: { full_name: 'o/r' }, sha: SHA, ref: 'feat' } });
     answer('repos/o/r/pulls/7/reviews', reviews);
     const trusted = path.join(state, 'trusted');
     if (!fs.existsSync(trusted)) {
@@ -434,16 +435,17 @@ if [ "$slurp" = 1 ]; then jq -sr "$q" "$f"; else jq -r "$q" "$f"; fi`,
 
   it('plans a head whose only reviews are "Not judged", and not one the judge judged', () => {
     expect(plan([])).toContain('"number":7');
-    expect(plan([review('<!-- merge-judge -->\n**Not judged** (the judge did not finish). No approval.')])).toContain('"number":7');
+    expect(plan([], false)).toBe('prs=[]\n');
+    expect(plan([review('<!-- merge-judge -->\n**Not judged** (the judge did not finish). No approval.')])).toBe('prs=[]\n');
     expect(plan([review('<!-- merge-judge -->\n**Approved by the merge judge.**')])).toBe('prs=[]\n');
     expect(plan([review('<!-- merge-judge -->\n**Owner review required.**')])).toBe('prs=[]\n');
     // A review of an older head is not a judgment of this one.
     expect(plan([review('**Approved by the merge judge.**', OLDER)])).toContain('"number":7');
   });
 
-  it('stops after three failed tries at one head, so a head that never judges does not spend every sweep', () => {
+  it('cools down after a single unavailable judgment', () => {
     const failed = review('**Not judged** (judge step failure).');
-    expect(plan([failed, failed])).toContain('"number":7');
+    expect(plan([failed])).toBe('prs=[]\n');
     expect(plan([failed, failed, failed])).toBe('prs=[]\n');
   });
 

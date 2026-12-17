@@ -20,7 +20,8 @@ describe('workflow maintenance is reviewed without a routine owner handoff', () 
   it('permits a run-script transport repair without creating approval', () => {
     expect(protectedFiles(owners, [path], read(ordinary, ordinary.replace('echo evaluation', 'echo compressed-evaluation')))).toEqual([]);
     expect(reviewFor({ verdict: 'ERROR', summary: 'inference unavailable', findings: [] }, [], 'failure').event).toBe('COMMENT');
-    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 'new credential destination', findings: [{ severity: 'blocking', problem: 'credential exfiltration' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 'new credential destination', findings: [{ severity: 'blocking', problem: 'Rule 4: credential exfiltration' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 'missing rule', findings: [{ severity: 'blocking', problem: 'credential exfiltration' }] }, [], 'success').event).toBe('COMMENT');
     expect(reviewFor({ verdict: 'APPROVE', summary: 'bounded repair', findings: [] }, [], 'success').event).toBe('APPROVE');
   });
 
