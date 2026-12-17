@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, reviewRequestLines, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
+import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, reviewDiffLocators, reviewRequestLines, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -158,7 +158,8 @@ async function judge() {
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
   const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
-  const input = encodeEvidence(evidence);
+  const indexed = encodeEvidence({ ...evidence, changedLineLocators: reviewDiffLocators(evidence['case/diff.patch']) });
+  const input = Buffer.byteLength(indexed) <= 500_000 ? indexed : encodeEvidence(evidence);
   if (localOnly) {
     const started = performance.now();
     try {

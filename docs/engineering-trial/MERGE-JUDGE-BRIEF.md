@@ -150,8 +150,11 @@ least one blocking finding. Rule-free or malformed blocking findings hold the ga
 as approval or a binding instruction to change code.
 
 For a blocking finding also return the integer `rule`, `evidenceKind`, and `evidenceExcerpt`. Use
-`DIFF_LINE` for a changed line: quote the exact full line including its leading `+` or `-`.
-Set `file` and `line` to the path and line on the quoted side of the hunk. Use `MISSING_PATH`
+`DIFF_ADDED_LINE` or `DIFF_REMOVED_LINE` for an actual changed line. Set `file` and `line` to its
+path and line on that side of the hunk, and `evidenceExcerpt` to null. The gate resolves exactly one
+trusted changed row. The optional `changedLineLocators` index can be partial. The original diff is
+always supplied. A verbatim `DIFF_LINE` citation also works if its exact line includes the leading
+`+` or `-`. Do not cite a nearby changed row to support an absent required path. Use `MISSING_PATH`
 only for Rule 1 when the PR explicitly requires a file that is absent from the complete changed-file
 list. Set `line` to the number of the matching `bodyLines` record and `evidenceExcerpt` to null. The
 judge gate resolves that citation against the full trusted PR body. Do not use a source-file line

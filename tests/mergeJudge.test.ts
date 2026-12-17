@@ -12,7 +12,7 @@ import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, inten
 // @ts-expect-error plain JavaScript module without type declarations
 import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
 // @ts-expect-error plain JavaScript module without type declarations
-import { hasSupportedReviewEvidence, reviewEvidenceRefusal, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
+import { hasSupportedReviewEvidence, reviewDiffLocators, reviewEvidenceRefusal, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -823,6 +823,16 @@ describe('binding findings require trusted case evidence', () => {
     expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 3 }]), { ...evidence, body })).toBe(true);
     expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 2 }]), { ...evidence, body })).toBe(false);
 
+  });
+
+  it('resolves only exact changed lines on the cited side, even beyond the optional index', () => {
+    expect(reviewDiffLocators(patch, 1)).toEqual({ rows: [{ file, line: 4, side: '-' }], truncated: true });
+    const added = { ...changed, evidenceKind: 'DIFF_ADDED_LINE', evidenceExcerpt: null };
+    const removed = { ...changed, evidenceKind: 'DIFF_REMOVED_LINE', line: 4, evidenceExcerpt: null };
+    expect(hasSupportedReviewEvidence(rejection([added]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([removed]), evidence)).toBe(true);
+    expect(reviewEvidenceRefusal(rejection([{ ...added, line: 4 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([added]), { ...evidence, diff: patch + patch })).toBe('DIFF_LINE_MISMATCH');
   });
 
   it('rejects malformed metadata, mismatched excerpts, lines, paths or requirement quotes and absent full diff', () => {

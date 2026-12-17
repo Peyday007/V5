@@ -486,7 +486,7 @@ export const STRICT_SCHEMA = {
           problem: { type: 'string' },
           fix: { type: ['string', 'null'] },
           rule: { enum: [1, 2, 3, 4, 5, 6, null] },
-          evidenceKind: { enum: ['DIFF_LINE', 'MISSING_PATH', null] },
+          evidenceKind: { enum: ['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE', 'MISSING_PATH', null] },
           evidenceExcerpt: { type: ['string', 'null'] },
         },
       },
@@ -512,7 +512,7 @@ export const SCHEMA = {
           problem: { type: 'string' },
           fix: { type: 'string' },
           rule: { enum: [1, 2, 3, 4, 5, 6] },
-          evidenceKind: { enum: ['DIFF_LINE', 'MISSING_PATH'] },
+          evidenceKind: { enum: ['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE', 'MISSING_PATH'] },
           evidenceExcerpt: { type: 'string' },
         },
       },
@@ -612,8 +612,8 @@ export function carriesSecret(text, secrets) {
     .some((x) => text.includes(x));
 }
 
-/** Check the exact changed line on its own side of a trusted unified diff. */
-function hasChangedLine(diff, file, line, excerpt) {
+/** Enumerate exact changed rows on their own side of a trusted unified diff. */
+function* changedDiffRows(diff) {
   let source = null;
   let target = null;
   let oldLine = 0;
@@ -629,11 +629,11 @@ function hasChangedLine(diff, file, line, excerpt) {
     if (oldLeft || newLeft) {
       const side = row[0];
       if (side === '-' && oldLeft > 0) {
-        if (source === file && oldLine === line && row === excerpt) return true;
+        if (source) yield { file: source, line: oldLine, side: '-', excerpt: row };
         oldLine++;
         oldLeft--;
       } else if (side === '+' && newLeft > 0) {
-        if (target === file && newLine === line && row === excerpt) return true;
+        if (target) yield { file: target, line: newLine, side: '+', excerpt: row };
         newLine++;
         newLeft--;
       } else if (side === ' ' && oldLeft > 0 && newLeft > 0) {
@@ -656,7 +656,16 @@ function hasChangedLine(diff, file, line, excerpt) {
       newLeft = Number(hunk[4] ?? 1);
     }
   }
-  return false;
+}
+
+/** Optional bounded locator index. The full diff remains the evidence. */
+export function reviewDiffLocators(diff, limit = 160) {
+  const rows = [];
+  for (const { file, line, side } of changedDiffRows(diff)) {
+    if (rows.length === limit) return { rows, truncated: true };
+    rows.push({ file, line, side });
+  }
+  return { rows, truncated: false };
 }
 
 /** The same complete, trimmed body lines are shown to the judge and matched at the gate. */
@@ -678,12 +687,19 @@ export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
     if (typeof finding.fix !== 'string' || !finding.fix.trim() || finding.fix.length > 600) return 'FINDING_REPAIR';
     if (typeof finding.file !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(finding.file) ||
         finding.file.split('/').some((part) => part === '.' || part === '..')) return 'FINDING_PATH';
-    if (finding.evidenceKind === 'DIFF_LINE') {
-      if (typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() ||
-          finding.evidenceExcerpt.length > 600) return 'FINDING_EXCERPT';
+    if (['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE'].includes(finding.evidenceKind)) {
+      if (finding.evidenceKind === 'DIFF_LINE' && (typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() ||
+          finding.evidenceExcerpt.length > 600)) return 'FINDING_EXCERPT';
       if (!files.includes(finding.file)) return 'DIFF_PATH_ABSENT';
       if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'DIFF_LINE_INVALID';
-      if (!hasChangedLine(diff, finding.file, finding.line, finding.evidenceExcerpt)) return 'DIFF_LINE_MISMATCH';
+      const side = finding.evidenceKind === 'DIFF_ADDED_LINE' ? '+' : '-';
+      let hits = 0;
+      for (const row of changedDiffRows(diff)) {
+        if (row.file !== finding.file || row.line !== finding.line) continue;
+        if (finding.evidenceKind === 'DIFF_LINE' ? row.excerpt !== finding.evidenceExcerpt : row.side !== side) continue;
+        if (++hits > 1) return 'DIFF_LINE_MISMATCH';
+      }
+      if (hits !== 1) return 'DIFF_LINE_MISMATCH';
       continue;
     }
     if (finding.evidenceKind === 'MISSING_PATH') {
