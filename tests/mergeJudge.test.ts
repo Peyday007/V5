@@ -12,7 +12,7 @@ import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, inten
 // @ts-expect-error plain JavaScript module without type declarations
 import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
 // @ts-expect-error plain JavaScript module without type declarations
-import { hasSupportedReviewEvidence, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
+import { hasSupportedReviewEvidence, reviewEvidenceRefusal, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -830,6 +830,12 @@ describe('binding findings require trusted case evidence', () => {
       { ...changed, fix: ' ' }, { ...absent, evidenceExcerpt: 'package.json' }, { ...absent, file },
     ]) expect(hasSupportedReviewEvidence(rejection([finding]), evidence)).toBe(false);
     expect(hasSupportedReviewEvidence(rejection([changed]), { ...evidence, diff: 'DIFF UNAVAILABLE' })).toBe(false);
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, rule: 2 }]), evidence)).toBe('FINDING_RULE');
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, fix: ' ' }]), evidence)).toBe('FINDING_REPAIR');
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, line: 8 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, evidenceExcerpt: 'package.json' }]), evidence)).toBe('REQUEST_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, file }]), evidence)).toBe('MISSING_PATH_PRESENT');
+
     expect(reviewFor(supportedVerdictForCase(rejection([changed]), '/nonexistent-judge-case'), [], 'success').event).toBe('COMMENT');
   });
 });

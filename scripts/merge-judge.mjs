@@ -565,6 +565,13 @@ const DIAGNOSTIC_BACKENDS = new Set(['github', 'local', 'openai', 'local-runtime
 const DIAGNOSTIC_KINDS = new Set(['HTTP', 'TIMEOUT', 'MALFORMED_JSON', 'INCOMPLETE_VERDICT', 'INVALID_VERDICT', 'INFERENCE_ERROR',
   'NON_JSON', 'UNCONFIGURED', 'UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
 
+const DIAGNOSTIC_EVIDENCE_REASONS = new Set([
+  'INCOMPLETE_CASE', 'VERDICT_SHAPE', 'FINDING_SEVERITY', 'FINDING_RULE', 'FINDING_REPAIR',
+  'FINDING_PATH', 'FINDING_EXCERPT', 'DIFF_PATH_ABSENT', 'DIFF_LINE_INVALID', 'DIFF_LINE_MISMATCH',
+  'MISSING_PATH_RULE', 'MISSING_PATH_LINE', 'MISSING_PATH_PRESENT', 'REQUEST_LINE_MISMATCH',
+  'REQUEST_PATH_MISMATCH', 'FINDING_EVIDENCE_KIND',
+]);
+
 /** Only fixed classes and bounded numbers are persisted; never exception text, prompts, credentials or model output. */
 export function recordJudgeDiagnostic(input, dir = 'case') {
   if (!DIAGNOSTIC_BACKENDS.has(input.backend) || !DIAGNOSTIC_KINDS.has(input.kind)) throw new Error('Invalid judge diagnostic class.');
@@ -572,6 +579,9 @@ export function recordJudgeDiagnostic(input, dir = 'case') {
   const entry = { backend: input.backend, kind: input.kind, elapsedMs: number(input.elapsedMs), inputBytes: number(input.inputBytes),
     status: number(input.status), completionTokens: number(input.completionTokens),
     finishReason: ['stop', 'length', 'content_filter', 'tool_calls', 'function_call', 'error'].includes(input.finishReason) ? input.finishReason : null };
+  if (input.kind === 'UNSUPPORTED_CASE_EVIDENCE' && DIAGNOSTIC_EVIDENCE_REASONS.has(input.evidenceReason)) {
+    entry.evidenceReason = input.evidenceReason;
+  }
   fs.mkdirSync(dir, { recursive: true });
   fs.appendFileSync(path.join(dir, 'judge-diagnostics.jsonl'), `${JSON.stringify(entry)}\n`);
   return entry;
@@ -579,7 +589,8 @@ export function recordJudgeDiagnostic(input, dir = 'case') {
 
 export function judgeFailureKind(error) {
   if (error?.code === 'UNSUPPORTED_CASE_EVIDENCE' || error?.code === 'UNSUPPORTED_RULE_FINDING') {
-    return { kind: error.code };
+    return { kind: error.code, ...(error.code === 'UNSUPPORTED_CASE_EVIDENCE' &&
+      DIAGNOSTIC_EVIDENCE_REASONS.has(error.evidenceReason) ? { evidenceReason: error.evidenceReason } : {}) };
   }
   const status = /returned HTTP (\d{3})/.exec(String(error?.message ?? ''));
   if (status) return { kind: /with a non-JSON response/.test(error.message) ? 'NON_JSON' : 'HTTP', status: Number(status[1]) };
@@ -654,43 +665,59 @@ export function reviewRequestLines(body) {
   return body.split(/\r?\n/).map((line, index) => ({ line: index + 1, text: line.trim() })).filter(({ text }) => text);
 }
 
-/** Bind a blocking claim to trusted case evidence, before any verdict can post. */
-export function hasSupportedReviewEvidence(verdict, { diff, files, body }) {
-  if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !files.length) return false;
+/** Identify the first unsupported predicate using fixed labels only. */
+export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
+  if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !files.length) return 'INCOMPLETE_CASE';
   if (!['APPROVE', 'REQUEST_CHANGES'].includes(verdict?.verdict) ||
-      typeof verdict.summary !== 'string' || !Array.isArray(verdict.findings)) return false;
-  return verdict.findings.every((finding) => {
-    if (finding?.severity === 'non-blocking') return true;
-    if (finding?.severity !== 'blocking' || ![1, 2, 3, 4, 5, 6].includes(finding.rule) ||
-        typeof finding.problem !== 'string' || !finding.problem.startsWith(`Rule ${finding.rule}: `) ||
-        typeof finding.fix !== 'string' || !finding.fix.trim() || finding.fix.length > 600 ||
-        typeof finding.file !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(finding.file) ||
-        finding.file.split('/').some((part) => part === '.' || part === '..') ||
-        typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() || finding.evidenceExcerpt.length > 600) return false;
+      typeof verdict.summary !== 'string' || !Array.isArray(verdict.findings)) return 'VERDICT_SHAPE';
+  for (const finding of verdict.findings) {
+    if (finding?.severity === 'non-blocking') continue;
+    if (finding?.severity !== 'blocking') return 'FINDING_SEVERITY';
+    if (![1, 2, 3, 4, 5, 6].includes(finding.rule) ||
+        typeof finding.problem !== 'string' || !finding.problem.startsWith(`Rule ${finding.rule}: `)) return 'FINDING_RULE';
+    if (typeof finding.fix !== 'string' || !finding.fix.trim() || finding.fix.length > 600) return 'FINDING_REPAIR';
+    if (typeof finding.file !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(finding.file) ||
+        finding.file.split('/').some((part) => part === '.' || part === '..')) return 'FINDING_PATH';
+    if (typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() ||
+        finding.evidenceExcerpt.length > 600) return 'FINDING_EXCERPT';
     if (finding.evidenceKind === 'DIFF_LINE') {
-      return files.includes(finding.file) && Number.isSafeInteger(finding.line) && finding.line > 0 &&
-        hasChangedLine(diff, finding.file, finding.line, finding.evidenceExcerpt);
+      if (!files.includes(finding.file)) return 'DIFF_PATH_ABSENT';
+      if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'DIFF_LINE_INVALID';
+      if (!hasChangedLine(diff, finding.file, finding.line, finding.evidenceExcerpt)) return 'DIFF_LINE_MISMATCH';
+      continue;
     }
     if (finding.evidenceKind === 'MISSING_PATH') {
-      return finding.rule === 1 && finding.line === null && !files.includes(finding.file) &&
-        reviewRequestLines(body).some(({ text }) => text === finding.evidenceExcerpt) &&
-        finding.evidenceExcerpt !== finding.file && finding.evidenceExcerpt.includes(finding.file);
+      if (finding.rule !== 1) return 'MISSING_PATH_RULE';
+      if (finding.line !== null) return 'MISSING_PATH_LINE';
+      if (files.includes(finding.file)) return 'MISSING_PATH_PRESENT';
+      if (!reviewRequestLines(body).some(({ text }) => text === finding.evidenceExcerpt)) return 'REQUEST_LINE_MISMATCH';
+      if (finding.evidenceExcerpt === finding.file || !finding.evidenceExcerpt.includes(finding.file)) return 'REQUEST_PATH_MISMATCH';
+      continue;
     }
-    return false;
-  });
+    return 'FINDING_EVIDENCE_KIND';
+  }
+  return null;
+}
+
+export function hasSupportedReviewEvidence(verdict, evidence) {
+  return reviewEvidenceRefusal(verdict, evidence) === null;
 }
 
 export function supportedVerdictForCase(verdict, dir = 'case') {
-  let supported = false;
+  let evidenceReason = 'INCOMPLETE_CASE';
   try {
     const pr = JSON.parse(fs.readFileSync(path.join(dir, 'pr.json'), 'utf8'));
-    supported = !fs.existsSync(path.join(dir, 'truncated.txt')) && hasSupportedReviewEvidence(verdict, {
-      diff: fs.readFileSync(path.join(dir, 'diff.patch'), 'utf8'),
-      files: fs.readFileSync(path.join(dir, 'files.txt'), 'utf8').split('\n').filter(Boolean),
-      body: pr.body,
-    });
+    if (!fs.existsSync(path.join(dir, 'truncated.txt'))) {
+      evidenceReason = reviewEvidenceRefusal(verdict, {
+        diff: fs.readFileSync(path.join(dir, 'diff.patch'), 'utf8'),
+        files: fs.readFileSync(path.join(dir, 'files.txt'), 'utf8').split('\n').filter(Boolean),
+        body: pr.body,
+      });
+    }
   } catch { /* An unreadable case cannot establish its findings. */ }
-  return supported ? verdict : { verdict: 'ERROR', summary: 'blocking findings lacked exact case evidence or a concrete repair', findings: [] };
+  return evidenceReason === null ? verdict : {
+    verdict: 'ERROR', summary: 'blocking findings lacked exact case evidence or a concrete repair', findings: [], evidenceReason,
+  };
 }
 
 export function reviewFor(v, protectedList, judgeOutcome) {

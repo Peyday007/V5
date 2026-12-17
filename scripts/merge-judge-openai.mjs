@@ -107,7 +107,7 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
 async function localReview(instructions, input) {
   const verdict = supportedVerdictForCase(JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model')));
   if (verdict.verdict === 'ERROR') {
-    throw Object.assign(new Error('The verdict lacked exact case evidence.'), { code: 'UNSUPPORTED_CASE_EVIDENCE' });
+    throw Object.assign(new Error('The verdict lacked exact case evidence.'), { code: 'UNSUPPORTED_CASE_EVIDENCE', evidenceReason: verdict.evidenceReason });
   }
   // Count the same blocking findings the production reviewer would count.
   const decision = reviewFor(verdict, [], 'success');
