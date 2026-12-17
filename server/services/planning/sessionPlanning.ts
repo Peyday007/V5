@@ -129,7 +129,33 @@ export async function refereeHold(
       : gated?.verdict === 'REFUSE'
         ? `instruction gate REFUSED ${subject.kind} ${subject.ref}: ${gated.violations.map((v) => `${v.code} — ${v.detail}`).join('; ').slice(0, 800)}`
         : null;
-  if (!reason) return null;
+  if (!reason) {
+    // The hold's lifecycle closes here. A REJECTED verdict opened an INTENT_REFEREE investigation (the referee's own
+    // DETECTED, routed ENGINEERING_REPAIR); the corrected subject now passing the same operation is the repair delivered
+    // and the work resumed. Without these rows nothing ever answered that investigation, so the coordinator reported it
+    // INVESTIGATION_UNACTIONED after 72 h for a goal whose planning had already moved on (M-NO-OUTCOME-PROGRESS).
+    // Recorded once per hold: only when this operation's latest hold is newer than any resumption already recorded for it.
+    try {
+      const lastHeld = (await workstreamEventsOfKind(goalId, PLANNING_EVENTS.held, SINCE_EVER, 200)).find((e) => e.detail['operation'] === operation);
+      if (lastHeld) {
+        const { getDb } = await import('../../db/database.ts');
+        const answered = await getDb().get<{ id: string }>(
+          `SELECT id FROM failure_events WHERE kind = 'RESUMED' AND goal_id = ? AND check_id = 'INTENT_REFEREE' AND operation = ? AND last_at >= ? LIMIT 1`,
+          [goalId, operation, lastHeld.createdAt],
+        );
+        if (!answered) {
+          const { recordCoalesced } = await import('../../repos/failureMemory.ts');
+          const base = { cycle: 'PLANNING' as const, entryPoint, checkId: 'INTENT_REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', failureCode: 'INTENT_REFEREE', goalId, operation, workRef: subject.ref, evidenceRef: `workstream_event:${lastHeld.id}` };
+          const heldReason = String(lastHeld.detail['reason'] ?? lastHeld.summary).slice(0, 600);
+          await recordCoalesced(`REFEREE_REPAIRED|${goalId}|${operation}|${lastHeld.id}`, { ...base, kind: 'REPAIRED', detail: `${operation} held at ${lastHeld.createdAt} (${heldReason}); the instruction referee ACCEPTED ${subject.kind} ${subject.ref}` });
+          await recordCoalesced(`REFEREE_RESUMED|${goalId}|${operation}|${lastHeld.id}`, { ...base, kind: 'RESUMED', detail: `${operation} proceeds on ${subject.kind} ${subject.ref}, accepted after the hold of ${lastHeld.createdAt}` });
+        }
+      }
+    } catch (error) {
+      console.warn(`instruction referee: closing the hold of ${operation} on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+    }
+    return null;
+  }
   await recordWorkstreamEvent({
     workstreamId: goalId,
     kind: PLANNING_EVENTS.held,
