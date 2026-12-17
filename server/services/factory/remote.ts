@@ -61,7 +61,7 @@ import type {
 } from '../../domain/factory.ts';
 import { createBin, getBin, leaseCredentialFor, leaseWorkerFor, listBinUnitResults, mapBin } from '../../repos/bins.ts';
 import type { CreateBinInput } from '../../repos/bins.ts';
-import { manifestProblems } from '../bins/contracts.ts';
+import { manifestProblems, readSubmittedPlan } from '../bins/contracts.ts';
 import { FactoryError } from './errors.ts';
 import {
   claimUnits,
@@ -1039,16 +1039,19 @@ export async function readReviewReport(binId: string) {
   return parseReviewReport(raw);
 }
 
-/** The plan a planner submitted, still unvalidated — `validatePlan` is the judge. */
+/**
+ * The plan a planner submitted, still unvalidated — `validatePlan` is the judge.
+ *
+ * Read with `readSubmittedPlan`, the reader FACTORY_PLAN_V1 judged it with. A
+ * stricter reader here let a fenced, double-encoded or prose-prefixed plan satisfy
+ * the bin and then install nothing, leaving the campaign at PLANNING.
+ */
 export async function readPlanProposal(binId: string): Promise<unknown | null> {
   const results = await listBinUnitResults(binId);
   const submitted = results.find((row) => row.unitKey === 'plan');
   if (!submitted) return null;
-  try {
-    return JSON.parse(submitted.value) as unknown;
-  } catch {
-    return null;
-  }
+  const read = readSubmittedPlan(submitted.value);
+  return read.ok ? read.value : null;
 }
 
 /**
