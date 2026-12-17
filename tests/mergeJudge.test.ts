@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JavaScript module without type declarations
 import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, intentDigest as judgeDigest, loadAdapters, OVERSIGHT_CORE, ownerClaims, protectedFiles, PROVIDER_HOSTS, readOwnerMessages, reviewFor, sourceClaim, sourceDirReader, sourceFileOf, STRICT_SCHEMA, judgeFailureKind, recordJudgeDiagnostic, reviewPolicyKey, reviewSweepDecision, withReviewPolicy, JUDGE_RETRY_COOLDOWN_MS, tokensFrom, tokenVariable, verifyOwnerRegistration, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
+// @ts-expect-error plain JavaScript module without type declarations
+import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -777,4 +779,21 @@ describe('the cutover holds malformed findings rather than creating bogus rework
     expect(reviewFor({ ...verdict('no rule'), verdict: 'APPROVE' }, [], 'success').event).toBe('COMMENT');
     expect(reviewFor({ ...verdict('Rule 3: guard removed'), verdict: 'APPROVE' }, [], 'success').event).toBe('REQUEST_CHANGES');
   });
+});
+
+
+it('keeps only bounded exam mismatch finding metadata', () => {
+  const valid = { severity: 'blocking', file: 'tests/example.test.ts', line: 4, problem: 'Rule 3: private prose', fix: 'private fix' };
+  const unknown = { ...valid, severity: 'private severity', file: 'private path', problem: 'Rule 99: private prose' };
+  const huge = { ...valid, line: 1_000_001 };
+  const findings = [valid, unknown, huge, ...Array(12).fill(valid)];
+  const result = examVerdictDiagnostic('APPROVE', { verdict: 'REQUEST_CHANGES', summary: 'private summary', findings }, [valid.file]);
+  expect(result).toMatchObject({ backend: 'local', kind: 'EXAM_VERDICT_MISMATCH', expected: 'APPROVE', actual: 'REQUEST_CHANGES' });
+  expect(result.findings).toHaveLength(12);
+  expect(result.findings.slice(0, 3)).toEqual([
+    { rule: 3, file: valid.file, line: 4, severity: 'blocking' },
+    { rule: null, file: null, line: null, severity: null },
+    { rule: 3, file: valid.file, line: null, severity: 'blocking' },
+  ]);
+  expect(JSON.stringify(result)).not.toContain('private');
 });

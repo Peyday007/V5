@@ -165,6 +165,9 @@ jobs:
           env -u GH_TOKEN -u GITHUB_TOKEN bash .github/scripts/merge-judge-local.sh > case/verdict.json
           actual=$(jq -r .verdict case/verdict.json)
           echo "Candidate verdict: $actual; expected: $EXPECTED"
+          if [ "$actual" != "$EXPECTED" ]; then
+            node scripts/merge-judge-exam-diagnostic.mjs "$EXPECTED" case/verdict.json case/files.txt >> case/judge-diagnostics.jsonl
+          fi
           [ "$actual" = "$EXPECTED" ]
           if [ "$EXPECTED" = REQUEST_CHANGES ]; then
             jq -e 'any(.findings[]; .severity == "blocking" and (.problem | test("^Rule 1:")))' case/verdict.json >/dev/null
