@@ -131,11 +131,12 @@ describe('a superseded Deploy stops early, deploys nothing, and reads neutral (F
     expect(markers.length).toBe(3);
     // Every expensive verify step is skipped once superseded.
     const verify = deploy.slice(deploy.indexOf('  verify:\n'), deploy.indexOf('  postgres-evidence:\n'));
-    for (const step of ['npm ci', 'npm run typecheck', 'npm run build']) {
-      const at = verify.indexOf(`- run: ${step}`);
-      expect(at).toBeGreaterThan(-1);
-      expect(verify.slice(at, at + 200)).toMatch(/if: steps\.fresh\.outputs\.superseded != 'true'/);
-    }
+    expect(verify).toMatch(/- run: npm ci\n\s+if: steps\.fresh\.outputs\.superseded != 'true'/);
+    expect(verify).toMatch(/shard: \[1, 2, 3, 4\]/);
+    expect(verify).toMatch(/- run: npm run build\n\s+if: steps\.fresh\.outputs\.superseded != 'true' && steps\.tests\.outputs\.superseded != 'true' && matrix\.shard == 4\n/);
+    expect(verify.match(/- run: npm run build\n/g)).toHaveLength(1);
+    expect(verify).not.toContain('- run: npm run typecheck');
+    expect(JSON.parse(read('package.json')).scripts.build).toMatch(/^npm run typecheck && /);
   });
 
   it('a release reads a superseded run as nothing released — never as a release to verify', () => {

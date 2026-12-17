@@ -233,9 +233,6 @@ jobs:
       - run: npm ci
         if: steps.fresh.outputs.superseded != 'true'
 
-      - run: npm run typecheck
-        if: steps.fresh.outputs.superseded != 'true'
-
       # The whole suite, against SQLite. The Postgres run needs a server and is
       # a local/pre-merge concern; what this gate exists for is refusing to ship
       # a tree that does not pass its own tests.
@@ -286,11 +283,11 @@ jobs:
         if: steps.fresh.outputs.superseded == 'true' || steps.tests.outputs.superseded == 'true'
         run: echo "::notice::SUPERSEDED — a newer commit is on the canonical branch; this run deploys nothing and is not a verdict about ${{ github.sha }}."
 
-      # A build failure here is a failed workflow rather than a failed
-      # deployment: the image is built again inside Fly, but finding out now
-      # costs a minute and finding out there costs a rollback.
+      # Every shard tests this checkout. The build already typechecks it, so
+      # run that check once on shard 4. Its build must pass before Fly can
+      # rebuild the image from source. The uploaded report only tracks timings.
       - run: npm run build
-        if: steps.fresh.outputs.superseded != 'true' && steps.tests.outputs.superseded != 'true'
+        if: steps.fresh.outputs.superseded != 'true' && steps.tests.outputs.superseded != 'true' && matrix.shard == 4
 
       # Durations for the next shard balance; never part of the verdict.
       - uses: actions/upload-artifact@v4
