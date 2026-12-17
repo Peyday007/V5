@@ -172,7 +172,7 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
     [only ? projectName(run, only) : `${prefix.replaceAll('_', '!_')}%`],
   );
   const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
-  const { OBJECTIVE_DEGRADED_RETRY_MS, repairDue } = await import('../server/services/goals/objectivePlan.ts');
+  const { FINDING_KINDS, SEVERITIES, STRUCTURAL_CHECKS, OBJECTIVE_DEGRADED_RETRY_MS, repairDue } = await import('../server/services/goals/objectivePlan.ts');
   const { readObjectiveQueueOrder } = await import('../server/services/goals/objectiveQueueOrder.ts');
   const now = new Date();
   const orderFor = await readObjectiveQueueOrder(now);
@@ -229,6 +229,24 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
       schedulerTurn: reading?.decision.schedulerTurn,
       modelAttempts: reading?.calls.attempts, error: reading?.error, chosen,
     })}`);
+    // Exact-case review can diagnose a rejected completion without exposing rejected draft text or model claims.
+    if (only && reading?.chosenStrategy) {
+      const grounding = reading.decision.closedCaseGrounding as {
+        outcome?: unknown; strategy?: unknown; rejectedDraft?: { findings?: unknown };
+      } | undefined;
+      if (grounding?.outcome === 'REVIEW_NOT_ACCEPTED' && grounding.strategy === reading.chosenStrategy &&
+          Array.isArray(grounding.rejectedDraft?.findings)) {
+        const findings = grounding.rejectedDraft.findings.slice(0, 8).flatMap((finding) => {
+          if (finding?.strategy !== reading.chosenStrategy || !FINDING_KINDS.includes(finding.kind) ||
+              !SEVERITIES.includes(finding.severity) || (finding.by !== 'CODE' && finding.by !== 'MODEL')) return [];
+          return [{
+            kind: finding.kind, severity: finding.severity, by: finding.by, unknown: finding.unknown === true,
+            ...(STRUCTURAL_CHECKS.includes(finding.check) ? { check: finding.check } : {}),
+          }];
+        });
+        console.log(`EVAL_REJECTED_COMPLETION ${kase} ${JSON.stringify({ strategy: reading.chosenStrategy, findings })}`);
+      }
+    }
     if (status !== 'INACTIVE') {
       console.log(`EVAL_OBJECTIVE_ORDER ${kase} ${JSON.stringify(orderFor(goal.id, reading?.createdAt))}`);
     }
