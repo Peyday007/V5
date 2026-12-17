@@ -178,23 +178,43 @@ async function ownerWordsFor(goalId: string, words: string, source: GoalContract
   return [verbatim ? words : '', goal.intent ?? ''].join('\n');
 }
 
+/** The mark on an explanation `correctContractDrift` wrote itself: never read as a person's explanation. */
+export const CARRIED_FROM_STORED_GOAL = 'carried from the stored goal by Brain (§128):';
+
 /**
  * A live contract recorded before §128 may carry a stand-in target or an inherited limit. On the goal's continuation
  * Brain re-establishes it with those terms null — append-only: the old version stays as history and the revisions built
  * on it are invalidated, so the planning resumes against what the owner actually set. Returns what it changed.
+ *
+ * The other direction is drift too (FAILURE M-INHERITED-CONSTRAINT:CONTRACT_TERMS_SOURCED, 209 recurrences on one
+ * goal): a contract written before the stored goal stated an exclusion — or forbade owner physical work — lacks it, and
+ * `contractMismatches` refused the unchanged contract on every pass while nothing repaired it. Those limits are the
+ * stored goal's own, so the correction carries them into the contract (a contract is only ever tightened toward what the
+ * goal states). `establishContract` admits a changed term under unchanged words only with its explanation, so the
+ * correction writes one, marked as its own (`CARRIED_FROM_STORED_GOAL`). An explanation a person or session wrote is
+ * theirs and is left as it is; the correction's own never stands in for one, so a limit the stored goal states later is
+ * carried in on the next pass — both cycles run this correction before `termsSourcedAtAssignment` judges the contract.
  */
-export async function correctContractDrift(goalId: string): Promise<{ from: number; to: number; nulled: string[] } | null> {
+export async function correctContractDrift(goalId: string): Promise<{ from: number; to: number; nulled: string[]; added: string[] } | null> {
   const prior = await currentContract(goalId);
   if (!prior) return null;
   const { contractTermViolations } = await import('../../domain/instructionFidelity.ts');
   const explanations = (prior.explanations ?? {}) as Record<string, string>;
   const bad = contractTermViolations(prior.terms, await ownerWordsFor(goalId, prior.words, prior.source), explanations);
-  if (!bad.length) return null;
   const byLabel: Record<string, keyof ContractTerms> = { target: 'targetCents', total: 'totalSpendCapCents', 'pre-proof': 'preProofSpendCapCents', window: 'windowDays' };
   const nulled = [...new Set(bad.map((v) => byLabel[v.detail.split(' ')[1] ?? ''] ).filter((k): k is keyof ContractTerms => !!k))];
-  if (!nulled.length) return null;
-  const terms = { ...prior.terms } as ContractTerms;
+  // The stored goal's limits the contract dropped, unexplained: exactly what `contractMismatches` would refuse.
+  const stored = await storedTerms(goalId);
+  const explainedByPerson = (k: string) => { const e = (explanations[k] ?? '').trim(); return !!e && !e.startsWith(CARRIED_FROM_STORED_GOAL); };
+  const missingExclusions = explainedByPerson('exclusions') ? [] : (stored.exclusions ?? []).filter((x) => !prior.terms.exclusions.includes(x));
+  const forbidPhysical = stored.ownerPhysicalWork === 'FORBIDDEN' && prior.terms.ownerPhysicalWork !== 'FORBIDDEN' && !explainedByPerson('ownerPhysicalWork');
+  const added = [...missingExclusions.map((x) => `exclusions:${x}`), ...(forbidPhysical ? ['ownerPhysicalWork:FORBIDDEN'] : [])];
+  if (!nulled.length && !added.length) return null;
+  const terms = { ...prior.terms, exclusions: [...prior.terms.exclusions, ...missingExclusions] } as ContractTerms;
+  if (forbidPhysical) terms.ownerPhysicalWork = 'FORBIDDEN';
   const why: Record<string, string> = { ...explanations };
+  if (missingExclusions.length) why['exclusions'] = `${CARRIED_FROM_STORED_GOAL} the stored goal excludes ${terms.exclusions.join(', ')}; the contract keeps every one`;
+  if (forbidPhysical) why['ownerPhysicalWork'] = `${CARRIED_FROM_STORED_GOAL} the stored goal forbids owner physical work`;
   for (const k of nulled) {
     (terms as unknown as Record<string, unknown>)[k] = null;
     why[k] = `instruction fidelity (§128): the owner did not set this for this goal (it was ${k === 'targetCents' ? 'a stand-in' : 'carried over from elsewhere'}); null until the owner states it — INT-PLANNER-READINESS v2, INT-PLANNING-SYSTEM ("Do not insert a $1 placeholder target or import historical budgets")`;
@@ -204,8 +224,8 @@ export async function correctContractDrift(goalId: string): Promise<{ from: numb
     why['exposureCapCents'] = why['totalSpendCapCents']!;
   }
   const res = await establishContract({ goalId, words: prior.words, source: prior.source, terms, explanations: why as GoalContract['explanations'], actor: { kind: 'OPERATOR', id: 'brain:instruction-fidelity', model: null } });
-  await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'correct_contract_drift', goalId }, bad, `contract v${prior.version} → v${res.contract.version}`).catch(() => null);
-  return { from: prior.version, to: res.contract.version, nulled };
+  if (bad.length) await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'correct_contract_drift', goalId }, bad, `contract v${prior.version} → v${res.contract.version}`).catch(() => null);
+  return { from: prior.version, to: res.contract.version, nulled, added };
 }
 
 /** The instruction-fidelity gate (§128), loaded lazily so the planning module's import graph stays as it is. */
