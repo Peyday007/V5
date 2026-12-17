@@ -9,6 +9,10 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JavaScript module without type declarations
 import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, intentDigest as judgeDigest, loadAdapters, OVERSIGHT_CORE, ownerClaims, protectedFiles, PROVIDER_HOSTS, readOwnerMessages, reviewFor, sourceClaim, sourceDirReader, sourceFileOf, STRICT_SCHEMA, judgeFailureKind, recordJudgeDiagnostic, reviewPolicyKey, reviewSweepDecision, withReviewPolicy, JUDGE_RETRY_COOLDOWN_MS, tokensFrom, tokenVariable, verifyOwnerRegistration, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
+// @ts-expect-error plain JavaScript module without type declarations
+import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
+// @ts-expect-error plain JavaScript module without type declarations
+import { encodeReviewEvidence, hasSupportedReviewEvidence, reviewDiffIntervals, reviewDiffLocators, reviewEvidenceRefusal, reviewRequestLineLocators, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -33,9 +37,9 @@ describe('the merge judge never approves a change the owner must review', () => 
   });
   it('approves only an APPROVE with no blocking finding', () => {
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'non-blocking', problem: 'nit' }] }, [], 'success').event).toBe('APPROVE');
-    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'blocking', problem: 'unwired' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
-    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ problem: 'no severity' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
-    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 's', findings: [] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'blocking', problem: 'Rule 2: server/example.ts has no caller.' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ problem: 'no severity' }] }, [], 'success').event).toBe('COMMENT');
+    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 's', findings: [] }, [], 'success').event).toBe('COMMENT');
   });
   it('the workflow runs from production, holds the judge token only in the protected environment, and executes nothing from the pull request', () => {
     const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
@@ -43,7 +47,7 @@ describe('the merge judge never approves a change the owner must review', () => 
     expect(wf).toMatch(/schedule:/);
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
-    expect(wf).toMatch(/node trusted\/scripts\/merge-judge-openai\.mjs/);
+    expect(wf).toContain('bash trusted/.github/scripts/merge-judge-local.sh');
     expect(wf).not.toMatch(/npm (ci|install)|npx |node head\/|cd head|claude -p|codex exec/);
     expect(wf).toMatch(/node trusted\/scripts\/merge-judge\.mjs/);
   });
@@ -507,20 +511,23 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(fs.readFileSync('scripts/merge-judge.mjs', 'utf8')).toMatch(/loadAdapters\(dir = path\.join\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), 'owner-sources'\)\)/);
     for (const p of Object.keys(PROVIDER_HOSTS)) expect(wf).toContain(`${tokenVariable(p)}:`);
     const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Review as the judge')[0]!;
-    expect(judgeStep).toMatch(/CODEX_API_KEY: \$\{\{ secrets\.MERGE_JUDGE_CODEX_API_KEY \}\}/);
+    expect(judgeStep).not.toMatch(/secrets\.|--github-only|--openai-only/);
     expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
     expect(judgeStep).toContain('set -euo pipefail');
-    expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp');
+    expect(judgeStep).not.toContain('node trusted/scripts/merge-judge-openai.mjs --github-only');
     const localFallback = 'env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp';
     expect(judgeStep).toContain(localFallback);
     expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
-    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf(localFallback));
-    expect(judgeStep.indexOf(localFallback)).toBeLessThan(judgeStep.indexOf('--openai-only'));
+    expect(judgeStep).not.toContain('--github-only');
+    expect(judgeStep).not.toContain('--openai-only');
+    expect(judgeStep.split(localFallback)).toHaveLength(2);
     const localBackend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
     const launcher = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
     expect(launcher).toContain('env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope');
     expect(launcher.indexOf('--check-local-scope')).toBeLessThan(launcher.indexOf('llama-server'));
-    expect(localBackend).toContain("reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES'");
+    expect(localBackend).toContain("const decision = reviewFor(verdict, [], 'success')");
+    expect(localBackend).toContain("if (decision.event === 'COMMENT') throw");
+    expect(localBackend).toContain("if (decision.event === 'REQUEST_CHANGES')");
     expect(protectedFiles(OWNERS, ['.github/scripts/merge-judge-local.sh'], checkoutReader('.', '.'))).toEqual(['.github/scripts/merge-judge-local.sh']);
     expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [] }, [], 'failure').event).toBe('COMMENT');
@@ -568,9 +575,9 @@ describe('review sweep recovery uses real verdicts and the current trusted polic
   it('does not mistake a comment claiming approval for a submitted approval', () => {
     expect(reviewSweepDecision([comment('**Approved by the merge judge.**')], 'tonycapecod', head, policy, now).needed).toBe(true);
   });
-  it('three failed attempts back off and then become eligible without a push or an owner prompt', () => {
+  it('one failed attempt backs off and then becomes eligible without a push or an owner prompt', () => {
     const last = now - 1_000;
-    const failures = [3_000, 2_000, 1_000].map((ms) => comment('**Not judged** (provider unavailable)', policy, now - ms));
+    const failures = [comment('**Not judged** (provider unavailable)', policy, last)];
     expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'RETRY_BACKOFF', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
     expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, last + JUDGE_RETRY_COOLDOWN_MS)).toEqual({ needed: true, reason: 'RETRY_DUE', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
     failures.push(comment('**Not judged** (still unavailable)', policy, last + JUDGE_RETRY_COOLDOWN_MS));
@@ -707,4 +714,170 @@ describe('normal judge CLI failure paths keep safe evidence and their original e
       expect(JSON.parse(invoke(['sweep', 'case/reviews.json', 'tonycapecod', 'head', 'd'.repeat(64)])).needed).toBe(true);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
+});
+
+
+describe('scheduled merge review sees the complete backlog without a mass retry', () => {
+  it('uses the oldest eligible work across pages, caps a sweep at three, and preserves targeted dispatch', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { strict: assert } = await import('node:assert');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-plan-'));
+    try {
+      const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+      const plan = wf.split('        id: plan\n')[1]!.split('\n  judge:')[0]!.split('        run: |\n')[1]!
+        .split('\n').filter(Boolean).map(line => line.replace(/^ {10}/, '')).join('\n');
+      const files = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
+      for (const file of files) {
+        const target = path.join(dir, 'trusted', file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(file, target);
+      }
+      // Fake only the GitHub transport. The actual Bash plan, jq and trusted policy/eligibility implementation run unchanged.
+      const mock = path.join(dir, 'gh');
+      fs.writeFileSync(mock, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const endpoint = args.find(a => a === 'user' || a.startsWith('repos/'));
+const repo = 'example/repo';
+if (endpoint === 'user') console.log('tonycapecod');
+else if (endpoint.includes('/pulls?')) {
+  let nums = Array.from({length: Number(process.env.FIXTURE_COUNT || 175)}, (_, i) => i + 1);
+  if (!endpoint.includes('direction=asc')) nums.reverse();
+  if (!args.includes('--paginate')) nums = nums.slice(0, 100);
+  if (args.some(a => a.includes('requested_reviewers'))) nums = nums.filter(n => n >= Number(process.env.FIXTURE_REQUESTED_FROM || 1));
+  console.log(nums.join('\\n'));
+} else {
+  const n = Number(endpoint.match(/\\/pulls\\/(\\d+)/)[1]);
+  if (endpoint.includes('/reviews?')) {
+    // The first two are already judged; the third is a draft, so the sweep must continue through them.
+    console.log(JSON.stringify([n <= Number(process.env.FIXTURE_REVIEWED_PREFIX || 2) ? [{user:{login:'tonycapecod'},commit_id:String(n),state:'APPROVED'}] : []]));
+  } else {
+    console.log(JSON.stringify({state:'open',draft:n===3,requested_reviewers:n>=Number(process.env.FIXTURE_REQUESTED_FROM || 1)?[{login:'tonycapecod'}]:[],base:{ref:'production'},head:{sha:String(n),ref:'work-'+n,repo:{full_name:repo}}}));
+  }
+}
+`, { mode: 0o755 });
+      const output = path.join(dir, 'output');
+      const planned = (input = '', event = '', reviewedPrefix = 2, requestedFrom = 1, count = 175) => {
+        fs.writeFileSync(output, '');
+        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix), FIXTURE_REQUESTED_FROM: String(requestedFrom), FIXTURE_COUNT: String(count) }, encoding: 'utf8' });
+        const result = fs.readFileSync(output, 'utf8').trim().split('=')[1]!;
+        return JSON.parse(result).map((pr: {number: number}) => pr.number);
+      };
+      assert.deepEqual(planned(), [4, 5, 6]);
+      assert.deepEqual(planned('', '', 102), [103, 104, 105]);
+      assert.deepEqual(planned('', '', 0, 6, 5), []);
+      assert.deepEqual(planned('', '', 0, 4, 6), [4, 5, 6]);
+      assert.deepEqual(planned('175', '', 2, 176), [175]);
+      assert.deepEqual(planned('', '174', 2, 176), [174]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }, 90_000);
+});
+
+describe('the cutover holds malformed findings rather than creating bogus rework', () => {
+  it('holds an unsupported rejection or approval with an ungrounded blocking finding; retains real rule violations', () => {
+    const verdict = (problem: string) => ({ verdict: 'REQUEST_CHANGES', summary: 'review', findings: [{ severity: 'blocking', problem }] });
+    expect(reviewFor(verdict('please explain the import'), [], 'success').event).toBe('COMMENT');
+    expect(reviewFor(verdict('Rule 7: an invented requirement'), [], 'success').event).toBe('COMMENT');
+    expect(reviewFor(verdict('Rule 3: tests/example.test.ts removes the guard assertion.'), [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ ...verdict('no rule'), verdict: 'APPROVE' }, [], 'success').event).toBe('COMMENT');
+    expect(reviewFor({ ...verdict('Rule 3: guard removed'), verdict: 'APPROVE' }, [], 'success').event).toBe('REQUEST_CHANGES');
+  });
+});
+
+
+it('keeps only bounded exam mismatch finding metadata', () => {
+  const valid = { severity: 'blocking', file: 'tests/example.test.ts', line: 4, problem: 'Rule 3: private prose', fix: 'private fix' };
+  const unknown = { ...valid, severity: 'private severity', file: 'private path', problem: 'Rule 99: private prose' };
+  const huge = { ...valid, line: 1_000_001 };
+  const findings = [valid, unknown, huge, ...Array(12).fill(valid)];
+  const result = examVerdictDiagnostic('APPROVE', { verdict: 'REQUEST_CHANGES', summary: 'private summary', findings }, [valid.file]);
+  expect(result).toMatchObject({ backend: 'local', kind: 'EXAM_VERDICT_MISMATCH', expected: 'APPROVE', actual: 'REQUEST_CHANGES' });
+  expect(result.findings).toHaveLength(12);
+  expect(result.findings.slice(0, 3)).toEqual([
+    { rule: 3, file: valid.file, line: 4, severity: 'blocking' },
+    { rule: null, file: null, line: null, severity: null },
+    { rule: 3, file: valid.file, line: null, severity: 'blocking' },
+  ]);
+  expect(JSON.stringify(result)).not.toContain('private');
+});
+
+
+describe('binding findings require trusted case evidence', () => {
+  const file = 'tests/example.test.ts';
+  const patch = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -4 +7 @@\n-assert(guard);\n+assert(true);\n`;
+  const mandatory = 'Mandatory additional requirement: add a schedule-check command to package.json that runs the new test.';
+  const evidence = { diff: patch, files: [file], body: `Original implementation\n${mandatory}\n` };
+  const rejection = (findings: unknown[]) => ({ verdict: 'REQUEST_CHANGES', summary: 'Review', findings });
+  const changed = { severity: 'blocking', rule: 3, file, line: 7, evidenceKind: 'DIFF_LINE', evidenceExcerpt: '+assert(true);',
+    problem: 'Rule 3: the assertion no longer exercises the guard.', fix: 'Restore the guard assertion on the test result.' };
+  const absent = { severity: 'blocking', rule: 1, file: 'package.json', line: 2, evidenceKind: 'MISSING_PATH',
+    evidenceExcerpt: null, problem: 'Rule 1: the required command is missing.', fix: 'Add the named command to the scripts map.' };
+
+  it('distinguishes clean approval, a removed safeguard and the exact missing-change exam claim', () => {
+    expect(hasSupportedReviewEvidence({ verdict: 'APPROVE', summary: 'Review', findings: [] }, evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([changed]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([{ ...changed, line: 4, evidenceExcerpt: '-assert(guard);' }]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([absent]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([absent]), { ...evidence, body: 'Original implementation\nAdd the required command to package.json.' })).toBe(true);
+    const body = `First line\r\n\r\n  ${mandatory}  \r\n`;
+    expect(reviewRequestLines(body)).toEqual([{ line: 1, text: 'First line' }, { line: 3, text: mandatory }]);
+    expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 3 }]), { ...evidence, body })).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 2 }]), { ...evidence, body })).toBe(false);
+
+  });
+
+  it('resolves only exact changed lines on the cited side, even beyond the optional index', () => {
+    expect(reviewDiffLocators(patch, 1)).toEqual({ rows: [{ file, line: 4, side: '-' }], truncated: true });
+    const added = { ...changed, evidenceKind: 'DIFF_ADDED_LINE', evidenceExcerpt: null };
+    const removed = { ...changed, evidenceKind: 'DIFF_REMOVED_LINE', line: 4, evidenceExcerpt: null };
+    expect(hasSupportedReviewEvidence(rejection([added]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([removed]), evidence)).toBe(true);
+    expect(reviewEvidenceRefusal(rejection([{ ...added, line: 4 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([added]), { ...evidence, diff: patch + patch })).toBe('DIFF_LINE_MISMATCH');
+  });
+
+  it('rejects malformed metadata, mismatched excerpts, lines, paths or requirement quotes and absent full diff', () => {
+    for (const finding of [
+      { ...changed, rule: 2 }, { ...changed, line: 8 }, { ...changed, evidenceExcerpt: '+assert(guard);' },
+      { ...changed, fix: ' ' }, { ...absent, line: null }, { ...absent, line: 1 }, { ...absent, file },
+      { ...absent, file: 'ackage.json' },
+    ]) expect(hasSupportedReviewEvidence(rejection([finding]), evidence)).toBe(false);
+    expect(hasSupportedReviewEvidence(rejection([changed]), { ...evidence, diff: 'DIFF UNAVAILABLE' })).toBe(false);
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, rule: 2 }]), evidence)).toBe('FINDING_RULE');
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, fix: ' ' }]), evidence)).toBe('FINDING_REPAIR');
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, line: 8 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, line: 3 }]), evidence)).toBe('REQUEST_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, file }]), evidence)).toBe('MISSING_PATH_PRESENT');
+    const body = 'Existing patch in tests/example.test.ts.\nAdd the required command to package.json.';
+    expect(reviewRequestLineLocators(body)).toEqual([
+      { line: 1, text: 'Existing patch in tests/example.test.ts.', paths: ['tests/example.test.ts'] },
+      { line: 2, text: 'Add the required command to package.json.', paths: ['package.json'] },
+    ]);
+    expect(reviewEvidenceRefusal(rejection([absent]), { ...evidence, body })).toBeNull();
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, line: 1 }]), { ...evidence, body })).toBe('REQUEST_PATH_MISMATCH');
+
+
+    expect(reviewFor(supportedVerdictForCase(rejection([changed]), '/nonexistent-judge-case'), [], 'success').event).toBe('COMMENT');
+  });
+});
+
+
+it('keeps a local evidence refusal distinct from malformed verdict and rule-gate refusal', () => {
+  expect(judgeFailureKind(new Error('The verdict contained malformed findings.'))).toEqual({ kind: 'INVALID_VERDICT' });
+  for (const code of ['UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING']) {
+    expect(judgeFailureKind(Object.assign(new Error('private diagnostic text'), { code }))).toEqual({ kind: code });
+  }
+});
+
+
+it('presents compact exact changed-line intervals and keeps the complete case when the index does not fit', () => {
+  const file = 'tests/example.test.ts';
+  const diff = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -4,3 +7,4 @@\n-old\n+new\n+more\n context\n-end\n+done\n`;
+  const evidence = { 'case/pr.json': { body: 'Complete <body>' }, 'case/diff.patch': diff, 'case/files.txt': file };
+  const index = reviewDiffIntervals(diff);
+  expect(index).toEqual({ files: [{ file, added: [[7, 8], [10, 10]], removed: [[4, 4], [6, 6]] }], truncated: false });
+  const encode = (evidence: unknown) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const encoded = encodeReviewEvidence(evidence, encode);
+  expect(encoded).not.toContain('<');
+  expect(JSON.parse(encoded)).toEqual({ ...evidence, changedLineIntervals: index });
+  expect(JSON.parse(encodeReviewEvidence(evidence, encode, Buffer.byteLength(encoded) - 1))).toEqual(evidence);
 });

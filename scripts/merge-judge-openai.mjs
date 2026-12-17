@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, STRICT_SCHEMA } from './merge-judge.mjs';
+import { carriesSecret, encodeReviewEvidence, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, reviewRequestLineLocators, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -105,9 +105,14 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
 }
 
 async function localReview(instructions, input) {
-  const verdict = JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model'));
+  const verdict = supportedVerdictForCase(JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model')));
+  if (verdict.verdict === 'ERROR') {
+    throw Object.assign(new Error('The verdict lacked exact case evidence.'), { code: 'UNSUPPORTED_CASE_EVIDENCE', evidenceReason: verdict.evidenceReason });
+  }
   // Count the same blocking findings the production reviewer would count.
-  if (reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
+  const decision = reviewFor(verdict, [], 'success');
+  if (decision.event === 'COMMENT') throw Object.assign(new Error('The verdict lacked a binding rule-linked finding.'), { code: 'UNSUPPORTED_RULE_FINDING' });
+  if (decision.event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
   return verdict;
 }
 
@@ -136,6 +141,9 @@ async function judge() {
   const evidencePaths = [
     'case/pr.json', 'case/diff.patch', 'case/files.txt', 'case/owner-registration.json',
   ];
+  // Only the hosted candidate exam writes this file. It is independent of the PR body.
+  const hostedReceipt = 'case/hosted-test-receipt.json';
+  if (localOnly && existsSync(hostedReceipt)) evidencePaths.push(hostedReceipt);
   if (existsSync('case/truncated.txt') ||
       evidencePaths.reduce((total, file) => total + statSync(file).size, 0) > 500_000) {
     throw new Error('Review evidence is incomplete or exceeds the model input budget.');
@@ -146,14 +154,19 @@ async function judge() {
   }
   // Retain the human claims and exact PR identity. GitHub includes many unrelated API URLs and user metadata.
   const pr = JSON.parse(evidence['case/pr.json']);
+  if (evidence[hostedReceipt] !== undefined) {
+    const receipt = JSON.parse(evidence[hostedReceipt]);
+    if (receipt.sourceHead === pr.head?.sha) evidence[hostedReceipt] = receipt;
+    else delete evidence[hostedReceipt];
+  }
   evidence['case/pr.json'] = {
-    number: pr.number, title: pr.title, body: pr.body, author: pr.user?.login,
+    number: pr.number, title: pr.title, bodyLines: reviewRequestLineLocators(pr.body), body: pr.body, author: pr.user?.login,
     base: pr.base?.sha, head: pr.head?.sha,
   };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
   const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
-  const input = encodeEvidence(evidence);
+  const input = encodeReviewEvidence(evidence, encodeEvidence);
   if (localOnly) {
     const started = performance.now();
     try {

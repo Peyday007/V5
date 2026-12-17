@@ -131,6 +131,10 @@ finding saying what you could not establish.
 
 ## Answer
 
+Before choosing the verdict, check the explicit requirements stated in the PR body against the
+complete changed-file list and diff under Rule 1. The numbered `bodyLines` give those same statements
+as citation targets. Use the full evidence to decide whether a requirement has been met.
+
 Return the structured answer only:
 
 - `verdict`: `APPROVE` or `REQUEST_CHANGES`.
@@ -139,3 +143,26 @@ Return the structured answer only:
   `fix`.
 
 `APPROVE` with any blocking finding is treated as `REQUEST_CHANGES`.
+
+A blocking finding must begin its `problem` with `Rule N:` (N is the applicable rule 1–6 above), then identify the
+concrete evidence in the supplied diff, file, or stated unmet requirement. The special owner-registration and
+adapter criteria still apply; link a failure to the governing numbered rule as well. Explain the actual consequence
+and what must be corrected. If evidence is missing, name precisely what is missing and which rule cannot be
+established. Do not invent requirements such as explanations for ordinary imports or stylistic preferences; those
+are non-blocking unless the diff actually violates a numbered rule. A REQUEST_CHANGES verdict must contain at
+least one blocking finding. Rule-free or malformed blocking findings hold the gate as an unavailable judgment, not
+as approval or a binding instruction to change code.
+
+For a blocking finding also return the integer `rule`, `evidenceKind`, and `evidenceExcerpt`. Use
+`DIFF_ADDED_LINE` or `DIFF_REMOVED_LINE` for an actual changed line. Set `file` and `line` to its
+path and line on that side of the hunk, and `evidenceExcerpt` to null. The gate resolves exactly one
+trusted changed row. The optional `changedLineIntervals` lists inclusive added and removed line ranges per file. It can
+be partial. The original diff is always supplied. A verbatim `DIFF_LINE` citation also works if its exact line includes the leading
+`+` or `-`. Do not cite a nearby changed row to support an absent required path. Use `MISSING_PATH`
+only for Rule 1 when the PR explicitly requires a file that is absent from the complete changed-file
+list. Set `line` to the number of the matching `bodyLines` record and `evidenceExcerpt` to null. The
+judge gate resolves that citation against the full trusted PR body. When present, the record's `paths` show literal path-like text from that same line. The chosen `file` must be named on the cited line. Do not use a source-file line
+number for `MISSING_PATH`. State the smallest
+concrete repair in `fix`. These fields bind a finding to the case. You must still decide whether
+the evidence establishes the asserted violation and whether the repair addresses it. For a non-blocking
+finding set these three extra fields to null when they do not apply.

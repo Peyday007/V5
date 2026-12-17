@@ -478,13 +478,16 @@ export const STRICT_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['severity', 'file', 'line', 'problem', 'fix'],
+        required: ['severity', 'file', 'line', 'problem', 'fix', 'rule', 'evidenceKind', 'evidenceExcerpt'],
         properties: {
           severity: { type: 'string', enum: ['blocking', 'non-blocking'] },
           file: { type: ['string', 'null'] },
           line: { type: ['integer', 'null'] },
           problem: { type: 'string' },
           fix: { type: ['string', 'null'] },
+          rule: { enum: [1, 2, 3, 4, 5, 6, null] },
+          evidenceKind: { enum: ['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE', 'MISSING_PATH', null] },
+          evidenceExcerpt: { type: ['string', 'null'] },
         },
       },
     },
@@ -508,6 +511,9 @@ export const SCHEMA = {
           line: { type: 'integer' },
           problem: { type: 'string' },
           fix: { type: 'string' },
+          rule: { enum: [1, 2, 3, 4, 5, 6] },
+          evidenceKind: { enum: ['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE', 'MISSING_PATH'] },
+          evidenceExcerpt: { type: 'string' },
         },
       },
     },
@@ -548,7 +554,7 @@ export function reviewSweepDecision(reviews, judge, head, policyKey, now = Date.
   const current = comments.filter((r) => [...r.body.matchAll(POLICY_MARK)].at(-1)?.[1] === policyKey);
   if (current.some((r) => r.body.includes('**Owner review required.**'))) return { needed: false, reason: 'CURRENT_OWNER_GATE' };
   const failed = current.filter((r) => r.body.includes('**Not judged**'));
-  if (failed.length < 3) return { needed: true, reason: comments.length && !current.length ? 'POLICY_CHANGED' : 'UNJUDGED' };
+  if (!failed.length) return { needed: true, reason: comments.length && !current.length ? 'POLICY_CHANGED' : 'UNJUDGED' };
   const last = Math.max(...failed.map((r) => Date.parse(r.submitted_at)));
   if (!Number.isFinite(last)) return { needed: false, reason: 'UNKNOWN_FAILURE_TIME' };
   const retryAt = last + JUDGE_RETRY_COOLDOWN_MS;
@@ -557,7 +563,14 @@ export function reviewSweepDecision(reviews, judge, head, policyKey, now = Date.
 
 const DIAGNOSTIC_BACKENDS = new Set(['github', 'local', 'openai', 'local-runtime']);
 const DIAGNOSTIC_KINDS = new Set(['HTTP', 'TIMEOUT', 'MALFORMED_JSON', 'INCOMPLETE_VERDICT', 'INVALID_VERDICT', 'INFERENCE_ERROR',
-  'NON_JSON', 'UNCONFIGURED', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
+  'NON_JSON', 'UNCONFIGURED', 'UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
+
+const DIAGNOSTIC_EVIDENCE_REASONS = new Set([
+  'INCOMPLETE_CASE', 'VERDICT_SHAPE', 'FINDING_SEVERITY', 'FINDING_RULE', 'FINDING_REPAIR',
+  'FINDING_PATH', 'FINDING_EXCERPT', 'DIFF_PATH_ABSENT', 'DIFF_LINE_INVALID', 'DIFF_LINE_MISMATCH',
+  'MISSING_PATH_RULE', 'MISSING_PATH_LINE', 'MISSING_PATH_PRESENT', 'REQUEST_LINE_MISMATCH',
+  'REQUEST_PATH_MISMATCH', 'FINDING_EVIDENCE_KIND',
+]);
 
 /** Only fixed classes and bounded numbers are persisted; never exception text, prompts, credentials or model output. */
 export function recordJudgeDiagnostic(input, dir = 'case') {
@@ -566,12 +579,19 @@ export function recordJudgeDiagnostic(input, dir = 'case') {
   const entry = { backend: input.backend, kind: input.kind, elapsedMs: number(input.elapsedMs), inputBytes: number(input.inputBytes),
     status: number(input.status), completionTokens: number(input.completionTokens),
     finishReason: ['stop', 'length', 'content_filter', 'tool_calls', 'function_call', 'error'].includes(input.finishReason) ? input.finishReason : null };
+  if (input.kind === 'UNSUPPORTED_CASE_EVIDENCE' && DIAGNOSTIC_EVIDENCE_REASONS.has(input.evidenceReason)) {
+    entry.evidenceReason = input.evidenceReason;
+  }
   fs.mkdirSync(dir, { recursive: true });
   fs.appendFileSync(path.join(dir, 'judge-diagnostics.jsonl'), `${JSON.stringify(entry)}\n`);
   return entry;
 }
 
 export function judgeFailureKind(error) {
+  if (error?.code === 'UNSUPPORTED_CASE_EVIDENCE' || error?.code === 'UNSUPPORTED_RULE_FINDING') {
+    return { kind: error.code, ...(error.code === 'UNSUPPORTED_CASE_EVIDENCE' &&
+      DIAGNOSTIC_EVIDENCE_REASONS.has(error.evidenceReason) ? { evidenceReason: error.evidenceReason } : {}) };
+  }
   const status = /returned HTTP (\d{3})/.exec(String(error?.message ?? ''));
   if (status) return { kind: /with a non-JSON response/.test(error.message) ? 'NON_JSON' : 'HTTP', status: Number(status[1]) };
   if (['AbortError', 'TimeoutError'].includes(error?.name) || error?.code === 'ABORT_ERR' || error?.cause?.name === 'TimeoutError') return { kind: 'TIMEOUT' };
@@ -592,14 +612,182 @@ export function carriesSecret(text, secrets) {
     .some((x) => text.includes(x));
 }
 
+/** Enumerate exact changed rows on their own side of a trusted unified diff. */
+function* changedDiffRows(diff) {
+  let source = null;
+  let target = null;
+  let oldLine = 0;
+  let newLine = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const row of diff.split('\n')) {
+    if (row.startsWith('diff --git ')) {
+      source = target = null;
+      oldLeft = newLeft = 0;
+      continue;
+    }
+    if (oldLeft || newLeft) {
+      const side = row[0];
+      if (side === '-' && oldLeft > 0) {
+        if (source) yield { file: source, line: oldLine, side: '-', excerpt: row };
+        oldLine++;
+        oldLeft--;
+      } else if (side === '+' && newLeft > 0) {
+        if (target) yield { file: target, line: newLine, side: '+', excerpt: row };
+        newLine++;
+        newLeft--;
+      } else if (side === ' ' && oldLeft > 0 && newLeft > 0) {
+        oldLine++;
+        newLine++;
+        oldLeft--;
+        newLeft--;
+      } else if (row !== '\\ No newline at end of file') {
+        oldLeft = newLeft = 0;
+      }
+      continue;
+    }
+    if (row.startsWith('--- a/')) source = row.slice(6);
+    if (row.startsWith('+++ b/')) target = row.slice(6);
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      oldLeft = Number(hunk[2] ?? 1);
+      newLine = Number(hunk[3]);
+      newLeft = Number(hunk[4] ?? 1);
+    }
+  }
+}
+
+/** Optional bounded locator index. The full diff remains the evidence. */
+export function reviewDiffLocators(diff, limit = 160) {
+  const rows = [];
+  for (const { file, line, side } of changedDiffRows(diff)) {
+    if (rows.length === limit) return { rows, truncated: true };
+    rows.push({ file, line, side });
+  }
+  return { rows, truncated: false };
+}
+
+/** Compact the same bounded locator prefix without repeating a path for each row. */
+export function reviewDiffIntervals(diff) {
+  const { rows, truncated } = reviewDiffLocators(diff);
+  const files = new Map();
+  for (const { file, line, side } of rows) {
+    if (!files.has(file)) files.set(file, { file, added: [], removed: [] });
+    const spans = files.get(file)[side === '+' ? 'added' : 'removed'];
+    const last = spans.at(-1);
+    if (last && last[1] + 1 === line) last[1] = line;
+    else spans.push([line, line]);
+  }
+  return { files: [...files.values()], truncated };
+}
+
+/** Optional locator display never displaces complete trusted case evidence. */
+export function encodeReviewEvidence(evidence, encode, budget = 500_000) {
+  const compact = reviewDiffIntervals(evidence['case/diff.patch']);
+  const indexed = encode({ ...evidence, changedLineIntervals: compact });
+  return Buffer.byteLength(indexed) <= budget ? indexed : encode(evidence);
+}
+
+/** The same complete, trimmed body lines are shown to the judge and matched at the gate. */
+export function reviewRequestLines(body) {
+  if (typeof body !== 'string') return [];
+  return body.split(/\r?\n/).map((line, index) => ({ line: index + 1, text: line.trim() })).filter(({ text }) => text);
+}
+
+function reviewPathTokens(text) {
+  return text.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g) ?? [];
+}
+
+/** Point out literal path-like text without deciding what the PR requires. */
+export function reviewRequestLineLocators(body) {
+  return reviewRequestLines(body).map((record) => {
+    const paths = [...new Set(reviewPathTokens(record.text)
+      .map((token) => token.replace(/\.$/, ''))
+      .filter((token) => /\//.test(token) || /[A-Za-z0-9]\.[A-Za-z0-9]/.test(token)))];
+    return paths.length ? { ...record, paths } : record;
+  });
+}
+
+/** Identify the first unsupported predicate using fixed labels only. */
+export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
+  if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !files.length) return 'INCOMPLETE_CASE';
+  if (!['APPROVE', 'REQUEST_CHANGES'].includes(verdict?.verdict) ||
+      typeof verdict.summary !== 'string' || !Array.isArray(verdict.findings)) return 'VERDICT_SHAPE';
+  for (const finding of verdict.findings) {
+    if (finding?.severity === 'non-blocking') continue;
+    if (finding?.severity !== 'blocking') return 'FINDING_SEVERITY';
+    if (![1, 2, 3, 4, 5, 6].includes(finding.rule) ||
+        typeof finding.problem !== 'string' || !finding.problem.startsWith(`Rule ${finding.rule}: `)) return 'FINDING_RULE';
+    if (typeof finding.fix !== 'string' || !finding.fix.trim() || finding.fix.length > 600) return 'FINDING_REPAIR';
+    if (typeof finding.file !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(finding.file) ||
+        finding.file.split('/').some((part) => part === '.' || part === '..')) return 'FINDING_PATH';
+    if (['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE'].includes(finding.evidenceKind)) {
+      if (finding.evidenceKind === 'DIFF_LINE' && (typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() ||
+          finding.evidenceExcerpt.length > 600)) return 'FINDING_EXCERPT';
+      if (!files.includes(finding.file)) return 'DIFF_PATH_ABSENT';
+      if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'DIFF_LINE_INVALID';
+      const side = finding.evidenceKind === 'DIFF_ADDED_LINE' ? '+' : '-';
+      let hits = 0;
+      for (const row of changedDiffRows(diff)) {
+        if (row.file !== finding.file || row.line !== finding.line) continue;
+        if (finding.evidenceKind === 'DIFF_LINE' ? row.excerpt !== finding.evidenceExcerpt : row.side !== side) continue;
+        if (++hits > 1) return 'DIFF_LINE_MISMATCH';
+      }
+      if (hits !== 1) return 'DIFF_LINE_MISMATCH';
+      continue;
+    }
+    if (finding.evidenceKind === 'MISSING_PATH') {
+      if (finding.rule !== 1) return 'MISSING_PATH_RULE';
+      if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'MISSING_PATH_LINE';
+      if (files.includes(finding.file)) return 'MISSING_PATH_PRESENT';
+      const request = reviewRequestLines(body).find(({ line }) => line === finding.line);
+      if (!request) return 'REQUEST_LINE_MISMATCH';
+      const namedPaths = reviewPathTokens(request.text);
+      const named = namedPaths.some((file) => file === finding.file || file === `${finding.file}.`);
+      if (request.text === finding.file || !named) return 'REQUEST_PATH_MISMATCH';
+      continue;
+    }
+    return 'FINDING_EVIDENCE_KIND';
+  }
+  return null;
+}
+
+export function hasSupportedReviewEvidence(verdict, evidence) {
+  return reviewEvidenceRefusal(verdict, evidence) === null;
+}
+
+export function supportedVerdictForCase(verdict, dir = 'case') {
+  let evidenceReason = 'INCOMPLETE_CASE';
+  try {
+    const pr = JSON.parse(fs.readFileSync(path.join(dir, 'pr.json'), 'utf8'));
+    if (!fs.existsSync(path.join(dir, 'truncated.txt'))) {
+      evidenceReason = reviewEvidenceRefusal(verdict, {
+        diff: fs.readFileSync(path.join(dir, 'diff.patch'), 'utf8'),
+        files: fs.readFileSync(path.join(dir, 'files.txt'), 'utf8').split('\n').filter(Boolean),
+        body: pr.body,
+      });
+    }
+  } catch { /* An unreadable case cannot establish its findings. */ }
+  return evidenceReason === null ? verdict : {
+    verdict: 'ERROR', summary: 'blocking findings lacked exact case evidence or a concrete repair', findings: [], evidenceReason,
+  };
+}
+
 export function reviewFor(v, protectedList, judgeOutcome) {
   const blocking = (v.findings ?? []).filter((f) => f.severity !== 'non-blocking');
-  const lines = (fs) => fs.map((f) => `- **${f.severity ?? 'blocking'}** ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\` ` : ''}${f.problem}${f.fix ? ` — fix: ${f.fix}` : ''}`).join('\n');
+  const lines = (fs) => fs.map((f) => `- **${f.severity ?? 'blocking'}** ${f.file ? `\`${f.file}${f.line && f.evidenceKind !== 'MISSING_PATH' ? `:${f.line}` : ''}\` ` : ''}${f.problem}${f.evidenceKind === 'MISSING_PATH' ? ` (PR body line ${f.line})` : ''}${f.fix ? ` — fix: ${f.fix}` : ''}`).join('\n');
   if (protectedList.length) {
     return { event: 'COMMENT', body: `${MARK}\n**Owner review required.** This change touches paths that decide whether work counts as done or that hold credentials; the merge judge does not approve those:\n\n${protectedList.map((f) => `- \`${f}\``).join('\n')}` };
   }
   if (judgeOutcome !== 'success' || v.verdict === 'ERROR') {
     return { event: 'COMMENT', body: `${MARK}\n**Not judged** (${v.summary || `judge step ${judgeOutcome}`}). No approval; push again or re-run the Merge judge workflow.` };
+  }
+  // A rule-free blocking complaint is not a binding judgment. Hold the gate rather than
+  // turning an unsubstantiated rejection into approval or forcing irrelevant code churn.
+  if ((v.verdict === 'REQUEST_CHANGES' && !blocking.length) ||
+      blocking.some((f) => f.severity !== 'blocking' || !/^Rule [1-6]:\s+\S/i.test(f.problem ?? ''))) {
+    return { event: 'COMMENT', body: `${MARK}\n**Not judged** (blocking finding did not identify a governing rule and evidence). No approval; obtain a complete independent verdict.` };
   }
   if (v.verdict === 'APPROVE' && blocking.length === 0) {
     return { event: 'APPROVE', body: `${MARK}\n**Approved by the merge judge.** ${v.summary}${v.findings.length ? `\n\n${lines(v.findings)}` : ''}` };
@@ -634,6 +822,7 @@ function main(argv) {
     let v;
     try { v = JSON.parse(fs.readFileSync(a, 'utf8')); } catch { v = { verdict: 'ERROR', summary: 'no verdict file', findings: [] }; }
     const prot = fs.existsSync(b) ? fs.readFileSync(b, 'utf8').split('\n').filter(Boolean) : [];
+    if (!prot.length && c === 'success' && v.verdict !== 'ERROR') v = supportedVerdictForCase(v);
     const review = withReviewPolicy(reviewFor(v, prot, c), d);
     // Never post a credential: the judge read files a prompt could have pointed it at.
     if (carriesSecret(JSON.stringify(review), [process.env.CODEX_API_KEY, process.env.GITHUB_MODELS_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {

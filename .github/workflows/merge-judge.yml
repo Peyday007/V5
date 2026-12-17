@@ -8,7 +8,7 @@
 #
 # Three ways in, one judgment: `pull_request_target` on each push, and, because this repository's
 # `pull_request_target` runs have failed at startup since 2026-12-02 (Factory release's, with an unchanged file), a
-# schedule and a dispatch that judge every open pull request whose current head the judge has not yet reviewed. A
+# schedule that retries only explicitly requested reviews, and a dispatch for one exact pull request. A
 # session may dispatch it (`gh workflow run merge-judge.yml -f pr=<n>`); dispatching only asks for a judgment.
 #
 # Why a session cannot forge or bypass it:
@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: 'A pull request number to judge now (empty: every open one not yet judged at its head)'
+        description: 'A pull request number to judge now (empty: bounded retry of explicitly requested reviews)'
         required: false
         default: ''
       probe_models:
@@ -117,9 +117,14 @@ jobs:
           case "$INPUT_PR" in ''|*[!0-9]*) INPUT_PR='' ;; esac
           judge=''
           if [ -n "$JUDGE_TOKEN" ]; then judge=$(GH_TOKEN="$JUDGE_TOKEN" gh api user --jq .login); fi
+          [ "$judge" = tonycapecod ] || { echo "::error::Independent judge identity unavailable; no review jobs started."; exit 1; }
           if [ -n "$EVENT_PR" ]; then numbers="$EVENT_PR"
           elif [ -n "$INPUT_PR" ]; then numbers="$INPUT_PR"
-          else numbers=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&per_page=100" --jq '.[].number'); fi
+          else
+            # Park the historical backlog. The coordinator requests the existing judge on selected PRs.
+            # Scan all pages oldest first, but only spend time on that explicitly selected queue.
+            numbers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&sort=created&direction=asc&per_page=100" --jq '.[] | select(any(.requested_reviewers[]?; .login == "tonycapecod")) | .number')
+          fi
           policy=$(node trusted/scripts/merge-judge.mjs policy-key trusted)
           mkdir -p sweep
           out='[]'
@@ -130,14 +135,16 @@ jobs:
             ok=$(jq -r --arg repo "$GITHUB_REPOSITORY" '(.state == "open") and (.draft | not) and (.base.ref == "production") and (.head.repo.full_name == $repo)' <<<"$pr")
             [ "$ok" = true ] || continue
             sha=$(jq -r .head.sha <<<"$pr"); ref=$(jq -r .head.ref <<<"$pr")
-            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ -n "$judge" ]; then
-              # Real exact-head verdicts remain final. Owner comments are versioned against the trusted
-              # policy; three failed attempts cool down rather than stranding the head permanently.
+            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ]; then
+              # Recheck the request after the list snapshot. Real exact-head verdicts remain final.
+              # One unavailable judgment cools down; the unrequested backlog is left untouched.
+              [ "$(jq -r --arg judge "$judge" 'any(.requested_reviewers[]?; .login == $judge)' <<<"$pr")" = true ] || continue
               gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$n/reviews?per_page=100" | jq 'add' > sweep/reviews.json
               decision=$(node trusted/scripts/merge-judge.mjs sweep sweep/reviews.json "$judge" "$sha" "$policy")
               [ "$(jq -r .needed <<<"$decision")" = true ] || continue
             fi
             out=$(jq -c --argjson n "$n" --arg sha "$sha" --arg ref "$ref" '. + [{number: $n, sha: $sha, ref: $ref}]' <<<"$out")
+            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ "$(jq 'length' <<<"$out")" -ge 3 ]; then break; fi
           done
           echo "to judge: $out"
           echo "prs=$out" >> "$GITHUB_OUTPUT"
@@ -147,7 +154,6 @@ jobs:
       contents: read
       pull-requests: read
       actions: write
-      models: read
     needs: plan
     if: needs.plan.outputs.prs != '[]' && needs.plan.outputs.prs != ''
     strategy:
@@ -225,9 +231,6 @@ jobs:
 
       - name: Judge
         id: judge
-        env:
-          CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
-          GITHUB_MODELS_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [ ! -f case/stale ] || exit 0
@@ -235,13 +238,9 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          if node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp; then
-            echo 'The GitHub Models verdict is ready.'
-          elif env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp; then
-            echo 'The local model verdict is ready.'
-          else
-            node trusted/scripts/merge-judge-openai.mjs --openai-only > case/verdict.json.tmp
-          fi
+          # One previously working, keyless route. A failed or unsupported case holds the gate;
+          # the unavailable GitHub route remains available for explicit diagnostics, not blind retries.
+          env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp
           mv case/verdict.json.tmp case/verdict.json
 
       - name: Review as the judge
