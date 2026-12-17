@@ -547,8 +547,55 @@ export async function readSurfaceProbe(bin: Bin): Promise<SurfaceProbeReading[]>
  * worker that read the repository can propose a better one. Only a campaign whose
  * contract has vanished is a decision for a person.
  */
+/**
+ * Read a submitted plan the way a worker is likely to have written it.
+ *
+ * Exactly three wrappings are undone, each one a thing models add around JSON
+ * unasked: one surrounding markdown fence, a JSON string whose content is the
+ * object (double-encoded), and prose around a single outermost `{…}`. Nothing
+ * inside the object is touched or defaulted — the result goes to `validatePlan`
+ * like any other proposal — so this widens what is *read*, never what is
+ * *accepted*. When nothing parses, the first `JSON.parse` error is returned so
+ * the worker is told what is wrong with what it sent.
+ */
+export function readSubmittedPlan(raw: string): { ok: true; value: unknown } | { ok: false; error: string } {
+  const attempts: string[] = [];
+  const trimmed = raw.trim();
+  attempts.push(trimmed);
+  const fenced = /^```[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\n?\s*```$/.exec(trimmed);
+  if (fenced?.[1] !== undefined) attempts.push(fenced[1].trim());
+  const first = trimmed.indexOf('{');
+  const last = trimmed.lastIndexOf('}');
+  if (first > 0 || (last >= 0 && last < trimmed.length - 1)) {
+    if (first >= 0 && last > first) attempts.push(trimmed.slice(first, last + 1));
+  }
+
+  let firstError: string | null = null;
+  for (const candidate of attempts) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(candidate) as unknown;
+    } catch (error) {
+      firstError ??= error instanceof Error ? error.message : String(error);
+      continue;
+    }
+    if (typeof parsed === 'string') {
+      try {
+        parsed = JSON.parse(parsed.trim()) as unknown;
+      } catch (error) {
+        firstError ??= `a JSON string that does not itself hold JSON: ${error instanceof Error ? error.message : String(error)}`;
+        continue;
+      }
+    }
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { ok: true, value: parsed };
+    }
+    firstError ??= 'the value parsed, but it is not a JSON object';
+  }
+  return { ok: false, error: firstError ?? 'the value is empty' };
+}
+
 async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
-  const { readPlanProposal } = await import('../factory/remote.ts');
   const { validatePlan } = await import('../factory/planner.ts');
   const { getCampaign, getChangeRequest } = await import('../../repos/factory.ts');
 
@@ -566,15 +613,40 @@ async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
     );
   }
 
-  const proposal = await readPlanProposal(bin.id);
+  /*
+   * Absent and unparseable are two different failures with two different fixes,
+   * and one sentence used to cover both. Production: five plan bins in a week
+   * spent every attempt on "No plan was submitted … or it was not valid JSON"
+   * and went NEEDS_HUMAN, and a worker told that cannot tell "send it" from
+   * "send it without the fence". So the row is read here, a plan a model
+   * habitually wraps (a code fence, a JSON string, a sentence before it) is
+   * unwrapped — `validatePlan` still judges every field of what comes out, so no
+   * bar moves — and a refusal names which of the two it was.
+   */
+  const stored = (await listBinUnitResults(bin.id)).find((row) => row.unitKey === 'plan');
+  const read = stored ? readSubmittedPlan(stored.value) : null;
+  const proposal = read?.ok ? read.value : null;
   if (proposal === null) {
+    if (!stored) {
+      return refuse(
+        'RETRY',
+        [
+          'No plan was submitted under unit key `plan`. Send the decomposition with ' +
+            '`brain_bin_submit_unit` (unit key `plan`) before calling `brain_bin_complete`, ' +
+            'and Brain will tell you whether it is installable.',
+        ],
+        { campaignId, planSubmitted: false },
+      );
+    }
+    const parseError = read && !read.ok ? read.error : 'not a JSON object';
     return refuse(
       'RETRY',
       [
-        'No plan was submitted under unit key `plan`, or it was not valid JSON. Submit the ' +
-          'decomposition and Brain will tell you whether it is installable.',
+        `The value submitted under unit key \`plan\` is not valid JSON (${parseError}); it began ` +
+          `${JSON.stringify(stored.value.trim().slice(0, 80))}. Submit the raw JSON object ` +
+          '{"units":[…]} as the value, with no code fence and no commentary around it.',
       ],
-      { campaignId },
+      { campaignId, planSubmitted: true, parseError },
     );
   }
 
