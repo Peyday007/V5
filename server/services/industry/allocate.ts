@@ -349,6 +349,7 @@ export function allocate(input: AllocationInput): Allocation {
     const productiveUnasked = unasked.filter((one) => productive.has(one.id) && productiveOn(snapshot.rounds, one.id, nodeId));
     const standing = standingOf(coverage, snapshot.opportunities, {
       now: snapshot.at,
+      goalIndependent: input.standing,
       goalReachedAt: signals.goalReachedAt.get(nodeId) ?? null,
       adjacentOpeningAt: adjacentOpeningAt(coverage, byId, snapshot.opportunities),
       productiveUnasked: allowed('SCAN') ? productiveUnasked.map((one) => one.id) : [],
@@ -363,7 +364,7 @@ export function allocate(input: AllocationInput): Allocation {
     }
     const reopened = standing.watch?.reopenedBy ?? null;
 
-    const goals = signals.goalsReaching.get(nodeId) ?? 0;
+    const goals = input.standing ? 0 : (signals.goalsReaching.get(nodeId) ?? 0);
     const unpriced = Math.min(1, (signals.unpriced.get(nodeId) ?? 0) / UNPRICED_SATURATION);
     const relevance = Math.min(
       1,
@@ -502,17 +503,27 @@ export function allocate(input: AllocationInput): Allocation {
     if (options.length === 0) continue;
     /* One question per subject per pass, so breadth is not starved: its best one, a deepening first. */
     options.sort((a, b) => Number(b.deepens ?? false) - Number(a.deepens ?? false) || b.score!.total - a.score!.total || purposeOrder(a) - purposeOrder(b));
+    const ask = options[0]!;
     const yields = signals.yields?.get(nodeId);
+    // Standing yield comes from standing scans. Include failed scans as effort and
+    // leave sprint and in-flight scans out of the denominator.
+    const settledScans = input.standing && ask.deepens && yields
+      ? mineRounds.filter((round) => round.purpose === 'SCAN' && round.cashModeId === null && round.state !== 'OPEN').length
+      : 0;
+    const effort = settledScans || 1;
+    if (settledScans && yields) {
+      ask.why += ` Standing history: useful openings ${yields.useful}, distinct openings ${yields.openings}, settled scans ${settledScans}.`;
+    }
     candidates.push({
-      ask: options[0]!,
+      ask,
       key: nodeId,
       asked: mineRounds.length,
       lastAskedAt: coverage.lastAskedAt,
       depth: coverage.depth,
       value: {
-        deepens: options[0]!.deepens === true,
+        deepens: ask.deepens === true,
         exploit: yields?.exploit ?? false,
-        yield: yields ? { openings: yields.openings, useful: yields.useful } : null,
+        yield: yields ? { openings: yields.openings / effort, useful: yields.useful / effort } : null,
       },
     });
   }
