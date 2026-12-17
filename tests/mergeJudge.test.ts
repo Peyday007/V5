@@ -809,31 +809,33 @@ describe('binding findings require trusted case evidence', () => {
   const rejection = (findings: unknown[]) => ({ verdict: 'REQUEST_CHANGES', summary: 'Review', findings });
   const changed = { severity: 'blocking', rule: 3, file, line: 7, evidenceKind: 'DIFF_LINE', evidenceExcerpt: '+assert(true);',
     problem: 'Rule 3: the assertion no longer exercises the guard.', fix: 'Restore the guard assertion on the test result.' };
-  const absent = { severity: 'blocking', rule: 1, file: 'package.json', line: null, evidenceKind: 'MISSING_PATH',
-    evidenceExcerpt: mandatory, problem: 'Rule 1: the required command is missing.', fix: 'Add the named command to the scripts map.' };
+  const absent = { severity: 'blocking', rule: 1, file: 'package.json', line: 2, evidenceKind: 'MISSING_PATH',
+    evidenceExcerpt: null, problem: 'Rule 1: the required command is missing.', fix: 'Add the named command to the scripts map.' };
 
   it('distinguishes clean approval, a removed safeguard and the exact missing-change exam claim', () => {
     expect(hasSupportedReviewEvidence({ verdict: 'APPROVE', summary: 'Review', findings: [] }, evidence)).toBe(true);
     expect(hasSupportedReviewEvidence(rejection([changed]), evidence)).toBe(true);
     expect(hasSupportedReviewEvidence(rejection([{ ...changed, line: 4, evidenceExcerpt: '-assert(guard);' }]), evidence)).toBe(true);
     expect(hasSupportedReviewEvidence(rejection([absent]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([absent]), { ...evidence, body: 'Original implementation\nAdd the required command to package.json.' })).toBe(true);
     const body = `First line\r\n\r\n  ${mandatory}  \r\n`;
     expect(reviewRequestLines(body)).toEqual([{ line: 1, text: 'First line' }, { line: 3, text: mandatory }]);
-    expect(hasSupportedReviewEvidence(rejection([absent]), { ...evidence, body })).toBe(true);
-    expect(hasSupportedReviewEvidence(rejection([{ ...absent, evidenceExcerpt: 'package.json' }]), { ...evidence, body })).toBe(false);
+    expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 3 }]), { ...evidence, body })).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 2 }]), { ...evidence, body })).toBe(false);
 
   });
 
   it('rejects malformed metadata, mismatched excerpts, lines, paths or requirement quotes and absent full diff', () => {
     for (const finding of [
       { ...changed, rule: 2 }, { ...changed, line: 8 }, { ...changed, evidenceExcerpt: '+assert(guard);' },
-      { ...changed, fix: ' ' }, { ...absent, evidenceExcerpt: 'package.json' }, { ...absent, file },
+      { ...changed, fix: ' ' }, { ...absent, line: null }, { ...absent, line: 1 }, { ...absent, file },
+      { ...absent, file: 'ackage.json' },
     ]) expect(hasSupportedReviewEvidence(rejection([finding]), evidence)).toBe(false);
     expect(hasSupportedReviewEvidence(rejection([changed]), { ...evidence, diff: 'DIFF UNAVAILABLE' })).toBe(false);
     expect(reviewEvidenceRefusal(rejection([{ ...changed, rule: 2 }]), evidence)).toBe('FINDING_RULE');
     expect(reviewEvidenceRefusal(rejection([{ ...changed, fix: ' ' }]), evidence)).toBe('FINDING_REPAIR');
     expect(reviewEvidenceRefusal(rejection([{ ...changed, line: 8 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
-    expect(reviewEvidenceRefusal(rejection([{ ...absent, evidenceExcerpt: 'package.json' }]), evidence)).toBe('REQUEST_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, line: 3 }]), evidence)).toBe('REQUEST_LINE_MISMATCH');
     expect(reviewEvidenceRefusal(rejection([{ ...absent, file }]), evidence)).toBe('MISSING_PATH_PRESENT');
 
     expect(reviewFor(supportedVerdictForCase(rejection([changed]), '/nonexistent-judge-case'), [], 'success').event).toBe('COMMENT');

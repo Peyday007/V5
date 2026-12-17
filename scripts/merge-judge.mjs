@@ -678,9 +678,9 @@ export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
     if (typeof finding.fix !== 'string' || !finding.fix.trim() || finding.fix.length > 600) return 'FINDING_REPAIR';
     if (typeof finding.file !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(finding.file) ||
         finding.file.split('/').some((part) => part === '.' || part === '..')) return 'FINDING_PATH';
-    if (typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() ||
-        finding.evidenceExcerpt.length > 600) return 'FINDING_EXCERPT';
     if (finding.evidenceKind === 'DIFF_LINE') {
+      if (typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() ||
+          finding.evidenceExcerpt.length > 600) return 'FINDING_EXCERPT';
       if (!files.includes(finding.file)) return 'DIFF_PATH_ABSENT';
       if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'DIFF_LINE_INVALID';
       if (!hasChangedLine(diff, finding.file, finding.line, finding.evidenceExcerpt)) return 'DIFF_LINE_MISMATCH';
@@ -688,10 +688,13 @@ export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
     }
     if (finding.evidenceKind === 'MISSING_PATH') {
       if (finding.rule !== 1) return 'MISSING_PATH_RULE';
-      if (finding.line !== null) return 'MISSING_PATH_LINE';
+      if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'MISSING_PATH_LINE';
       if (files.includes(finding.file)) return 'MISSING_PATH_PRESENT';
-      if (!reviewRequestLines(body).some(({ text }) => text === finding.evidenceExcerpt)) return 'REQUEST_LINE_MISMATCH';
-      if (finding.evidenceExcerpt === finding.file || !finding.evidenceExcerpt.includes(finding.file)) return 'REQUEST_PATH_MISMATCH';
+      const request = reviewRequestLines(body).find(({ line }) => line === finding.line);
+      if (!request) return 'REQUEST_LINE_MISMATCH';
+      const namedPaths = request.text.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g) ?? [];
+      const named = namedPaths.some((file) => file === finding.file || file === `${finding.file}.`);
+      if (request.text === finding.file || !named) return 'REQUEST_PATH_MISMATCH';
       continue;
     }
     return 'FINDING_EVIDENCE_KIND';
@@ -722,7 +725,7 @@ export function supportedVerdictForCase(verdict, dir = 'case') {
 
 export function reviewFor(v, protectedList, judgeOutcome) {
   const blocking = (v.findings ?? []).filter((f) => f.severity !== 'non-blocking');
-  const lines = (fs) => fs.map((f) => `- **${f.severity ?? 'blocking'}** ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\` ` : ''}${f.problem}${f.fix ? ` — fix: ${f.fix}` : ''}`).join('\n');
+  const lines = (fs) => fs.map((f) => `- **${f.severity ?? 'blocking'}** ${f.file ? `\`${f.file}${f.line && f.evidenceKind !== 'MISSING_PATH' ? `:${f.line}` : ''}\` ` : ''}${f.problem}${f.evidenceKind === 'MISSING_PATH' ? ` (PR body line ${f.line})` : ''}${f.fix ? ` — fix: ${f.fix}` : ''}`).join('\n');
   if (protectedList.length) {
     return { event: 'COMMENT', body: `${MARK}\n**Owner review required.** This change touches paths that decide whether work counts as done or that hold credentials; the merge judge does not approve those:\n\n${protectedList.map((f) => `- \`${f}\``).join('\n')}` };
   }

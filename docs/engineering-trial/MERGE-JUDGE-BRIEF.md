@@ -153,7 +153,9 @@ For a blocking finding also return the integer `rule`, `evidenceKind`, and `evid
 `DIFF_LINE` for a changed line: quote the exact full line including its leading `+` or `-`.
 Set `file` and `line` to the path and line on the quoted side of the hunk. Use `MISSING_PATH`
 only for Rule 1 when the PR explicitly requires a file that is absent from the complete changed-file
-list. Copy the complete `text` value from the corresponding `bodyLines` record in the supplied PR metadata, and set `line` to null. The original PR body is also supplied in full. State the smallest
+list. Set `line` to the number of the matching `bodyLines` record and `evidenceExcerpt` to null. The
+judge gate resolves that citation against the full trusted PR body. Do not use a source-file line
+number for `MISSING_PATH`. State the smallest
 concrete repair in `fix`. These fields bind a finding to the case. You must still decide whether
 the evidence establishes the asserted violation and whether the repair addresses it. For a non-blocking
 finding set these three extra fields to null when they do not apply.
