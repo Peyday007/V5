@@ -58,7 +58,7 @@ import { personName } from '../../domain/personName.ts';
 import { viewOf, type WorkstreamView } from '../register/view.ts';
 import type { LinkReading } from '../register/resolve.ts';
 import { rankGoals, type PriorityFacts } from './priority.ts';
-import { listDispatchesForBin } from '../../repos/bins.ts';
+import { getDispatchForBinGeneration } from '../../repos/bins.ts';
 import { REFUSAL_WAIT, surfaceIneligibility, type RoutingRefusal } from '../dispatch/router.ts';
 import { listRoutines } from '../../repos/fleet.ts';
 import { sharedFleetSnapshot, type FleetSnapshot } from '../dispatch/candidates.ts';
@@ -574,8 +574,7 @@ async function surfaceRemedy(
 
 async function dispatchOf(bin: Bin): Promise<GoalWork['dispatch']> {
   if (bin.state !== 'READY' && bin.state !== 'LEASED') return null;
-  const intents = (await listDispatchesForBin(bin.id)).filter((one) => one.leaseGeneration === bin.leaseGeneration);
-  const intent = intents[intents.length - 1];
+  const intent = await getDispatchForBinGeneration(bin.id, bin.leaseGeneration);
   if (!intent) return null;
   const kind = intent.lastErrorKind;
   const refusal = kind && kind in REFUSAL_WAIT ? (kind as RoutingRefusal) : null;
