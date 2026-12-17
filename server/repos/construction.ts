@@ -179,6 +179,12 @@ export async function recordClaimFact(input: {
 /** A fact is current unless another row supersedes it (migration 158); the superseded row is history. */
 const CURRENT = 'NOT EXISTS (SELECT 1 FROM construction_facts s WHERE s.supersedes_fact_id = f.id)';
 
+/** Evidence reads follow the source's latest verdict; operator and dataset facts have separate lineage. */
+const UNCONTESTED = `NOT EXISTS (
+  SELECT 1 FROM research_claims c WHERE c.id = f.source_claim_id
+    AND c.contradiction_state IN ('CONTESTED', 'REFUTED')
+)`;
+
 /**
  * Other projects' current project-level facts of these keys that were filed
  * from a claim, newest first: the rows a Brain-level reader narrows to
@@ -189,7 +195,7 @@ export async function listOtherProjectsClaimFacts(excludeProjectId: string, keys
   const rows = await getDb().all<ConstructionFactRow>(
     `SELECT f.* FROM construction_facts f
       WHERE f.workstream_id IS NULL AND f.project_id <> ? AND f.source_claim_id IS NOT NULL
-        AND f.fact_key IN (${keys.map(() => '?').join(',')}) AND ${CURRENT}
+        AND f.fact_key IN (${keys.map(() => '?').join(',')}) AND ${CURRENT} AND ${UNCONTESTED}
       ORDER BY f.created_at DESC, f.id DESC
       LIMIT ?`,
     [excludeProjectId, ...keys, limit],
@@ -197,7 +203,7 @@ export async function listOtherProjectsClaimFacts(excludeProjectId: string, keys
   return rows.map(mapConstructionFact).filter((f): f is RecordedFact => f !== null);
 }
 
-/** A claim's current fact(s): its original, or the newest re-derivation of it. */
+/** A claim's current filing for lineage and re-derivation, regardless of its evidence verdict. */
 export async function listCurrentClaimFacts(claimId: string): Promise<RecordedFact[]> {
   const rows = await getDb().all<ConstructionFactRow>(`SELECT f.* FROM construction_facts f WHERE f.source_claim_id = ? AND ${CURRENT} ORDER BY f.created_at ASC, f.id ASC`, [claimId]);
   return rows.map(mapConstructionFact).filter((f): f is RecordedFact => f !== null);
@@ -212,18 +218,21 @@ export async function listConstructionFacts(workstreamId: string, projectId: str
   const rows = projectId
     ? await getDb().all<ConstructionFactRow>(
         `SELECT f.* FROM construction_facts f
-          WHERE (f.workstream_id = ? OR (f.workstream_id IS NULL AND f.project_id = ?)) AND ${CURRENT}
+          WHERE (f.workstream_id = ? OR (f.workstream_id IS NULL AND f.project_id = ?))
+            AND ${CURRENT} AND ${UNCONTESTED}
           ORDER BY f.created_at ASC, f.id ASC`,
         [workstreamId, projectId],
       )
-    : await getDb().all<ConstructionFactRow>(`SELECT f.* FROM construction_facts f WHERE f.workstream_id = ? AND ${CURRENT} ORDER BY f.created_at ASC, f.id ASC`, [workstreamId]);
+    : await getDb().all<ConstructionFactRow>(`SELECT f.* FROM construction_facts f WHERE f.workstream_id = ?
+        AND ${CURRENT} AND ${UNCONTESTED} ORDER BY f.created_at ASC, f.id ASC`, [workstreamId]);
   return rows.map(mapConstructionFact).filter((f): f is RecordedFact => f !== null);
 }
 
-/** The project-level facts research established and that are current (none superseded), oldest first. */
+/** Current, uncontested project-level facts, oldest first. */
 export async function listProjectConstructionFacts(projectId: string): Promise<RecordedFact[]> {
   const rows = await getDb().all<ConstructionFactRow>(
-    `SELECT f.* FROM construction_facts f WHERE f.workstream_id IS NULL AND f.project_id = ? AND ${CURRENT} ORDER BY f.created_at ASC, f.id ASC`,
+    `SELECT f.* FROM construction_facts f WHERE f.workstream_id IS NULL AND f.project_id = ?
+      AND ${CURRENT} AND ${UNCONTESTED} ORDER BY f.created_at ASC, f.id ASC`,
     [projectId],
   );
   return rows.map(mapConstructionFact).filter((f): f is RecordedFact => f !== null);
