@@ -132,6 +132,11 @@ describe('ordinary development has a focused runner', () => {
       fs.appendFileSync(path.join(dir, 'package.json'), '\n');
       const root = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
       expect(root).toContain('tests/factoryPermissions.test.ts');
+      // #1880: extracting a workflow step through a helper is not a module import
+      // or a direct readFileSync literal. Its shell integration still must run.
+      fs.appendFileSync(path.join(dir, '.github/workflows/merge-judge.yml'), '\n# touched\n');
+      const workflow = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+      expect(workflow).toContain('tests/releaseMachinery.test.ts');
     } finally {
       execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT, stdio: 'ignore' });
     }
