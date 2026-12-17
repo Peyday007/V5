@@ -12,7 +12,7 @@ import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, inten
 // @ts-expect-error plain JavaScript module without type declarations
 import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
 // @ts-expect-error plain JavaScript module without type declarations
-import { encodeReviewEvidence, hasSupportedReviewEvidence, reviewDiffIntervals, reviewDiffLocators, reviewEvidenceRefusal, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
+import { encodeReviewEvidence, hasSupportedReviewEvidence, reviewDiffIntervals, reviewDiffLocators, reviewEvidenceRefusal, reviewRequestLineLocators, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -847,6 +847,14 @@ describe('binding findings require trusted case evidence', () => {
     expect(reviewEvidenceRefusal(rejection([{ ...changed, line: 8 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
     expect(reviewEvidenceRefusal(rejection([{ ...absent, line: 3 }]), evidence)).toBe('REQUEST_LINE_MISMATCH');
     expect(reviewEvidenceRefusal(rejection([{ ...absent, file }]), evidence)).toBe('MISSING_PATH_PRESENT');
+    const body = 'Existing patch in tests/example.test.ts.\nAdd the required command to package.json.';
+    expect(reviewRequestLineLocators(body)).toEqual([
+      { line: 1, text: 'Existing patch in tests/example.test.ts.', paths: ['tests/example.test.ts'] },
+      { line: 2, text: 'Add the required command to package.json.', paths: ['package.json'] },
+    ]);
+    expect(reviewEvidenceRefusal(rejection([absent]), { ...evidence, body })).toBeNull();
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, line: 1 }]), { ...evidence, body })).toBe('REQUEST_PATH_MISMATCH');
+
 
     expect(reviewFor(supportedVerdictForCase(rejection([changed]), '/nonexistent-judge-case'), [], 'success').event).toBe('COMMENT');
   });

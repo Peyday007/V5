@@ -161,7 +161,7 @@ be partial. The original diff is always supplied. A verbatim `DIFF_LINE` citatio
 `+` or `-`. Do not cite a nearby changed row to support an absent required path. Use `MISSING_PATH`
 only for Rule 1 when the PR explicitly requires a file that is absent from the complete changed-file
 list. Set `line` to the number of the matching `bodyLines` record and `evidenceExcerpt` to null. The
-judge gate resolves that citation against the full trusted PR body. Do not use a source-file line
+judge gate resolves that citation against the full trusted PR body. When present, the record's `paths` show literal path-like text from that same line. The chosen `file` must be named on the cited line. Do not use a source-file line
 number for `MISSING_PATH`. State the smallest
 concrete repair in `fix`. These fields bind a finding to the case. You must still decide whether
 the evidence establishes the asserted violation and whether the repair addresses it. For a non-blocking

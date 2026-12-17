@@ -695,6 +695,20 @@ export function reviewRequestLines(body) {
   return body.split(/\r?\n/).map((line, index) => ({ line: index + 1, text: line.trim() })).filter(({ text }) => text);
 }
 
+function reviewPathTokens(text) {
+  return text.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g) ?? [];
+}
+
+/** Point out literal path-like text without deciding what the PR requires. */
+export function reviewRequestLineLocators(body) {
+  return reviewRequestLines(body).map((record) => {
+    const paths = [...new Set(reviewPathTokens(record.text)
+      .map((token) => token.replace(/\.$/, ''))
+      .filter((token) => /\//.test(token) || /[A-Za-z0-9]\.[A-Za-z0-9]/.test(token)))];
+    return paths.length ? { ...record, paths } : record;
+  });
+}
+
 /** Identify the first unsupported predicate using fixed labels only. */
 export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
   if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !files.length) return 'INCOMPLETE_CASE';
@@ -729,7 +743,7 @@ export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
       if (files.includes(finding.file)) return 'MISSING_PATH_PRESENT';
       const request = reviewRequestLines(body).find(({ line }) => line === finding.line);
       if (!request) return 'REQUEST_LINE_MISMATCH';
-      const namedPaths = request.text.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g) ?? [];
+      const namedPaths = reviewPathTokens(request.text);
       const named = namedPaths.some((file) => file === finding.file || file === `${finding.file}.`);
       if (request.text === finding.file || !named) return 'REQUEST_PATH_MISMATCH';
       continue;
