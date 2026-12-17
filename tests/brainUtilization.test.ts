@@ -3,7 +3,7 @@
  * read from its own scheduler's counts, and capacity left idle beside waiting
  * work is recorded once per window and continued through that pool's own path.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -38,6 +38,34 @@ async function launchableIdea(title: string): Promise<string> {
 }
 
 describe('every pool is read, and idle capacity beside waiting work is acted on', () => {
+  it('reports only saved targets for configured free-lane slots and leaves active handlers unknown in this process', async () => {
+    const savedAt = '2026-12-09T09:00:00.000Z';
+    vi.stubEnv('BRAIN_CHEAP_LLM_URL', 'https://configured.example.invalid');
+    vi.stubEnv('BRAIN_CHEAP_LLM_MODELS', 'current,first-start');
+    vi.stubEnv('BRAIN_RUNPOD_MODE', 'off');
+    try {
+      const db = getDb();
+      await db.run(
+        'INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)',
+        ['current', 8, 10, savedAt, 'controller held', 'retired', 64, 64, savedAt, 'old controller'],
+      );
+
+      const pool = (await brainUtilization()).find((one) => one.pool === 'FREE_LANE');
+      expect(pool?.freeLane).toEqual({
+        activeHandlers: null,
+        unexpiredLeases: 0,
+        targetBasis: 'PERSISTED',
+        slots: [
+          { name: 'current', target: 8, savedAt, previousPeakAttempts: null, reason: 'controller held' },
+          { name: 'first-start', target: null, savedAt: null, previousPeakAttempts: null, reason: null },
+        ],
+      });
+      expect(pool?.because).not.toContain('retired');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reads research slots from the grants, the holds and the launchable ideas', async () => {
     await createGoal({
       projectId,

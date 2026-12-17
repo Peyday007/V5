@@ -267,6 +267,20 @@ export interface PoolReading {
   capacity: number;
   idle: boolean;
   because: string;
+  freeLane?: FreeLaneObservation;
+}
+
+interface FreeLaneObservation {
+  activeHandlers: number | null;
+  unexpiredLeases: number | null;
+  targetBasis: 'LAST_CONTROL_STEP' | 'PERSISTED';
+  slots: Array<{
+    name: string;
+    target: number | null;
+    savedAt: string | null;
+    previousPeakAttempts: number | null;
+    reason: string | null;
+  }>;
 }
 
 /**
@@ -276,7 +290,10 @@ export interface PoolReading {
  */
 async function freeLanePool(now: Date): Promise<PoolReading | null> {
   const { lastControlReading, adaptivePoolRunning, waitingNow, readCapacity } = await import('../freeLane/capacity.ts');
-  const reading = adaptivePoolRunning() ? lastControlReading() : null;
+  const serving = adaptivePoolRunning();
+  const reading = serving ? lastControlReading() : null;
+  const { itemMeters } = await import('../freeLane/itemMeter.ts');
+  let observation: FreeLaneObservation;
   let waiting: number;
   let running: number;
   let capacity: number;
@@ -287,6 +304,15 @@ async function freeLanePool(now: Date): Promise<PoolReading | null> {
     capacity = reading.models.reduce((sum, one) => sum + one.target, 0);
     // The model that answers each slot, not only its label: a GPU slot served by its fallback says so.
     detail = reading.models.map((one) => `${one.route ?? one.model}: ${one.busy}/${one.target} (${one.reason})`).join('; ');
+    observation = {
+      activeHandlers: itemMeters.size,
+      unexpiredLeases: null,
+      targetBasis: 'LAST_CONTROL_STEP',
+      slots: reading.models.map((one) => ({
+        name: one.route ?? one.model, target: one.target, savedAt: null,
+        previousPeakAttempts: one.busy, reason: one.reason,
+      })),
+    };
   } else {
     const targets = await readCapacity();
     if (targets.length === 0) return null;
@@ -298,7 +324,18 @@ async function freeLanePool(now: Date): Promise<PoolReading | null> {
     );
     running = Number(leased?.n ?? 0);
     capacity = targets.reduce((sum, one) => sum + one.target, 0);
-    detail = targets.map((one) => `${one.model}: target ${one.target} (${one.reason})`).join('; ');
+    const { laneConfig } = await import('../cheap/lane.ts');
+    const byModel = new Map(targets.map((one) => [one.model, one]));
+    observation = {
+      activeHandlers: serving ? itemMeters.size : null,
+      unexpiredLeases: running,
+      targetBasis: 'PERSISTED',
+      slots: [...new Set(laneConfig()?.models ?? [])].map((name) => {
+        const saved = byModel.get(name);
+        return { name, target: saved?.target ?? null, savedAt: saved?.updatedAt ?? null, previousPeakAttempts: null, reason: saved?.reason ?? null };
+      }),
+    };
+    detail = observation.slots.map((one) => `${one.name}: saved target ${one.target ?? 'unknown'}${one.savedAt ? ` as of ${one.savedAt} (${one.reason})` : ''}`).join('; ');
   }
   const idle = waiting > 0 && running === 0 && capacity > 0;
   return {
@@ -307,6 +344,7 @@ async function freeLanePool(now: Date): Promise<PoolReading | null> {
     running,
     capacity,
     idle,
+    freeLane: observation,
     because: idle
       ? `${waiting} research item(s) waiting and none of ${capacity} free-lane slot(s) busy`
       : detail.slice(0, 400) || 'no models',

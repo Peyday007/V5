@@ -1442,6 +1442,19 @@ async function main(): Promise<void> {
       const { brainUtilization, watchUtilization } = await import('../server/services/engineering/watchdog.ts');
       const pools = command === 'run' ? (await watchUtilization({})).pools : await brainUtilization();
       for (const one of pools) {
+        if (one.freeLane) {
+          const { activeHandlers, unexpiredLeases, targetBasis, slots } = one.freeLane;
+          console.log(`  FREE_LANE       waiting ${one.waiting}  active handlers ${activeHandlers ?? 'unknown'}  unexpired leases ${unexpiredLeases ?? 'unobserved'}  effective capacity unknown  sustained concurrency unknown`);
+          if (one.idle) console.log(`    Watchdog: ${one.because}`);
+          if (slots.length === 0) console.log('    No configured free-lane slots observed in this process');
+          for (const slot of slots) {
+            const target = targetBasis === 'PERSISTED' ? 'saved target' : 'last control target';
+            const savedAt = slot.savedAt ? ` as of ${slot.savedAt}` : '';
+            const peak = slot.previousPeakAttempts === null ? '' : `, previous step peak slot attempts ${slot.previousPeakAttempts}`;
+            console.log(`    ${slot.name}: ${target} ${slot.target ?? 'unknown'}${savedAt}${peak}${slot.reason ? ` (${slot.reason.slice(0, 160)})` : ''}`);
+          }
+          continue;
+        }
         console.log(
           `  ${one.pool.padEnd(15)} waiting ${String(one.waiting).padStart(5)}  running ${String(one.running).padStart(4)}  capacity ${String(one.capacity).padStart(4)}  ${one.idle ? 'IDLE BESIDE WORK' : 'ok'}  ${one.because.slice(0, 160)}`,
         );
