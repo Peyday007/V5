@@ -303,6 +303,36 @@ describe('the repair loop', () => {
     expect(it[2]!.stopped).toBe('NO_CRITICAL');
   });
 
+  it('labels a critical finding on an unchanged revision as an observation', async () => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const detail = 'No reviewer signs off the chapters';
+    const { model } = lane({
+      revise: () => 'broken',
+      critic: (round) => [{ strategy: 'S1', kind: 'OTHER', severity: round === 1 ? 'MAJOR' : 'CRITICAL', detail }],
+    });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: async () => [] }))!.reading;
+    expect(s1(reading)).toMatchObject({ original: s1(reading).strategy });
+    expect(reading.critique).toMatchObject([
+      { round: 1, findings: expect.arrayContaining([expect.objectContaining({ detail, severity: 'MAJOR' })]) },
+      { round: 2, findings: expect.arrayContaining([expect.objectContaining({ detail, severity: 'CRITICAL' })]) },
+      { round: 3, findings: expect.arrayContaining([expect.objectContaining({ detail, severity: 'CRITICAL' })]) },
+    ]);
+    const iterations = iterationsOf(reading);
+    expect(iterations[1]).toMatchObject({ fixed: [], introduced: [{ kind: 'OTHER', detail }] });
+
+    const { planningReport } = await import('../server/services/planning/planningMeter.ts');
+    const report = await planningReport(id, now, { poolReadBoundMs: 10 });
+    expect(report.objectiveLoop).toMatchObject({
+      readingId: reading.id,
+      iterations,
+      defectDeltaBasis: {
+        fixed: 'Previously critical finding keys absent from the new observations.',
+        introduced: 'New critical finding keys, including newly reported, escalated or reclassified findings.',
+        attribution: 'Causation by a revision is unknown.',
+      },
+    });
+  }, 120_000);
+
   it('shows the next writer which deterministic checks changed in its own repair', async () => {
     const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
     const { model, calls } = lane({ revise: (round) => round === 2 ? 'late' : 'fixed' });
