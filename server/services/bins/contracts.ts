@@ -534,20 +534,6 @@ export async function readSurfaceProbe(bin: Bin): Promise<SurfaceProbeReading[]>
 /* ------------------------------------------------------------------------- */
 
 /**
- * A proposed decomposition, judged by the validator that will have to install it.
- *
- * The structural check alone would be almost worthless here: a plan is refused for
- * an unknown field, an invented verification command, a path outside the approved
- * scope, a dependency cycle or a mandatory condition no unit serves, and a worker
- * told only "that was not an object" would have to guess which. So the evaluator
- * runs `validatePlan` — the same function that installs it — and hands the
- * worker its reasons verbatim.
- *
- * `RETRY` rather than `HUMAN` for every refusal: a plan is a proposal, and a
- * worker that read the repository can propose a better one. Only a campaign whose
- * contract has vanished is a decision for a person.
- */
-/**
  * Read a submitted plan the way a worker is likely to have written it.
  *
  * Exactly three wrappings are undone, each one a thing models add around JSON
@@ -595,6 +581,20 @@ export function readSubmittedPlan(raw: string): { ok: true; value: unknown } | {
   return { ok: false, error: firstError ?? 'the value is empty' };
 }
 
+/**
+ * A proposed decomposition, judged by the validator that will have to install it.
+ *
+ * The structural check alone would be almost worthless here: a plan is refused for
+ * an unknown field, an invented verification command, a path outside the approved
+ * scope, a dependency cycle or a mandatory condition no unit serves, and a worker
+ * told only "that was not an object" would have to guess which. So the evaluator
+ * runs `validatePlan` — the same function that installs it — and hands the
+ * worker its reasons verbatim.
+ *
+ * `RETRY` rather than `HUMAN` for every refusal: a plan is a proposal, and a
+ * worker that read the repository can propose a better one. Only a campaign whose
+ * contract has vanished is a decision for a person.
+ */
 async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
   const { validatePlan } = await import('../factory/planner.ts');
   const { getCampaign, getChangeRequest } = await import('../../repos/factory.ts');

@@ -194,3 +194,19 @@ describe('readSubmittedPlan', () => {
     expect(readSubmittedPlan('   ').ok).toBe(false);
   });
 });
+
+describe('FACTORY_PLAN_V1 source layout', () => {
+  it('keeps each docblock directly above the function it documents', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../server/services/bins/contracts.ts', import.meta.url), 'utf8');
+    // The evaluator's own docblock must be immediately followed by the evaluator,
+    // not by another function's docblock.
+    expect(source).toMatch(
+      /contract has vanished is a decision for a person\.\n \*\/\nasync function evaluateFactoryPlan\(/,
+    );
+    expect(source).toMatch(
+      /worker is told what is wrong with what it sent\.\n \*\/\nexport function readSubmittedPlan\(/,
+    );
+    expect(source).not.toMatch(/\*\/\n\/\*\*\n \* Read a submitted plan/);
+  });
+});
