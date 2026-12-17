@@ -36,7 +36,7 @@ import { cardFact } from '../../repos/cashCardFacts.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
-import { diveOwnsItsQuestions } from '../cash/operate.ts';
+import { diveOwnsItsQuestions, exposureQuestionUnanswerable } from '../cash/operate.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
@@ -129,19 +129,22 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 export async function attemptHistory(opportunityId: string, field: string, key: string) {
   const { getDb } = await import('../../db/database.ts');
   const db = getDb();
+  // One quantity, every key it is raised under: a question on the capital alias is an attempt on the exposure, and back.
+  const fields = quantityFields(field);
   const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
-    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key = ?)`,
-    [opportunityId, key, `FIELD:${field}`],
+    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key IN (${fields.map(() => '?').join(', ')}))`,
+    [opportunityId, key, ...fields.map((f) => `FIELD:${f}`)],
   );
   const recorded = new Map<string, ResearchMethod>();
   for (const e of await cashEventsOfKind(opportunityId, RESEARCH_ATTEMPT_EVENT)) {
     const d = e.detail as { needId?: unknown; method?: unknown };
     if (typeof d.needId === 'string' && RESEARCH_METHODS.includes(d.method as ResearchMethod)) recorded.set(d.needId, d.method as ResearchMethod);
   }
-  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
+  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null; byThisPass: boolean }> = [];
   for (const n of needs) {
     const ending = await attemptEnding(n.candidate_id);
-    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+    // `byThisPass`: raised here, in this pass's words (it recorded the attempt); otherwise another path's question.
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id, byThisPass: recorded.has(n.id) });
   }
   const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
@@ -158,8 +161,10 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
         )
       ).map((c) => ({ id: c.id, at: c.created_at }))
     : [];
-  const fact = await cardFact(opportunityId, field);
-  if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  for (const f of fields) {
+    const fact = await cardFact(opportunityId, f);
+    if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  }
   return { attempts, evidence };
 }
 
@@ -207,7 +212,34 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
   ],
   ECONOMICS: [
     { field: 'directCosts', ask: 'Find the published costs of delivering one sale: tools, materials, fees, subcontracted work, shipping — and the recurring costs that continue while the offer runs (subscriptions, platform fees, service still owed to the buyer).' },
-    { field: 'requiredCapital', ask: 'State the most money that goes out before any comes back for one sale, and when it goes out.' },
+    /*
+     * The peak cash out is asked as `exposure`, the card's load-bearing field (card.ts, owner BRAIN_RESEARCH), whose answer
+     * lands on `peak_funding_cents` (answers.ts COLUMN). It was asked as `requiredCapital` — a field Brain *proposes* from
+     * the published direct costs (validation.ts) and that has no column — so no research answer could ever reach the
+     * exposure, every FIELD:exposure need stayed open, and attemptHistory (keyed on FIELD:<field>) never saw those needs
+     * (ORIGINATED:UNMET_NEED:field-exposure, 85 of 356 openings blocked on it).
+     *
+     * The ask opens with the card's own question verbatim (card.ts `exposure.task`, the text every FIELD:exposure need
+     * carries), so the need and the research put to it are one question. Most openings blocked on it are ones where
+     * nothing goes out before payment — an employment role, a bug bounty, a submission paid on acceptance — and the
+     * answer that settles those is a sourced zero: a published page showing the seller pays nothing to apply, submit or
+     * take part (answers.ts `figureFor` reads "USD 0" as 0 cents). The ask therefore names zero as an answer, sourced
+     * like any other figure, and never asks for payment terms where nothing goes out — the peak is the most negative
+     * point of the cumulative cash curve (Lehmann), and with no outflow there is no negative point to time. Where money
+     * does go out first, the terms that decide when it comes back are what set the peak, so they are asked for then.
+     * A zero must still rest on a source that shows there is no upfront cost; an unsourced zero is not an answer.
+     */
+    {
+      field: 'exposure',
+      ask:
+        'State the maximum cash out before the money is usable. For one sale, engagement, application or submission, find ' +
+        'what the seller must pay before being paid — materials or stock, subcontractors, tools, entry, listing, platform or ' +
+        'application fees, acquisition spend — each with its source and date. If the published terms show nothing is paid ' +
+        'up front (an employer hiring, a bounty or submission paid on acceptance, a free listing), the answer is 0 in the ' +
+        'opening’s currency: quote the page that shows no fee or purchase is required. If money does go out first, say when ' +
+        'it leaves and the published payment terms that decide when money comes back (deposit, milestone or progress payments, ' +
+        'net days, payout holds, retention), then give the peak as one figure in the opening’s currency.',
+    },
   ],
   MARKET_VOLUME: [
     {
@@ -258,6 +290,53 @@ export function linkOfField(field: string): ChainLink | null {
 }
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
 
+/** The question research is put for a field, or null for a field this pass never asks (pure). */
+export function askFor(field: string): string | null {
+  return ASK_BY_FIELD.get(askedField(field))?.ask ?? null;
+}
+
+/**
+ * A field a plan reading may name that research answers under another field: the plan's capital condition
+ * (`requiredCapital`, revisionForecast.ts CARD_FIELD) is the peak cash out, which research asks — once per opening — as
+ * `exposure`.
+ */
+const ASKED_AS: Readonly<Record<string, string>> = Object.freeze({ requiredCapital: 'exposure' });
+
+/** The field research asks for a field a plan, a pathway or a priority names (pure). */
+export function askedField(field: string): string {
+  return ASKED_AS[field] ?? field;
+}
+
+/**
+ * Every card key one quantity is recorded under, the asked field first (pure). The peak cash out is asked as `exposure`,
+ * but other paths still raise it — and research still answers it — as `requiredCapital` (revisionForecast.ts CARD_FIELD,
+ * researchOperation.ts's funnel, pathways.ts, the engine card's researchable fields), and goalScenario.ts reads an
+ * evidenced `requiredCapital` as research's capital over a route's own unevidenced `peak_funding_cents`. Read through one
+ * key, a question under the other was a second open attempt on the same quantity, and an answer under the other was
+ * asked again as if nothing had established it (finding F5, field-exposure attempt 3).
+ */
+export function quantityFields(field: string): string[] {
+  const asked = askedField(field);
+  return [asked, ...Object.keys(ASKED_AS).filter((alias) => ASKED_AS[alias] === asked)];
+}
+
+/**
+ * The fact that establishes a field's quantity under any of its keys — a source's or a person's, never Brain's own
+ * proposal — or null (reads the card). The asked key is preferred; an alias counts only when the asked key holds none.
+ */
+export async function establishedFact(opportunityId: string, field: string) {
+  for (const f of quantityFields(field)) {
+    const fact = await cardFact(opportunityId, f);
+    if (fact && fact.value !== null && fact.kind !== 'RECOMMENDATION') return { field: f, fact };
+  }
+  return null;
+}
+
+/** Every field this pass can ask, with the link it establishes (pure): what its answers must be able to land on. */
+export function researchFields(): { link: ChainLink; field: string }[] {
+  return Object.entries(FIELDS_FOR).flatMap(([link, asks]) => (asks ?? []).map((a) => ({ link: link as ChainLink, field: a.field })));
+}
+
 /**
  * The card fields the adopted plan's research priority asks of one opening
  * (C-9): its `plan:` conditions decided RESEARCH_FIRST. Each goes through the
@@ -268,10 +347,105 @@ export function planFieldsFor(reading: Pick<PlanReading, 'researchPriority'>, op
   return [
     ...new Set(
       (reading.researchPriority ?? [])
-        .filter((one) => one.variable.startsWith('plan:') && one.opportunityId === opportunityId && one.decision === 'RESEARCH_FIRST' && one.field && ASK_BY_FIELD.has(one.field))
-        .map((one) => one.field!),
+        .filter((one) => one.variable.startsWith('plan:') && one.opportunityId === opportunityId && one.decision === 'RESEARCH_FIRST' && one.field && ASK_BY_FIELD.has(askedField(one.field)))
+        .map((one) => askedField(one.field!)),
     ),
   ];
+}
+
+/**
+ * Fields whose card task cannot produce an answer that lands, so this pass's words replace a card question's wherever
+ * one is still queued — on every opening, not only the ones a goal reading considers. `exposure`: the card asks "State
+ * the maximum cash out before the money is usable.", which produced no figure on 85 of 356 openings
+ * (ORIGINATED:UNMET_NEED:field-exposure); the peak cash out is read from the outflows' timing and the payment terms
+ * (Lehmann), and this pass asks for exactly those — and names a sourced zero where nothing goes out before payment.
+ */
+export const RESEARCH_WORDING_GOVERNS: ReadonlySet<string> = new Set(['exposure']);
+/** At most this many queued card questions are reworded per pass, so one pass's writes stay bounded. */
+export const MAX_REWORDED_PER_PASS = 50;
+
+/**
+ * Reword every queued card question on a RESEARCH_WORDING_GOVERNS field in this project (repair F3).
+ *
+ * The goal pass reaches only the openings its reading considers, so the 86 openings blocked on FIELD:exposure kept the
+ * card's words. A question qualifies when it is OPEN under the card's own key (`questionKey`, what operate.ts raises),
+ * blocked on `FIELD:<field>`, not yet picked up by research (no idea: nothing ran, so nothing is lost), and was not
+ * raised by this pass. It is withdrawn and raised again under the same key and blocker in this pass's words, with the
+ * method `nextApproach` picks from the attempts already made on that link — so no capacity is added, no strategy is
+ * repeated, and an exhausted link is left as it is. A question research already holds is never touched.
+ */
+export async function rewordQueuedQuestions(input: { projectId: string; dryRun?: boolean; note?: (line: string) => void }): Promise<string[]> {
+  const note = input.note ?? (() => {});
+  const raised: string[] = [];
+  const open = await listNeeds({ projectId: input.projectId, states: ['OPEN'] });
+  for (const need of open) {
+    if (raised.length >= MAX_REWORDED_PER_PASS) break;
+    if (!need.opportunityId || need.candidateId || !need.blockerKey?.startsWith('FIELD:')) continue;
+    const field = need.blockerKey.slice('FIELD:'.length);
+    const ask = ASK_BY_FIELD.get(field);
+    if (!ask || !RESEARCH_WORDING_GOVERNS.has(field)) continue;
+    const key = questionKey(need.opportunityId, field);
+    if (need.requestKey !== key) continue;
+    const history = await attemptHistory(need.opportunityId, field, key);
+    if (history.attempts.some((a) => a.needId === need.id && a.byThisPass)) continue;
+    const opportunity = await getOpportunity(need.opportunityId);
+    if (!opportunity || diveOwnsItsQuestions(opportunity)) continue;
+    // The question reconcileDiscoverableGaps withdraws is not raised again here (noExposureToAsk).
+    const noExposure = noExposureToAsk(opportunity, field);
+    if (noExposure) {
+      note(`${opportunity.title.slice(0, 60)} ${field}: not reworded — ${noExposure}`);
+      continue;
+    }
+    // Already on the card under any key the quantity is recorded as (an evidenced `requiredCapital` is the exposure): nothing to ask.
+    if (await establishedFact(opportunity.id, field)) continue;
+    const approach = nextApproach(history.attempts, history.evidence);
+    if (!approach.method) {
+      note(`${opportunity.title.slice(0, 60)} ${field}: card question left as it is — ${approach.why}`);
+      continue;
+    }
+    const lastReason = [...history.attempts].filter((a) => a.endedAt).sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : 1)).pop()?.reason ?? null;
+    const nextStep = stepFor(ask.ask, approach, lastReason);
+    if (input.dryRun) {
+      note(`${opportunity.title.slice(0, 60)} ${field}: would reword the queued card question (${approach.method})`);
+      continue;
+    }
+    const closed = await closeNeed({
+      needId: need.id,
+      to: 'WITHDRAWN',
+      resolution: `Replaced before any research ran by the path question on the same field, under the same key: ${approach.why}.`,
+      actorUserId: 'BRAIN',
+    });
+    if (!closed.ok) continue;
+    const again = await raiseNeed({
+      projectId: input.projectId,
+      opportunityId: opportunity.id,
+      actorRef: 'BRAIN',
+      blockedAction: need.blockedAction,
+      whyItMatters: need.whyItMatters,
+      recommendedPath: nextStep,
+      setupEffort: need.setupEffort,
+      nextStep,
+      completionCondition: need.completionCondition ?? `The ${field} is recorded on this card.`,
+      blocksState: need.blocksState,
+      requestKey: key,
+      blockerKey: parseBlockerKey(`FIELD:${field}`),
+    });
+    if (!again.ok) {
+      note(`${opportunity.title.slice(0, 60)} ${field}: reworded question refused — ${again.reason}`);
+      continue;
+    }
+    raised.push(again.value.id);
+    await recordCashEvent({
+      projectId: input.projectId,
+      opportunityId: opportunity.id,
+      kind: RESEARCH_ATTEMPT_EVENT,
+      actorRef: 'BRAIN',
+      summary: `Research on the ${field} (${approach.method}): the queued card question, in the path question's words`,
+      detail: { needId: again.value.id, field, link: linkOfField(field), method: approach.method, evidenceDigest: approach.digest, evidenceItems: history.evidence.length, tried: approach.tried, newEvidence: approach.newEvidence, why: approach.why, replacedNeedId: need.id },
+    });
+    note(`${opportunity.title.slice(0, 60)} ${field}: queued card question reworded (${approach.method})`);
+  }
+  return raised;
 }
 
 /**
@@ -342,6 +516,8 @@ export async function researchGoalPaths(input: {
     }) as unknown as (typeof weighed)[number]),
   ];
   const ids = new Set(considered.map((one) => one.opportunityId));
+  // Every opening blocked on a field whose card words cannot be answered, not only those this reading considers.
+  await rewordQueuedQuestions({ projectId: input.projectId, dryRun: input.dryRun, note });
   const open = await listNeeds({ projectId: input.projectId, states: ['OPEN'] });
   const keys = new Set(open.map((one) => one.requestKey).filter((one): one is string => !!one));
   /*
@@ -384,7 +560,7 @@ export async function researchGoalPaths(input: {
    * change the choice go first, largest value first.
    */
   const priority = new Map<string, NonNullable<PlanReading['researchPriority']>[number]>();
-  for (const one of input.reading.researchPriority ?? []) if (one.opportunityId && one.field) priority.set(`${one.opportunityId}:${one.field}`, one);
+  for (const one of input.reading.researchPriority ?? []) if (one.opportunityId && one.field) priority.set(`${one.opportunityId}:${askedField(one.field)}`, one);
   const valueOf = (id: string) => Math.max(0, ...[...priority.values()].filter((one) => one.opportunityId === id && one.decision === 'RESEARCH_FIRST').map((one) => one.value));
   /*
    * The reasoning loop (§93): pathways whose unknowns could move the plan go
@@ -400,7 +576,7 @@ export async function researchGoalPaths(input: {
   }
   const movesOf = new Map<string, { field: string; mustHit: string }[]>();
   for (const pathway of input.reading.pathways?.pathways ?? []) {
-    const asks = pathway.moves.filter((move) => move.action === 'RESEARCH' && move.field && move.mustHit).map((move) => ({ field: move.field!, mustHit: move.mustHit! }));
+    const asks = pathway.moves.filter((move) => move.action === 'RESEARCH' && move.field && move.mustHit).map((move) => ({ field: askedField(move.field!), mustHit: move.mustHit! }));
     if (asks.length > 0) movesOf.set(pathway.opportunityId, asks);
   }
   if (swing.size > 0 || priority.size > 0) {
@@ -504,12 +680,19 @@ export async function researchGoalPaths(input: {
         note(`${one.title.slice(0, 60)} ${field}: not asked — ${measured.decision.toLowerCase().replace(/_/g, ' ')}: ${measured.reason}`);
         continue;
       }
+      const noExposure = noExposureToAsk(opportunity, field);
+      if (noExposure) {
+        note(`${one.title.slice(0, 60)} ${field}: not asked — ${noExposure}`);
+        continue;
+      }
       let key = questionKey(opportunity.id, field);
       let nextStep = ask;
       // Already established from a source or by a person: asking again would
       // be settled the instant it was raised and re-raised on the next read.
-      const known = await cardFact(opportunity.id, field);
-      if (known && known.value !== null && known.kind !== 'RECOMMENDATION') {
+      // Under any key the quantity is recorded as: an evidenced `requiredCapital` is the exposure research already answered.
+      const established = await establishedFact(opportunity.id, field);
+      const known = established?.fact ?? null;
+      if (known) {
         /*
          * …unless the plan under review still estimates a quantity this field stands for: then the recorded fact did
          * not establish that quantity (it is broader, or about another population, place or time), and the exact
@@ -535,12 +718,25 @@ export async function researchGoalPaths(input: {
       const openAttempts = history.attempts.filter((a) => a.state === 'OPEN');
       let waiting = false;
       let lastReason: string | null = null;
+      const replaced = new Set<string>();
       for (const a of openAttempts) {
         // Asked again only when that research ended without an answer a while ago (production held 161 such questions
         // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again).
         const ended = await endedWithoutAnswer(a.candidateId, now);
         if (ended) {
           lastReason = ended.reason;
+          continue;
+        }
+        /*
+         * Another path's question under this very key that no research has picked up yet (no idea, so nothing ran):
+         * it is replaced by this pass's question, never waited on. This pass and operate.ts share `questionKey` and
+         * `FIELD:<field>`, so waiting on it meant the card's words ("State the maximum cash out before the money is
+         * usable.") were the only ones ever researched and this pass's — the payments, their timing, the payment terms
+         * — never reached the work (ORIGINATED:UNMET_NEED:field-exposure, repair F3). Nothing ran, so nothing is lost
+         * and no method counts as tried; the replacement keeps the key and the blocker, so it is still one question.
+         */
+        if (!a.candidateId && !a.byThisPass && a.requestKey === key) {
+          replaced.add(a.needId);
           continue;
         }
         const alive = await researchAlive(a.candidateId);
@@ -565,7 +761,9 @@ export async function researchGoalPaths(input: {
         const closed = await closeNeed({
           needId: a.needId,
           to: 'WITHDRAWN',
-          resolution: `Its research ended without an answer (${lastReason ?? 'no reason recorded'}); asked again: ${approach.why}.`,
+          resolution: replaced.has(a.needId)
+            ? `Replaced before any research ran by the goal's path question on the same field, under the same key: ${approach.why}.`
+            : `Its research ended without an answer (${lastReason ?? 'no reason recorded'}); asked again: ${approach.why}.`,
           actorUserId: 'BRAIN',
         });
         if (!closed.ok) withdrawn = false;
@@ -574,12 +772,7 @@ export async function researchGoalPaths(input: {
       keys.delete(key);
       if (!lastReason) lastReason = [...history.attempts].filter((a) => a.endedAt).sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : 1)).pop()?.reason ?? null;
       // Built on this pass's own step (the plain ask, or the plan's exact estimated quantity under its own key).
-      nextStep =
-        approach.method === 'DIRECT'
-          ? approach.newEvidence.length
-            ? `${nextStep} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
-            : nextStep
-          : differentMethod(nextStep, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it');
+      nextStep = stepFor(nextStep, approach, lastReason);
       if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
       if (input.dryRun) {
         note(`${one.title.slice(0, 60)} ${field}: would ask`);
@@ -675,12 +868,38 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
 }
 
 /**
- * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
+ *
+ * A DONE mission's question belongs to the application pass (`applyResearchAnswers`) while it can still settle it — and
+ * that pass runs on every tick, so a question still open a full REASK_AFTER_MS after its mission finished is one whose
+ * findings did not settle it. It used to be left to that pass for ever (repair F3: a finished exposure question sat
+ * open beside its DONE mission and was never asked again), which read as research in progress while nothing ran. It is
+ * asked again like any other ended attempt, by a different method (`nextApproach` counts the finished one as tried).
  */
 async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
+  if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
   return { reason: ending.reason };
+}
+
+/**
+ * Why this pass must not ask an opening's exposure, or null (pure). operate.ts `reconcileDiscoverableGaps` withdraws an
+ * exposure question whose opening's own fact says there is no figure to find (`exposureQuestionUnanswerable`); asking
+ * it here regardless raised a fresh need and a RESEARCH_ATTEMPT_EVENT on every pass, each withdrawn by the next
+ * reconcile, without end (field-exposure attempt 3, review finding F1-raise-withdraw-loop). One rule decides both.
+ */
+export function noExposureToAsk(opportunity: Parameters<typeof exposureQuestionUnanswerable>[0], field: string): string | null {
+  if (askedField(field) !== 'exposure') return null;
+  return exposureQuestionUnanswerable(opportunity);
+}
+
+/** The words of an asking: the plain step for a first or newly evidenced attempt, otherwise the changed method (pure). */
+function stepFor(step: string, approach: { method: ResearchMethod | null; newEvidence: string[] }, lastReason: string | null): string {
+  if (approach.method === 'DIRECT') {
+    return approach.newEvidence.length
+      ? `${step} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
+      : step;
+  }
+  return differentMethod(step, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it');
 }

@@ -696,6 +696,53 @@ export function signalQuestionsUnanswerable(
 }
 
 /**
+ * Why the exposure question has no figure research can find for this opening,
+ * or null when it may still have one.
+ *
+ * ORIGINATED:UNMET_NEED:field-exposure (attempt 3, finding F1, repair F2):
+ * the exposure question was already raised under `question:<opp>:exposure`
+ * with a column to land on (answers.ts `COLUMN.exposure`). Two of production's
+ * recorded classes carry no transaction at all — a definition ("Shared
+ * services is the consolidation of …") and a bare market statistic ("The
+ * United States has over 600 active group purchasing organizations.") — so
+ * asking again returns prose, never a figure, and holds a research slot for
+ * ever. Those are withdrawn here.
+ *
+ * An opening whose payer pays for work done (a named employer's role, a bug
+ * bounty, paid submissions) is NOT withdrawn. Its question has an answer —
+ * a sourced zero, "nothing is paid up front" — and the owner of how that
+ * question is put to research is path research (goals/pathResearch.ts, the
+ * exposure ask), which asks for exactly that zero and lands it on
+ * `peak_funding_cents`. Withdrawing those here was a second, contradictory
+ * answer to the same class (repair F2): it left the card null and the opening
+ * blocked on the very need path research resolves.
+ *
+ * The rule withdraws the question; it never answers it. The exposure stays
+ * null on the card, so readiness, the margin and every gate that needs a
+ * bounded exposure read exactly as before — nothing is lowered. A fact that
+ * also names money going out first (materials, inventory, a fee, a deposit, a
+ * bond …) keeps its question, because that outflow is a figure to find. Pure.
+ */
+const DEFINITION =
+  /(?:^|[.;]\s+)[A-Z][^.;:]{0,80}?\s(?:is|are)\s+(?:defined as\b|the\s+(?:consolidation|practice|process|act|use|study|discipline)\s+of\b)|\brefers to\b/;
+const BARE_STATISTIC =
+  /^\s*(?:(?:The\s+)?(?:[A-Z][\w.]*\s+){1,4}(?:has|have|had)|There\s+(?:are|were|is))\s+(?:over|more than|about|around|approximately|nearly|almost|roughly|some|at least)?\s*\d[\d,.]*\s*(?:%|percent|thousand|million|billion)?\s+[a-z]/;
+const MONEY_GOES_OUT =
+  /\b(?:inventory|materials?|equipment|upfront|up-front|deposit|fees?|bond(?:ed|ing)?|insurance|wholesale|stock(?:ing)?|purchase|procure(?:ment)?|subcontract(?:or|ors|ing)?|payroll|retention|advance)\b/i;
+
+export function exposureQuestionUnanswerable(
+  opportunity: Pick<CashOpportunity, 'title' | 'peakFundingCents'>,
+): string | null {
+  if (opportunity.peakFundingCents !== null) return null;
+  const text = opportunity.title;
+  if (MONEY_GOES_OUT.test(text)) return null;
+  if (DEFINITION.test(text) || (BARE_STATISTIC.test(text) && !NAMES_A_PAYER.test(text) && !BUYER_SPEND.test(text))) {
+    return 'it is a definition or a market statistic, which names no transaction with money going out';
+  }
+  return null;
+}
+
+/**
  * Whether an open question need asks something its opening's own fact rules
  * out, read the way the raising pass reads it (a SIGNAL opening only). Used at
  * the launch, so a need raised before the rule existed is not turned into work.
@@ -705,6 +752,11 @@ async function needQuestionUnanswerable(
   opportunity: CashOpportunity,
   need: Pick<CashNeed, 'requestKey'>,
 ): Promise<string | null> {
+  // The exposure rule reads the opening's own fact, whatever its tier (field-exposure F1).
+  if (need.requestKey === questionKey(opportunity.id, 'exposure')) {
+    const noExposure = exposureQuestionUnanswerable(opportunity);
+    if (noExposure) return noExposure;
+  }
   const ruled = signalQuestionsUnanswerable(opportunity);
   if (!ruled || !need.requestKey) return null;
   const field = ruled.fields.find((one) => questionKey(opportunity.id, one) === need.requestKey);
@@ -847,6 +899,32 @@ export async function reconcileDiscoverableGaps(projectId: string): Promise<Disc
           needId: stale.id,
           to: 'WITHDRAWN',
           resolution: `Not researched: ${noPayer.why}. Nothing was established, so this is withdrawn rather than resolved.`,
+          actorUserId: BRAIN,
+        });
+        if (closed.ok) openByKey.delete(stale.requestKey!);
+      }
+    }
+
+    /*
+     * And no opening, at any tier, is asked for an exposure its own fact says
+     * has no figure (`exposureQuestionUnanswerable`): recorded as skipped, and
+     * one already open is withdrawn — never resolved, the card still reads no
+     * exposure — which frees the research slot it held (field-exposure F1).
+     */
+    const noExposure = exposureQuestionUnanswerable(opportunity);
+    if (noExposure) {
+      // Recorded only where the question would have been asked: a signal never asks it (CAPTURE_INPUTS).
+      const wouldAsk = asking.some((one) => one.key === 'exposure' && one.value === null);
+      asking = asking.filter((one) => one.key !== 'exposure');
+      if (wouldAsk) {
+        await recordQuestionsSkipped({ projectId, opportunityId: opportunity.id, fields: ['exposure'], why: `No exposure to state: ${noExposure}.` });
+      }
+      const stale = openByKey.get(questionKey(opportunity.id, 'exposure'));
+      if (stale) {
+        const closed = await closeNeed({
+          needId: stale.id,
+          to: 'WITHDRAWN',
+          resolution: `Not researched: ${noExposure}. Nothing was established, so this is withdrawn rather than resolved.`,
           actorUserId: BRAIN,
         });
         if (closed.ok) openByKey.delete(stale.requestKey!);
