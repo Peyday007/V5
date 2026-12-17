@@ -157,7 +157,8 @@ async function judge() {
   };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
-  const input = encodeReviewEvidence(evidence);
+  const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const input = encodeReviewEvidence(evidence, encodeEvidence);
   if (localOnly) {
     const started = performance.now();
     try {

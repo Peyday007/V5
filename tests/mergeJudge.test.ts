@@ -867,8 +867,9 @@ it('presents compact exact changed-line intervals and keeps the complete case wh
   const evidence = { 'case/pr.json': { body: 'Complete <body>' }, 'case/diff.patch': diff, 'case/files.txt': file };
   const index = reviewDiffIntervals(diff);
   expect(index).toEqual({ files: [{ file, added: [[7, 8], [10, 10]], removed: [[4, 4], [6, 6]] }], truncated: false });
-  const encoded = encodeReviewEvidence(evidence);
+  const encode = (evidence: unknown) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const encoded = encodeReviewEvidence(evidence, encode);
   expect(encoded).not.toContain('<');
   expect(JSON.parse(encoded)).toEqual({ ...evidence, changedLineIntervals: index });
-  expect(JSON.parse(encodeReviewEvidence(evidence, Buffer.byteLength(encoded) - 1))).toEqual(evidence);
+  expect(JSON.parse(encodeReviewEvidence(evidence, encode, Buffer.byteLength(encoded) - 1))).toEqual(evidence);
 });

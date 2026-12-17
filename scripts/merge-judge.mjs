@@ -683,8 +683,7 @@ export function reviewDiffIntervals(diff) {
 }
 
 /** Optional locator display never displaces complete trusted case evidence. */
-export function encodeReviewEvidence(evidence, budget = 500_000) {
-  const encode = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
+export function encodeReviewEvidence(evidence, encode, budget = 500_000) {
   const compact = reviewDiffIntervals(evidence['case/diff.patch']);
   const indexed = encode({ ...evidence, changedLineIntervals: compact });
   return Buffer.byteLength(indexed) <= budget ? indexed : encode(evidence);
