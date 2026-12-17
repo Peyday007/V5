@@ -106,9 +106,12 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
 
 async function localReview(instructions, input) {
   const verdict = supportedVerdictForCase(JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model')));
+  if (verdict.verdict === 'ERROR') {
+    throw Object.assign(new Error('The verdict lacked exact case evidence.'), { code: 'UNSUPPORTED_CASE_EVIDENCE' });
+  }
   // Count the same blocking findings the production reviewer would count.
   const decision = reviewFor(verdict, [], 'success');
-  if (decision.event === 'COMMENT') throw new Error('The verdict was malformed or lacked a rule-linked blocking finding.');
+  if (decision.event === 'COMMENT') throw Object.assign(new Error('The verdict lacked a binding rule-linked finding.'), { code: 'UNSUPPORTED_RULE_FINDING' });
   if (decision.event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
   return verdict;
 }

@@ -828,3 +828,11 @@ describe('binding findings require trusted case evidence', () => {
     expect(reviewFor(supportedVerdictForCase(rejection([changed]), '/nonexistent-judge-case'), [], 'success').event).toBe('COMMENT');
   });
 });
+
+
+it('keeps a local evidence refusal distinct from malformed verdict and rule-gate refusal', () => {
+  expect(judgeFailureKind(new Error('The verdict contained malformed findings.'))).toEqual({ kind: 'INVALID_VERDICT' });
+  for (const code of ['UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING']) {
+    expect(judgeFailureKind(Object.assign(new Error('private diagnostic text'), { code }))).toEqual({ kind: code });
+  }
+});

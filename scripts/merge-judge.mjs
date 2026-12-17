@@ -563,7 +563,7 @@ export function reviewSweepDecision(reviews, judge, head, policyKey, now = Date.
 
 const DIAGNOSTIC_BACKENDS = new Set(['github', 'local', 'openai', 'local-runtime']);
 const DIAGNOSTIC_KINDS = new Set(['HTTP', 'TIMEOUT', 'MALFORMED_JSON', 'INCOMPLETE_VERDICT', 'INVALID_VERDICT', 'INFERENCE_ERROR',
-  'NON_JSON', 'UNCONFIGURED', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
+  'NON_JSON', 'UNCONFIGURED', 'UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
 
 /** Only fixed classes and bounded numbers are persisted; never exception text, prompts, credentials or model output. */
 export function recordJudgeDiagnostic(input, dir = 'case') {
@@ -578,6 +578,9 @@ export function recordJudgeDiagnostic(input, dir = 'case') {
 }
 
 export function judgeFailureKind(error) {
+  if (error?.code === 'UNSUPPORTED_CASE_EVIDENCE' || error?.code === 'UNSUPPORTED_RULE_FINDING') {
+    return { kind: error.code };
+  }
   const status = /returned HTTP (\d{3})/.exec(String(error?.message ?? ''));
   if (status) return { kind: /with a non-JSON response/.test(error.message) ? 'NON_JSON' : 'HTTP', status: Number(status[1]) };
   if (['AbortError', 'TimeoutError'].includes(error?.name) || error?.code === 'ABORT_ERR' || error?.cause?.name === 'TimeoutError') return { kind: 'TIMEOUT' };
