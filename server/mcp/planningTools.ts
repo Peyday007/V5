@@ -94,6 +94,42 @@ const contractTool: McpTool = {
   },
 };
 
+/*
+ * One context list alone, uncut and paged. A revision must place every mustAccount opening in `chain` or `excluded` and
+ * name its parent, but the full context is fitted to the app's result budget and halves its longest lists until it fits
+ * (production, 2026-12-16, goal wst_2e937999…: "mustAccount: only the first 81 of 162 shown", "revisions: only the first
+ * 14 of 53 shown", the PLAN_CONTINUE parent absent), so no worker could build a complete revision and the item burned 5
+ * of 6 attempts. A page is sized to fit the budget whole, so `fitted` never compacts it, and `nextOffset` reaches the end.
+ */
+const CONTEXT_SECTIONS = ['mustAccount', 'revisions'] as const;
+const SECTION_PAGE_MAX = 200;
+
+async function contextSection(goalId: string, section: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (!(CONTEXT_SECTIONS as readonly string[]).includes(section)) throw invalidInput(`section must be one of ${CONTEXT_SECTIONS.join(', ')}.`);
+  const offset = optionalInteger(args, 'offset') ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) throw invalidInput('offset must be a nonnegative integer.');
+  const limit = optionalInteger(args, 'limit') ?? SECTION_PAGE_MAX;
+  if (!Number.isSafeInteger(limit) || limit < 1) throw invalidInput('limit must be a positive integer.');
+  const svc = await import('../services/planning/sessionPlanning.ts');
+  let all: unknown[];
+  if (section === 'mustAccount') {
+    all = await svc.accountForIds(goalId);
+  } else {
+    const contract = await svc.currentContract(goalId);
+    all = (await svc.revisions(goalId)).map((r) => ({ revisionId: r.revisionId, digest: r.digest, parentRevisionId: r.parentRevisionId ?? null, stance: r.stance, contractDigest: r.contractDigest, stale: r.contractDigest !== contract?.digest }));
+  }
+  const page = (n: number) => {
+    const items = all.slice(offset, offset + n);
+    const next = offset + items.length;
+    return { goalId, section, total: all.length, offset, limit: n, items, nextOffset: next < all.length ? next : null };
+  };
+  // Shortened, never cut: halve the page until it fits the app's budget with room to spare, so `fitted` leaves it whole.
+  let n = Math.min(limit, SECTION_PAGE_MAX);
+  let out = page(n);
+  while (n > 1 && Buffer.byteLength(JSON.stringify(out), 'utf8') > APP_RESULT_BUDGET_BYTES * 0.9) out = page((n = Math.ceil(n / 2)));
+  return out;
+}
+
 const contextTool: McpTool = {
   name: 'brain_planning_context',
   title: 'Planning: the goal-scoped context',
@@ -102,13 +138,29 @@ const contextTool: McpTool = {
     'open check problems, the revision history (stale ones marked) and the last review — what the next decision needs. ' +
     '`fulfilers` gives each opening to account for its recorded fulfiller, never shortened: a DELIVER step names a ' +
     'provider exactly as it appears there. With `need_id`, only that research question and every claim submitted for it, ' +
-    'whole: what a verifier judges, never cut to fit the full context.',
-  inputSchema: { type: 'object', properties: { goal_id: { type: 'string' }, need_id: { type: 'string', description: 'One research question (cnd_...): returns it with its submitted claims, uncut.' } }, required: ['goal_id'], additionalProperties: false },
+    'whole: what a verifier judges, never cut to fit the full context. With `section` (`mustAccount` or `revisions`), only ' +
+    'that list, uncut and paged: `items` from `offset` (default 0), at most `limit` per page, with `total` and `nextOffset` ' +
+    '(null on the last page) — follow `nextOffset` to read every id a revision must account for, and every revision ' +
+    '(revisionId, digest, parentRevisionId, stance, contractDigest, stale), whatever the full context had to compact.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      goal_id: { type: 'string' },
+      need_id: { type: 'string', description: 'One research question (cnd_...): returns it with its submitted claims, uncut.' },
+      section: { type: 'string', enum: [...CONTEXT_SECTIONS], description: 'One list alone, uncut and paged: the openings a revision must account for, or the revision history.' },
+      offset: { type: 'integer', minimum: 0, description: 'With `section`: the first item to return (default 0). Pass the previous page\'s `nextOffset`.' },
+      limit: { type: 'integer', minimum: 1, maximum: SECTION_PAGE_MAX, description: `With \`section\`: items per page (default and maximum ${SECTION_PAGE_MAX}); a page is shortened, never cut, to fit one result.` },
+    },
+    required: ['goal_id'],
+    additionalProperties: false,
+  },
   annotations: { title: 'Planning: context', ...READ_ONLY },
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
     await authorize(principal, projectId, 'READ', 'project:read');
+    const section = optionalString(args, 'section');
+    if (section) return { projectId, value: await contextSection(goalId, section, args) };
     /*
      * A verifier's question, alone. The full context is fitted to the app's result budget and keeps only the first
      * questions, so a verifier reading it for a later question saw none of the claims it was to judge — production,
