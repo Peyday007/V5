@@ -141,6 +141,9 @@ async function judge() {
   const evidencePaths = [
     'case/pr.json', 'case/diff.patch', 'case/files.txt', 'case/owner-registration.json',
   ];
+  // Only the hosted candidate exam writes this file. It is independent of the PR body.
+  const hostedReceipt = 'case/hosted-test-receipt.json';
+  if (localOnly && existsSync(hostedReceipt)) evidencePaths.push(hostedReceipt);
   if (existsSync('case/truncated.txt') ||
       evidencePaths.reduce((total, file) => total + statSync(file).size, 0) > 500_000) {
     throw new Error('Review evidence is incomplete or exceeds the model input budget.');
@@ -151,6 +154,11 @@ async function judge() {
   }
   // Retain the human claims and exact PR identity. GitHub includes many unrelated API URLs and user metadata.
   const pr = JSON.parse(evidence['case/pr.json']);
+  if (evidence[hostedReceipt] !== undefined) {
+    const receipt = JSON.parse(evidence[hostedReceipt]);
+    if (receipt.sourceHead === pr.head?.sha) evidence[hostedReceipt] = receipt;
+    else delete evidence[hostedReceipt];
+  }
   evidence['case/pr.json'] = {
     number: pr.number, title: pr.title, bodyLines: reviewRequestLineLocators(pr.body), body: pr.body, author: pr.user?.login,
     base: pr.base?.sha, head: pr.head?.sha,

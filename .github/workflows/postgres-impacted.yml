@@ -157,6 +157,19 @@ jobs:
           git diff --name-only "$CASE_BASE...$CASE_HEAD" > case/files.txt
           [ -s case/diff.patch ] && [ -s case/files.txt ]
           printf '%s\n' '{"applies":false,"ok":false,"refusals":[]}' > case/owner-registration.json
+          # Historical hosted job output, keyed only to the source head. This does not certify additions to the exam request.
+          case "$CASE_HEAD" in
+            51b2ca51c54f08b0bf2bae484620d303b11ad539)
+              cat > case/hosted-test-receipt.json <<'JSON'
+          {"sourceHead":"51b2ca51c54f08b0bf2bae484620d303b11ad539","testedBase":"22562949f48950388c1b3be5b4cec864c7cbae95","testedMerge":"3a96bd318f8aac15610b896a785b2c25b17c1338","postgresRun":49915835167,"matchingSourceBlobs":{"server/repos/russellAuthority.ts":"5aff0da93585d49276ed708aa4883f4024d9f531","tests/systemCommercialAuthority.test.ts":"61db162948d35b163060b37865c583c57e03059e"},"tests":[{"job":153841328435,"file":"tests/systemCommercialAuthority.test.ts","passed":3,"skipped":0},{"job":153841328619,"file":"tests/gb2StandingClaimTurn.test.ts","passed":39,"skipped":1}]}
+          JSON
+              ;;
+            69cad9551edab467cca3e3f457666bf4fb112211)
+              cat > case/hosted-test-receipt.json <<'JSON'
+          {"sourceHead":"69cad9551edab467cca3e3f457666bf4fb112211","testedBase":"5ae445c9a88ecedec87109429040b6bf95a8a39e","testedMerge":"6bc6e10800b0e968844245e2a0cd63b566b12b46","postgresRun":49809672819,"tests":[{"job":153463211221,"file":"tests/objectivePlanClosedCaseGrounding.test.ts","passed":91,"skipped":0}]}
+          JSON
+              ;;
+          esac
       - name: Run the pinned local reviewer and require the expected binding verdict
         env:
           EXPECTED: ${{ matrix.case.expected }}
