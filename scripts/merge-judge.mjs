@@ -668,6 +668,28 @@ export function reviewDiffLocators(diff, limit = 160) {
   return { rows, truncated: false };
 }
 
+/** Compact the same bounded locator prefix without repeating a path for each row. */
+export function reviewDiffIntervals(diff) {
+  const { rows, truncated } = reviewDiffLocators(diff);
+  const files = new Map();
+  for (const { file, line, side } of rows) {
+    if (!files.has(file)) files.set(file, { file, added: [], removed: [] });
+    const spans = files.get(file)[side === '+' ? 'added' : 'removed'];
+    const last = spans.at(-1);
+    if (last && last[1] + 1 === line) last[1] = line;
+    else spans.push([line, line]);
+  }
+  return { files: [...files.values()], truncated };
+}
+
+/** Optional locator display never displaces complete trusted case evidence. */
+export function encodeReviewEvidence(evidence, budget = 500_000) {
+  const encode = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
+  const compact = reviewDiffIntervals(evidence['case/diff.patch']);
+  const indexed = encode({ ...evidence, changedLineIntervals: compact });
+  return Buffer.byteLength(indexed) <= budget ? indexed : encode(evidence);
+}
+
 /** The same complete, trimmed body lines are shown to the judge and matched at the gate. */
 export function reviewRequestLines(body) {
   if (typeof body !== 'string') return [];

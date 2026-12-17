@@ -12,7 +12,7 @@ import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, inten
 // @ts-expect-error plain JavaScript module without type declarations
 import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
 // @ts-expect-error plain JavaScript module without type declarations
-import { hasSupportedReviewEvidence, reviewDiffLocators, reviewEvidenceRefusal, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
+import { encodeReviewEvidence, hasSupportedReviewEvidence, reviewDiffIntervals, reviewDiffLocators, reviewEvidenceRefusal, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -858,4 +858,17 @@ it('keeps a local evidence refusal distinct from malformed verdict and rule-gate
   for (const code of ['UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING']) {
     expect(judgeFailureKind(Object.assign(new Error('private diagnostic text'), { code }))).toEqual({ kind: code });
   }
+});
+
+
+it('presents compact exact changed-line intervals and keeps the complete case when the index does not fit', () => {
+  const file = 'tests/example.test.ts';
+  const diff = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -4,3 +7,4 @@\n-old\n+new\n+more\n context\n-end\n+done\n`;
+  const evidence = { 'case/pr.json': { body: 'Complete <body>' }, 'case/diff.patch': diff, 'case/files.txt': file };
+  const index = reviewDiffIntervals(diff);
+  expect(index).toEqual({ files: [{ file, added: [[7, 8], [10, 10]], removed: [[4, 4], [6, 6]] }], truncated: false });
+  const encoded = encodeReviewEvidence(evidence);
+  expect(encoded).not.toContain('<');
+  expect(JSON.parse(encoded)).toEqual({ ...evidence, changedLineIntervals: index });
+  expect(JSON.parse(encodeReviewEvidence(evidence, Buffer.byteLength(encoded) - 1))).toEqual(evidence);
 });
