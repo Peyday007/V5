@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { freshProject, restartDatabase } from './helpers.ts';
+import { goalPlanningRuntime } from '../server/services/planning/planningMeter.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
 import { getObjectiveReadingByKey, latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
@@ -880,4 +881,35 @@ describe('objective generation breadth across readings', () => {
     expect(retry.decision.generationCarry).toBeUndefined();
     expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
   });
+});
+
+
+it('attributes a selected objective while its first model call is still blocked', async () => {
+  const id = await goal('Write the shift handoff handbook within 60 days', 'A handbook the team uses');
+  let started!: () => void;
+  let release!: () => void;
+  const modelStarted = new Promise<void>((resolve) => { started = resolve; });
+  const modelBlocked = new Promise<void>((resolve) => { release = resolve; });
+  const ready = lane({ revise: () => 'fixed' }).model;
+  const result = advanceObjectivePlans(now, {
+    construction: false,
+    sendNeeds: (async () => []) as never,
+    model: async (...args) => {
+      started();
+      await modelBlocked;
+      return ready(...args);
+    },
+  });
+  try {
+    await Promise.race([modelStarted, result.then(() => { throw new Error('reading finished before its model call'); })]);
+    expect(goalPlanningRuntime.activeObjective).toEqual({
+      goalId: id, turn: 'REGULAR', startedAt: expect.any(String),
+    });
+    expect(await latestObjectiveReading(id)).toBeNull();
+  } finally {
+    release();
+    await result;
+  }
+  expect(goalPlanningRuntime.activeObjective).toBeUndefined();
+  expect(await result).toMatchObject({ goalId: id, read: 1 });
 });

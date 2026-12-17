@@ -91,6 +91,8 @@ export const goalPlanningRuntime: {
   pass: PlanningPassReceipt | null;
   previousPass?: Readonly<PlanningPassReceipt>;
   lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
+  /** A selected objective whose read is still in flight, separate from the last terminal result. */
+  activeObjective?: { goalId: string; turn: NonNullable<ObjectiveSelectionReceipt['selectedTurn']>; startedAt: string };
   lastObjective: {
     failureKind?: InfraFailureKind | 'UNKNOWN';
     at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;

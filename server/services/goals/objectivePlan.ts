@@ -41,6 +41,7 @@ import { httpCompleter, laneConfig, servedRoute, type Completer, type Completion
 import { getDb } from '../../db/database.ts';
 import { getWorkstream, listLinks, recordWorkstreamEvent } from '../../repos/register.ts';
 import { recordEvent } from '../../repos/events.ts';
+import { goalPlanningRuntime } from '../planning/planningMeter.ts';
 import { insertObjectiveReading, latestObjectiveReading, latestObjectiveTurnReadings, objectiveReadingsForKey, type ObjectiveReadingRecord, type ObjectiveTurnReading, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
 import { interpretIntent, readGeography, readObjective } from '../industry/construction/intent.ts';
 import { EXCLUSION_CLASSES, exclusionsIn, type ExclusionClass } from '../cash/exclusions.ts';
@@ -3348,7 +3349,10 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
           continue;
         }
       }
-      const planned = await readObjectivePlan(goal.id, { ...options, model, now }, turn);
+      goalPlanningRuntime.activeObjective = { goalId: goal.id, turn, startedAt: new Date().toISOString() };
+      const planned = await readObjectivePlan(goal.id, { ...options, model, now }, turn).finally(() => {
+        delete goalPlanningRuntime.activeObjective;
+      });
       if (!planned) {
         note(row.id, turn, 'NO_READING');
         continue;
