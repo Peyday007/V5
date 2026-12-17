@@ -52,7 +52,12 @@ describe('new rules start in SHADOW', () => {
       expect(rule.mode).toBe('SHADOW');
       expect(rule.version).toBeGreaterThanOrEqual(1);
     }
-    expect(new Set(DETECTORS.map((one) => one.id)).size).toBe(DETECTORS.length);
+    // Two versions of one rule may run together (rows are keyed by id and version); the pair is unique,
+    // and no rule has two ACTIVE versions installed.
+    expect(new Set(DETECTORS.map((one) => `${one.id}@${one.version}`)).size).toBe(DETECTORS.length);
+    for (const id of new Set(DETECTORS.map((one) => one.id))) {
+      expect(DETECTORS.filter((one) => one.id === id && one.mode === 'ACTIVE').length).toBeLessThanOrEqual(1);
+    }
   });
 });
 

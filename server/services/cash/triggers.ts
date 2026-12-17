@@ -181,11 +181,14 @@ const SIGNAL_READERS: Readonly<Record<string, SignalReader>> = {
     );
     return distinctByName(rows.map((row) => ({ name: row.organization, event: `posted "${row.title}"`, date: row.published_at.slice(0, 10), url: row.url })));
   },
-  // A code detection of concentrated sales hiring by one named employer.
+  // A code detection of concentrated sales hiring by one named employer. Only
+  // an ACTIVE detection is read: a SHADOW (or demoted) rule version earns
+  // ACTIVE from its own verified output, and until then its rows must not
+  // reach a production trigger.
   'trigger-funded-hiring-sales': async (now) => {
     const rows = await getDb().all<{ label: string; entity_key: string; window_to: string; source_urls: string; member_ids: string }>(
       `SELECT label, entity_key, window_to, source_urls, member_ids FROM feed_detections
-        WHERE category = 'SALES' AND entity_key IS NOT NULL AND window_to >= ?
+        WHERE category = 'SALES' AND mode = 'ACTIVE' AND entity_key IS NOT NULL AND window_to >= ?
         ORDER BY window_to DESC LIMIT 100`,
       [iso(now.getTime() - 30 * DAY)],
     );
