@@ -4,6 +4,7 @@
  * nothing. Now revise → re-critique repeats while rounds fix something, a bad revision is asked for again, each round
  * records what it found, fixed and introduced, and a later reading starts from what the last one rejected.
  */
+// onTestFinished clears the governing-intent cache so one scenario cannot contaminate another.
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { freshProject, restartDatabase } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
@@ -401,6 +402,7 @@ describe('the repair loop', () => {
     expect(calls).toEqual(['STRATEGIST', 'CRITIC', 'REVISER', 'CRITIC']);
   });
 
+  // A malformed later reply must not erase the last checked strategy or its known repair deltas.
   it('retains the last checked repair for each candidate when the next revision does not parse', async () => {
     const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
     const { model, calls } = lane({
@@ -509,6 +511,7 @@ describe('the repair loop', () => {
     expect(reading.verdict).not.toBe('DEGRADED');
   });
 
+  // A checked draft may survive a degraded retry only in the same governing context; it still requires fresh critique.
   it.each(['unchanged', 'outcome', 'governing intent'] as const)(
     'carries a checked rejected draft across a degraded retry only in the same context (%s)',
     async (change) => {

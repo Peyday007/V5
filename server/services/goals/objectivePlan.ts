@@ -48,6 +48,7 @@ import { clauseBefore, NEGATORS } from '../russell/negation.ts';
 import { goalConstruction } from '../industry/construction/service.ts';
 import type { Workstream } from '../../domain/register.ts';
 import { daysLeftOf } from '../../domain/executionWindow.ts';
+// Reuse sendNeeds' request identity so equivalent questions cannot consume multiple slots.
 import { needKeyOf, sendNeeds, type Need } from '../quant/needs.ts';
 import { claimsAnsweringScope } from '../../repos/research.ts';
 import { BRAIN_REVISION } from '../../env.ts';
@@ -1759,6 +1760,7 @@ export function revisePrompt(
     findings: CritiqueFinding[];
     previously?: string[];
     clearedChecks?: readonly DefectRef[];
+    // Keep per-strategy deterministic repair deltas so the next revision preserves cleared checks while fixing regressions.
     priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>;
   }[],
   previouslyUnparsed: readonly string[] = [],
@@ -1887,6 +1889,7 @@ export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedSt
  * receive a candidate before revisiting questions already delivered. Keep the
  * planner's order within each group and the existing retry policy in sendNeeds.
  */
+// Give unanswered decision-changing questions timely service under the existing cap without recharging parked candidates.
 async function objectiveResearchBatch(projectId: string, graphScope: string, needs: Need[]): Promise<Need[]> {
   const keyed = new Map<string, Need>();
   // sendNeeds has one owner per request key. Count the first such question

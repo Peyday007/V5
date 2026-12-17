@@ -3,6 +3,7 @@
  * strategies that differ in mechanism, critiqued independently, revised once,
  * and decided by code. The model is a deterministic fake injected per test.
  */
+// vi controls the clock to distinguish unchanged relative deadlines from amended execution terms.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
