@@ -708,3 +708,56 @@ describe('normal judge CLI failure paths keep safe evidence and their original e
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+
+describe('scheduled merge review sees the complete backlog without a mass retry', () => {
+  it('uses the oldest eligible work across pages, caps a sweep at three, and preserves targeted dispatch', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { strict: assert } = await import('node:assert');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-plan-'));
+    try {
+      const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+      const plan = wf.split('        id: plan\n')[1]!.split('\n  judge:')[0]!.split('        run: |\n')[1]!
+        .split('\n').filter(Boolean).map(line => line.replace(/^ {10}/, '')).join('\n');
+      const files = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
+      for (const file of files) {
+        const target = path.join(dir, 'trusted', file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(file, target);
+      }
+      // Fake only the GitHub transport. The actual Bash plan, jq and trusted policy/eligibility implementation run unchanged.
+      const mock = path.join(dir, 'gh');
+      fs.writeFileSync(mock, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const endpoint = args.find(a => a === 'user' || a.startsWith('repos/'));
+const repo = 'example/repo';
+if (endpoint === 'user') console.log('tonycapecod');
+else if (endpoint.includes('/pulls?')) {
+  let nums = Array.from({length: 175}, (_, i) => i + 1);
+  if (!endpoint.includes('direction=asc')) nums.reverse();
+  if (!args.includes('--paginate')) nums = nums.slice(0, 100);
+  console.log(nums.join('\\n'));
+} else {
+  const n = Number(endpoint.match(/\\/pulls\\/(\\d+)/)[1]);
+  if (endpoint.includes('/reviews?')) {
+    // The first two are already judged; the third is a draft, so the sweep must continue through them.
+    console.log(JSON.stringify([n <= Number(process.env.FIXTURE_REVIEWED_PREFIX || 2) ? [{user:{login:'tonycapecod'},commit_id:String(n),state:'APPROVED'}] : []]));
+  } else {
+    console.log(JSON.stringify({state:'open',draft:n===3,base:{ref:'production'},head:{sha:String(n),ref:'work-'+n,repo:{full_name:repo}}}));
+  }
+}
+`, { mode: 0o755 });
+      const output = path.join(dir, 'output');
+      const planned = (input = '', event = '', reviewedPrefix = 2) => {
+        fs.writeFileSync(output, '');
+        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix) }, encoding: 'utf8' });
+        const result = fs.readFileSync(output, 'utf8').trim().split('=')[1]!;
+        return JSON.parse(result).map((pr: {number: number}) => pr.number);
+      };
+      assert.deepEqual(planned(), [4, 5, 6]);
+      assert.deepEqual(planned('', '', 102), [103, 104, 105]);
+      assert.deepEqual(planned('175'), [175]);
+      assert.deepEqual(planned('', '174'), [174]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }, 90_000);
+});

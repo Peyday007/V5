@@ -119,7 +119,10 @@ jobs:
           if [ -n "$JUDGE_TOKEN" ]; then judge=$(GH_TOKEN="$JUDGE_TOKEN" gh api user --jq .login); fi
           if [ -n "$EVENT_PR" ]; then numbers="$EVENT_PR"
           elif [ -n "$INPUT_PR" ]; then numbers="$INPUT_PR"
-          else numbers=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&per_page=100" --jq '.[].number'); fi
+          else
+            # Scan all pages, oldest first, and limit each sweep to one concurrency wave.
+            numbers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&sort=created&direction=asc&per_page=100" --jq '.[].number')
+          fi
           policy=$(node trusted/scripts/merge-judge.mjs policy-key trusted)
           mkdir -p sweep
           out='[]'
@@ -138,6 +141,7 @@ jobs:
               [ "$(jq -r .needed <<<"$decision")" = true ] || continue
             fi
             out=$(jq -c --argjson n "$n" --arg sha "$sha" --arg ref "$ref" '. + [{number: $n, sha: $sha, ref: $ref}]' <<<"$out")
+            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ "$(jq 'length' <<<"$out")" -ge 3 ]; then break; fi
           done
           echo "to judge: $out"
           echo "prs=$out" >> "$GITHUB_OUTPUT"
