@@ -346,6 +346,70 @@ export function hostMeasuresPattern(host: string): string {
   return `%"host":"${escaped}"%`;
 }
 
+/**
+ * The parts of an ACQUISITION_JUDGMENT row that make it a different decision:
+ * outcome, route, the connector/script/crawler flags, the boundaries and
+ * whether it followed a discovery. Two rows with one signature for one host
+ * and capability record the same decision. Pure.
+ */
+export function judgmentSignature(outcome: string | null | undefined, route: string | null | undefined, measures: Record<string, unknown>): string {
+  return JSON.stringify([
+    outcome ?? null,
+    route ?? null,
+    measures.reusableConnectorJustified ?? null,
+    measures.convertToScript ?? null,
+    measures.bespokeCrawlerMayBeProposed ?? null,
+    measures.boundaries ?? null,
+    measures.followsDiscovery === true,
+  ]);
+}
+
+/**
+ * One decision is the same decision by the caller that made it (the row's
+ * workload class), the host and the capability — OPERATE and ACQUIRE never
+ * share one.
+ */
+export function judgmentKey(caller: unknown, host: unknown, capability: unknown): string {
+  return `${String(caller ?? '')}|${typeof host === 'string' ? host.toLowerCase() : String(host)}|${String(capability)}`;
+}
+
+/**
+ * How many ACQUISITION_JUDGMENT rows a reader of the latest decisions takes: the
+ * newest ones by the (event_type, at) index, so the read stops at the limit
+ * rather than scanning the window (§61). A host older than these is written
+ * again once, which is the safe direction.
+ */
+export const JUDGMENT_ROWS_MAX = 2000;
+
+/**
+ * The newest decision on record per caller, host and capability, from
+ * ACQUISITION_JUDGMENT rows in any order. A row without a parseable host
+ * decides nothing. Pure.
+ */
+export function latestJudgmentsFromRows(
+  rows: readonly { workload_class: string | null; provider: string | null; outcome: string | null; measures: string | null; at: string | null }[],
+): Map<string, { signature: string; at: number }> {
+  const latest = new Map<string, { signature: string; at: number }>();
+  for (const row of rows) {
+    const t = row.at ? Date.parse(row.at) : Number.NaN;
+    if (!Number.isFinite(t)) continue;
+    let m: Record<string, unknown>;
+    try {
+      const v = JSON.parse(row.measures ?? '{}') as unknown;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      m = v as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (typeof m.host !== 'string') continue;
+    const key = judgmentKey(row.workload_class, m.host, m.capability);
+    const prior = latest.get(key);
+    if (prior && prior.at >= t) continue;
+    latest.set(key, { signature: judgmentSignature(row.outcome, row.provider, m), at: t });
+  }
+  return latest;
+}
+
 /** How many rows of one host a reader takes; a host's own history, never the whole table's. */
 const HOST_ROWS_MAX = 500;
 

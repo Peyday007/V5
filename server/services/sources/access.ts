@@ -50,6 +50,10 @@ import {
   discoverExistingSources,
   discoveryFromRows,
   handoffKey,
+  judgmentKey,
+  judgmentSignature,
+  JUDGMENT_ROWS_MAX,
+  latestJudgmentsFromRows,
   recordAcquisitionJudgment,
   repeatedUseFromRows,
   REPEATED_USE_WINDOW_MS,
@@ -486,6 +490,8 @@ interface HistoryAccessRow {
 interface HistoryProposalRow {
   event_type?: string | null;
   outcome?: string | null;
+  provider?: string | null;
+  workload_class?: string | null;
   measures: string | null;
   at: string | null;
 }
@@ -519,6 +525,7 @@ async function loadHistory(): Promise<void> {
   const since = new Date(Date.now() - Math.max(REPEATED_USE_WINDOW_MS, LEARN_WINDOW_MS)).toISOString();
   let access: HistoryAccessRow[] = [];
   let proposals: HistoryProposalRow[] = [];
+  let judgmentsRead = false;
   try {
     dbLoad.queries += 1;
     access = await getDb().all<HistoryAccessRow>(
@@ -530,13 +537,39 @@ async function loadHistory(): Promise<void> {
   }
   try {
     dbLoad.queries += 1;
-    // The rows a judgment's consumers read back — proposals, discoveries, open handoffs — in the same one query.
+    // The rows a judgment's consumers read back — proposals, discoveries, open handoffs, and the newest
+    // decisions themselves — in the same one query. Each half has its own limit, read newest-first by the
+    // (event_type, at) index, so neither crowds the other out and neither scans the window (§61).
+    const windowSince = new Date(Date.now() - REPEATED_USE_WINDOW_MS).toISOString();
     proposals = await getDb().all<HistoryProposalRow>(
-      `SELECT event_type, outcome, measures, at FROM bin_events WHERE event_type IN ('CONNECTOR_PROPOSED', '${SOURCE_DISCOVERY_EVENT}', '${ACCESS_HANDOFF_EVENT}') AND at >= ? ORDER BY at DESC LIMIT 1500`,
-      [new Date(Date.now() - REPEATED_USE_WINDOW_MS).toISOString()],
+      `SELECT event_type, outcome, provider, workload_class, measures, at FROM (
+         SELECT event_type, outcome, provider, workload_class, measures, at FROM bin_events
+          WHERE event_type IN ('CONNECTOR_PROPOSED', '${SOURCE_DISCOVERY_EVENT}', '${ACCESS_HANDOFF_EVENT}') AND at >= ? ORDER BY at DESC LIMIT 1500
+       ) consumers
+       UNION ALL
+       SELECT event_type, outcome, provider, workload_class, measures, at FROM (
+         SELECT event_type, outcome, provider, workload_class, measures, at FROM bin_events
+          WHERE event_type = 'ACQUISITION_JUDGMENT' AND at >= ? ORDER BY at DESC LIMIT ${JUDGMENT_ROWS_MAX}
+       ) decisions`,
+      [windowSince, windowSince],
     );
+    judgmentsRead = true;
   } catch {
     // A record that cannot be read builds no routine; the ordinary routes run.
+  }
+  const judgmentRows = proposals.filter((p) => p.event_type === 'ACQUISITION_JUDGMENT');
+  proposals = proposals.filter((p) => p.event_type !== 'ACQUISITION_JUDGMENT');
+  // Unreadable: the decisions this process holds stand, and an unknown one is written (the safe direction).
+  if (judgmentsRead) {
+    const seeded = latestJudgmentsFromRows(
+      judgmentRows.map((r) => ({ workload_class: r.workload_class ?? null, provider: r.provider ?? null, outcome: r.outcome ?? null, measures: r.measures, at: r.at })),
+    );
+    // A decision this process wrote after the read began is newer than the record it read.
+    for (const [key, held] of lastJudgment) {
+      const read = seeded.get(key);
+      if (!read || read.at < held.at) seeded.set(key, held);
+    }
+    lastJudgment = seeded;
   }
   const learnSince = Date.now() - LEARN_WINDOW_MS;
   const learnRows = access.filter((r) => (r.at ? Date.parse(r.at) >= learnSince : false));
@@ -640,11 +673,15 @@ async function heldHandoffOnRecord(host: string, capability: string, boundary: s
 /*
  * A judgment that has not changed is not written again. The SOURCE_ACCESS row is
  * the record of every read; the ACQUISITION_JUDGMENT row records a decision, and a
- * decision repeated unchanged for the same caller, host and capability within one
- * refresh adds a write and no information. A changed route, outcome, boundary or
- * connector/script flag is written at once, so every change of decision is a row.
+ * decision repeated unchanged for the same caller, host and capability inside
+ * REPEATED_USE_WINDOW_MS adds a write and no information. A changed route, outcome,
+ * boundary or connector/script flag is written at once, so every change of decision
+ * is a row. The latest decision per caller, host and capability is seeded from the
+ * record at each history load, so neither a restart nor a refresh writes an
+ * unchanged decision again: written once per caller per refresh, the rows grew
+ * until the 30-day read of them timed out (ACQ-21-1 episode 1).
  */
-const lastJudgment = new Map<string, { signature: string; at: number }>();
+let lastJudgment = new Map<string, { signature: string; at: number }>();
 
 
 export function resetSourceAccessMemory(): void {
@@ -740,10 +777,12 @@ function judgmentDeps(caller: string): RecordAcquisitionDeps {
     record: async (event) => {
       const measures = (event.measures ?? {}) as Record<string, unknown>;
       if (event.eventType === 'ACQUISITION_JUDGMENT') {
-        const key = `${caller}|${String(measures.host)}|${String(measures.capability)}`;
-        const signature = JSON.stringify([event.outcome, event.provider, measures.reusableConnectorJustified, measures.convertToScript, measures.bespokeCrawlerMayBeProposed, measures.boundaries]);
+        // The decisions on record are seeded by the history load; a judgment is never compared with nothing.
+        await freshHistory();
+        const key = judgmentKey(caller, measures.host, measures.capability);
+        const signature = judgmentSignature(event.outcome, event.provider ?? null, measures);
         const prior = lastJudgment.get(key);
-        if (prior && prior.signature === signature && Date.now() - prior.at <= LEARN_REFRESH_MS) {
+        if (prior && prior.signature === signature && Date.now() - prior.at <= REPEATED_USE_WINDOW_MS) {
           dbLoad.judgmentsSkipped += 1;
           return;
         }
