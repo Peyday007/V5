@@ -26,6 +26,7 @@ import {
   type FailureReport,
   type Investigation,
 } from '../../domain/failureMemory.ts';
+import crypto from 'node:crypto';
 import { noteCheck, priorInvestigations, recordCoalesced, recordFailureEvent } from '../../repos/failureMemory.ts';
 
 export interface GuardContext {
@@ -41,6 +42,17 @@ function warn(what: string, error: unknown): void {
   console.warn(`failure memory: ${what}: ${String((error as Error)?.message ?? error).slice(0, 300)}`);
 }
 
+/**
+ * The identity of one prevention: which check refused which input, where, for which goal. A check that refuses the same
+ * unchanged input again on a later pass (a held bounty claim screened on every planning pass) is the same prevention
+ * still holding — recorded once, its `last_at` moved — and never a new failure per pass. A changed input (a new claim,
+ * different evidence) is a new prevention. Detections are not keyed: each is investigated on its own.
+ */
+export function preventionKey(ctx: GuardContext, r: CheckResult): string {
+  const input = crypto.createHash('sha256').update(JSON.stringify([r.detail, r.evidence ?? null])).digest('hex').slice(0, 32);
+  return ['PREVENTED', r.mechanismId, r.checkId, ctx.cycle, ctx.entryPoint, ctx.goalId ?? '', ctx.projectId ?? '', ctx.operation, ctx.workRef ?? '', input].join('|');
+}
+
 /** Record the checks an entry point ran. Returns the results unchanged, so a caller can enforce a PREVENTED one. */
 export async function applyChecks(ctx: GuardContext, results: readonly CheckResult[], startedAtMs: number = Date.now()): Promise<readonly CheckResult[]> {
   const perCheckMs = results.length ? Math.max(0, Date.now() - startedAtMs) / results.length : 0;
@@ -50,7 +62,10 @@ export async function applyChecks(ctx: GuardContext, results: readonly CheckResu
       noteCheck({ ...base, kind: 'CHECKED', overheadMs: perCheckMs });
       if (r.outcome === 'PASS') noteCheck({ ...base, kind: 'ALLOWED' });
       if (r.outcome === 'PREVENTED' || r.outcome === 'DETECTED') {
-        await recordFailureEvent({ ...base, kind: r.outcome, classification: r.classification ?? null, causeStatus: mechanism(r.mechanismId)?.causeStatus ?? 'UNKNOWN', failureCode: r.checkId, detail: r.detail, signature: r.evidence ?? {} });
+        await recordFailureEvent(
+          { ...base, kind: r.outcome, classification: r.classification ?? null, causeStatus: mechanism(r.mechanismId)?.causeStatus ?? 'UNKNOWN', failureCode: r.checkId, detail: r.detail, signature: r.evidence ?? {} },
+          { onceKey: r.outcome === 'PREVENTED' ? preventionKey(ctx, r) : null },
+        );
         // A detection that is a defect in Brain is investigated now; a prevention already did its job.
         if (r.outcome === 'DETECTED') {
           await reportFailure({ cycle: ctx.cycle, entryPoint: ctx.entryPoint, goalId: ctx.goalId, operation: ctx.operation, message: r.detail, failureCode: r.checkId, classification: r.classification ?? null, workRef: ctx.workRef ?? null }, { mechanismId: r.mechanismId, projectId: ctx.projectId ?? null });

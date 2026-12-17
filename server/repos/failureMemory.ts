@@ -41,18 +41,27 @@ export interface FailureEventInput {
 const hourOf = (iso: string) => iso.slice(0, 13);
 const keyId = (key: string) => `fev_${crypto.createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
 
-async function insert(id: string, e: FailureEventInput, occurrences: number, at: string, coalesce: boolean): Promise<void> {
+/**
+ * How a write meets an existing row with the same id: `append` never meets one (a fresh id per event); `coalesce` counts
+ * the occurrence into it; `once` leaves the count alone and only moves `last_at` — the same finding on the same input,
+ * seen again, is the same event still holding, not a new one.
+ */
+type Conflict = 'append' | 'coalesce' | 'once';
+
+const LAST_AT = `last_at = CASE WHEN excluded.last_at > failure_events.last_at THEN excluded.last_at ELSE failure_events.last_at END`;
+
+async function insert(id: string, e: FailureEventInput, occurrences: number, at: string, conflict: Conflict): Promise<void> {
   await getDb().run(
     `INSERT INTO failure_events
        (id, mechanism_id, observation_ref, kind, cycle, entry_point, check_id, goal_id, project_id, operation, resource_ref,
         failure_code, classification, cause_status, signature, evidence_ref, detail, work_ref, occurrences, overhead_ms,
         first_at, last_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ${coalesce ? `ON CONFLICT (id) DO UPDATE SET
+     ${conflict === 'coalesce' ? `ON CONFLICT (id) DO UPDATE SET
        occurrences = failure_events.occurrences + excluded.occurrences,
        overhead_ms = failure_events.overhead_ms + excluded.overhead_ms,
-       last_at = CASE WHEN excluded.last_at > failure_events.last_at THEN excluded.last_at ELSE failure_events.last_at END,
-       detail = excluded.detail` : ''}`,
+       ${LAST_AT},
+       detail = excluded.detail` : conflict === 'once' ? `ON CONFLICT (id) DO UPDATE SET ${LAST_AT}` : ''}`,
     [
       id, e.mechanismId ?? null, e.observationRef ?? null, e.kind, e.cycle, e.entryPoint, e.checkId ?? null, e.goalId ?? null,
       e.projectId ?? null, e.operation ?? null, e.resourceRef ?? null, e.failureCode ?? null, e.classification ?? null,
@@ -62,10 +71,19 @@ async function insert(id: string, e: FailureEventInput, occurrences: number, at:
   );
 }
 
-/** One event, written now. */
-export async function recordFailureEvent(e: FailureEventInput): Promise<string> {
+/**
+ * One event, written now. With `onceKey` the event is written once per key: a repeat of the same key (the same check
+ * refusing the same input on a later pass) moves the row's `last_at` and adds no row and no occurrence, so a check
+ * that keeps refusing an unchanged claim on every planning pass is one prevention, not one per pass.
+ */
+export async function recordFailureEvent(e: FailureEventInput, opts: { onceKey?: string | null } = {}): Promise<string> {
+  if (opts.onceKey) {
+    const id = keyId(`ONCE|${opts.onceKey}`);
+    await insert(id, e, 1, nowIso(), 'once');
+    return id;
+  }
   const id = newId('fev');
-  await insert(id, e, 1, nowIso(), false);
+  await insert(id, e, 1, nowIso(), 'append');
   return id;
 }
 
@@ -78,7 +96,7 @@ export async function hasFailureEventFor(kind: FailureEventInput['kind'], operat
 /** One event counted into its key's row for this hour (a recurring investigation, a resumption per goal and hour). */
 export async function recordCoalesced(key: string, e: FailureEventInput, at = nowIso()): Promise<string> {
   const id = keyId(`${key}|${hourOf(at)}`);
-  await insert(id, e, 1, at, true);
+  await insert(id, e, 1, at, 'coalesce');
   return id;
 }
 
@@ -118,7 +136,7 @@ async function flushOnce(): Promise<number> {
   let written = 0;
   for (const [key, h] of batch) {
     try {
-      await insert(keyId(key), { ...h.e, overheadMs: h.ms }, h.n, h.at, true);
+      await insert(keyId(key), { ...h.e, overheadMs: h.ms }, h.n, h.at, 'coalesce');
       written += 1;
     } catch {
       const again = held.get(key);
