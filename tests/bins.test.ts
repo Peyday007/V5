@@ -36,6 +36,7 @@ import {
   listBinEvents,
   listBinUnitResults,
   listDispatchesForBin,
+  markBinReady,
   markDispatchFailed,
   markDispatchSent,
   putBinUnitResult,
@@ -715,6 +716,19 @@ describe('Brain decides completion, not the worker', () => {
     expect(outcome.signals).toContain('NO_RECORDED_WORK');
   });
 
+  it('refuses new uncheckable work before it becomes READY', async () => {
+    await expect(createBin({
+      projectId: projectA,
+      kind: 'MYSTERY',
+      title: 'A mission with no standard',
+      objective: 'Something',
+      manifest: unitsManifest(projectA, 1),
+      completionContract: 'NO_SUCH_CONTRACT_V1' as never,
+      createdByType: 'SYSTEM',
+      ready: true,
+    })).rejects.toThrow(/registered completion contract/);
+  });
+
   it('refuses a contract it cannot evaluate rather than passing it', async () => {
     const bin = await createBin({
       projectId: projectA,
@@ -722,17 +736,17 @@ describe('Brain decides completion, not the worker', () => {
       title: 'A mission with no standard',
       objective: 'Something',
       manifest: unitsManifest(projectA, 1),
-      // Deliberately not a registered contract.
+      // A legacy draft can still be inspected even though it cannot run.
       completionContract: 'NO_SUCH_CONTRACT_V1' as never,
       createdByType: 'SYSTEM',
-      ready: true,
+      ready: false,
     });
     const verdict = await evaluateContract((await getBin(bin.id))!);
     expect(verdict.satisfied).toBe(false);
     expect(verdict.disposition).toBe('HUMAN');
   });
 
-  it('turns an unevaluable bin into one named human decision', async () => {
+  it('holds legacy invalid work before leasing and still reaches the next valid bin', async () => {
     const bin = await createBin({
       projectId: projectA,
       kind: 'MYSTERY',
@@ -741,17 +755,29 @@ describe('Brain decides completion, not the worker', () => {
       manifest: unitsManifest(projectA, 1),
       completionContract: 'NO_SUCH_CONTRACT_V1' as never,
       createdByType: 'SYSTEM',
-      ready: true,
+      priority: 9,
+      ready: false,
     });
-    const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;
-    const outcome = await requestCompletion({
-      workerId: workerOne,
-      proof: proofFrom(assigned, workerOne),
-    });
-    expect(outcome.state).toBe('NEEDS_HUMAN');
+    // Model a READY row persisted before this gate existed.
+    await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [bin.id]);
+    const valid = await makeBin(projectA, { priority: 5 });
+    const assigned = await assignNextBin({ workerId: workerOne, projectIds: [projectA] });
+    expect(assigned?.bin.id).toBe(valid);
     const after = await getBin(bin.id);
-    expect(after!.state).toBe('NEEDS_HUMAN');
-    expect(after!.terminalReason).toMatch(/A person must decide/);
+    expect(after).toMatchObject({ state: 'NEEDS_HUMAN', attemptCount: 0, leaseGeneration: 0 });
+    expect(after!.terminalReason).toMatch(/registered completion contract/);
+  });
+
+  it('refuses draft promotion for an invalid manifest without spending attempts', async () => {
+    const manifest = unitsManifest(projectA, 1);
+    manifest.units[0]!.transform = 'not_a_transform';
+    const bin = await createBin({
+      projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Invalid draft',
+      objective: manifest.objective, manifest, completionContract: 'DETERMINISTIC_UNITS_V1',
+      createdByType: 'SYSTEM', ready: false,
+    });
+    await expect(markBinReady(bin.id)).rejects.toThrow(/Brain cannot compute/);
+    expect(await getBin(bin.id)).toMatchObject({ state: 'DRAFT', attemptCount: 0, leaseGeneration: 0 });
   });
 
   it('refuses to make a bin dispatchable when its manifest could never be checked', () => {
@@ -1258,8 +1284,8 @@ describe("a research bin reaches its packet's work, and nothing else", () => {
       kind: 'RESEARCH_PACKET',
       title: 'one real research packet',
       objective: 'drain it',
-      manifest: { ...unitsManifest(projectA, 0), units: [] },
-      completionContract: 'RESEARCH_PACKET_V1',
+      manifest: unitsManifest(projectA, over.orchestration === false ? 1 : 0),
+      completionContract: over.orchestration === false ? 'DETERMINISTIC_UNITS_V1' : 'RESEARCH_PACKET_V1',
       orchestrationId: over.orchestration === false ? null : orchestration.id,
       createdByType: 'SYSTEM',
       createdById: 'test',
@@ -1586,7 +1612,7 @@ describe('a bin holder handed nothing says why, in Brain\'s own ledger', () => {
   });
 
   it('says so plainly when the admission rule did not refuse anything', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1688,7 +1714,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('keeps the bin, and names a bounded wait, when the open work is only waiting', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1711,7 +1737,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('a bin handed back takes the holder\'s item leases with it, so the next holder is not made to wait', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1745,7 +1771,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
     // Production, 2026-10-20: one worker id serves several accounts, and a
     // packet's items are reachable from more than one bin. A handback released
     // every same-worker live lease in reach — another session's research too.
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const elsewhere = await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1771,7 +1797,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('an item worked on its last attempt reads as in progress, not as the bin being drained', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1828,7 +1854,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   }
 
   it('a handback completes an item whose output already committed, rather than putting finished work back', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const itemId = await researchItemInBin(binId);
     const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;
     const proof = proofFrom(assigned, workerOne);
@@ -1841,7 +1867,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('an item found already recorded on claim is completed by Brain, not handed out', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const itemId = await researchItemInBin(binId);
     await recordOutput(itemId, 'research.verify');
     const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;
@@ -1856,7 +1882,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('a blocker or other side effect on an item does not count as its output', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const itemId = await researchItemInBin(binId);
     await recordOutput(itemId, 'research.blocker');
     const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;

@@ -708,6 +708,7 @@ export async function createBin(input: CreateBinInput): Promise<Bin> {
   const id = newId('bin');
   const at = binNow();
   const ready = input.ready === true;
+  if (ready) (await import('../services/bins/contracts.ts')).assertReadyManifest(input);
   // What the bin is for, decided here and only here (§84): at creation, from
   // the rows that created it, never at check-in from what a worker sent.
   const purpose = await purposeForNewBin(input);
@@ -1242,6 +1243,8 @@ export async function reprioritizeWaitingCampaignBins(campaignId: string, priori
 }
 
 export async function markBinReady(id: string): Promise<Bin | null> {
+  const draft = await getBin(id);
+  if (draft?.state === 'DRAFT') (await import('../services/bins/contracts.ts')).assertReadyManifest(draft);
   const at = binNow();
   const result = await getDb().run(
     `UPDATE bins SET state = 'READY', ready_at = ?, updated_at = ? WHERE id = ? AND state = 'DRAFT'`,
@@ -2186,6 +2189,7 @@ export async function assignNextBin(input: AssignBinInput): Promise<AssignedBin 
     passedOver.push(...candidates.map((row) => row.id));
 
     for (const row of candidates) {
+      if (await holdInvalidBinBeforeUse(mapBin(row))) continue;
       /*
        * A pinned bin is answered by the surface it names, or by nobody.
        *
@@ -2993,6 +2997,20 @@ export async function terminateUnleasedBin(
     reason,
   });
   return true;
+}
+
+/**
+ * Existing rows also need the READY check: a legacy bin can predate this
+ * gate. Fence the hold on its current generation and never disturb a live
+ * lease. Keep the bin, manifest, attempts and prior evidence intact.
+ */
+export async function holdInvalidBinBeforeUse(bin: Bin): Promise<string | null> {
+  const { readyManifestProblems } = await import('../services/bins/contracts.ts');
+  const problems = readyManifestProblems(bin);
+  if (problems.length === 0) return null;
+  const reason = `WORK_BEFORE_USE: ${problems.join(' ')}`;
+  await terminateUnleasedBin(bin.id, bin.leaseGeneration, 'NEEDS_HUMAN', reason);
+  return reason;
 }
 
 /**

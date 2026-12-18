@@ -1235,7 +1235,7 @@ export function hasEvaluator(contract: string): boolean {
  */
 export async function evaluateContract(bin: Bin): Promise<ContractVerdict> {
   const evaluator = EVALUATORS[bin.completionContract];
-  if (!evaluator) {
+  if (!hasEvaluator(bin.completionContract)) {
     return refuse(
       'HUMAN',
       [
@@ -1252,25 +1252,19 @@ export async function evaluateContract(bin: Bin): Promise<ContractVerdict> {
 /**
  * Whether a manifest can be dispatched at all.
  *
- * This used to say it was *checked before a bin goes READY*, and nothing in the
- * repository called it — a guard described as running that did not run, which
- * is worse than an absent one because a reader concludes a bin is validated and
- * stops looking. The factory calls it now, at its own five entrances
- * (`createFactoryBin`), where refusing costs nothing: no fire, no attempt, no
- * activation. **Every other kernel's bins still reach `evaluateContract`
- * unvalidated**, and that is stated rather than quietly fixed — `createBin` is
- * shared by all of them, and wiring a refusal into it is a decision for whoever
- * owns those lanes rather than a side effect of a factory audit.
+ * The factory uses this on its proposed manifests. Every bin also passes the
+ * same checks at the shared READY boundary and again before assignment/fire.
+ * A contract that cannot be evaluated must not spend an activation or attempt.
  */
 export function manifestProblems(
   contract: string,
   manifest: BinManifest,
 ): string[] {
   const problems: string[] = [];
-  if (!EVALUATORS[contract]) {
+  if (!hasEvaluator(contract)) {
     problems.push(`"${contract}" is not a registered completion contract.`);
   }
-  if (!manifest.objective || manifest.objective.trim().length === 0) {
+  if (typeof manifest.objective !== 'string' || manifest.objective.trim().length === 0) {
     problems.push('The manifest has no objective, so nothing says what the bin is for.');
   }
   if (contract === 'DETERMINISTIC_UNITS_V1') {
@@ -1306,4 +1300,40 @@ export function manifestProblems(
     }
   }
   return problems;
+}
+
+/**
+ * Check exactly the authoritative inputs of a bin about to become usable.
+ * The orchestration column is the binding used by evaluateResearchPacket.
+ * Earlier producers sometimes populated only that column, so do not invent
+ * a missing prerequisite where it is already present. A contradictory binding
+ * is never allowed. This is a read-only check, not a rewrite of the manifest.
+ */
+export function readyManifestProblems(input: {
+  completionContract: string;
+  manifest: BinManifest;
+  orchestrationId?: string | null;
+}): string[] {
+  const { completionContract, manifest, orchestrationId } = input;
+  if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.units)) {
+    return ['The manifest is missing or malformed: its units must be an array.'];
+  }
+  if (manifest.units.some((unit) => !unit || typeof unit !== 'object')) {
+    return ['The manifest contains a malformed unit.'];
+  }
+  if (completionContract !== 'RESEARCH_PACKET_V1') return manifestProblems(completionContract, manifest);
+  const declared = manifest.lineage?.orchestrationId;
+  if (declared && declared !== orchestrationId) {
+    return ['The manifest and authoritative orchestration column disagree.'];
+  }
+  if (!orchestrationId) return ['RESEARCH_PACKET_V1 requires an authoritative orchestration binding.'];
+  return manifestProblems(completionContract, {
+    ...manifest,
+    lineage: { ...manifest.lineage, orchestrationId },
+  });
+}
+
+export function assertReadyManifest(input: Parameters<typeof readyManifestProblems>[0]): void {
+  const problems = readyManifestProblems(input);
+  if (problems.length) throw new Error(`WORK_BEFORE_USE: ${problems.join(' ')}`);
 }
