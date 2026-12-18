@@ -42,7 +42,7 @@ it('keeps an eligible GB2 project out of generic queue claims and Routine assign
       objective: 'Record a checkable value.',
       why: 'Exercise Routine admission.',
       lineage: { projectId, layerId: null, goal: null, orchestrationId: null },
-      units: [], acceptableSources: [], excludedSources: [], evidence: [], outputs: [],
+      units: [{ key: 'check', establishes: 'the fixture input was read', input: 'fixture', transform: 'sha256', dependsOn: [] }], acceptableSources: [], excludedSources: [], evidence: [], outputs: [],
       authorizedActions: [], prohibitedActions: [], budgetUnits: 1,
       retry: { maxAttempts: 1, backoffSeconds: 30 }, stoppingConditions: [],
     },

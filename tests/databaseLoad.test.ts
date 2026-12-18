@@ -75,7 +75,7 @@ function manifest(): BinManifest {
     objective: 'drain it',
     why: 'A bin has to be about something.',
     lineage: { projectId, layerId: null, goal: null, orchestrationId: null },
-    units: [],
+    units: [{ key: 'check', establishes: 'the fixture input was read', input: 'fixture', transform: 'sha256', dependsOn: [] }],
     acceptableSources: ['arithmetic'],
     excludedSources: ['a guess'],
     evidence: ['each value'],
