@@ -1235,7 +1235,7 @@ export function hasEvaluator(contract: string): boolean {
  */
 export async function evaluateContract(bin: Bin): Promise<ContractVerdict> {
   const evaluator = EVALUATORS[bin.completionContract];
-  if (!hasEvaluator(bin.completionContract)) {
+  if (!evaluator || !hasEvaluator(bin.completionContract)) {
     return refuse(
       'HUMAN',
       [
