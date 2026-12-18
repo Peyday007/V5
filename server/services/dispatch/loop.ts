@@ -722,7 +722,7 @@ export async function dispatchTick(
     // Even an intent created before work-before-use was enforced must not fire.
     const invalid = await holdInvalidBinBeforeUse(bin);
     if (invalid) {
-      await markDispatchFailed(intent.id, { kind: 'SUPERSEDED', message: invalid });
+      await markDispatchFailed(intent.id, { kind: 'SUPERSEDED', message: invalid, refundAttempt: true });
       continue;
     }
 

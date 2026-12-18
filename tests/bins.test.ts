@@ -13,7 +13,7 @@
  * so a design that only works because nothing is truly simultaneous would pass
  * there and fail in production.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createOrchestration, updateOrchestration } from '../server/repos/research.ts';
@@ -899,6 +899,32 @@ describe('dispatch intent', () => {
     expect(result.intentsCreated).toBe(1);
     expect(result.skippedNotConfigured).toBe(true);
     expect(result.fired).toBe(0);
+  });
+
+  it('holds a legacy malformed pending bin without charging or firing it, then fires valid work', async () => {
+    const malformed = await makeBin(projectA, { units: 0, priority: 9, ready: false });
+    await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [malformed]);
+    await ensureDispatchIntent((await getBin(malformed))!);
+    const valid = await makeBin(projectA, { priority: 5 });
+    const fire = vi.fn(async () => new Response(JSON.stringify({ claude_code_session_id: 'cse_gate_fixture' })));
+    vi.stubGlobal('fetch', fire);
+    vi.stubEnv('BRAIN_ROUTINE_ID', 'trig_gate_fixture');
+    vi.stubEnv('BRAIN_ROUTINE_TOKEN', 'fixture');
+    try {
+      expect((await dispatchTick({ burst: 2, projectIds: [projectA] })).fired).toBe(1);
+      expect(fire).toHaveBeenCalledTimes(1);
+      expect(await getBin(malformed)).toMatchObject({
+        state: 'NEEDS_HUMAN', attemptCount: 0, leaseGeneration: 0,
+        terminalReason: expect.stringContaining('requires at least one declared unit'),
+      });
+      expect(await listDispatchesForBin(malformed)).toMatchObject([{
+        attemptCount: 0, lastError: expect.stringContaining('WORK_BEFORE_USE'),
+      }]);
+      expect(await listDispatchesForBin(valid)).toMatchObject([{ state: 'SENT', attemptCount: 1 }]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('never dispatches a bin that is out of attempts', async () => {
