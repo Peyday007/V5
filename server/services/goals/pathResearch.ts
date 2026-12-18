@@ -77,6 +77,11 @@ export interface PriorAttempt {
   method: ResearchMethod;
   /** When its research ended without an answer; null while it runs or if it never ran. */
   endedAt: string | null;
+  /**
+   * Its research ended parked on a person (mission NEEDS_HUMAN): what it lacked — a login, a key, a paid source, a
+   * decision — is something only a person can give, and every such parking is a Needs-You request.
+   */
+  parkedOnPerson?: boolean;
 }
 export interface EvidenceItem {
   id: string;
@@ -102,6 +107,23 @@ export function nextApproach(attempts: readonly PriorAttempt[], evidence: readon
   const tried = RESEARCH_METHODS.filter((m) => onThis.some((a) => a.method === m));
   const last = ended[ended.length - 1];
   const newEvidence = last ? evidence.filter((e) => e.at > last.endedAt).map((e) => e.id) : [];
+  /*
+   * Research that parked on a person is not re-dispatched by another method on the same evidence. Another way of
+   * searching cannot supply what only a person holds, and each re-dispatch parked on a person again: one more Needs-You
+   * request per method per opening (ORIGINATED:UNMET_NEED:field-buyingevidence attempt 2 was REVERTED for exactly that,
+   * owner interventions per day z = 2.09, across 57 openings). The open request stays the person's; the link is asked
+   * again only when new evidence about it arrives, the person's answer included.
+   */
+  const parked = onThis.filter((a) => a.parkedOnPerson);
+  if (parked.length > 0) {
+    return {
+      method: null,
+      digest,
+      tried,
+      newEvidence,
+      why: `its research parked on a person on unchanged evidence (${evidence.length} item(s)); another method would park on a person again, so it is not dispatched until new evidence about this link arrives`,
+    };
+  }
   const method = RESEARCH_METHODS.find((m) => !tried.includes(m)) ?? null;
   const why =
     ended.length === 0
@@ -141,7 +163,7 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
   const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
   for (const n of needs) {
     const ending = await attemptEnding(n.candidate_id);
-    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, parkedOnPerson: ending?.onPerson ?? false, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
   }
   const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
@@ -187,7 +209,8 @@ export const SOLICITATION_REGISTRY_METHOD =
   'official registries where buyers of this kind post their needs — challenge.gov for prize competitions, SAM.gov for federal ' +
   'contract opportunities, the state or agency procurement and bid portals, the buyer’s own published bid or notice pages — for ' +
   'this opening’s own deliverable, and record each open notice with its URL, posting date, deadline, deliverable, award and ' +
-  'eligibility. Say plainly if no open, dated notice exists.';
+  'eligibility. Read only what is public without an account, key or payment; a source that needs one is recorded as unread, ' +
+  'never asked of a person. Say plainly if no open, dated notice exists.';
 
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
   /*
@@ -686,21 +709,21 @@ export async function researchAlive(candidateId: string | null): Promise<boolean
  * a DONE mission whose question is still open, or an idea turned away before any research ran. Null while it runs or
  * if it never started.
  */
-async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; missionDone: boolean } | null> {
+async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; missionDone: boolean; onPerson: boolean } | null> {
   if (!candidateId) return null;
   const candidate = await getCandidate(candidateId);
   if (!candidate) return null;
   const mission = await latestMissionForCandidate(candidateId);
   if (mission) {
-    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', missionDone: true };
+    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', missionDone: true, onPerson: false };
     // A mission parked on a person for a day — the judge asked for more and
     // nothing could be attempted — is as stuck as a failed one.
     if (mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'NEEDS_HUMAN') return null;
-    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, missionDone: false };
+    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, missionDone: false, onPerson: mission.state === 'NEEDS_HUMAN' };
   }
   // No mission: the idea was parked or turned away before any research ran.
   if (candidate.state !== 'PARKED' && candidate.state !== 'REJECTED') return null;
-  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, missionDone: false };
+  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, missionDone: false, onPerson: false };
 }
 
 /**
