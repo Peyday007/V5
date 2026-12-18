@@ -172,11 +172,26 @@ describe('field-buyingevidence: the need production actually holds — raised by
     return { id, needId: open[0]!.id, step: open[0]!.nextStep ?? '' };
   }
 
-  it('reproduces the recorded failure: the card-path need asks only for "the current request … with its source and date", never the buyer’s notice', async () => {
+  it('the recorded failure is gone at its producer: the card-path need’s first asking names the buyer’s dated notice and what it must carry', async () => {
     const { step } = await cardPathNeed();
-    // The verbatim recorded path of the 57 blocked openings.
+    // The recorded path of the 57 blocked openings is still the start of the ask (its date rule is unchanged) …
     expect(step).toMatch(/^Record the current request, deadline, prior conversation or confirmed pain/);
-    expect(step).not.toMatch(/buyer’s own published notice/);
+    expect(step).toMatch(/A signal with no date is not evidence about now/);
+    // … and it no longer stops there: before this change the first asking never named the notice (the failure class).
+    expect(step).toMatch(/buyer’s own published notice/);
+    expect(step).toMatch(/posting date/);
+    expect(step).toMatch(/submission deadline/);
+    expect(step).toMatch(/specific deliverable/);
+    expect(step).toMatch(/award, purse or contract value/);
+    expect(step).toMatch(/eligibility rules/);
+  });
+
+  it('the card’s own buying-evidence task — what the card path dispatches as research — names the notice; no other field’s task does', async () => {
+    const captured = await capture({ projectId, actorRef: userId, ownerUserId: userId, title: PRIZE, mechanism: 'EXPLICIT_PAID_REQUEST', currency: 'USD' });
+    if (!captured.ok) throw new Error(captured.reason);
+    const fields = evidenceCard((await getOpportunity(captured.value.id))!).fields;
+    expect(fields.find((f) => f.key === 'buyingEvidence')?.task).toMatch(/buyer’s own published notice/);
+    for (const f of fields.filter((x) => x.key !== 'buyingEvidence')) expect(f.task ?? '').not.toMatch(/published notice/);
   });
 
   it('once that need’s research ends without an answer, path research withdraws it and asks from the dated notice instead', async () => {
