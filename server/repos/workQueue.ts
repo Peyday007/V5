@@ -743,73 +743,80 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
       // what lets `concludeUnworkablePackets` see it: that sweep selects a live
       // packet holding only work past its own ceilings, and its answering
       // transition is what turns the stop into a decision rather than a stall.
-      const result = await db.run(
-        `UPDATE work_items
-            SET state = 'LEASED',
-                worker_id = ?,
-                lease_id = ?,
-                lease_credential_id = ?,
-                lease_generation = lease_generation + 1,
-                attempt_count = attempt_count + 1,
-                leased_at = ?, heartbeat_at = ?, lease_expires_at = ?, updated_at = ?
-          WHERE id = ?
-            AND lease_generation = ?
-            AND available_at <= ?
-            AND attempt_count < max_attempts
-            AND ( state = 'QUEUED'
-               OR (state = 'LEASED' AND lease_expires_at <= ?) )`,
-        [
-          input.workerId,
-          leaseId,
-          input.credentialId ?? null,
-          swapAt,
-          swapAt,
-          expiresAt,
-          swapAt,
-          candidate.id,
-          candidate.lease_generation,
-          swapAt,
-          swapAt,
-        ],
-      );
-      if (result.changes !== 1) {
-        input.onClaimLost?.(candidate);
-        continue; // somebody else won it; not an error
-      }
-
       const generation = candidate.lease_generation + 1;
       const attemptNumber = candidate.attempt_count + 1;
 
-      // The previous lease, if there was one, ended because it ran out. Record
-      // that before opening the new one, so the history reads in order.
-      if (candidate.state === 'LEASED' && candidate.lease_id) {
-        await db.run(
-          `UPDATE work_leases
-              SET ended_at = ?, outcome = 'EXPIRED',
-                  detail = COALESCE(detail, 'The lease expired and the item was reclaimed.')
-            WHERE work_item_id = ? AND lease_generation = ? AND ended_at IS NULL`,
-          [swapAt, candidate.id, candidate.lease_generation],
+      // Publish ownership and its attempt/producer history together. A rejected history
+      // write must not leave a worker-less lease that spent the last attempt.
+      // Do not hold a transaction across candidate reads, admission, or other items.
+      const won = await db.transaction(async () => {
+        const result = await db.run(
+          `UPDATE work_items
+              SET state = 'LEASED',
+                  worker_id = ?,
+                  lease_id = ?,
+                  lease_credential_id = ?,
+                  lease_generation = lease_generation + 1,
+                  attempt_count = attempt_count + 1,
+                  leased_at = ?, heartbeat_at = ?, lease_expires_at = ?, updated_at = ?
+            WHERE id = ?
+              AND lease_generation = ?
+              AND available_at <= ?
+              AND attempt_count < max_attempts
+              AND ( state = 'QUEUED'
+                 OR (state = 'LEASED' AND lease_expires_at <= ?) )`,
+          [
+            input.workerId,
+            leaseId,
+            input.credentialId ?? null,
+            swapAt,
+            swapAt,
+            expiresAt,
+            swapAt,
+            candidate.id,
+            candidate.lease_generation,
+            swapAt,
+            swapAt,
+          ],
         );
-      }
+        if (result.changes !== 1) return false;
 
-      await db.run(
-        `INSERT INTO work_leases (id, work_item_id, project_id, attempt_number, lease_generation,
-           worker_id, credential_id, claimed_at, expires_at, last_heartbeat_at, heartbeat_count,
-           ended_at, outcome, detail, request_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL, NULL, ?)`,
-        [
-          leaseId,
-          candidate.id,
-          candidate.project_id,
-          attemptNumber,
-          generation,
-          input.workerId,
-          input.credentialId ?? null,
-          swapAt,
-          expiresAt,
-          input.requestId ?? null,
-        ],
-      );
+        // The previous lease, if there was one, ended because it ran out. Record
+        // that before opening the new one, so the history reads in order.
+        if (candidate.state === 'LEASED' && candidate.lease_id) {
+          await db.run(
+            `UPDATE work_leases
+                SET ended_at = ?, outcome = 'EXPIRED',
+                    detail = COALESCE(detail, 'The lease expired and the item was reclaimed.')
+              WHERE work_item_id = ? AND lease_generation = ? AND ended_at IS NULL`,
+            [swapAt, candidate.id, candidate.lease_generation],
+          );
+        }
+
+        await db.run(
+          `INSERT INTO work_leases (id, work_item_id, project_id, attempt_number, lease_generation,
+             worker_id, credential_id, claimed_at, expires_at, last_heartbeat_at, heartbeat_count,
+             ended_at, outcome, detail, request_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL, NULL, ?)`,
+          [
+            leaseId,
+            candidate.id,
+            candidate.project_id,
+            attemptNumber,
+            generation,
+            input.workerId,
+            input.credentialId ?? null,
+            swapAt,
+            expiresAt,
+            input.requestId ?? null,
+          ],
+        );
+        return true;
+      });
+      if (!won) {
+        input.onClaimLost?.(candidate);
+        continue; // somebody else won it; not an error
+      }
 
       claimed.push({
         workItemId: candidate.id,

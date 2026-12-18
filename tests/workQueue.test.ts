@@ -13,7 +13,7 @@
  * is about a database, and SQLite's serialised writers could hide a design that
  * only works because nothing is ever truly simultaneous.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createWorker } from '../server/repos/identity.ts';
@@ -188,6 +188,54 @@ describe('atomic claiming', () => {
     expect(item?.attemptCount).toBe(1);
     expect(item?.leaseGeneration).toBe(1);
     expect(await listLeases(id)).toHaveLength(1);
+  });
+
+  it('does not spend a last attempt when the lease-history insert fails', async () => {
+    const id = await add(projectA, { maxAttempts: 1 });
+    const db = getDb();
+    const originalRun = db.run.bind(db);
+    const failHistory = vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+      if (sql.includes('INSERT INTO work_leases')) throw new Error('injected lease history write failure');
+      return await originalRun(sql, params);
+    });
+    try {
+      await expect(claimWork({ workerId: workerOne, scopes: scopesFor([projectA]) }))
+        .rejects.toThrow('injected lease history write failure');
+    } finally {
+      failHistory.mockRestore();
+    }
+    expect(await getWorkItem(id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0 });
+    expect(await listLeases(id)).toHaveLength(0);
+    // After recovery, a genuine worker still has its only attempt.
+    const [claim] = await claimWork({ workerId: workerTwo, scopes: scopesFor([projectA]) });
+    expect(claim).toMatchObject({ workItemId: id, attemptNumber: 1, leaseGeneration: 1 });
+    expect(await listLeases(id)).toHaveLength(1);
+  });
+
+  it('rolls back an expired lease replacement and its prior-history update together', async () => {
+    const id = await add(projectA, { maxAttempts: 2 });
+    const [old] = await claimWork({ workerId: workerOne, scopes: scopesFor([projectA]) });
+    await expireLease(id);
+    const db = getDb();
+    const originalRun = db.run.bind(db);
+    const failHistory = vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+      if (sql.includes('INSERT INTO work_leases')) throw new Error('injected replacement history failure');
+      return await originalRun(sql, params);
+    });
+    try {
+      await expect(claimWork({ workerId: workerTwo, scopes: scopesFor([projectA]) }))
+        .rejects.toThrow('injected replacement history failure');
+    } finally {
+      failHistory.mockRestore();
+    }
+    expect(await getWorkItem(id)).toMatchObject({
+      state: 'LEASED', attemptCount: 1, leaseGeneration: 1, leaseId: old!.leaseId,
+    });
+    expect(await listLeases(id)).toHaveLength(1);
+    expect((await listLeases(id))[0]).toMatchObject({ workerId: workerOne, outcome: null });
+    const [claim] = await claimWork({ workerId: workerTwo, scopes: scopesFor([projectA]) });
+    expect(claim).toMatchObject({ workItemId: id, attemptNumber: 2, leaseGeneration: 2 });
+    expect((await listLeases(id)).map((lease) => lease.outcome)).toEqual(['EXPIRED', null]);
   });
 
   it('treats an empty queue as an ordinary answer', async () => {
