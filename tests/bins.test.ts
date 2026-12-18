@@ -53,6 +53,7 @@ import {
   evaluateContract,
   hashUnitValue,
   manifestProblems,
+  readyManifestProblems,
   UNIT_TRANSFORMS,
 } from '../server/services/bins/contracts.ts';
 import { nextItemInBin, reconcileBins, release, requestCompletion, submitUnit } from '../server/services/bins/service.ts';
@@ -770,6 +771,54 @@ describe('Brain decides completion, not the worker', () => {
     expect(after!.terminalReason).toMatch(/A person must decide/);
   });
 
+  it('refuses malformed contract inputs before READY and accepts legitimate empty or nonblank strings', async () => {
+    const base = unitsManifest(projectA, 1);
+    const checked = (completionContract: string, unit: unknown) => ({
+      completionContract,
+      manifest: { ...base, units: [unit] } as unknown as BinManifest,
+    });
+    const valid = base.units[0]!;
+    for (const input of [undefined, 42, null]) {
+      expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, input }))).toEqual([
+        expect.stringContaining('requires a string input'),
+      ]);
+    }
+    for (const input of [42, '', '   ', null]) {
+      expect(readyManifestProblems(checked('SURFACE_PROBE_V1', { ...valid, input }))).toEqual([
+        expect.stringContaining('names no host'),
+      ]);
+    }
+    expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, key: 42 }))).toHaveLength(1);
+    expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, transform: 42 }))).toHaveLength(1);
+    expect(readyManifestProblems(checked('SURFACE_PROBE_V1', []))).toHaveLength(1);
+    expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, input: '' }))).toEqual([]);
+    expect(readyManifestProblems(checked('SURFACE_PROBE_V1', { ...valid, input: 'example.test' }))).toEqual([]);
+    for (const completionContract of ['DETERMINISTIC_UNITS_V1', 'SURFACE_PROBE_V1'] as const) {
+      const manifest = checked(completionContract, { ...valid, input: 42 }).manifest;
+      await expect(createBin({
+        projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Malformed input',
+        objective: manifest.objective, manifest, completionContract,
+        createdByType: 'SYSTEM', ready: true,
+      })).rejects.toThrow(/WORK_BEFORE_USE/);
+    }
+  });
+
+  it('holds legacy numeric probe input without blocking the next valid assignment', async () => {
+    const manifest = unitsManifest(projectA, 1);
+    const bin = await createBin({
+      projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Malformed probe',
+      objective: manifest.objective, manifest: { ...manifest, units: [{ ...manifest.units[0]!, input: 42 }] } as unknown as BinManifest,
+      completionContract: 'SURFACE_PROBE_V1', createdByType: 'SYSTEM', ready: false, priority: 9,
+    });
+    await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [bin.id]);
+    const valid = await makeBin(projectA, { priority: 5 });
+    expect((await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))?.bin.id).toBe(valid);
+    expect(await getBin(bin.id)).toMatchObject({
+      state: 'NEEDS_HUMAN', attemptCount: 0, leaseGeneration: 0,
+      terminalReason: expect.stringContaining('names no host'),
+    });
+  });
+
   it('holds legacy invalid work before leasing and still reaches the next valid bin', async () => {
     const bin = await createBin({
       projectId: projectA,
@@ -925,8 +974,18 @@ describe('dispatch intent', () => {
     expect(result.fired).toBe(0);
   });
 
-  it('holds a legacy malformed pending bin without charging or firing it, then fires valid work', async () => {
-    const malformed = await makeBin(projectA, { units: 0, priority: 9, ready: false });
+  it.each(['missing units', 'numeric probe input'] as const)('holds a legacy malformed pending bin (%s) without charging or firing it, then fires valid work', async (scenario) => {
+    let malformed: string;
+    if (scenario === 'missing units') {
+      malformed = await makeBin(projectA, { units: 0, priority: 9, ready: false });
+    } else {
+      const manifest = unitsManifest(projectA, 1);
+      malformed = (await createBin({
+        projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Malformed probe',
+        objective: manifest.objective, manifest: { ...manifest, units: [{ ...manifest.units[0]!, input: 42 }] } as unknown as BinManifest,
+        completionContract: 'SURFACE_PROBE_V1', createdByType: 'SYSTEM', ready: false, priority: 9,
+      })).id;
+    }
     await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [malformed]);
     await ensureDispatchIntent((await getBin(malformed))!);
     const valid = await makeBin(projectA, { priority: 5 });
@@ -939,7 +998,7 @@ describe('dispatch intent', () => {
       expect(fire).toHaveBeenCalledTimes(1);
       expect(await getBin(malformed)).toMatchObject({
         state: 'NEEDS_HUMAN', attemptCount: 0, leaseGeneration: 0,
-        terminalReason: expect.stringContaining('requires at least one declared unit'),
+        terminalReason: expect.stringContaining(scenario === 'missing units' ? 'requires at least one declared unit' : 'names no host'),
       });
       expect(await listDispatchesForBin(malformed)).toMatchObject([{
         attemptCount: 0, lastError: expect.stringContaining('WORK_BEFORE_USE'),

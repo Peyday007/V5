@@ -1273,11 +1273,19 @@ export function manifestProblems(
     }
     const keys = new Set<string>();
     for (const unit of manifest.units ?? []) {
+      if (typeof unit.key !== 'string' || unit.key.trim().length === 0) {
+        problems.push('A deterministic unit has no valid string key.');
+        continue;
+      }
       if (keys.has(unit.key)) problems.push(`Unit key "${unit.key}" is declared twice.`);
       keys.add(unit.key);
-      if (!isKnownTransform(unit.transform)) {
+      if (typeof unit.input !== 'string') {
+        problems.push(`Unit "${unit.key}" requires a string input, so Brain can compute the answer.`);
+      }
+      if (typeof unit.transform !== 'string' || !isKnownTransform(unit.transform)) {
+        const transform = typeof unit.transform === 'string' ? unit.transform : '(invalid)';
         problems.push(
-          `Unit "${unit.key}" names transform "${unit.transform}", which Brain cannot compute — ` +
+          `Unit "${unit.key}" names transform "${transform}", which Brain cannot compute — ` +
             'so it could never check the answer.',
         );
       }
@@ -1292,10 +1300,14 @@ export function manifestProblems(
     }
     const hosts = new Set<string>();
     for (const unit of manifest.units ?? []) {
+      if (typeof unit.key !== 'string' || unit.key.trim().length === 0) {
+        problems.push('A probe unit has no valid string key.');
+        continue;
+      }
       if (hosts.has(unit.key)) problems.push(`Probe key "${unit.key}" is declared twice.`);
       hosts.add(unit.key);
-      if (!unit.input || unit.input.trim().length === 0) {
-        problems.push(`Probe "${unit.key}" names no host, so there is nothing to reach for.`);
+      if (typeof unit.input !== 'string' || unit.input.trim().length === 0) {
+        problems.push(`Probe "${unit.key}" names no host as a nonblank string, so there is nothing to reach for.`);
       }
     }
   }
@@ -1318,7 +1330,7 @@ export function readyManifestProblems(input: {
   if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.units)) {
     return ['The manifest is missing or malformed: its units must be an array.'];
   }
-  if (manifest.units.some((unit) => !unit || typeof unit !== 'object')) {
+  if (manifest.units.some((unit) => !unit || typeof unit !== 'object' || Array.isArray(unit))) {
     return ['The manifest contains a malformed unit.'];
   }
   if (completionContract !== 'RESEARCH_PACKET_V1') return manifestProblems(completionContract, manifest);
