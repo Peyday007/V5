@@ -151,9 +151,22 @@ export function evidenceCard(opportunity: CashOpportunity): EvidenceCard {
         text(opportunity.buyingSignal) === null || text(opportunity.signalObservedAt) === null
           ? null
           : `${text(opportunity.buyingSignal)} (observed ${text(opportunity.signalObservedAt)})`,
+      /*
+       * The first asking of this field is this task (operate.ts raises it as the need's next step, and the research
+       * route dispatches it verbatim). Production held 57 openings on it — prize competitions on challenge.gov, SAM.gov
+       * opportunities, state bid notices — whose research looked for a forum or job post and ended without a dated sign,
+       * because the task never named the buyer's own notice (ORIGINATED:UNMET_NEED:field-buyingevidence). Where the
+       * buyer publishes its need formally, that notice is the dated evidence, so it is named first, with what a usable
+       * one carries. Path research's re-asks carry the same rule (`SOLICITATION_NOTICE_ASK`, goals/pathResearch.ts);
+       * it is restated here rather than imported because this module is a pure reading of the row.
+       */
       task:
         'Record the current request, deadline, prior conversation or confirmed pain, with its ' +
-        'source and the date it was observed. A signal with no date is not evidence about now.',
+        'source and the date it was observed. A signal with no date is not evidence about now. ' +
+        'Where buyers of this kind publish their need as a formal notice — a prize or challenge competition, a solicitation, ' +
+        'tender, bid or contract opportunity — read the buyer’s own published notice first: record its URL, its posting date, ' +
+        'its response or submission deadline, the specific deliverable it requests, the award, purse or contract value, and its ' +
+        'eligibility rules (who may compete or bid).',
       loadBearing: true,
       owner: 'BRAIN_RESEARCH',
     },
