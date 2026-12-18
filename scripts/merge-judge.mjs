@@ -530,7 +530,7 @@ export function extractVerdict(result) {
 export const MARK = '<!-- merge-judge -->';
 
 const POLICY_FILES = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs',
-  'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
+  'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', '.github/scripts/merge-judge-exam.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
 const POLICY_MARK = /<!-- merge-judge-policy:([a-f0-9]{64}) -->/g;
 export const JUDGE_RETRY_COOLDOWN_MS = 60 * 60_000;
 

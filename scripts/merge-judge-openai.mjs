@@ -149,7 +149,7 @@ async function judge() {
   ];
   // Only the hosted candidate exam writes this file. It is independent of the PR body.
   const hostedReceipt = 'case/hosted-test-receipt.json';
-  if (localOnly && existsSync(hostedReceipt)) evidencePaths.push(hostedReceipt);
+  if ((localOnly || claudeInput) && existsSync(hostedReceipt)) evidencePaths.push(hostedReceipt);
   if (existsSync('case/truncated.txt') ||
       evidencePaths.reduce((total, file) => total + statSync(file).size, 0) > 500_000) {
     throw new Error('Review evidence is incomplete or exceeds the model input budget.');

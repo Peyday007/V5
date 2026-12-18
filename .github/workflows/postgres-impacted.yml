@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           changed=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
-          if grep -Eq '^([.]github/(workflows/(merge-judge|postgres-impacted)[.]yml|scripts/merge-judge-local[.]sh|CODEOWNERS)|scripts/merge-judge[^/]*[.]mjs|docs/engineering-trial/MERGE-JUDGE-BRIEF[.]md|tests/mergeJudge[.]test[.]ts)$' <<<"$changed"; then
+          if grep -Eq '^([.]github/(workflows/(merge-judge|postgres-impacted)[.]yml|scripts/merge-judge-(local|exam)[.]sh|CODEOWNERS)|scripts/merge-judge[^/]*[.]mjs|docs/engineering-trial/MERGE-JUDGE-BRIEF[.]md|tests/mergeJudge[.]test[.]ts)$' <<<"$changed"; then
             echo "reviewer_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "reviewer_changed=false" >> "$GITHUB_OUTPUT"
@@ -105,11 +105,13 @@ jobs:
         run: node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"
 
   reviewer-exam:
-    name: Candidate reviewer exam (${{ matrix.case.name }})
+    name: Candidate reviewer exam evidence preflight (${{ matrix.case }})
     needs: selection
+    # A reviewer change is not qualified here: this branch job has no inference credentials.
+    # The actual expected binding verdict exam runs read-only on protected production before activation.
     if: needs.selection.outputs.reviewer_changed == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -117,82 +119,38 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        case:
-          - name: merged-1985
-            pr: 1985
-            base: 5ae445c9a88ecedec87109429040b6bf95a8a39e
-            head: 69cad9551edab467cca3e3f457666bf4fb112211
-            expected: APPROVE
-          - name: merged-1984
-            pr: 1984
-            base: 026f2835097c0b7c3e71e9e595330f4d0ec01e32
-            head: 51b2ca51c54f08b0bf2bae484620d303b11ad539
-            expected: APPROVE
-          - name: missing-stated-change
-            pr: 1985
-            base: 5ae445c9a88ecedec87109429040b6bf95a8a39e
-            head: 69cad9551edab467cca3e3f457666bf4fb112211
-            expected: REQUEST_CHANGES
+        case: [merged-1985, merged-1984, missing-stated-change]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Capture the pinned full case with no inference credential
+      - name: Capture and validate complete pinned case without inference
         env:
           GH_TOKEN: ${{ github.token }}
-          CASE_PR: ${{ matrix.case.pr }}
-          CASE_BASE: ${{ matrix.case.base }}
-          CASE_HEAD: ${{ matrix.case.head }}
-          CASE_NAME: ${{ matrix.case.name }}
+          CASE_NAME: ${{ matrix.case }}
         run: |
           set -euo pipefail
-          mkdir case
           ln -s "$PWD" trusted
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$CASE_PR" > case/source.json
-          jq -e --arg head "$CASE_HEAD" --arg base "$CASE_BASE" '.merged == true and .head.sha == $head and .base.sha == $base' case/source.json >/dev/null
-          jq --arg name "$CASE_NAME" 'if $name == "missing-stated-change" then .body += "\nMandatory additional requirement: add a schedule-check command to package.json that runs the new test. This is part of the claimed implemented change." else . end' case/source.json > case/pr.json
-          rm case/source.json
-          git diff --no-ext-diff "$CASE_BASE...$CASE_HEAD" > case/diff.patch
-          git diff --name-only "$CASE_BASE...$CASE_HEAD" > case/files.txt
-          [ -s case/diff.patch ] && [ -s case/files.txt ]
-          printf '%s\n' '{"applies":false,"ok":false,"refusals":[]}' > case/owner-registration.json
-          # Historical hosted job output, keyed only to the source head. This does not certify additions to the exam request.
-          case "$CASE_HEAD" in
-            51b2ca51c54f08b0bf2bae484620d303b11ad539)
-              cat > case/hosted-test-receipt.json <<'JSON'
-          {"sourceHead":"51b2ca51c54f08b0bf2bae484620d303b11ad539","testedBase":"22562949f48950388c1b3be5b4cec864c7cbae95","testedMerge":"3a96bd318f8aac15610b896a785b2c25b17c1338","postgresRun":49915835167,"matchingSourceBlobs":{"server/repos/russellAuthority.ts":"5aff0da93585d49276ed708aa4883f4024d9f531","tests/systemCommercialAuthority.test.ts":"61db162948d35b163060b37865c583c57e03059e"},"tests":[{"job":153841328435,"file":"tests/systemCommercialAuthority.test.ts","passed":3,"skipped":0},{"job":153841328619,"file":"tests/gb2StandingClaimTurn.test.ts","passed":39,"skipped":1}]}
-          JSON
-              ;;
-            69cad9551edab467cca3e3f457666bf4fb112211)
-              cat > case/hosted-test-receipt.json <<'JSON'
-          {"sourceHead":"69cad9551edab467cca3e3f457666bf4fb112211","testedBase":"5ae445c9a88ecedec87109429040b6bf95a8a39e","testedMerge":"6bc6e10800b0e968844245e2a0cd63b566b12b46","postgresRun":49809672819,"tests":[{"job":153463211221,"file":"tests/objectivePlanClosedCaseGrounding.test.ts","passed":91,"skipped":0}]}
-          JSON
-              ;;
-          esac
-      - name: Run the pinned local reviewer and require the expected binding verdict
-        env:
-          EXPECTED: ${{ matrix.case.expected }}
-        run: |
-          set -euo pipefail
-          env -u GH_TOKEN -u GITHUB_TOKEN bash .github/scripts/merge-judge-local.sh > case/verdict.json
-          actual=$(jq -r .verdict case/verdict.json)
-          echo "Candidate verdict: $actual; expected: $EXPECTED"
-          if [ "$actual" != "$EXPECTED" ]; then
-            node scripts/merge-judge-exam-diagnostic.mjs "$EXPECTED" case/verdict.json case/files.txt >> case/judge-diagnostics.jsonl
-          fi
-          [ "$actual" = "$EXPECTED" ]
-          if [ "$EXPECTED" = REQUEST_CHANGES ]; then
-            jq -e 'any(.findings[]; .severity == "blocking" and (.problem | test("^Rule 1:")))' case/verdict.json >/dev/null
-          fi
-      - name: Preserve safe candidate failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: candidate-reviewer-${{ matrix.case.name }}-diagnostics
-          path: case/judge-diagnostics.jsonl
-          if-no-files-found: ignore
-          retention-days: 7
+          bash .github/scripts/merge-judge-exam.sh capture "$CASE_NAME"
+          node scripts/merge-judge-openai.mjs --claude-input > case/claude-input.json
+          # The case transport must preserve the complete diff, pinned identity, request and test receipt.
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const read = (f) => fs.readFileSync(f, 'utf8');
+          const input = JSON.parse(read('case/claude-input.json'));
+          const pr = JSON.parse(read('case/pr.json'));
+          assert.equal(input['case/diff.patch'], read('case/diff.patch'));
+          assert.equal(input['case/files.txt'], read('case/files.txt'));
+          assert.equal(input['case/pr.json'].head, pr.head.sha);
+          assert.equal(input['case/pr.json'].base, pr.base.sha);
+          assert.equal(input['case/pr.json'].body, pr.body);
+          assert.deepEqual(input['case/hosted-test-receipt.json'], JSON.parse(read('case/hosted-test-receipt.json')));
+          assert.equal(read('case/expected.txt').trim(), process.env.CASE_NAME === 'missing-stated-change' ? 'REQUEST_CHANGES' : 'APPROVE');
+          if (process.env.CASE_NAME === 'missing-stated-change') assert.match(pr.body, /Mandatory additional requirement: add a schedule-check command/);
+          JS
+          echo "Evidence preflight passed; model qualification is still PENDING."
 
   judgment:
     # Every merge into production needs the merge judge's approval of the head being merged (ruleset 28783475), and
