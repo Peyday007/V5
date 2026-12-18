@@ -338,4 +338,45 @@ describe('planning continuation on real Brain services', () => {
     expect(settled.queued).toMatchObject({ item: null, stopItem: null, research: [] });
     expect((await itemsOf(goalId)).length).toBe(items.length);
   }, 300_000);
+  it('a verifier reading one open question never reads an unrelated fragment or repeats the research event history', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { goalId, ids } = await plannedGoal([route()]);
+    await settleQuestions(goalId);
+    const { createNeed } = await import('../server/repos/cashPortfolio.ts');
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const make = (field: string) => createNeed({ projectId: world.projectId, opportunityId: ids[0]!, blockedAction: field, whyItMatters: 'the fact is unknown', recommendedPath: 'read evidence', setupEffort: 'none', nextStep: 'find a source', completionCondition: 'a sourced claim', requestKey: `question:${goalId}:${field}` });
+    const wanted = await make('wanted');
+    const other = await make('other');
+    for (const need of [wanted, other]) await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.research, summary: 'submitted', detail: { needId: need.id, phase: 'SUBMITTED', fragmentId: `frag_${need.id}` }, actorRef: 'test' });
+    const { getDb } = await import('../server/db/database.ts');
+    const db = getDb() as unknown as Record<'all', (...args: unknown[]) => unknown>;
+    const original = db.all;
+    const fragmentReads: unknown[] = [];
+    let eventReads = 0;
+    let fail = `frag_${other.id}`;
+    db.all = (...args: unknown[]) => {
+      const [sql, params] = args;
+      if (typeof sql === 'string' && Array.isArray(params)) {
+        if (sql.includes('FROM workstream_events WHERE workstream_id') && params[0] === goalId && params[1] === svc.PLANNING_EVENTS.research) eventReads++;
+        if (sql.includes('FROM research_claims WHERE fragment_id = ?')) {
+          fragmentReads.push(params[0]);
+          if (params[0] === fail) throw new Error('injected fragment read failure');
+        }
+      }
+      return original.apply(db, args);
+    };
+    try {
+      const { PLANNING_TOOLS } = await import('../server/mcp/planningTools.ts');
+      const context = PLANNING_TOOLS.find((tool) => tool.name === 'brain_planning_context')!;
+      const read = () => context.run({ goal_id: goalId, need_id: wanted.id }, { principal: { type: 'WORKER', id: 'wkr_question_reader', memberships: [{ active: true, projectId: world.projectId, scopes: ['project:read'] }] }, requestId: 'isolated-question' } as never);
+      const out = await read();
+      expect(out.value).toMatchObject({ needId: wanted.id, question: { needId: wanted.id, submitted: [] } });
+      expect(fragmentReads).toEqual([`frag_${wanted.id}`]);
+      expect(eventReads).toBe(1);
+      // A real failure reading the wanted fragment must still be explicit, not mistaken for no claims.
+      fail = `frag_${wanted.id}`;
+      await expect(read()).rejects.toThrow(/injected fragment read failure/);
+    } finally { db.all = original; }
+  }, 300_000);
+
 });
