@@ -153,4 +153,32 @@ describe('fitContext stays linear in the size of what it cuts', () => {
     expect(fit.revisions[0]!.revisionId).toBe('rev_0');
     expect(ms).toBeLessThan(BOUND_MS);
   }, 120_000);
+
+  // Review finding F3: verbatim keys were set aside without a ceiling, so a mustAccount or fulfilers map larger than the
+  // budget carried the result past it. Each must still be whole or absent — never a cut list that reads as complete.
+  it('verbatim keys larger than the budget are withheld whole, named, and the result stays within budget', async () => {
+    const { fitContext } = await import('../server/services/planning/sessionPlanning.ts');
+    const must = Array.from({ length: 3000 }, (_, i) => `cop_verbatim_${String(i).padStart(6, '0')}`);
+    const fulfilers = Object.fromEntries(must.map((id) => [id, { by: 'PROVIDER', name: `Provider ${id} `.padEnd(80, 'p'), capability: null, capabilityState: null }]));
+    const ctx = { goal: { id: 'wst_x' }, mustAccount: must, fulfilers, currentRevision: { revisionId: 'rev_parent', parentRevisionId: 'rev_grand' }, revisionCount: 53, openings: Array.from({ length: 40 }, (_, i) => ({ id: `o${i}`, card: 'c'.repeat(4000) })) };
+    expect(Buffer.byteLength(JSON.stringify(must))).toBeGreaterThan(APP_BUDGET);
+    for (const budget of [APP_BUDGET, 200 * 1024]) {
+      const fit = fitContext(ctx, budget) as Partial<typeof ctx> & { compacted?: string[] };
+      expect(Buffer.byteLength(JSON.stringify(fit))).toBeLessThanOrEqual(budget);
+      for (const key of ['mustAccount', 'fulfilers'] as const) {
+        if (key in fit) expect(fit[key]).toEqual(ctx[key]);
+        else expect(fit.compacted?.some((n) => n.startsWith(`${key}: withheld whole`) && n.includes(`section=${key}`))).toBe(true);
+      }
+      // The small verbatim keys still arrive whole: the parent a PLAN_CONTINUE names is never withheld for a large list.
+      expect(fit.currentRevision).toEqual(ctx.currentRevision);
+      expect(fit.revisionCount).toBe(53);
+    }
+    // At the app budget both large keys are withheld; nothing about them is cut.
+    const app = fitContext(ctx, APP_BUDGET) as Record<string, unknown> & { compacted?: string[] };
+    expect('mustAccount' in app || 'fulfilers' in app).toBe(false);
+    expect(app.compacted?.filter((n) => /withheld whole/.test(n))).toHaveLength(2);
+    // Under the ceiling nothing changes: the 162-id mustAccount of production stays inline, whole.
+    const small = { ...ctx, mustAccount: must.slice(0, 162), fulfilers: {} };
+    expect((fitContext(small, APP_BUDGET) as typeof small).mustAccount).toEqual(must.slice(0, 162));
+  }, 120_000);
 });

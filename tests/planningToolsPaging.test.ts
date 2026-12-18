@@ -34,6 +34,7 @@ vi.mock('../server/services/planning/sessionPlanning.ts', async (importOriginal)
     // The full context at this goal's size: every list whole, which `fitted` then has to compact.
     planningContext: async () => ({ goal: { id: GOAL }, mustAccount: [...MUST], revisions: REVS, openings: Array.from({ length: 8 }, (_, i) => ({ id: `opp_${i}`, card: 'c'.repeat(9000) })) }),
     blindReviewOf: async () => null,
+    contextFulfilers: async () => MUST.map((opportunityId, i) => ({ opportunityId, by: 'PROVIDER', name: `Provider ${i} `.padEnd(400, 'n'), capability: null, capabilityState: null })),
   };
 });
 
@@ -118,6 +119,13 @@ describe('brain_planning_context section paging', () => {
     expect(JSON.stringify(paged)).toBe(JSON.stringify(full));
     expect((paged as unknown as { code?: unknown }).code).toEqual((full as unknown as { code?: unknown }).code);
     await expect(t.run({ goal_id: GOAL, section: 'openings' }, { principal: reader, requestId: 'r' } as never)).rejects.toThrow(/section must be one of/);
+  });
+
+  // Review finding F3: a verbatim key withheld from the full context for its size names a section that returns it uncut.
+  it('pages fulfilers to the end, every fulfiller name whole, so a fulfilers map withheld from the full context stays retrievable', async () => {
+    const { items } = await readAll('fulfilers', 50);
+    expect((items as { opportunityId: string }[]).map((f) => f.opportunityId)).toEqual(MUST);
+    expect((items as { name: string }[]).every((f) => f.name.length === 400)).toBe(true);
   });
 });
 

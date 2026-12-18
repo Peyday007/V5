@@ -101,7 +101,7 @@ const contractTool: McpTool = {
  * 14 of 53 shown", the PLAN_CONTINUE parent absent), so no worker could build a complete revision and the item burned 5
  * of 6 attempts. A page is sized to fit the budget whole, so `fitted` never compacts it, and `nextOffset` reaches the end.
  */
-const CONTEXT_SECTIONS = ['mustAccount', 'revisions'] as const;
+const CONTEXT_SECTIONS = ['mustAccount', 'revisions', 'fulfilers'] as const;
 const SECTION_PAGE_MAX = 200;
 
 async function contextSection(goalId: string, section: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -114,6 +114,8 @@ async function contextSection(goalId: string, section: string, args: Record<stri
   let all: unknown[];
   if (section === 'mustAccount') {
     all = await svc.accountForIds(goalId);
+  } else if (section === 'fulfilers') {
+    all = await svc.contextFulfilers(goalId);
   } else {
     const contract = await svc.currentContract(goalId);
     all = (await svc.revisions(goalId)).map((r) => ({ revisionId: r.revisionId, digest: r.digest, parentRevisionId: r.parentRevisionId ?? null, stance: r.stance, contractDigest: r.contractDigest, stale: r.contractDigest !== contract?.digest }));
@@ -138,16 +140,17 @@ const contextTool: McpTool = {
     'open check problems, the revision history (stale ones marked) and the last review — what the next decision needs. ' +
     '`fulfilers` gives each opening to account for its recorded fulfiller, never shortened: a DELIVER step names a ' +
     'provider exactly as it appears there. With `need_id`, only that research question and every claim submitted for it, ' +
-    'whole: what a verifier judges, never cut to fit the full context. With `section` (`mustAccount` or `revisions`), only ' +
+    'whole: what a verifier judges, never cut to fit the full context. With `section` (`mustAccount`, `revisions` or `fulfilers`), only ' +
     'that list, uncut and paged: `items` from `offset` (default 0), at most `limit` per page, with `total` and `nextOffset` ' +
     '(null on the last page) — follow `nextOffset` to read every id a revision must account for, and every revision ' +
-    '(revisionId, digest, parentRevisionId, stance, contractDigest, stale), whatever the full context had to compact.',
+    '(revisionId, digest, parentRevisionId, stance, contractDigest, stale), and every recorded fulfiller (opportunityId, by, ' +
+    'name, capability, capabilityState), whatever the full context had to compact or withhold.',
   inputSchema: {
     type: 'object',
     properties: {
       goal_id: { type: 'string' },
       need_id: { type: 'string', description: 'One research question (cnd_...): returns it with its submitted claims, uncut.' },
-      section: { type: 'string', enum: [...CONTEXT_SECTIONS], description: 'One list alone, uncut and paged: the openings a revision must account for, or the revision history.' },
+      section: { type: 'string', enum: [...CONTEXT_SECTIONS], description: 'One list alone, uncut and paged: the openings a revision must account for, the revision history, or each opening\'s recorded fulfiller.' },
       offset: { type: 'integer', minimum: 0, description: 'With `section`: the first item to return (default 0). Pass the previous page\'s `nextOffset`.' },
       limit: { type: 'integer', minimum: 1, maximum: SECTION_PAGE_MAX, description: `With \`section\`: items per page (default and maximum ${SECTION_PAGE_MAX}); a page is shortened, never cut, to fit one result.` },
     },
