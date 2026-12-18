@@ -1,0 +1,98 @@
+/**
+ * ORIGINATED:UNMET_NEED:field-buyingevidence — 57 openings (federal prize/challenge competitions on challenge.gov,
+ * SAM.gov contract opportunities, state bid notices among them) sat on one open need: a dated sign that the buyer wants
+ * it now. The CURRENT_DEMAND question sent research to forums and job boards, and its third asking answered "from the
+ * closest comparable published cases" — a comparable is never a current request, so the evidence gate could never take
+ * it. The buyer's own published notice is the dated buying evidence: the question now names it first, with everything
+ * a usable notice carries, and the third asking queries the official registries instead of comparables.
+ *
+ * These drive the real pass over real opening rows and assert the needs it raises.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { activate } from '../server/services/cash/lifecycle.ts';
+import { getCashMode } from '../server/repos/cashMode.ts';
+import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { differentMethod, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import type { ConsideredOpening } from '../server/services/goals/plan.ts';
+
+let projectId = '';
+let userId = '';
+let cashModeId = '';
+const DAY = 24 * 60 * 60 * 1000;
+const t0 = Date.parse('2026-12-01T00:00:00.000Z');
+const PRIZE = 'Paid task: federal government-sponsored prize/challenge competitions listed on Challenge.gov that request a specific deliverable';
+
+beforeEach(async () => {
+  projectId = (await freshProject()).project.id;
+  userId = (await createUser({ email: `notice-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+  expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+  cashModeId = (await getCashMode(projectId))!.id;
+});
+
+async function opening(title: string): Promise<string> {
+  return (await createOpportunity({ projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD', sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK' })).id;
+}
+
+function reading(id: string): PathResearchReading {
+  const one: ConsideredOpening = { opportunityId: id, title: PRIZE, modelled: true, missing: ['CURRENT_DEMAND'], supportedReach: 10_000, potentialReach: 10_000, competitiveAward: false, volumeEstablished: true, paysOnce: false, stage: 'A_THEORETICAL' };
+  return { considered: [one], target: { remainingCents: 1_000_000 }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
+}
+
+const demandNeeds = async (id: string) => (await listNeeds({ projectId })).filter((n) => n.opportunityId === id && n.requestKey === `question:${id}:buyingEvidence`);
+
+/** The need's research is turned away at `at`, with nothing found. */
+async function endedAt(needId: string, at: number): Promise<void> {
+  const idea = await createCandidate({ projectId, title: 't', statement: 's' });
+  await setNeedCandidate(needId, idea.id);
+  await getDb().run(`UPDATE russell_candidates SET state = 'PARKED', updated_at = ? WHERE id = ?`, [new Date(at).toISOString(), idea.id]);
+}
+
+describe('field-buyingevidence: current demand is asked from the buyer’s own dated notice', () => {
+  it('reproduces the failure class: a prize-competition opening is asked for the published notice with date, deadline, deliverable, award and eligibility', async () => {
+    const id = await opening(PRIZE);
+    await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0), dryRun: false });
+    const [need] = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
+    expect(need).toBeTruthy();
+    const step = need!.nextStep ?? '';
+    expect(step).toMatch(/buyer’s own published notice/);
+    expect(step).toMatch(/posting date/);
+    expect(step).toMatch(/deadline/);
+    expect(step).toMatch(/specific deliverable/);
+    expect(step).toMatch(/award, purse or contract/);
+    expect(step).toMatch(/eligibility rules/);
+    // The date rule is unchanged: the posting date, never the page's modification or retrieval date.
+    expect(step).toMatch(/never when the page was last modified or retrieved/);
+  });
+
+  it('the third asking queries the official registries and never answers from comparable cases', async () => {
+    const id = await opening(PRIZE);
+    let at = t0;
+    await researchGoalPaths({ reading: reading(id), projectId, now: new Date(at), dryRun: false });
+    for (let round = 0; round < 2; round += 1) {
+      const open = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
+      expect(open).toHaveLength(1);
+      await endedAt(open[0]!.id, at);
+      at += 2 * DAY;
+      await researchGoalPaths({ reading: reading(id), projectId, now: new Date(at), dryRun: false });
+    }
+    const third = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
+    expect(third).toHaveLength(1);
+    const step = third[0]!.nextStep ?? '';
+    expect(step).not.toMatch(/Answer from the closest comparable published cases/);
+    expect(step).toMatch(/Do not answer from comparable cases/);
+    expect(step).toMatch(/challenge\.gov/);
+    expect(step).toMatch(/SAM\.gov/);
+    expect(step).toMatch(/Say plainly if no open, dated notice exists/);
+  }, 60_000);
+
+  it('other fields keep the comparables method on their third asking', () => {
+    expect(differentMethod('Ask.', 3, 'nothing found', 'payer')).toMatch(/closest comparable published cases/);
+    expect(differentMethod('Ask.', 3, 'nothing found')).toMatch(/closest comparable published cases/);
+    expect(differentMethod('Ask.', 3, 'nothing found', 'buyingEvidence')).not.toMatch(/closest comparable published cases/);
+    expect(differentMethod('Ask.', 2, 'nothing found', 'buyingEvidence')).toMatch(/Do not repeat that approach/);
+  });
+});

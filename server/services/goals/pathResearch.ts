@@ -163,6 +163,32 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
   return { attempts, evidence };
 }
 
+/**
+ * Where a buyer publishes its need as a formal notice — a prize or challenge competition (15 U.S.C. 3719(f) requires its
+ * notice on a public Government site such as challenge.gov), a contract opportunity (SAM.gov), a state or agency bid
+ * notice — that notice is itself the first-party, dated buying evidence, and it states the deliverable, the award and who
+ * may compete. Production held 57 openings on `buyingEvidence` whose research searched forums and job boards for such a
+ * buyer and ended without a dated sign (ORIGINATED:UNMET_NEED:field-buyingevidence), so the question names the notice
+ * as the first source, and everything a usable notice must carry.
+ */
+export const SOLICITATION_NOTICE_ASK =
+  'Where buyers of this kind publish their need as a formal notice — a prize or challenge competition, a solicitation, tender, ' +
+  'bid or contract opportunity — read the buyer’s own published notice first: it is the dated buying evidence. Record its URL, ' +
+  'its posting date, its response or submission deadline, the specific deliverable it requests, the award, purse or contract ' +
+  'value, and its eligibility rules (who may compete or bid); a need the seller is not eligible to answer is not an accessible one.';
+
+/**
+ * The third asking of `buyingEvidence`. A comparable published case is never a current request — an undated or borrowed
+ * sign is not evidence about now — so instead of comparables the official registries where such needs are posted are
+ * queried for this opening's own deliverable, and an empty result is reported as one.
+ */
+export const SOLICITATION_REGISTRY_METHOD =
+  'Two attempts found no dated sign. Do not answer from comparable cases: a comparable is not a current request. Query the ' +
+  'official registries where buyers of this kind post their needs — challenge.gov for prize competitions, SAM.gov for federal ' +
+  'contract opportunities, the state or agency procurement and bid portals, the buyer’s own published bid or notice pages — for ' +
+  'this opening’s own deliverable, and record each open notice with its URL, posting date, deadline, deliverable, award and ' +
+  'eligibility. Say plainly if no open, dated notice exists.';
+
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
   /*
    * The answers land on the columns the link is judged on (answers.ts COLUMN:
@@ -193,7 +219,8 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
       ask:
         'Find a dated public sign that buyers of exactly this kind want it now — a posted request, job or RFQ, a tender, a forum or ' +
         'marketplace post asking for it — quoting it with its source and the date it was published. The date is when the request ' +
-        'was posted, never when the page was last modified or retrieved; an undated sign is not evidence.',
+        'was posted, never when the page was last modified or retrieved; an undated sign is not evidence. ' +
+        SOLICITATION_NOTICE_ASK,
     },
   ],
   SETTLES_IN_TIME: [
@@ -579,7 +606,7 @@ export async function researchGoalPaths(input: {
           ? approach.newEvidence.length
             ? `${nextStep} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
             : nextStep
-          : differentMethod(nextStep, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it');
+          : differentMethod(nextStep, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it', field);
       if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
       if (input.dryRun) {
         note(`${one.title.slice(0, 60)} ${field}: would ask`);
@@ -631,12 +658,14 @@ export async function researchGoalPaths(input: {
  * wrong and turns to other kinds of source; the third answers from comparable
  * published cases. Never the identical search twice.
  */
-export function differentMethod(ask: string, asking: number, previous: string): string {
+export function differentMethod(ask: string, asking: number, previous: string, field?: string): string {
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
   const method =
     asking <= 2
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
-      : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
+      : field === 'buyingEvidence'
+        ? SOLICITATION_REGISTRY_METHOD
+        : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
   return `${ask} An earlier attempt ended without an answer: ${why}. ${method}`;
 }
 
