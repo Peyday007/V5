@@ -87,7 +87,7 @@ jobs:
           node scripts/merge-judge.mjs protected .github/CODEOWNERS case/files.txt > case/protected.txt
           [ ! -s case/protected.txt ]
           printf '%s\n' '{"applies":false,"ok":false,"refusals":[]}' > case/owner-registration.json
-          env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh > case/verdict.json
+          env -u GH_TOKEN MERGE_JUDGE_PROFILE=1 bash .github/scripts/merge-judge-local.sh > case/verdict.json
           [ "$(gh api "$path" --jq .head.sha)" = "$head" ]
           echo "PR #$PR at $head: $(jq -r .verdict case/verdict.json)"
 
