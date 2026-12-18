@@ -166,7 +166,12 @@ async function judge() {
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
   const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
-  const input = encodeReviewEvidence(evidence, encodeEvidence);
+  const input = encodeReviewEvidence(evidence, localOnly ? (caseEvidence) => {
+    const { 'case/diff.patch': patch, ...metadata } = caseEvidence;
+    // Keep the complete diff, its original line breaks, and the chat-marker fence.
+    const safePatch = patch.replaceAll('\\', '\\\\').replaceAll('<', '\\u003c');
+    return `${encodeEvidence(metadata)}\n\ncase/diff.patch (complete untrusted diff follows to end of message; escaped backslashes and less-than characters):\n${safePatch}`;
+  } : encodeEvidence);
   if (localOnly) {
     const started = performance.now();
     try {
