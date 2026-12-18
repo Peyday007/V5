@@ -246,6 +246,14 @@ workRouter.post(
       throw error;
     }
 
+    // Research items reach their subject through server-owned orchestration/fragment
+    // columns, which this generic endpoint intentionally does not accept. Only the
+    // packet workflow can create them with the assignment and its prerequisites.
+    // Otherwise a syntactically valid empty payload creates work that cannot execute.
+    if (definition.type.startsWith('RESEARCH_')) {
+      throw badRequest('Research work must be created through the research packet workflow, not the generic queue.');
+    }
+
     let payload: Record<string, unknown>;
     try {
       payload = definition.validate(body['payload']);
