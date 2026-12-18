@@ -96,7 +96,7 @@ jobs:
           echo "PR #$PR at $head: $(jq -r .verdict case/verdict.json)"
 
   plan:
-    if: ${{ !inputs.probe_models && (inputs.probe_claude || vars.CLAUDE_JUDGE_QUALIFIED == 'true') }}
+    if: ${{ !inputs.probe_models }}
     environment: production
     name: Which pull requests need a judgment
     runs-on: ubuntu-latest
@@ -117,8 +117,16 @@ jobs:
           EVENT_PR: ${{ github.event.pull_request.number }}
           INPUT_PR: ${{ inputs.pr }}
           PROBE_CLAUDE: ${{ inputs.probe_claude }}
+          # Environment-level variables become available only once the production job starts.
+          QUALIFIED: ${{ vars.CLAUDE_JUDGE_QUALIFIED }}
         run: |
           set -euo pipefail
+          PROBE_CLAUDE=${PROBE_CLAUDE:-false}
+          if [ "$PROBE_CLAUDE" != true ] && [ "${QUALIFIED:-}" != true ]; then
+            echo "Claude automatic review is not qualified; no review jobs started."
+            echo 'prs=[]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$INPUT_PR" in ''|*[!0-9]*) INPUT_PR='' ;; esac
           if [ "$PROBE_CLAUDE" = true ] && [ -z "$INPUT_PR" ]; then
             echo "::error::Claude read-only qualification requires one explicit PR."; exit 1

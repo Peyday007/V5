@@ -48,7 +48,10 @@ describe('the merge judge never approves a change the owner must review', () => 
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
     expect(wf).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
-    expect(wf).toContain("inputs.probe_claude || vars.CLAUDE_JUDGE_QUALIFIED == 'true'");
+    const plan = wf.split('  plan:\n')[1]!.split('\n  judge:')[0]!;
+    expect(plan.split('    steps:')[0]).not.toContain('CLAUDE_JUDGE_QUALIFIED');
+    expect(plan).toContain('QUALIFIED: ${{ vars.CLAUDE_JUDGE_QUALIFIED }}');
+    expect(plan).toContain('if [ "$PROBE_CLAUDE" != true ] && [ "${QUALIFIED:-}" != true ]; then');
     expect(wf).toContain('if: ${{ !cancelled() && !inputs.probe_claude }}');
     expect(wf).toContain("!inputs.probe_claude && steps.judge.outcome == 'success'");
     expect(wf).not.toMatch(/npx |node head\/|cd head|codex exec/);
@@ -790,12 +793,19 @@ else if (endpoint.includes('/pulls?')) {
 }
 `, { mode: 0o755 });
       const output = path.join(dir, 'output');
-      const planned = (input = '', event = '', reviewedPrefix = 2, requestedFrom = 1, count = 175) => {
+      const planned = (input = '', event = '', reviewedPrefix = 2, requestedFrom = 1, count = 175, qualified = 'true', probe = 'false') => {
         fs.writeFileSync(output, '');
-        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix), FIXTURE_REQUESTED_FROM: String(requestedFrom), FIXTURE_COUNT: String(count) }, encoding: 'utf8' });
+        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, QUALIFIED: qualified, PROBE_CLAUDE: probe, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix), FIXTURE_REQUESTED_FROM: String(requestedFrom), FIXTURE_COUNT: String(count) }, encoding: 'utf8' });
         const result = fs.readFileSync(output, 'utf8').trim().split('=')[1]!;
         return JSON.parse(result).map((pr: {number: number}) => pr.number);
       };
+      // Before owner qualification, no routine dispatch can reach the review matrix.
+      assert.deepEqual(planned('175', '', 2, 1, 175, ''), []);
+      assert.deepEqual(planned('', '174', 2, 1, 175, 'false'), []);
+      assert.deepEqual(planned('', '', 2, 1, 175, ''), []);
+      // An explicitly named qualification probe still reaches the matrix, including without qualification.
+      assert.deepEqual(planned('175', '', 2, 1, 175, '', 'true'), [175]);
+      assert.throws(() => planned('', '', 2, 1, 175, '', 'true'));
       assert.deepEqual(planned(), [4, 5, 6]);
       assert.deepEqual(planned('', '', 102), [103, 104, 105]);
       assert.deepEqual(planned('', '', 0, 6, 5), []);
