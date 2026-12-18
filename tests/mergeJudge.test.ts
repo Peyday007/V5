@@ -47,7 +47,10 @@ describe('the merge judge never approves a change the owner must review', () => 
     expect(wf).toMatch(/schedule:/);
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
-    expect(wf).toContain('bash trusted/.github/scripts/merge-judge-local.sh');
+    expect(wf).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
+    expect(wf).toContain("inputs.probe_claude || vars.CLAUDE_JUDGE_QUALIFIED == 'true'");
+    expect(wf).toContain('if: ${{ !cancelled() && !inputs.probe_claude }}');
+    expect(wf).toContain("!inputs.probe_claude && steps.judge.outcome == 'success'");
     expect(wf).not.toMatch(/npx |node head\/|cd head|codex exec/);
     const installation = wf.split('      - name: Install Claude Code')[1]!.split('      - name: Judge')[0]!;
     expect(installation).not.toMatch(/secrets\.|head\/|GH_TOKEN/);
@@ -514,7 +517,7 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(wf).not.toMatch(/case\/owner-source|head\/scripts\/owner-sources|node head\//);
     expect(fs.readFileSync('scripts/merge-judge.mjs', 'utf8')).toMatch(/loadAdapters\(dir = path\.join\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), 'owner-sources'\)\)/);
     for (const p of Object.keys(PROVIDER_HOSTS)) expect(wf).toContain(`${tokenVariable(p)}:`);
-    const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Review as the judge')[0]!;
+    const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Qualification result')[0]!;
     expect(judgeStep.match(/secrets\.[A-Z_]+/g)).toEqual(['secrets.CLAUDE_CODE_OAUTH_TOKEN']);
     expect(judgeStep).not.toMatch(/OWNER_SOURCE_TOKEN_|MERGE_JUDGE_TOKEN|ANTHROPIC_API_KEY|CODEX_API_KEY|GITHUB_MODELS_TOKEN|--github-only|--openai-only|--local/);
     expect(judgeStep).toContain('env -i PATH="$PATH" HOME="$work/home" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN"');
