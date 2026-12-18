@@ -114,6 +114,7 @@ import { listOpenReopens } from '../../repos/auditReopens.ts';
 import { TERMINAL_ORCHESTRATION } from '../research/outcome.ts';
 import {
   concludeUnworkablePackets,
+  settleStalledStandingScan,
   revisitStandingVerificationAfterStartup,
   reconcileArguedAuditRoles,
   reconcileTerminalPackets,
@@ -995,6 +996,29 @@ export async function runPass(
   }
 }
 
+/**
+ * Give the exact standing-scan settlement its own deadline before the general
+ * backlog sweep. An unrelated packet advance may fail or overrun that sweep;
+ * it must not prevent an already-expired scan from releasing its standing slot.
+ */
+export async function runPacketRecoveryPasses(
+  report: Pick<TickReport, 'passFailures' | 'deferred' | 'retiredPacketWork'>,
+  limit: number,
+  onPoolNotStarted: (workId: string) => void,
+): Promise<void> {
+  await runPass(report, 'standing-scan-settlement', async (mayBegin) => {
+    const stalledScan = await settleStalledStandingScan(mayBegin);
+    if (stalledScan) report.retiredPacketWork.push(stalledScan);
+  });
+  await runPass(report, 'unworkable-packets', async (mayBegin) => {
+    for (const entry of await concludeUnworkablePackets(limit, (workId) => {
+      if (mayBegin()) onPoolNotStarted(workId);
+    }, mayBegin)) {
+      report.retiredPacketWork.push(entry);
+    }
+  });
+}
+
 const INFRA_MARK = 'infra: ';
 
 /**
@@ -1578,12 +1602,8 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * ceiling spends an activation to learn what the rows already say.
      */
     let standingVerificationBeforePool: string | undefined;
-    await runPass(report, 'unworkable-packets', async (mayBegin) => {
-      for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle, (workId) => {
-        if (mayBegin()) standingVerificationBeforePool = workId;
-      }, mayBegin)) {
-        report.retiredPacketWork.push(entry);
-      }
+    await runPacketRecoveryPasses(report, cycle.maxEventsPerCycle, (workId) => {
+      standingVerificationBeforePool = workId;
     });
 
     /*
