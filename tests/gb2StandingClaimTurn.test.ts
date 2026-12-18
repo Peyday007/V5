@@ -1490,11 +1490,13 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
   const longPage = page + '\n' + scan!.question + '\n' + Array.from({ length: 70 }, (_, index) =>
     `Published industry classification reference ${index}: ${'sectors and classifications with dated published definitions '.repeat(4)}.`).join('\n');
   const prompts: string[] = [];
-  const complete: Completer = async (_config, _route, system, prompt) => {
+  const extractionRoutes: string[] = [];
+  const complete: Completer = async (_config, route, system, prompt) => {
     if (!prompt.includes('Extract the material claims')) return JSON.stringify({ urls });
     prompts.push(prompt);
+    extractionRoutes.push(route);
     const estimated = Math.ceil((system.length + prompt.length) / 3) + 64;
-    if (estimated + 1500 > 8000) throw new Error('cheap lane HTTP 413');
+    if (route === 'figure-a' && estimated + 1500 > 8000) throw new Error('cheap lane HTTP 413');
     return JSON.stringify({ claims: [
       evidence(structure, prompt, 'sub_structure', 'SUB_INDUSTRY', 'manufacturing'),
       evidence(payment, prompt, 'money_path', 'TRANSACTION_TYPE', 'purchase orders for fabricated components'),
@@ -1505,10 +1507,11 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
     return source.readable ? { ...source, text: longPage, totalChars: longPage.length } : source;
   };
   const search = async () => urls;
-  const result = await takeOne({
+  const take = () => takeOne({
     worker: workers[0]!, workers, index: 0, config, completer: complete, fetchSource, search,
     systemCommercialIo: { fetchSource, search },
   });
+  const result = await take();
   expect(result).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id, leaseGeneration: 1 } });
   expect(prompts).toHaveLength(1);
   for (const source of urls) expect(prompts[0]).toContain(source);
@@ -1517,6 +1520,14 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
     [reserved.bootstrap.id],
   );
   expect(outcome?.reason).toMatch(/HTTP 413.*standing claims extraction.*[0-9]+ input characters/);
+  expect(await getWorkItem(reserved.bootstrap.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + 6 * 60_000);
+  const retry = await take();
+  expect(extractionRoutes.slice(0, 2)).toEqual(['figure-a', 'figure-b']);
+  expect(extractionRoutes.slice(1).every((route) => route === 'figure-b')).toBe(true);
+  expect(retry.claimed).toMatchObject({ workItemId: reserved.bootstrap.id, leaseGeneration: 2 });
+  for (const source of urls) expect(prompts[1]).toContain(source);
 });
 
 it('admits a ready standing SCAN producer continuation after its mission hold lapses', async () => {
