@@ -13,7 +13,7 @@
  * so a design that only works because nothing is truly simultaneous would pass
  * there and fail in production.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createOrchestration, updateOrchestration } from '../server/repos/research.ts';
@@ -36,6 +36,7 @@ import {
   listBinEvents,
   listBinUnitResults,
   listDispatchesForBin,
+  markBinReady,
   markDispatchFailed,
   markDispatchSent,
   putBinUnitResult,
@@ -52,6 +53,7 @@ import {
   evaluateContract,
   hashUnitValue,
   manifestProblems,
+  readyManifestProblems,
   UNIT_TRANSFORMS,
 } from '../server/services/bins/contracts.ts';
 import { nextItemInBin, reconcileBins, release, requestCompletion, submitUnit } from '../server/services/bins/service.ts';
@@ -715,6 +717,19 @@ describe('Brain decides completion, not the worker', () => {
     expect(outcome.signals).toContain('NO_RECORDED_WORK');
   });
 
+  it('refuses new uncheckable work before it becomes READY', async () => {
+    await expect(createBin({
+      projectId: projectA,
+      kind: 'MYSTERY',
+      title: 'A mission with no standard',
+      objective: 'Something',
+      manifest: unitsManifest(projectA, 1),
+      completionContract: 'NO_SUCH_CONTRACT_V1' as never,
+      createdByType: 'SYSTEM',
+      ready: true,
+    })).rejects.toThrow(/registered completion contract/);
+  });
+
   it('refuses a contract it cannot evaluate rather than passing it', async () => {
     const bin = await createBin({
       projectId: projectA,
@@ -722,10 +737,10 @@ describe('Brain decides completion, not the worker', () => {
       title: 'A mission with no standard',
       objective: 'Something',
       manifest: unitsManifest(projectA, 1),
-      // Deliberately not a registered contract.
+      // A legacy draft can still be inspected even though it cannot run.
       completionContract: 'NO_SUCH_CONTRACT_V1' as never,
       createdByType: 'SYSTEM',
-      ready: true,
+      ready: false,
     });
     const verdict = await evaluateContract((await getBin(bin.id))!);
     expect(verdict.satisfied).toBe(false);
@@ -739,11 +754,13 @@ describe('Brain decides completion, not the worker', () => {
       title: 'A mission with no standard',
       objective: 'Something',
       manifest: unitsManifest(projectA, 1),
-      completionContract: 'NO_SUCH_CONTRACT_V1' as never,
+      completionContract: 'DETERMINISTIC_UNITS_V1',
       createdByType: 'SYSTEM',
       ready: true,
     });
     const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;
+    // Represent a legacy in-flight bin whose evaluator is no longer registered.
+    await getDb().run("UPDATE bins SET completion_contract = 'NO_SUCH_CONTRACT_V1' WHERE id = ?", [bin.id]);
     const outcome = await requestCompletion({
       workerId: workerOne,
       proof: proofFrom(assigned, workerOne),
@@ -752,6 +769,88 @@ describe('Brain decides completion, not the worker', () => {
     const after = await getBin(bin.id);
     expect(after!.state).toBe('NEEDS_HUMAN');
     expect(after!.terminalReason).toMatch(/A person must decide/);
+  });
+
+  it('refuses malformed contract inputs before READY and accepts legitimate empty or nonblank strings', async () => {
+    const base = unitsManifest(projectA, 1);
+    const checked = (completionContract: string, unit: unknown) => ({
+      completionContract,
+      manifest: { ...base, units: [unit] } as unknown as BinManifest,
+    });
+    const valid = base.units[0]!;
+    for (const input of [undefined, 42, null]) {
+      expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, input }))).toEqual([
+        expect.stringContaining('requires a string input'),
+      ]);
+    }
+    for (const input of [42, '', '   ', null]) {
+      expect(readyManifestProblems(checked('SURFACE_PROBE_V1', { ...valid, input }))).toEqual([
+        expect.stringContaining('names no host'),
+      ]);
+    }
+    expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, key: 42 }))).toHaveLength(1);
+    expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, transform: 42 }))).toHaveLength(1);
+    expect(readyManifestProblems(checked('SURFACE_PROBE_V1', []))).toHaveLength(1);
+    expect(readyManifestProblems(checked('DETERMINISTIC_UNITS_V1', { ...valid, input: '' }))).toEqual([]);
+    expect(readyManifestProblems(checked('SURFACE_PROBE_V1', { ...valid, input: 'example.test' }))).toEqual([]);
+    for (const completionContract of ['DETERMINISTIC_UNITS_V1', 'SURFACE_PROBE_V1'] as const) {
+      const manifest = checked(completionContract, { ...valid, input: 42 }).manifest;
+      await expect(createBin({
+        projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Malformed input',
+        objective: manifest.objective, manifest, completionContract,
+        createdByType: 'SYSTEM', ready: true,
+      })).rejects.toThrow(/WORK_BEFORE_USE/);
+    }
+  });
+
+  it('holds legacy numeric probe input without blocking the next valid assignment', async () => {
+    const manifest = unitsManifest(projectA, 1);
+    const bin = await createBin({
+      projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Malformed probe',
+      objective: manifest.objective, manifest: { ...manifest, units: [{ ...manifest.units[0]!, input: 42 }] } as unknown as BinManifest,
+      completionContract: 'SURFACE_PROBE_V1', createdByType: 'SYSTEM', ready: false, priority: 9,
+    });
+    await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [bin.id]);
+    const valid = await makeBin(projectA, { priority: 5 });
+    expect((await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))?.bin.id).toBe(valid);
+    expect(await getBin(bin.id)).toMatchObject({
+      state: 'NEEDS_HUMAN', attemptCount: 0, leaseGeneration: 0,
+      terminalReason: expect.stringContaining('names no host'),
+    });
+  });
+
+  it('holds legacy invalid work before leasing and still reaches the next valid bin', async () => {
+    const bin = await createBin({
+      projectId: projectA,
+      kind: 'MYSTERY',
+      title: 'A mission with no standard',
+      objective: 'Something',
+      manifest: unitsManifest(projectA, 1),
+      completionContract: 'NO_SUCH_CONTRACT_V1' as never,
+      createdByType: 'SYSTEM',
+      priority: 9,
+      ready: false,
+    });
+    // Model a READY row persisted before this gate existed.
+    await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [bin.id]);
+    const valid = await makeBin(projectA, { priority: 5 });
+    const assigned = await assignNextBin({ workerId: workerOne, projectIds: [projectA] });
+    expect(assigned?.bin.id).toBe(valid);
+    const after = await getBin(bin.id);
+    expect(after).toMatchObject({ state: 'NEEDS_HUMAN', attemptCount: 0, leaseGeneration: 0 });
+    expect(after!.terminalReason).toMatch(/registered completion contract/);
+  });
+
+  it('refuses draft promotion for an invalid manifest without spending attempts', async () => {
+    const manifest = unitsManifest(projectA, 1);
+    manifest.units[0]!.transform = 'not_a_transform';
+    const bin = await createBin({
+      projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Invalid draft',
+      objective: manifest.objective, manifest, completionContract: 'DETERMINISTIC_UNITS_V1',
+      createdByType: 'SYSTEM', ready: false,
+    });
+    await expect(markBinReady(bin.id)).rejects.toThrow(/Brain cannot compute/);
+    expect(await getBin(bin.id)).toMatchObject({ state: 'DRAFT', attemptCount: 0, leaseGeneration: 0 });
   });
 
   it('refuses to make a bin dispatchable when its manifest could never be checked', () => {
@@ -873,6 +972,42 @@ describe('dispatch intent', () => {
     expect(result.intentsCreated).toBe(1);
     expect(result.skippedNotConfigured).toBe(true);
     expect(result.fired).toBe(0);
+  });
+
+  it.each(['missing units', 'numeric probe input'] as const)('holds a legacy malformed pending bin (%s) without charging or firing it, then fires valid work', async (scenario) => {
+    let malformed: string;
+    if (scenario === 'missing units') {
+      malformed = await makeBin(projectA, { units: 0, priority: 9, ready: false });
+    } else {
+      const manifest = unitsManifest(projectA, 1);
+      malformed = (await createBin({
+        projectId: projectA, kind: 'DETERMINISTIC_CHECK', title: 'Malformed probe',
+        objective: manifest.objective, manifest: { ...manifest, units: [{ ...manifest.units[0]!, input: 42 }] } as unknown as BinManifest,
+        completionContract: 'SURFACE_PROBE_V1', createdByType: 'SYSTEM', ready: false, priority: 9,
+      })).id;
+    }
+    await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [malformed]);
+    await ensureDispatchIntent((await getBin(malformed))!);
+    const valid = await makeBin(projectA, { priority: 5 });
+    const fire = vi.fn(async () => new Response(JSON.stringify({ claude_code_session_id: 'cse_gate_fixture' })));
+    vi.stubGlobal('fetch', fire);
+    vi.stubEnv('BRAIN_ROUTINE_ID', 'trig_gate_fixture');
+    vi.stubEnv('BRAIN_ROUTINE_TOKEN', 'fixture');
+    try {
+      expect((await dispatchTick({ burst: 2, projectIds: [projectA] })).fired).toBe(1);
+      expect(fire).toHaveBeenCalledTimes(1);
+      expect(await getBin(malformed)).toMatchObject({
+        state: 'NEEDS_HUMAN', attemptCount: 0, leaseGeneration: 0,
+        terminalReason: expect.stringContaining(scenario === 'missing units' ? 'requires at least one declared unit' : 'names no host'),
+      });
+      expect(await listDispatchesForBin(malformed)).toMatchObject([{
+        attemptCount: 0, lastError: expect.stringContaining('WORK_BEFORE_USE'),
+      }]);
+      expect(await listDispatchesForBin(valid)).toMatchObject([{ state: 'SENT', attemptCount: 1 }]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('never dispatches a bin that is out of attempts', async () => {
@@ -1258,8 +1393,8 @@ describe("a research bin reaches its packet's work, and nothing else", () => {
       kind: 'RESEARCH_PACKET',
       title: 'one real research packet',
       objective: 'drain it',
-      manifest: { ...unitsManifest(projectA, 0), units: [] },
-      completionContract: 'RESEARCH_PACKET_V1',
+      manifest: unitsManifest(projectA, over.orchestration === false ? 1 : 0),
+      completionContract: over.orchestration === false ? 'DETERMINISTIC_UNITS_V1' : 'RESEARCH_PACKET_V1',
       orchestrationId: over.orchestration === false ? null : orchestration.id,
       createdByType: 'SYSTEM',
       createdById: 'test',
@@ -1586,7 +1721,7 @@ describe('a bin holder handed nothing says why, in Brain\'s own ledger', () => {
   });
 
   it('says so plainly when the admission rule did not refuse anything', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1688,7 +1823,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('keeps the bin, and names a bounded wait, when the open work is only waiting', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1711,7 +1846,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('a bin handed back takes the holder\'s item leases with it, so the next holder is not made to wait', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1745,7 +1880,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
     // Production, 2026-10-20: one worker id serves several accounts, and a
     // packet's items are reachable from more than one bin. A handback released
     // every same-worker live lease in reach — another session's research too.
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const elsewhere = await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1771,7 +1906,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('an item worked on its last attempt reads as in progress, not as the bin being drained', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     await enqueueWork({
       projectId: projectA,
       workType: 'SYNTHETIC_ECHO',
@@ -1828,7 +1963,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   }
 
   it('a handback completes an item whose output already committed, rather than putting finished work back', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const itemId = await researchItemInBin(binId);
     const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;
     const proof = proofFrom(assigned, workerOne);
@@ -1841,7 +1976,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('an item found already recorded on claim is completed by Brain, not handed out', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const itemId = await researchItemInBin(binId);
     await recordOutput(itemId, 'research.verify');
     const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;
@@ -1856,7 +1991,7 @@ describe('a bin whose remaining work is another session\'s is handed back, not s
   });
 
   it('a blocker or other side effect on an item does not count as its output', async () => {
-    const binId = await makeBin(projectA, { units: 0 });
+    const binId = await makeBin(projectA, { units: 1 });
     const itemId = await researchItemInBin(binId);
     await recordOutput(itemId, 'research.blocker');
     const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;

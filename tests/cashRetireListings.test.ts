@@ -254,8 +254,12 @@ describe('retiring bins whose contract has no evaluator', () => {
       createdByType: 'SYSTEM',
       ready: true,
     };
-    const gone = await createBin({ ...base, completionContract: 'REMOVED_CONTRACT_V1' as CompletionContract });
-    const kept = await createBin({ ...base, completionContract: 'RESEARCH_PACKET_V1' });
+    const gone = await createBin({ ...base, ready: false, completionContract: 'REMOVED_CONTRACT_V1' as CompletionContract });
+    // This row represents a legacy bin that was READY before its evaluator was removed.
+    await getDb().run("UPDATE bins SET state = 'READY' WHERE id = ?", [gone.id]);
+    const kept = await createBin({
+      ...base, completionContract: 'RESEARCH_PACKET_V1', orchestrationId: await packet('registered contract'),
+    });
 
     expect(await retireUnjudgeableBins()).toEqual([gone.id]);
     expect((await getBin(gone.id))!.state).toBe('CANCELLED');

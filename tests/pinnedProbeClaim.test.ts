@@ -46,6 +46,8 @@ import {
 } from '../server/repos/bins.ts';
 import { createAccount, createRoutine } from '../server/repos/fleet.ts';
 import { getDb } from '../server/db/database.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createOrchestration } from '../server/repos/research.ts';
 import { reconcileBins } from '../server/services/bins/service.ts';
 import { createWorker, grantMembership } from '../server/repos/identity.ts';
 import { normalizeSessionRef, sameProviderSession } from '../server/domain/sessionRef.ts';
@@ -204,12 +206,19 @@ describe('the production sequence, reproduced', () => {
   });
 
   it('leaves an unpinned bin claimable by anybody eligible, unchanged', async () => {
+    const projectId = project.project.id;
+    const layerId = project.layers[0]!.id;
+    const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'ordinary work' });
+    const orchestration = await createOrchestration({
+      projectId, layerId, runId: run.id, title: 'ordinary work',
+      assignment: 'do the work', provider: 'WORKER', autoApprove: false,
+    });
     const ordinary = await createBin({
-      projectId: project.project.id,
+      projectId, layerId, orchestrationId: orchestration.id,
       kind: 'RESEARCH_PACKET',
       title: 'ordinary work',
       objective: 'do the work',
-      manifest: { ...MANIFEST, lineage: { ...MANIFEST.lineage, projectId: project.project.id } },
+      manifest: { ...MANIFEST, lineage: { ...MANIFEST.lineage, projectId, layerId, orchestrationId: orchestration.id } },
       completionContract: 'RESEARCH_PACKET_V1',
       workloadClass: 'RESEARCH',
       createdByType: 'SYSTEM',

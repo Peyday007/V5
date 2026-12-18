@@ -86,7 +86,7 @@ async function bin(orchestrationId: string, createdAt: string): Promise<string> 
       objective: 'Research it.',
       why: 'because',
       lineage: { projectId: t.project.id, layerId, goal: null, orchestrationId },
-      units: [],
+      units: [{ key: 'check', establishes: 'the fixture input was read', input: 'fixture', transform: 'sha256', dependsOn: [] }],
       acceptableSources: [],
       excludedSources: [],
       evidence: [],
