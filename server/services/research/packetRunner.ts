@@ -3390,7 +3390,7 @@ export async function revisitStandingVerificationAfterStartup(workId: string, ma
 class StandingScanSettlementRefused extends Error {}
 
 /** Settle one exhausted standing scan whose last producer can no longer use its expired hold. */
-async function settleStalledStandingScan(mayBegin = () => true): Promise<{ orchestrationId: string; retired: number } | null> {
+export async function settleStalledStandingScan(mayBegin = () => true): Promise<{ orchestrationId: string; retired: number } | null> {
   if (!mayBegin() || !systemCommercialDiscoveryEnabled()) return null;
   const db = getDb();
   const now = authorityNow();
@@ -3608,8 +3608,6 @@ export async function concludeUnworkablePackets(
   }
   const strandedStanding = await recoverStandingVerification({ onPoolNotStarted, mayBegin });
   if (strandedStanding) out.push(strandedStanding);
-  const stalledScan = await settleStalledStandingScan(mayBegin);
-  if (stalledScan) out.push(stalledScan);
   // Same tick, same owner: a live packet with nothing outstanding and no recent
   // movement is advanced too. Not reported as retirement — nothing was retired.
   await advanceIdlePackets(limit);
