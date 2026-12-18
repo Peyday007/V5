@@ -16,7 +16,8 @@ import { activate } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
-import { differentMethod, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { launchMission } from '../server/repos/russellMissions.ts';
+import { differentMethod, nextApproach, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -50,6 +51,62 @@ async function endedAt(needId: string, at: number): Promise<void> {
   await setNeedCandidate(needId, idea.id);
   await getDb().run(`UPDATE russell_candidates SET state = 'PARKED', updated_at = ? WHERE id = ?`, [new Date(at).toISOString(), idea.id]);
 }
+
+/** The need's research ran and ended in `state` at `at` (NEEDS_HUMAN: parked on a person, a Needs-You request). */
+async function missionEnded(needId: string, at: number, state: 'NEEDS_HUMAN' | 'FAILED'): Promise<void> {
+  const idea = await createCandidate({ projectId, title: 't', statement: 's' });
+  await setNeedCandidate(needId, idea.id);
+  const { mission } = await launchMission({ projectId, visibility: 'PRIVATE', objective: 'buying evidence', whyNow: 'the plan needs it', idempotencyKey: `m_${needId}`, candidateId: idea.id });
+  const iso = new Date(at).toISOString();
+  await getDb().run(`UPDATE russell_missions SET state = ?, waiting_on = ?, completed_at = ?, updated_at = ? WHERE id = ?`, [state, state === 'NEEDS_HUMAN' ? 'a SAM.gov API key' : null, iso, iso, mission.id]);
+}
+
+describe('field-buyingevidence attempt 3: research that parked on a person is not re-dispatched by another method', () => {
+  it('reproduces the attempt-2 regression class: a parked research is not asked again, so no second Needs-You request is made', async () => {
+    const id = await opening(PRIZE);
+    await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0), dryRun: false });
+    const [first] = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
+    expect(first).toBeTruthy();
+    await missionEnded(first!.id, t0, 'NEEDS_HUMAN');
+    const trace: string[] = [];
+    const raised = await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0 + 2 * DAY), dryRun: false, trace });
+    expect(raised).toHaveLength(0);
+    const after = await demandNeeds(id);
+    // The question the person is holding stays as it was; nothing new is raised beside it.
+    expect(after).toHaveLength(1);
+    expect(after[0]!.id).toBe(first!.id);
+    expect(after[0]!.state).toBe('OPEN');
+    expect(trace.join('\n')).toMatch(/buyingEvidence: exhausted — its research parked on a person/);
+  });
+
+  it('research that failed without a person is still asked again by another method (control)', async () => {
+    const id = await opening(PRIZE);
+    await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0), dryRun: false });
+    const [first] = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
+    await missionEnded(first!.id, t0, 'FAILED');
+    const raised = await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0 + 2 * DAY), dryRun: false });
+    expect(raised).toHaveLength(1);
+    const open = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
+    expect(open).toHaveLength(1);
+    expect(open[0]!.nextStep ?? '').toMatch(/Do not repeat that approach/);
+  });
+
+  it('nextApproach: a parked attempt exhausts the link on unchanged evidence, and new evidence opens it again', () => {
+    const parked = [{ needId: 'n1', method: 'DIRECT' as const, endedAt: '2026-12-02T00:00:00.000Z', parkedOnPerson: true }];
+    const stuck = nextApproach(parked, []);
+    expect(stuck.method).toBeNull();
+    expect(stuck.why).toMatch(/parked on a person/);
+    const fresh = nextApproach(parked, [{ id: 'clm_answer', at: '2026-12-03T00:00:00.000Z' }]);
+    expect(fresh.method).toBe('DIRECT');
+    expect(nextApproach([{ ...parked[0]!, parkedOnPerson: false }], []).method).toBe('OTHER_SOURCES');
+  });
+
+  it('the registry method reads only public sources and never asks a person for a key or login', () => {
+    const step = differentMethod('Ask.', 3, 'nothing found', 'buyingEvidence');
+    expect(step).toMatch(/without an account, key or payment/);
+    expect(step).toMatch(/never asked of a person/);
+  });
+});
 
 describe('field-buyingevidence: current demand is asked from the buyer’s own dated notice', () => {
   it('reproduces the failure class: a prize-competition opening is asked for the published notice with date, deadline, deliverable, award and eligibility', async () => {
