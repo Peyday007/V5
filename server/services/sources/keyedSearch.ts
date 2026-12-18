@@ -39,6 +39,7 @@
  * route in `firecrawl.ts` through `claimKeyedCredits`), and a 402 — credits
  * exhausted — rests it like any other refusal.
  */
+import { getDb } from '../../db/database.ts';
 import { integration } from '../integrations/registry.ts';
 
 export const SEARCH_API_KEY_ENV = 'BRAIN_SEARCH_API_KEY';
@@ -151,7 +152,7 @@ export const KEYED_SEARCH_PROVIDERS: KeyedSearchProvider[] = [googleProgrammable
 /** What a keyed search did, for the search event recorder. Never carries a secret. */
 export interface KeyedSearchEvent {
   provider: string;
-  outcome: 'ANSWERED' | 'EMPTY' | 'REFUSED' | 'ERROR' | 'CEILING';
+  outcome: 'ANSWERED' | 'EMPTY' | 'REFUSED' | 'ERROR' | 'CEILING' | 'BUDGET_UNKNOWN';
   status: number | null;
   results: number;
   detail: string;
@@ -205,11 +206,43 @@ export function dailySearchCeiling(provider: Pick<KeyedSearchProvider, 'ceilingE
  * ceiling, in which case nothing is spent. Shared by every caller that bills
  * against the same account — Firecrawl's search and its scrape route.
  */
-export function claimKeyedCredits(providerId: string, units: number, ceiling: number, now: number): { ok: boolean; used: number } {
+export async function claimKeyedCredits(
+  providerId: string, units: number, ceiling: number, now: number,
+): Promise<{ ok: true; used: number } | { ok: false } | null> {
   const one = stateFor(providerId, now);
-  if (one.used + units > ceiling) return { ok: false, used: one.used };
-  one.used += units;
-  return { ok: true, used: one.used };
+  if (!Number.isSafeInteger(ceiling) || one.used + units > ceiling) return { ok: false };
+  if (providerId !== FIRECRAWL_PROVIDER_ID) {
+    one.used += units;
+    return { ok: true, used: one.used };
+  }
+
+  try {
+    const db = getDb();
+    const day = utcDay(now);
+    const row = await db.get<{ used: number }>(
+      `INSERT INTO firecrawl_daily_credits (utc_day, used)
+       VALUES (?, ?)
+       ON CONFLICT (utc_day) DO UPDATE SET used =
+         firecrawl_daily_credits.used + excluded.used
+       WHERE firecrawl_daily_credits.used <= ?
+       RETURNING used`,
+      [day, units, ceiling - units],
+    );
+    if (!row) {
+      const current = await db.get<{ used: number | null }>(
+        'SELECT used FROM firecrawl_daily_credits WHERE utc_day = ?', [day],
+      );
+      if (current?.used == null) return null;
+      if (one.day === day) one.used = Math.max(one.used, Number(current.used));
+      return { ok: false };
+    }
+    const used = Number(row.used);
+    if (one.day === day) one.used = Math.max(one.used, used);
+    return { ok: true, used };
+  } catch {
+    // If persistence is unavailable, do not send a potentially billable request.
+    return null;
+  }
 }
 
 /** Whether a provider is resting after a refusal or error. */
@@ -218,14 +251,17 @@ export function keyedProviderResting(providerId: string, now: number): boolean {
 }
 
 /** Rest a provider after a refusal or error (its streak doubles the rest); a success clears the streak. */
-export function noteKeyedOutcome(providerId: string, outcome: 'OK' | 'REFUSED' | 'ERROR', now: number): void {
+export function noteKeyedOutcome(providerId: string, outcome: 'OK' | 'REFUSED' | 'ERROR' | 'BUDGET_UNKNOWN', now: number): void {
   const one = stateFor(providerId, now);
   if (outcome === 'OK') {
     one.streak = 0;
     return;
   }
   one.streak += 1;
-  one.pausedUntil = now + keyedPauseMs(outcome, one.streak);
+  const restUntil = now + keyedPauseMs(outcome === 'BUDGET_UNKNOWN' ? 'ERROR' : outcome, one.streak);
+  one.pausedUntil = outcome === 'BUDGET_UNKNOWN'
+    ? Math.min(restUntil, Date.parse(`${one.day}T00:00:00Z`) + 86_400_000)
+    : restUntil;
 }
 
 /** Records reaching the ceiling once a UTC day: true the first time it is asked today. */
@@ -300,7 +336,15 @@ export async function keyedSearch(query: string, deps: KeyedSearchDeps): Promise
     const ceiling = dailySearchCeiling(provider, deps.env);
     // Counted before it is sent, so concurrent searches cannot overshoot and a
     // query whose answer never arrived is still a query the provider may bill.
-    const claim = claimKeyedCredits(provider.id, provider.cost, ceiling, now);
+    const claim = await claimKeyedCredits(provider.id, provider.cost, ceiling, now);
+    if (!claim) {
+      noteKeyedOutcome(provider.id, 'BUDGET_UNKNOWN', now);
+      deps.emit({
+        provider: provider.id, outcome: 'BUDGET_UNKNOWN', status: null, results: 0,
+        detail: 'Firecrawl daily usage could not be verified. Continuing without Firecrawl.',
+      });
+      continue;
+    }
     if (!claim.ok) {
       if (firstCeilingToday(provider.id, now)) {
         deps.emit({

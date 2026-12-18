@@ -39,8 +39,7 @@ import type { SourceFetch } from '../sources/fetchForWorker.ts';
 import type { RecordedStageCapacity } from './stageCapacity.ts';
 import { readSource } from '../sources/access.ts';
 import { setSearchEventRecorder } from '../sources/discover.ts';
-import { firecrawlSearch, FIRECRAWL_PROVIDER_ID, KEYED_SEARCH_PROVIDERS, seedKeyedSearchUsage } from '../sources/keyedSearch.ts';
-import { FIRECRAWL_SCRAPE_COST, FIRECRAWL_SCRAPE_EVENT } from '../sources/firecrawl.ts';
+import { FIRECRAWL_PROVIDER_ID, KEYED_SEARCH_PROVIDERS, seedKeyedSearchUsage } from '../sources/keyedSearch.ts';
 import {
   cancelStandingFragmentOpportunity,
   closeFiledFreeLaneBins,
@@ -1074,6 +1073,7 @@ async function seedKeyedSearchCeilings(): Promise<void> {
   const now = Date.now();
   const since = `${new Date(now).toISOString().slice(0, 10)}T00:00:00.000Z`;
   for (const provider of KEYED_SEARCH_PROVIDERS) {
+    if (provider.id === FIRECRAWL_PROVIDER_ID) continue;
     const row = await getDb().get<{ n: number | string }>(
       `SELECT COUNT(*) AS n FROM bin_events
         WHERE event_type = 'SOURCE_SEARCH' AND at >= ? AND provider = ? AND outcome <> 'CEILING'`,
@@ -1081,18 +1081,6 @@ async function seedKeyedSearchCeilings(): Promise<void> {
     );
     seedKeyedSearchUsage(provider.id, Number(row?.n ?? 0) * provider.cost, now);
   }
-  // Firecrawl's scrape route spends from the same daily credit count as its search.
-  const scrapes = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM bin_events
-      WHERE event_type = '${FIRECRAWL_SCRAPE_EVENT}' AND at >= ? AND outcome <> 'CEILING'`,
-    [since],
-  );
-  const searches = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM bin_events
-      WHERE event_type = 'SOURCE_SEARCH' AND at >= ? AND provider = ? AND outcome <> 'CEILING'`,
-    [since, FIRECRAWL_PROVIDER_ID],
-  );
-  seedKeyedSearchUsage(FIRECRAWL_PROVIDER_ID, Number(searches?.n ?? 0) * firecrawlSearch.cost + Number(scrapes?.n ?? 0) * FIRECRAWL_SCRAPE_COST, now);
 }
 
 /** Start the adaptive pool. Off when no free model is configured. */

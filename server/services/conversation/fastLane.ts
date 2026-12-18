@@ -251,6 +251,14 @@ export async function answerFast(input: {
     at,
   });
   if (!reserved.ok) return refuse(decision, 'CEILING_REACHED');
+  if (reserved.replayed) {
+    // The original attempt may already have reached the provider. A replay
+    // can identify its reservation, but cannot dispatch or release it.
+    return {
+      ...refuse(decision, 'ALREADY_RESERVED'),
+      reservationId: reserved.reservation.id,
+    };
+  }
 
   const outcome = await collect(
     input.adapter.stream({

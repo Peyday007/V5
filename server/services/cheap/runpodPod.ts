@@ -790,6 +790,7 @@ const state = {
   /** The account's balance, last read, and when. */
   balance: null as number | null,
   balanceAt: 0,
+  balanceReadable: false,
   /** The authorization last recorded as an AUTHORIZED row by this process. */
   authMark: null as string | null,
 };
@@ -800,6 +801,7 @@ export function resetPodSupervisor(): void {
   state.restarts = 0;
   state.balance = null;
   state.balanceAt = 0;
+  state.balanceReadable = false;
   state.idleSince = null;
   state.lastActionAt = 0;
   state.lastRun = 0;
@@ -948,7 +950,10 @@ export async function superviseRunpodPod(
         state.balanceAt = now;
         const read = deps.balance ?? (async () => (await accountReading(config.apiKey, fetchImpl)).balance);
         const value = await read().catch(() => null);
-        if (value !== null) state.balance = value;
+        // Retain a previously observed low balance for stopping, while
+        // requiring a successful latest reading for new paid capacity.
+        state.balanceReadable = value !== null && Number.isFinite(value);
+        if (state.balanceReadable) state.balance = value;
       }
     }
     const startFailedRecently = pod.status === 'RUNNING' && (await (deps.lastStartFailed ?? lastStartFailed)(now));
@@ -967,7 +972,12 @@ export async function superviseRunpodPod(
         : {}),
     });
     const budgetStop = decided.action === 'STOP' && (budget?.exhausted || (auth && (rateRefusal(auth, pod.costPerHr) || balanceRestriction(auth, state.balance)?.stop)));
-    const decision: PodDecision = deps.budgetOnly && !budgetStop ? { action: 'NONE', reason: `budget check only: ${decided.reason}` } : decided;
+    let decision = decided;
+    if (deps.budgetOnly && !budgetStop) {
+      decision = { action: 'NONE', reason: `budget check only: ${decided.reason}` };
+    } else if (auth && !state.balanceReadable && (decided.action === 'START' || decided.action === 'REPLACE')) {
+      decision = { action: 'NONE', reason: 'RunPod account balance is unavailable. Waiting for a fresh reading before starting or replacing the pod.' };
+    }
     let acted = false;
     if (decision.action === 'REPLACE') {
       const moved = await migratePod(config, decision.reason, {
@@ -1063,7 +1073,11 @@ export async function superviseRunpodPod(
           ready,
           costPerHr: pod.costPerHr,
           ...billedFrom,
-          ...(auth ? { authorizedUsdPerHour: auth.usdPerHour, recipe: auth.recipe, ...(state.balance !== null ? { balance: round(state.balance) } : {}) } : {}),
+          ...(auth ? {
+            authorizedUsdPerHour: auth.usdPerHour,
+            recipe: auth.recipe,
+            balance: state.balanceReadable && state.balance !== null ? round(state.balance) : null,
+          } : {}),
         },
         evidenceClass: 'MEASURED',
       }).catch(() => undefined);
