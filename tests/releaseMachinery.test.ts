@@ -393,12 +393,12 @@ if [ "$slurp" = 1 ]; then jq -sr "$q" "$f"; else jq -r "$q" "$f"; fi`,
     );
   }
   const answer = (route: string, body: unknown) => fs.writeFileSync(path.join(state, route.replace(/\//g, '_')), JSON.stringify(body));
-  function policyMarker(): string {
+  function policyKey(): string {
     const out = spawnSync(process.execPath, ['scripts/merge-judge.mjs', 'policy-key', ROOT], {
       cwd: ROOT, encoding: 'utf8',
     });
     expect(out.status, out.stderr).toBe(0);
-    return `<!-- merge-judge-policy:${out.stdout.trim()} -->`;
+    return out.stdout.trim();
   }
   function review(body: string, sha = SHA, submittedAt = new Date().toISOString(), currentPolicy = true) {
     const status = body.includes('**Approved by the merge judge.**') ? 'APPROVED'
@@ -406,10 +406,10 @@ if [ "$slurp" = 1 ]; then jq -sr "$q" "$f"; else jq -r "$q" "$f"; fi`,
     const comment = body.startsWith('<!-- merge-judge -->') ? body : `<!-- merge-judge -->\n${body}`;
     return {
       user: { login: 'tonycapecod' }, commit_id: sha, state: status, submitted_at: submittedAt,
-      body: currentPolicy ? `${comment}\n${policyMarker()}` : comment,
+      body: currentPolicy ? `${comment}\n<!-- merge-judge-policy:${policyKey()} -->` : comment,
     };
   }
-  function plan(reviews: unknown[], requested = true): string {
+  function plan(reviews: unknown[], requested = true, qualified = policyKey()): string {
     fakeForge();
     answer('user', { login: 'tonycapecod' });
     const requested_reviewers = requested ? [{ login: 'tonycapecod' }] : [];
@@ -428,7 +428,7 @@ if [ "$slurp" = 1 ]; then jq -sr "$q" "$f"; else jq -r "$q" "$f"; fi`,
     }
     fs.rmSync(path.join(state, 'out'), { force: true });
     fs.writeFileSync(path.join(state, 'step.sh'), stepBody('.github/workflows/merge-judge.yml', 'Plan'));
-    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], { GITHUB_REPOSITORY: 'o/r', JUDGE_TOKEN: 't', EVENT_PR: '', INPUT_PR: '' }, state);
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], { GITHUB_REPOSITORY: 'o/r', JUDGE_TOKEN: 't', EVENT_PR: '', INPUT_PR: '', PROBE_CLAUDE: 'false', EXAM_CLAUDE: 'false', QUALIFIED: qualified }, state);
     expect(out.status).toBe(0);
     return out.outputs;
   }
@@ -441,6 +441,12 @@ if [ "$slurp" = 1 ]; then jq -sr "$q" "$f"; else jq -r "$q" "$f"; fi`,
     expect(plan([review('<!-- merge-judge -->\n**Owner review required.**')])).toBe('prs=[]\n');
     // A review of an older head is not a judgment of this one.
     expect(plan([review('**Approved by the merge judge.**', OLDER)])).toContain('"number":7');
+  });
+
+  it('does not start automatic judging until the exact current policy is qualified', () => {
+    expect(plan([], true, '')).toBe('prs=[]\n');
+    expect(plan([], true, '0'.repeat(64))).toBe('prs=[]\n');
+    expect(plan([])).toContain('"number":7');
   });
 
   it('cools down after a single unavailable judgment', () => {
