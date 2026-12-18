@@ -491,9 +491,11 @@ const stateTool: McpTool = {
     const projectId = await goalProject(goalId);
     await authorize(principal, projectId, 'READ', 'project:read');
     const { planningState, planningContinuation } = await import('../services/planning/sessionPlanning.ts');
-    // What the goal's planning still has to do: a finding, a review or a publication is never read as the end of it.
-    const continuation = await planningContinuation(goalId).then(({ facts: _f, projectId: _p, authorPrincipal: _a, ...rest }) => rest).catch(() => null);
+    // The goal's record is replayed once per request: the continuation reads the same replay the result returns (production,
+    // 2026-12-16, goal wst_2e937999…: two replays of a 53-revision record per call, and the call timed out at 60 s).
     const state = await planningState(goalId);
+    // What the goal's planning still has to do: a finding, a review or a publication is never read as the end of it.
+    const continuation = await planningContinuation(goalId, state).then(({ facts: _f, projectId: _p, authorPrincipal: _a, ...rest }) => rest).catch(() => null);
     // Independent first findings: a reviewer holding a review it has not recorded sees no other verdict on that revision.
     const { blindReviewOf } = await import('../services/planning/sessionPlanning.ts');
     const { reviewsVisibleTo } = await import('../domain/planReady.ts');

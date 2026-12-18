@@ -120,3 +120,20 @@ describe('brain_planning_context section paging', () => {
     await expect(t.run({ goal_id: GOAL, section: 'openings' }, { principal: reader, requestId: 'r' } as never)).rejects.toThrow(/section must be one of/);
   });
 });
+
+describe('brain_planning_state replays the goal record once per request', () => {
+  it('hands the replay it returns to the continuation instead of letting the continuation replay it again', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const replay = { goalId: GOAL, revisions: REVS, current: REVS[REVS.length - 1], reviews: [], final: null };
+    const planningState = vi.spyOn(svc, 'planningState').mockResolvedValue(replay as never);
+    const planningContinuation = vi.spyOn(svc, 'planningContinuation').mockResolvedValue({ status: 'ACTIVE', actions: [], facts: {}, projectId: PROJECT, authorPrincipal: null } as never);
+    const { PLANNING_TOOLS } = await import('../server/mcp/planningTools.ts');
+    const t = PLANNING_TOOLS.find((x) => x.name === 'brain_planning_state')!;
+    const out = (await t.run({ goal_id: GOAL }, { principal: reader, requestId: 'r' } as never)) as unknown as { value: { continuation: { status: string } | null } };
+    expect(planningState).toHaveBeenCalledTimes(1);
+    expect(planningContinuation).toHaveBeenCalledTimes(1);
+    // The continuation is given exactly the replay the tool returns, so it does not call planningState itself.
+    expect(planningContinuation.mock.calls[0]![1]).toBe(await planningState.mock.results[0]!.value);
+    expect(out.value.continuation?.status).toBe('ACTIVE');
+  });
+});
