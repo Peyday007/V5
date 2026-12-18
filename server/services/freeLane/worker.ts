@@ -1843,7 +1843,15 @@ async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Prom
   const started = Date.now();
   if (ctx.usage) ctx.usage.dbCalls += 1;
   try {
-    const outcome = await retryNotReached(() => found.run(args, { principal: ctx.principal, requestId: `req_${Math.random().toString(36).slice(2)}` }));
+    const outcome = await retryNotReached(async () => {
+      try {
+        return await found.run(args, { principal: ctx.principal, requestId: `req_${Math.random().toString(36).slice(2)}` });
+      } catch (error) {
+        // Every attempt that found the pool full holds the lane's new claims, not only the last.
+        noteBrainUnavailable(error);
+        throw error;
+      }
+    });
     return outcome.value;
   } catch (error) {
     // A refusal decided before anything committed leaves the lease as untouched as it was.
@@ -1853,6 +1861,142 @@ async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Prom
   } finally {
     if (ctx.usage) ctx.usage.dbMs += Date.now() - started;
   }
+}
+
+/**
+ * The lane holds new claims, as a whole, while Brain's database is unavailable.
+ *
+ * Production, 2026-12 (OPERATOR:RECURRING_OPERATIONAL_FAILURE:71893dd30167e7d2): "dfx_free_lane_pool
+ * inventory: 8365 items waiting, current pool 8, 24 workers, DB saturated". Every slot found the pool
+ * full on its own: each idle slot's next claim pass (memberships, fitness, the purpose lookups of
+ * `claimWork`'s window) went to the saturated pool, failed, and was asked again by the next slot, so
+ * the lane's own idle asking kept the pool full that its working jobs needed to finish — and the
+ * controller, reading the saturation, halved the lane while the backlog grew. One observation that
+ * Brain was not reached (or answered that it was busy) is now the whole lane's: until the hold ends
+ * no slot starts a claim, so the connections go to the jobs already holding leases, which keep
+ * their own `retryNotReached` backoff and lease renewals. A hold that ends into a pool still full
+ * is re-armed for twice as long (up to `BRAIN_HOLD_MAX_MS`); a claim pass Brain answered ends the
+ * streak. Nothing is claimed, charged or refunded by a hold: an item waits QUEUED, exactly as it
+ * would for a slot asleep, and an outage stays an outage (§63/§64). Exported for tests.
+ */
+export const BRAIN_HOLD_MS = 15_000;
+export const BRAIN_HOLD_MAX_MS = 120_000;
+let brainHeldUntil = 0;
+let brainHoldStreak = 0;
+/** A claim pass the lane skipped because Brain's database was held, since the process started. Exported for tests. */
+let brainHoldSkips = 0;
+/** The hold now in force (or the one that just ended and has not been answered yet), for its record and its reading. */
+let brainHoldOpen: { since: number; cause: string; skipsAtStart: number; models: Map<string, number> } | null = null;
+
+/**
+ * The hold is the lane's response to database pressure, so it is recorded where the controller's
+ * responses are: a `FREE_LANE_CAPACITY` row, `HOLD` when it starts and `RESUME` when Brain answers
+ * again, carrying the measurements that drove it (§63/§86, review finding F4). Before this the hold
+ * only incremented the in-memory decline tally, so the controller's reading, the operator's
+ * inventory and the idle-capacity watchdog (§98) saw thousands waiting beside idle slots with no
+ * recorded reason. A record that cannot be written is not an error the lane acts on (`recordBinEvent`
+ * swallows it); it is one insert per hold, never one per slot. Exported for tests.
+ */
+export const FREE_LANE_HOLD_CLASS = 'free-lane';
+
+function recordHold(outcome: 'HOLD' | 'RESUME', reason: string, measures: Record<string, unknown>): void {
+  void recordBinEvent({
+    eventType: 'FREE_LANE_CAPACITY',
+    workloadClass: FREE_LANE_HOLD_CLASS,
+    outcome,
+    reason: reason.slice(0, 340),
+    measures,
+    evidenceClass: 'MEASURED',
+  }).catch(() => undefined);
+}
+
+/** Record that `error` says Brain's database was unavailable, holding new claims; false when it says something else. */
+export function noteBrainUnavailable(error: unknown, now: number = Date.now()): boolean {
+  const message = String((error as Error)?.message ?? error);
+  if (!BRAIN_UNAVAILABLE.test(message)) return false;
+  // Inside a hold, later failures (other slots' calls already in flight) are the same observation.
+  if (now < brainHeldUntil) return true;
+  const ms = Math.min(BRAIN_HOLD_MAX_MS, BRAIN_HOLD_MS * 2 ** Math.min(brainHoldStreak, 16));
+  brainHoldStreak += 1;
+  brainHeldUntil = now + ms;
+  const cause = message.slice(0, 200);
+  if (brainHoldOpen === null) brainHoldOpen = { since: now, cause, skipsAtStart: brainHoldSkips, models: new Map() };
+  else brainHoldOpen.cause = cause;
+  recordHold('HOLD', `holding new claims ${ms}ms (streak ${brainHoldStreak}): Brain database unavailable: ${cause}`, {
+    holdMs: ms, streak: brainHoldStreak, heldUntil: new Date(brainHeldUntil).toISOString(),
+  });
+  return true;
+}
+
+/** Milliseconds until the lane may claim again; 0 when it is not held. Exported for tests. */
+export function brainHoldRemainingMs(now: number = Date.now()): number {
+  return Math.max(0, brainHeldUntil - now);
+}
+
+/**
+ * Brain answered a whole claim pass: the next hold starts from the shortest again.
+ *
+ * Called by `takeOne` for every pass that returned rather than threw — including one that
+ * returned early (no project, every route refused, nothing to claim) — because each of those
+ * read Brain's database and was answered. A pass skipped by the hold itself returns while the
+ * hold is still running, so it never ends the streak. The hold that ended is recorded (`recordHold`). Exported for tests.
+ */
+export function noteBrainAnswered(now: number = Date.now()): void {
+  if (now < brainHeldUntil) return;
+  brainHoldStreak = 0;
+  const open = brainHoldOpen;
+  if (open === null) return;
+  brainHoldOpen = null;
+  const skipped = brainHoldSkips - open.skipsAtStart;
+  recordHold('RESUME', `claims resumed after ${now - open.since}ms held (${skipped} claim pass(es) skipped): Brain database answered`, {
+    heldMs: now - open.since, skipped, byModel: Object.fromEntries(open.models), cause: open.cause,
+  });
+}
+
+/** A slot's claim pass skipped by the hold: counted for its record and the decline tally. */
+function noteHoldSkip(model: string): void {
+  brainHoldSkips += 1;
+  if (brainHoldOpen) brainHoldOpen.models.set(model, (brainHoldOpen.models.get(model) ?? 0) + 1);
+  const key = `${model}: Brain database unavailable; lane holding new claims`;
+  skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
+}
+
+/**
+ * The hold as a reading the controller and the operator can show beside the waiting count:
+ * whether the lane is holding, why, since when, and how many claim passes it has skipped.
+ * Exported for the controller's reading and for tests.
+ */
+export function freeLaneHoldReading(now: number = Date.now()): {
+  held: boolean; remainingMs: number; streak: number; since: string | null; cause: string | null; skipped: number; skippedTotal: number;
+} {
+  const open = brainHoldOpen;
+  return {
+    held: brainHoldRemainingMs(now) > 0,
+    remainingMs: brainHoldRemainingMs(now),
+    streak: brainHoldStreak,
+    since: open ? new Date(open.since).toISOString() : null,
+    cause: open?.cause ?? null,
+    skipped: open ? brainHoldSkips - open.skipsAtStart : 0,
+    skippedTotal: brainHoldSkips,
+  };
+}
+
+/** The current run of holds that ended into a pool still full. Exported for tests. */
+export function brainHoldStreakCount(): number {
+  return brainHoldStreak;
+}
+
+/** How many claim passes a hold has skipped. Exported for tests. */
+export function brainHoldSkipCount(): number {
+  return brainHoldSkips;
+}
+
+/** Tests: end the hold and its streak, as if the database had answered. */
+export function resetBrainHold(): void {
+  brainHeldUntil = 0;
+  brainHoldStreak = 0;
+  brainHoldSkips = 0;
+  brainHoldOpen = null;
 }
 
 /** Run `fn`, waiting and running it again while Brain's database was not reached. Exported for tests. */
@@ -3913,9 +4057,12 @@ export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork 
   const reading = startVerifierTurn(input);
   try {
     const result = await takeOneWith(input, slot, reading);
+    // Brain answered this pass, however it ended: the next hold starts short again.
+    noteBrainAnswered();
     if (reading) reading.turn.stage = 'FINISHED';
     return result;
   } catch (error) {
+    noteBrainUnavailable(error);
     if (reading && !reading.turn.askedVerify && !reading.turn.claimedType) {
       reading.meter.failuresBeforeVerify += 1;
       reading.meter.lastFailureBeforeVerify = reading.turn.stage;
@@ -4122,6 +4269,11 @@ async function takeOneWith(
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
+  // Brain's database is unavailable: no slot adds a claim pass to it until the hold ends (`noteBrainUnavailable`).
+  if (brainHoldRemainingMs() > 0) {
+    noteHoldSkip(worker.model);
+    return { claimed: null, ok: false, ms: 0 };
+  }
   const projectIds = await projectsFor(worker);
   if (reading) reading.turn.standingScope = projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (projectIds.length === 0) return { claimed: null, ok: false, ms: 0 };
