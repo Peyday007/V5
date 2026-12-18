@@ -47,8 +47,24 @@ describe('the merge judge never approves a change the owner must review', () => 
     expect(wf).toMatch(/schedule:/);
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
-    expect(wf).toContain('bash trusted/.github/scripts/merge-judge-local.sh');
-    expect(wf).not.toMatch(/npm (ci|install)|npx |node head\/|cd head|claude -p|codex exec/);
+    expect(wf).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
+    const plan = wf.split('  plan:\n')[1]!.split('\n  judge:')[0]!;
+    expect(plan.split('    steps:')[0]).not.toContain('CLAUDE_JUDGE_QUALIFIED');
+    expect(plan).toContain('QUALIFIED: ${{ vars.CLAUDE_JUDGE_QUALIFIED }}');
+    expect(plan).toContain('if [ "$PROBE_CLAUDE" != true ] && [ "${QUALIFIED:-}" != "$policy" ]; then');
+    expect(wf).toContain('if: ${{ !cancelled() && !inputs.probe_claude && !inputs.exam_claude }}');
+    expect(wf).toContain("!inputs.probe_claude && !inputs.exam_claude && steps.judge.outcome == 'success'");
+    expect(wf).toContain('[ "$actual" = "$expected" ]');
+    expect(wf).toContain('(.problem | test("^Rule 1:"))');
+    const preflight = fs.readFileSync('.github/workflows/postgres-impacted.yml', 'utf8').split('  reviewer-exam:')[1]!.split('  judgment:')[0]!;
+    expect(preflight).toContain('merge-judge-exam.sh capture');
+    expect(preflight).toContain('PENDING');
+    expect(preflight).not.toMatch(/merge-judge-local\.sh|secrets\.|environment: production/);
+    expect(wf).not.toMatch(/npx |node head\/|cd head|codex exec/);
+    const installation = wf.split('      - name: Install Claude Code')[1]!.split('      - name: Judge')[0]!;
+    expect(installation).not.toMatch(/secrets\.|head\/|GH_TOKEN/);
+    expect(installation).toContain('cd "$RUNNER_TEMP/merge-judge-cli"');
+    expect(installation).toContain('@anthropic-ai/claude-code@2.1.336');
     expect(wf).toMatch(/node trusted\/scripts\/merge-judge\.mjs/);
   });
 });
@@ -510,17 +526,22 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(wf).not.toMatch(/case\/owner-source|head\/scripts\/owner-sources|node head\//);
     expect(fs.readFileSync('scripts/merge-judge.mjs', 'utf8')).toMatch(/loadAdapters\(dir = path\.join\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), 'owner-sources'\)\)/);
     for (const p of Object.keys(PROVIDER_HOSTS)) expect(wf).toContain(`${tokenVariable(p)}:`);
-    const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Review as the judge')[0]!;
-    expect(judgeStep).not.toMatch(/secrets\.|--github-only|--openai-only/);
-    expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
+    const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Qualification result')[0]!;
+    expect(judgeStep.match(/secrets\.[A-Z_]+/g)).toEqual(['secrets.CLAUDE_CODE_OAUTH_TOKEN']);
+    expect(judgeStep).not.toMatch(/OWNER_SOURCE_TOKEN_|MERGE_JUDGE_TOKEN|ANTHROPIC_API_KEY|CODEX_API_KEY|GITHUB_MODELS_TOKEN|--github-only|--openai-only|--local/);
+    expect(judgeStep).toContain('env -i PATH="$PATH" HOME="$work/home" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN"');
+    expect(judgeStep).toContain('--restricted --disable-slash-commands --tools "" --strict-mcp-config --mcp-config');
+    expect(judgeStep).toContain('--no-session-persistence');
+    expect(judgeStep).not.toContain('--add-dir');
+    expect(judgeStep).not.toMatch(/--bare\b/);
     expect(judgeStep).toContain('set -euo pipefail');
     expect(judgeStep).not.toContain('node trusted/scripts/merge-judge-openai.mjs --github-only');
-    const localFallback = 'env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp';
-    expect(judgeStep).toContain(localFallback);
+    const claudeVerdict = 'node trusted/scripts/merge-judge-openai.mjs --claude-verdict > case/verdict.json.tmp';
+    expect(judgeStep).toContain(claudeVerdict);
     expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
     expect(judgeStep).not.toContain('--github-only');
     expect(judgeStep).not.toContain('--openai-only');
-    expect(judgeStep.split(localFallback)).toHaveLength(2);
+    expect(judgeStep.split(claudeVerdict)).toHaveLength(2);
     const localBackend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
     const launcher = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
     expect(launcher).toContain('env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope');
@@ -588,7 +609,7 @@ describe('review sweep recovery uses real verdicts and the current trusted polic
     expect(reviewSweepDecision([r], 'tonycapecod', head, policy, now).needed).toBe(false);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-policy-'));
     try {
-      for (const f of ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md']) {
+      for (const f of ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', '.github/scripts/merge-judge-exam.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md']) {
         fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), f);
       }
       const key = reviewPolicyKey(dir);
@@ -699,6 +720,28 @@ describe('normal judge CLI failure paths keep safe evidence and their original e
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+  it('Claude OAuth structured output uses the existing evidence gate and rejects errors, malformed responses, and credential leaks', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const dir = fixture();
+    const env = { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: 'fake-jude-oauth-123456' };
+    const run = (flag: string) => execFileSync(process.execPath, ['trusted/scripts/merge-judge-openai.mjs', flag], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = (value: unknown) => fs.writeFileSync(path.join(dir, 'case/claude-result.json'), JSON.stringify(value));
+    try {
+      const input = run('--claude-input');
+      expect(input).toContain('controlled input');
+      expect(input).not.toContain(env.CLAUDE_CODE_OAUTH_TOKEN);
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: 'ok', findings: [] } });
+      expect(JSON.parse(run('--claude-verdict')).verdict).toBe('APPROVE');
+      result({ subtype: 'error', is_error: true, structured_output: { verdict: 'APPROVE', summary: 'ok', findings: [] } });
+      expect(() => run('--claude-verdict')).toThrow();
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: env.CLAUDE_CODE_OAUTH_TOKEN, findings: [] } });
+      expect(() => run('--claude-verdict')).toThrow();
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'REQUEST_CHANGES', summary: 'unsupported', findings: [] } });
+      expect(() => run('--claude-verdict')).toThrow();
+      fs.writeFileSync(path.join(dir, 'case/truncated.txt'), 'missing');
+      expect(() => run('--claude-input')).toThrow();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
   it('tags a canonical CLI review and the normal sweep consumes that exact policy', async () => {
     const { execFileSync } = await import('node:child_process');
     const dir = fixture();
@@ -726,7 +769,7 @@ describe('scheduled merge review sees the complete backlog without a mass retry'
       const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
       const plan = wf.split('        id: plan\n')[1]!.split('\n  judge:')[0]!.split('        run: |\n')[1]!
         .split('\n').filter(Boolean).map(line => line.replace(/^ {10}/, '')).join('\n');
-      const files = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
+      const files = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', '.github/scripts/merge-judge-exam.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
       for (const file of files) {
         const target = path.join(dir, 'trusted', file);
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -756,12 +799,24 @@ else if (endpoint.includes('/pulls?')) {
 }
 `, { mode: 0o755 });
       const output = path.join(dir, 'output');
-      const planned = (input = '', event = '', reviewedPrefix = 2, requestedFrom = 1, count = 175) => {
+      const policy = reviewPolicyKey(path.join(dir, 'trusted'));
+      const planned = (input = '', event = '', reviewedPrefix = 2, requestedFrom = 1, count = 175, qualified = policy, probe = 'false', exam = 'false') => {
         fs.writeFileSync(output, '');
-        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix), FIXTURE_REQUESTED_FROM: String(requestedFrom), FIXTURE_COUNT: String(count) }, encoding: 'utf8' });
+        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, QUALIFIED: qualified, PROBE_CLAUDE: probe, EXAM_CLAUDE: exam, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix), FIXTURE_REQUESTED_FROM: String(requestedFrom), FIXTURE_COUNT: String(count) }, encoding: 'utf8' });
         const result = fs.readFileSync(output, 'utf8').trim().split('=')[1]!;
         return JSON.parse(result).map((pr: {number: number}) => pr.number);
       };
+      // Before owner qualification, no routine dispatch can reach the review matrix.
+      assert.deepEqual(planned('175', '', 2, 1, 175, ''), []);
+      assert.deepEqual(planned('', '174', 2, 1, 175, 'false'), []);
+      assert.deepEqual(planned('', '', 2, 1, 175, ''), []);
+      // An explicitly named qualification probe still reaches the matrix, including without qualification.
+      assert.deepEqual(planned('175', '', 2, 1, 175, '', 'true'), [175]);
+      assert.throws(() => planned('', '', 2, 1, 175, '', 'true'));
+      assert.deepEqual(planned('', '', 2, 1, 175, 'true'), []);
+      assert.deepEqual(planned('', '', 2, 1, 175, 'a'.repeat(64)), []);
+      assert.deepEqual(planned('', '', 2, 1, 175, '', 'true', 'true'), [1985, 1984, 1985]);
+      assert.throws(() => planned('175', '', 2, 1, 175, '', 'true', 'true'));
       assert.deepEqual(planned(), [4, 5, 6]);
       assert.deepEqual(planned('', '', 102), [103, 104, 105]);
       assert.deepEqual(planned('', '', 0, 6, 5), []);
