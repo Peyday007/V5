@@ -445,10 +445,13 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
     return v;
   };
   let out = ctx as Record<string, unknown>;
+  // What is returned is the value with its `compacted` notes, so the notes count against the budget too: measured without
+  // them, a record cut many times came back over it (a 5.7 MB planning record fitted to 40,971 bytes of a 40,960 budget).
+  const sized = (o: Record<string, unknown>, extra: string[] = []) => size({ ...o, compacted: [...notes, ...extra] });
   for (const max of [600, 240, 120]) {
     out = shorten(out, max) as Record<string, unknown>;
     notes.push(`text fields longer than ${max} characters shortened`);
-    if (size(out) <= budget) return { ...(out as T), compacted: notes };
+    if (sized(out) <= budget) return { ...(out as T), compacted: notes };
   }
   // Brain's weighed openings beyond the goal's own keep their id, title, missing links and link verdicts only.
   const own = new Set(((out['openings'] as { id: string }[] | undefined) ?? []).map((o) => o.id));
@@ -459,7 +462,7 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
     notes.push("openings outside the goal's own are summarized (id, title, missing links, verdicts); the goal's own keep their full cards");
   }
   const b2 = out['brain'] as { openings?: unknown[]; excluded?: unknown[] } | null;
-  if (b2 && size(out) > budget) {
+  if (b2 && sized(out) > budget) {
     const keep = 30;
     const omitted = Math.max(0, (b2.openings?.length ?? 0) - keep) + Math.max(0, (b2.excluded?.length ?? 0) - keep);
     out = { ...out, brain: { ...b2, openings: (b2.openings ?? []).slice(0, keep), excluded: (b2.excluded ?? []).slice(0, keep) } };
@@ -468,14 +471,15 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
   // Still over (production, 2026-11-28, Cash Mode 1 at 30835d5: the goal's own openings and open questions alone passed
   // the limit): the longest list anywhere is halved, and each cut is named with its path and count, until it fits.
   // Halving always terminates, so a context is always returned rather than refused.
-  if (size(out) > budget) out = shorten(out, 60) as Record<string, unknown>;
+  if (sized(out) > budget) out = shorten(out, 60) as Record<string, unknown>;
   // Each pass measures every node once, bottom up, and halves the largest list it found. Measuring each list with its own
   // JSON.stringify at every depth made a pass quadratic in the result's size, and a multi-megabyte planning state took
   // longer than the MCP client waits (production, 2026-12-16, goal wst_2e937999ee3e4a83a7bb: brain_planning_state timed
   // out at 60 s five times while every other tool answered at once).
   const cuts = new Map<string, { total: number; shown: number }>();
+  const cutNotes = () => [...cuts].map(([path, c]) => `${path}: only the first ${c.shown} of ${c.total} shown`);
   out = JSON.parse(JSON.stringify(out)) as Record<string, unknown>;
-  let total = size(out);
+  let total = sized(out);
   while (total > budget) {
     let longest: { path: string; arr: unknown[]; bytes: number; set: (v: unknown[]) => void } | null = null;
     const measure = (v: unknown, path: string, set: (x: unknown[]) => void): number => {
@@ -505,9 +509,9 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
     const shown = Math.ceil(l.arr.length / 2);
     cuts.set(key, { total: prior?.total ?? l.arr.length, shown });
     l.set(l.arr.slice(0, shown));
-    total = size(out);
+    total = sized(out, cutNotes());
   }
-  for (const [path, c] of cuts) notes.push(`${path}: only the first ${c.shown} of ${c.total} shown`);
+  notes.push(...cutNotes());
   return { ...(out as T), compacted: notes };
 }
 

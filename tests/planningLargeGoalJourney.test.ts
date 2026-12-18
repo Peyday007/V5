@@ -20,6 +20,14 @@ const AUTHOR: PlanExecutor = { kind: 'APP_SESSION', id: 'journey-session-author'
 const REVISIONS = 53;
 const OPENINGS = 162;
 const PROBLEMS = 134;
+const REVIEWS_PER_REVISION = 5;
+/**
+ * The size of the replayed record below which this fixture would not reproduce the recorded failure class (review finding
+ * F2: at 39 KB of revisions and no reviews it answered in 3.3 s on the code that timed out in production). Measured on this
+ * fixture against the fitting before the fix (1d68f02): 5.7 MB answered in 12 s, 12.7 MB in 45 s, 15.3 MB in 64 s and
+ * 17.8 MB (what is written below) in 76 s, past the 60 s MCP timeout; after the fix the same record answers in under 2 s.
+ */
+const MIN_RECORD_BYTES = 15_000_000;
 /** The MCP client's timeout; every read must finish far inside it. */
 const MCP_TIMEOUT_MS = 60_000;
 const BOUND_MS = 10_000;
@@ -68,8 +76,23 @@ beforeAll(async () => {
       chain: ids.slice(0, 81).map((id) => ({ opportunityId: id, missing: ['CONVERSION'] })),
       excluded: ids.slice(81).map((id) => ({ opportunityId: id, why: long(200, `outside scope ${id}`) })),
       steps: Array.from({ length: 12 }, (_, s) => ({ id: `s${s}`, kind: 'REACH', label: long(200, `step ${s}`), performer: 'BRAIN', costCents: 100 })),
+      // What a production revision carries beside its chain: the sources it cites and the quantities it rests on.
+      sources: ids.slice(0, 40).map((id) => ({ ref: `https://example.org/${id}`, excerpt: long(300, `source ${id}`) })),
+      quantities: ids.slice(0, 20).map((id) => ({ name: `buyers reached via ${id}`, value: 100, basis: long(200, `quantity ${id}`) })),
+      // A no-plan or conditional result carries the arithmetic for every opening it weighs (PlanRevisionInput.members),
+      // and answers each finding of the review before it.
+      members: ids.map((id) => ({ opportunityId: id, deals: null, price: null, directCost: 40, capital: null, settlesDay: null, contacts: 200, capacity: 20 })),
+      disagreements: ids.slice(0, 40).map((id) => ({ opportunityId: id, link: 'CONVERSION', reason: long(200, `disagree ${id}`) })),
+      answers: r ? Array.from({ length: 6 }, (_, f) => ({ finding: long(200, `finding ${f}`), resolution: long(300, `answer ${f}`), decision: 'ACCEPTED', records: ids.slice(f * 10, f * 10 + 10) })) : [],
     };
     await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.revision, summary: `revision ${r}`, detail: { revision }, actorRef: 'test', at: at(r + 1) });
+    // Each revision was reviewed and sent back with a condition on every opening it must account for, as production's were
+    // (the reviews replay in full into brain_planning_state).
+    for (let k = 0; k < REVIEWS_PER_REVISION; k++) {
+      const review = { revisionId: revIds[r], revisionDigest: `dg_${r}`, author: AUTHOR, reviewer: { kind: 'APP_SESSION', id: `journey-reviewer-${k}`, model: 'claude-opus-5-5' }, verdict: 'REVISE', reasons: long(600, `review ${r}.${k}`), findings: Array.from({ length: 6 }, (_, f) => long(200, `finding ${f}`)), resolution: null, at: at(r + 1, 40 + k) };
+      const conditions = ids.map((id) => ({ opportunityId: id, link: 'CONVERSION', basis: 'MISSING_PREREQUISITE', field: 'conversionRate', why: long(160, `condition ${id}`) }));
+      await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.review, summary: `review ${r}.${k}`, detail: { review, conditions, independent: true }, actorRef: 'test', at: at(r + 1, 40 + k) });
+    }
     const problems = Array.from({ length: PROBLEMS }, (_, p) => ({ code: 'OPENING_UNACCOUNTED', detail: long(240, `problem ${p}`), at: ids[p % OPENINGS], basis: 'MISSING_EVIDENCE' }));
     await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.check, summary: `check ${r}`, detail: { revisionId: revIds[r], digest: `dg_${r}`, contractDigest: c.contract.digest, problems, trace: null, brain: summary }, actorRef: 'test', at: at(r + 1, 30) });
   }
@@ -114,6 +137,13 @@ describe('a worker on a goal with a large planning record (OPERATOR:RECURRING_OP
   let must: string[] = [];
   let parent = '';
   let contractDigest = '';
+
+  it('the record is the size of production\'s, so this journey reproduces the timeout class rather than a small cousin of it', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const raw = Buffer.byteLength(JSON.stringify(await svc.planningState(goalId)));
+    console.info(`replayed planning record: ${raw} bytes`);
+    expect(raw).toBeGreaterThanOrEqual(MIN_RECORD_BYTES);
+  }, 120_000);
 
   it('brain_planning_state answers well inside the MCP timeout, fitted to one result', async () => {
     const r = await call<{ revisions: unknown[]; current: { revisionId: string } | null; compacted?: string[] }>('brain_planning_state', { goal_id: goalId });
