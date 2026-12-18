@@ -1093,6 +1093,19 @@ export async function runIndustryProjectSlice<Project extends { id: string }>(
   return 0;
 }
 
+/** A blocked ordinary project sweep must never hold GB2's next industry turn. */
+export async function runIndustryKernelPasses(
+  report: Pick<TickReport, 'passFailures' | 'deferred'>,
+  standing: (mayBegin: () => boolean) => Promise<unknown>,
+  ordinary: (mayBegin: () => boolean) => Promise<unknown>,
+  limitMs: number,
+  standingTimeoutContext?: () => string,
+  ordinaryTimeoutContext?: () => string,
+): Promise<void> {
+  await runPass(report, 'standing-industry-kernel', standing, limitMs, standingTimeoutContext);
+  await runPass(report, 'industry-kernels', ordinary, limitMs, ordinaryTimeoutContext);
+}
+
 /** Tests: which passes are still running past their bound. */
 export function hungRussellPasses(): string[] {
   return [...hungPasses.keys()];
@@ -2701,67 +2714,79 @@ async function tickOnce(owner: string): Promise<TickReport> {
       industryProgress.phase = phase;
       industryProgress.since = performance.now();
     };
-    const runIndustryKernel = (projectId: string) => runProjectIndustryKernel(projectId, industryPhase);
-    const industryLimit = passLimitMs();
-    await runPass(report, 'industry-kernels', async () => {
-      const remaining = await runIndustryProjectSlice(async () => {
-        // Retry startup provisioning if storage was temporarily unavailable.
-        industryPhase('GB2 initialization');
-        const gb2 = await provisionSystemCommercialDiscoveryAuthority().catch((error: unknown) => {
-          report.passFailures.push({
-            pass: 'GB2 initialization',
-            error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+    const standingProgress = { phase: 'GB2 initialization', since: performance.now() };
+    const standingPhase = (phase: string) => {
+      standingProgress.phase = phase;
+      standingProgress.since = performance.now();
+    };
+    const visitIndustryProject = async (projectId: string, onPhase: (phase: string) => void) => {
+      try {
+        const kernel = await runProjectIndustryKernel(projectId, onPhase);
+        if (
+          kernel.opened.length > 0 ||
+          kernel.absorbed.nodes.length > 0 ||
+          kernel.absorbed.constraints.length > 0 ||
+          kernel.absorbed.capital.length > 0 ||
+          kernel.absorbed.settled.length > 0
+        ) {
+          report.industryKernel.push({
+            projectId,
+            opened: kernel.opened.map((one) => ({
+              purpose: one.purpose,
+              roundId: one.roundId,
+              why: one.why,
+            })),
+            subjects: kernel.absorbed.nodes.map((one) => one.id),
+            constraints: kernel.absorbed.constraints.map((one) => one.id),
+            capital: kernel.absorbed.capital.map((one) => one.id),
+            settled: kernel.absorbed.settled.map((one) => one.roundId),
           });
-          return null;
+        }
+        for (const failure of kernel.failures ?? []) {
+          report.passFailures.push({ pass: `industry-kernel ${projectId}`, error: failure });
+          console.error(`[brain] industry kernel ${projectId}: ${failure}`);
+        }
+      } catch (error) {
+        // Recorded, never swallowed: a silent kernel is how the map stopped growing.
+        const message = error instanceof Error ? error.message : String(error);
+        report.passFailures.push({ pass: `industry-kernel ${projectId}`, error: message });
+        console.error(`[brain] industry kernel ${projectId}: ${message}`);
+      }
+    };
+    const industryLimit = passLimitMs();
+    await runIndustryKernelPasses(report, async (mayBegin) => {
+      // Retry startup provisioning; a durable stop still leaves existing
+      // evidence eligible for the same read/absorb behavior as before.
+      const gb2 = await provisionSystemCommercialDiscoveryAuthority().catch((error: unknown) => {
+        report.passFailures.push({
+          pass: 'GB2 initialization',
+          error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
         });
+        return null;
+      });
+      if (!mayBegin()) return;
+      standingPhase('project read');
+      const projectId = gb2?.projectId ?? (await getProject(SYSTEM_COMMERCIAL_PROJECT_ID))?.id;
+      if (projectId && mayBegin()) await visitIndustryProject(projectId, standingPhase);
+    }, async () => {
+      const remaining = await runIndustryProjectSlice(async () => {
         industryPhase('project list');
-        // Preserve the ordinary sprint discovery entrance before the industry scan.
-        // A timed-out project pass still returns here, and later ticks skip its
-        // outstanding run without skipping standing discovery.
-        const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
-        const gb2Index = gb2 ? projects.findIndex((project) => project.id === gb2.projectId) : -1;
-        if (gb2Index > 0) projects.unshift(...projects.splice(gb2Index, 1));
+        const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()))
+          .filter((project) => project.id !== SYSTEM_COMMERCIAL_PROJECT_ID);
         industryProgress.total = projects.length;
         return projects;
       }, industrySweepVisited, industryLimit, async (project) => {
         industryProgress.projectId = project.id;
         try {
-          const kernel = await runIndustryKernel(project.id);
-          if (
-            kernel.opened.length > 0 ||
-            kernel.absorbed.nodes.length > 0 ||
-            kernel.absorbed.constraints.length > 0 ||
-            kernel.absorbed.capital.length > 0 ||
-            kernel.absorbed.settled.length > 0
-          ) {
-            report.industryKernel.push({
-              projectId: project.id,
-              opened: kernel.opened.map((one) => ({
-                purpose: one.purpose,
-                roundId: one.roundId,
-                why: one.why,
-              })),
-              subjects: kernel.absorbed.nodes.map((one) => one.id),
-              constraints: kernel.absorbed.constraints.map((one) => one.id),
-              capital: kernel.absorbed.capital.map((one) => one.id),
-              settled: kernel.absorbed.settled.map((one) => one.roundId),
-            });
-          }
-          for (const failure of kernel.failures ?? []) {
-            report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: failure });
-            console.error(`[brain] industry kernel ${project.id}: ${failure}`);
-          }
-        } catch (error) {
-          // Recorded, never swallowed: a silent kernel is how the map stopped growing.
-          const message = error instanceof Error ? error.message : String(error);
-          report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: message });
-          console.error(`[brain] industry kernel ${project.id}: ${message}`);
+          await visitIndustryProject(project.id, industryPhase);
         } finally {
           industryProgress.processed++;
         }
       });
       if (remaining > 0) (report.deferred ??= []).push(`industry-kernels (${remaining} projects remain in this sweep)`);
     }, industryLimit, () => {
+      return `${standingProgress.phase} ${Math.round((performance.now() - standingProgress.since) / 1000)}s on ${SYSTEM_COMMERCIAL_PROJECT_ID}`;
+    }, () => {
       const { projectId, phase, since, processed, total } = industryProgress;
       return `${phase} ${Math.round((performance.now() - since) / 1000)}s${projectId ? ` on ${projectId} (${processed}/${total} processed)` : ''}`;
     });
