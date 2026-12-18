@@ -746,6 +746,30 @@ describe('Brain decides completion, not the worker', () => {
     expect(verdict.disposition).toBe('HUMAN');
   });
 
+  it('turns an unevaluable bin into one named human decision', async () => {
+    const bin = await createBin({
+      projectId: projectA,
+      kind: 'MYSTERY',
+      title: 'A mission with no standard',
+      objective: 'Something',
+      manifest: unitsManifest(projectA, 1),
+      completionContract: 'DETERMINISTIC_UNITS_V1',
+      createdByType: 'SYSTEM',
+      ready: true,
+    });
+    const assigned = (await assignNextBin({ workerId: workerOne, projectIds: [projectA] }))!;
+    // Represent a legacy in-flight bin whose evaluator is no longer registered.
+    await getDb().run("UPDATE bins SET completion_contract = 'NO_SUCH_CONTRACT_V1' WHERE id = ?", [bin.id]);
+    const outcome = await requestCompletion({
+      workerId: workerOne,
+      proof: proofFrom(assigned, workerOne),
+    });
+    expect(outcome.state).toBe('NEEDS_HUMAN');
+    const after = await getBin(bin.id);
+    expect(after!.state).toBe('NEEDS_HUMAN');
+    expect(after!.terminalReason).toMatch(/A person must decide/);
+  });
+
   it('holds legacy invalid work before leasing and still reaches the next valid bin', async () => {
     const bin = await createBin({
       projectId: projectA,
