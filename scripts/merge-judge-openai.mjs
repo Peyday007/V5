@@ -62,7 +62,7 @@ function inferLocal(payload) {
     const req = request('http://127.0.0.1:18791/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-      signal: AbortSignal.timeout(1_200_000),
+      signal: AbortSignal.timeout(2_100_000),
     }, (response) => {
       if (response.statusCode !== 200) {
         response.resume();
