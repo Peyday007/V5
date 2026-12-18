@@ -173,7 +173,7 @@ const contextTool: McpTool = {
     const needId = typeof args['need_id'] === 'string' && args['need_id'] ? String(args['need_id']) : null;
     if (needId) {
       const { openQuestions } = await import('../services/planning/sessionPlanning.ts');
-      const question = (await openQuestions(goalId)).find((q) => q.needId === needId) ?? null;
+      const question = (await openQuestions(goalId, { needId })).find((q) => q.needId === needId) ?? null;
       return { projectId, value: { goalId, needId, question } };
     }
     const { planningContext, blindReviewOf } = await import('../services/planning/sessionPlanning.ts');
@@ -502,7 +502,7 @@ const stateTool: McpTool = {
     // Independent first findings: a reviewer holding a review it has not recorded sees no other verdict on that revision.
     const { blindReviewOf } = await import('../services/planning/sessionPlanning.ts');
     const { reviewsVisibleTo } = await import('../domain/planReady.ts');
-    const blind = await blindReviewOf(goalId, principal.id);
+    const blind = await blindReviewOf(goalId, principal.id, state.revisions);
     const visible = reviewsVisibleTo(state.reviews, principal.id, blind);
     return { projectId, value: { ...state, reviews: visible.reviews, ...(blind ? { reviewsWithheld: visible.withheld, reviewingBlind: blind } : {}), continuation } as unknown as Record<string, unknown> };
   },
