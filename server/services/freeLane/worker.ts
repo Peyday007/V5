@@ -1042,7 +1042,7 @@ async function ask(
   config: LaneConfig,
   model: string,
   prompt: string,
-  onFail: (why: string) => void = () => undefined,
+  onFail: (why: string, standingRequestTooLarge?: true) => void = () => undefined,
   options: AskOptions = {},
 ): Promise<Record<string, unknown> | null> {
   let asked = prompt;
@@ -1062,7 +1062,7 @@ async function ask(
         onFail(modelCallFailure(
           `${message} (${options.standingResearchPhase}; ${characters} input characters; 8000 requested completion tokens before fitting)`,
           gpuDown(model),
-        ));
+        ), true);
         return null;
       }
       const failure = modelCallFailure(message, gpuDown(model));
@@ -1545,6 +1545,7 @@ interface Ctx {
   config: LaneConfig;
   /** Why the item was not answered, for its event. Never a payload or a credential. */
   why: string;
+  standingRequestTooLarge?: true;
   /** How sources were found for a fragment: search results, and which of the read pages came from them. */
   discovery?: { searched: number; readFromSearch: number; readFromModel: number };
   /**
@@ -1775,8 +1776,9 @@ async function askFor(ctx: Ctx, prompt: string, options: AskOptions = {}): Promi
     ctx.config,
     ctx.route ?? ctx.worker.model,
     prompt,
-    (why) => {
+    (why, standingRequestTooLarge) => {
       ctx.why = why;
+      ctx.standingRequestTooLarge = standingRequestTooLarge;
     },
     options,
   );
@@ -4674,6 +4676,9 @@ async function takeOneWith(
   // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
   // mostly failed is its re-probe, and does not reopen it to every cooled item (CAP-16-3).
   // A check voided because a producer answered it says nothing about the route's health.
+  // The same standing evidence cannot fit on this route. Remember the item-specific
+  // refusal for the existing alternate-route rules, even when the attempt is refunded.
+  if (!ok && ctx.standingRequestTooLarge) noteFailedBy(one.workItemId, failureModel);
   const routeOpen = INDEPENDENCE_LOST.test(ctx.why) ? routeHold(route) === null : recordRouteOutcome(route, { ok, why: ctx.why });
   if (ok) {
     transientStrikes.delete(one.workItemId);
