@@ -87,7 +87,7 @@ jobs:
           node scripts/merge-judge.mjs protected .github/CODEOWNERS case/files.txt > case/protected.txt
           [ ! -s case/protected.txt ]
           printf '%s\n' '{"applies":false,"ok":false,"refusals":[]}' > case/owner-registration.json
-          env -u GH_TOKEN MERGE_JUDGE_PROFILE=1 bash .github/scripts/merge-judge-local.sh > case/verdict.json
+          env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh > case/verdict.json
           [ "$(gh api "$path" --jq .head.sha)" = "$head" ]
           echo "PR #$PR at $head: $(jq -r .verdict case/verdict.json)"
 
@@ -229,8 +229,20 @@ jobs:
           node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt trusted head owner-source > case/protected.txt
           echo "changed files: $(wc -l < case/files.txt); owner-reviewed among them: $(wc -l < case/protected.txt)"
 
+      # No credential is present during installation. The pinned official CLI was used by #1602.
+      - name: Install Claude Code
+        run: |
+          set -euo pipefail
+          [ ! -f case/stale ] && [ ! -s case/protected.txt ] || exit 0
+          mkdir -p "$RUNNER_TEMP/merge-judge-cli"
+          cd "$RUNNER_TEMP/merge-judge-cli"
+          npm install --prefix "$PWD" @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
+          "$PWD/node_modules/.bin/claude" --version
+
       - name: Judge
         id: judge
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           [ ! -f case/stale ] || exit 0
@@ -238,9 +250,26 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          # One previously working, keyless route. A failed or unsupported case holds the gate;
-          # the unavailable GitHub route remains available for explicit diagnostics, not blind retries.
-          env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp
+          # Subscription OAuth only. No API-key fallback, no model tools, no checkout access or review credential.
+          CLAUDE_CODE_OAUTH_TOKEN=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::Claude subscription OAuth unavailable."; exit 1; }
+          echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
+          export CLAUDE_CODE_OAUTH_TOKEN
+          env -u CLAUDE_CODE_OAUTH_TOKEN node trusted/scripts/merge-judge-openai.mjs --claude-input > case/claude-input.json
+          schema=$(node trusted/scripts/merge-judge.mjs schema strict)
+          work=$(mktemp -d "$RUNNER_TEMP/merge-judge-clean.XXXXXX")
+          trap 'rm -rf "$work" case/claude-input.json case/claude-result.json' EXIT
+          mkdir -p "$work/home" "$work/cwd"
+          # Bare mode does not support subscription OAuth. Restricted mode and a new HOME/cwd
+          # instead prevent project or user hooks, MCP, session state and model filesystem tools.
+          if ! (cd "$work/cwd" && env -i PATH="$PATH" HOME="$work/home" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" \
+            timeout 300s "$RUNNER_TEMP/merge-judge-cli/node_modules/.bin/claude" -p \
+            --restricted --disable-slash-commands --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+            --no-session-persistence --system-prompt-file "$GITHUB_WORKSPACE/trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md" \
+            --output-format json --json-schema "$schema" < "$GITHUB_WORKSPACE/case/claude-input.json") > case/claude-result.json 2>/dev/null; then
+            echo "::error::Claude subscription review failed or timed out; no verdict."; exit 1
+          fi
+          node trusted/scripts/merge-judge-openai.mjs --claude-verdict > case/verdict.json.tmp
           mv case/verdict.json.tmp case/verdict.json
 
       - name: Review as the judge
@@ -251,6 +280,7 @@ jobs:
           GITHUB_MODELS_TOKEN: ${{ github.token }}
           # Read only to refuse posting a review that carries any reviewer's credential.
           CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PR: ${{ matrix.pr.number }}
           HEAD_SHA: ${{ matrix.pr.sha }}
           JUDGE_OUTCOME: ${{ steps.judge.outcome }}

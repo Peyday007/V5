@@ -418,10 +418,24 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
   // What a revision must quote verbatim is set aside whole, and the rest fits in what it leaves of the budget.
   const kept = VERBATIM_CONTEXT_KEYS.filter((k) => k in ctx);
   if (kept.length) {
-    const verbatim = Object.fromEntries(kept.map((k) => [k, ctx[k]]));
+    const verbatim: Record<string, unknown> = Object.fromEntries(kept.map((k) => [k, ctx[k]]));
+    // Whole is not unbounded: verbatim keys over half the budget would carry the result past it (review finding F3,
+    // `{...fitted, ...verbatim}` returned regardless of their size). They are never cut, because a cut list reads as a
+    // complete one; the largest is withheld whole instead, named in `compacted` with the paged section that returns it uncut.
+    const withheld: string[] = [];
+    while (size(verbatim) > Math.floor(budget / 2)) {
+      const largest = Object.keys(verbatim).reduce<string | null>((a, k) => (a === null || size(verbatim[k]) > size(verbatim[a]) ? k : a), null);
+      if (largest === null) break;
+      const v = verbatim[largest];
+      delete verbatim[largest];
+      const count = Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : null;
+      const section = (VERBATIM_PAGED_SECTIONS as readonly string[]).includes(largest);
+      withheld.push(`${largest}: withheld whole (${count === null ? '' : `${count} entries, `}${size(v)} bytes, over half the ${budget}-byte budget), never cut — ${section ? `read every entry with brain_planning_context section=${largest}` : 'no entry of it is shown here'}`);
+    }
     const rest = Object.fromEntries(Object.entries(ctx).filter(([k]) => !(kept as readonly string[]).includes(k)));
-    const fitted = fitContext(rest, Math.max(Math.floor(budget / 2), budget - size(verbatim)));
-    return { ...fitted, ...verbatim } as T & { compacted?: string[] };
+    const fitted = fitContext(rest, Math.max(0, budget - size(verbatim) - size(withheld) - 64)) as Record<string, unknown> & { compacted?: string[] };
+    const notes = [...(fitted.compacted ?? []), ...withheld];
+    return { ...fitted, ...verbatim, ...(notes.length ? { compacted: notes } : {}) } as T & { compacted?: string[] };
   }
   const notes: string[] = [];
   const shorten = (v: unknown, max: number): unknown => {
@@ -431,10 +445,13 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
     return v;
   };
   let out = ctx as Record<string, unknown>;
+  // What is returned is the value with its `compacted` notes, so the notes count against the budget too: measured without
+  // them, a record cut many times came back over it (a 5.7 MB planning record fitted to 40,971 bytes of a 40,960 budget).
+  const sized = (o: Record<string, unknown>, extra: string[] = []) => size({ ...o, compacted: [...notes, ...extra] });
   for (const max of [600, 240, 120]) {
     out = shorten(out, max) as Record<string, unknown>;
     notes.push(`text fields longer than ${max} characters shortened`);
-    if (size(out) <= budget) return { ...(out as T), compacted: notes };
+    if (sized(out) <= budget) return { ...(out as T), compacted: notes };
   }
   // Brain's weighed openings beyond the goal's own keep their id, title, missing links and link verdicts only.
   const own = new Set(((out['openings'] as { id: string }[] | undefined) ?? []).map((o) => o.id));
@@ -445,7 +462,7 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
     notes.push("openings outside the goal's own are summarized (id, title, missing links, verdicts); the goal's own keep their full cards");
   }
   const b2 = out['brain'] as { openings?: unknown[]; excluded?: unknown[] } | null;
-  if (b2 && size(out) > budget) {
+  if (b2 && sized(out) > budget) {
     const keep = 30;
     const omitted = Math.max(0, (b2.openings?.length ?? 0) - keep) + Math.max(0, (b2.excluded?.length ?? 0) - keep);
     out = { ...out, brain: { ...b2, openings: (b2.openings ?? []).slice(0, keep), excluded: (b2.excluded ?? []).slice(0, keep) } };
@@ -454,29 +471,47 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
   // Still over (production, 2026-11-28, Cash Mode 1 at 30835d5: the goal's own openings and open questions alone passed
   // the limit): the longest list anywhere is halved, and each cut is named with its path and count, until it fits.
   // Halving always terminates, so a context is always returned rather than refused.
-  if (size(out) > budget) out = shorten(out, 60) as Record<string, unknown>;
+  if (sized(out) > budget) out = shorten(out, 60) as Record<string, unknown>;
+  // Each pass measures every node once, bottom up, and halves the largest list it found. Measuring each list with its own
+  // JSON.stringify at every depth made a pass quadratic in the result's size, and a multi-megabyte planning state took
+  // longer than the MCP client waits (production, 2026-12-16, goal wst_2e937999ee3e4a83a7bb: brain_planning_state timed
+  // out at 60 s five times while every other tool answered at once).
   const cuts = new Map<string, { total: number; shown: number }>();
-  while (size(out) > budget) {
-    let longest: { path: string; arr: unknown[]; set: (v: unknown[]) => void } | null = null;
-    const walk = (v: unknown, path: string, set: (x: unknown[]) => void) => {
+  const cutNotes = () => [...cuts].map(([path, c]) => `${path}: only the first ${c.shown} of ${c.total} shown`);
+  out = JSON.parse(JSON.stringify(out)) as Record<string, unknown>;
+  let total = sized(out);
+  while (total > budget) {
+    let longest: { path: string; arr: unknown[]; bytes: number; set: (v: unknown[]) => void } | null = null;
+    const measure = (v: unknown, path: string, set: (x: unknown[]) => void): number => {
       if (Array.isArray(v)) {
-        if (v.length > 1 && (!longest || size(v) > size(longest.arr))) longest = { path, arr: v, set };
-        v.forEach((x, i) => walk(x, `${path}[${i}]`, (n) => { v[i] = n; }));
-      } else if (v && typeof v === 'object') {
-        for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, path ? `${path}.${k}` : k, (n) => { (v as Record<string, unknown>)[k] = n; });
+        let bytes = 2 + Math.max(0, v.length - 1);
+        v.forEach((x, i) => { bytes += measure(x, `${path}[${i}]`, (n) => { v[i] = n; }); });
+        if (v.length > 1 && (!longest || bytes > longest.bytes)) longest = { path, arr: v, bytes, set };
+        return bytes;
       }
+      if (v && typeof v === 'object') {
+        let bytes = 2;
+        let n = 0;
+        for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+          if (x === undefined || typeof x === 'function') continue;
+          bytes += Buffer.byteLength(JSON.stringify(k), 'utf8') + 1 + measure(x, path ? `${path}.${k}` : k, (y) => { (v as Record<string, unknown>)[k] = y; });
+          n++;
+        }
+        return bytes + Math.max(0, n - 1);
+      }
+      return Buffer.byteLength(JSON.stringify(v) ?? 'null', 'utf8');
     };
-    out = JSON.parse(JSON.stringify(out)) as Record<string, unknown>;
-    walk(out, '', () => {});
-    const l = longest as { path: string; arr: unknown[]; set: (v: unknown[]) => void } | null;
+    measure(out, '', () => {});
+    const l = longest as { path: string; arr: unknown[]; bytes: number; set: (v: unknown[]) => void } | null;
     if (!l) break;
     const key = l.path || '(root)';
     const prior = cuts.get(key);
     const shown = Math.ceil(l.arr.length / 2);
     cuts.set(key, { total: prior?.total ?? l.arr.length, shown });
     l.set(l.arr.slice(0, shown));
+    total = sized(out, cutNotes());
   }
-  for (const [path, c] of cuts) notes.push(`${path}: only the first ${c.shown} of ${c.total} shown`);
+  notes.push(...cutNotes());
   return { ...(out as T), compacted: notes };
 }
 
@@ -497,9 +532,20 @@ export async function planningContext(goalId: string) {
 /**
  * Top-level keys `fitContext` never shortens or cuts: what a revision must quote exactly. Every planning tool's value is
  * fitted again at the app's 40 KB budget (`mcp/planningTools.ts`, `fitted`), so exempting them in one caller is not
- * enough (production, 2026-11-30, after #1395: `fulfilers` still arrived cut to 60 characters).
+ * enough (production, 2026-11-30, after #1395: `fulfilers` still arrived cut to 60 characters). `mustAccount` is every
+ * opening a revision must place in `chain` or `excluded` (OPENING_UNACCOUNTED) and `currentRevision` the parent it
+ * names: cut, no revision could be complete (production, 2026-12-16: "mustAccount: only the first 81 of 162 shown").
  */
-export const VERBATIM_CONTEXT_KEYS = ['fulfilers', 'intent'] as const;
+export const VERBATIM_CONTEXT_KEYS = ['fulfilers', 'intent', 'mustAccount', 'currentRevision', 'revisionCount'] as const;
+/** The verbatim keys `brain_planning_context` also serves alone, uncut and paged, so one withheld from a fitted context stays retrievable. */
+export const VERBATIM_PAGED_SECTIONS = ['mustAccount', 'fulfilers'] as const;
+
+/** Each opening a revision must account for, with its recorded fulfiller: the `fulfilers` section, uncut. */
+export async function contextFulfilers(goalId: string): Promise<{ opportunityId: string; by: string; name: string | null; capability: string | null; capabilityState: string | null }[]> {
+  const ids = await accountForIds(goalId);
+  const f = await fulfilmentOf(ids);
+  return ids.filter((id) => f[id]).map((id) => ({ opportunityId: id, ...(f[id] as { by: string; name: string | null; capability: string | null; capabilityState: string | null }) }));
+}
 
 async function planningContextFull(goalId: string) {
   const goal = await liveGoal(goalId);
@@ -529,7 +575,11 @@ async function planningContextFull(goalId: string) {
     exclusions: contract?.terms.exclusions ?? [],
     evidenceExclusions: contract?.terms.evidenceExclusions ?? [],
     openProblems: state.currentCheck?.problems ?? [],
-    revisions: state.revisions.map((r) => ({ revisionId: r.revisionId, digest: r.digest, stance: r.stance, contractDigest: r.contractDigest, stale: r.contractDigest !== contract?.digest })),
+    revisions: state.revisions.map((r) => ({ revisionId: r.revisionId, digest: r.digest, parentRevisionId: r.parentRevisionId ?? null, stance: r.stance, contractDigest: r.contractDigest, stale: r.contractDigest !== contract?.digest })),
+    // The revision a new one revises — the one a PLAN_CONTINUE payload names — and how many there are, kept whole however
+    // far the history above is cut (production, 2026-12-16: "revisions: only the first 14 of 53 shown", the parent absent).
+    revisionCount: state.revisions.length,
+    currentRevision: state.current ? { revisionId: state.current.revisionId, digest: state.current.digest, parentRevisionId: state.current.parentRevisionId ?? null, stance: state.current.stance, contractDigest: state.current.contractDigest, stale: state.current.contractDigest !== contract?.digest } : null,
     lastReview: state.reviews[state.reviews.length - 1] ?? null,
     final: state.final,
     // What Brain's latest planner run read: each opening it weighed, what it set aside, the scope.
@@ -2536,10 +2586,11 @@ export async function retireUnboundVerifications(goalId: string): Promise<string
 }
 
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
-export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
+export async function planningContinuation(goalId: string, read?: Awaited<ReturnType<typeof planningState>>): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
   const projectId = goal.target?.projectId ?? goal.projectId ?? null;
-  const state = await planningState(goalId);
+  // A caller that has just replayed the goal's record passes it, so one request replays it once.
+  const state = read ?? await planningState(goalId);
   const current = state.current;
   const items = projectId ? await planningItems(goalId, projectId) : [];
   const open = items.filter(isOpen);
