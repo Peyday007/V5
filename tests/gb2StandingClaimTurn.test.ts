@@ -1726,3 +1726,87 @@ it.each(['stop', 'revoke'] as const)('blocks the next provider operation on an a
   expect(fetchSource).not.toHaveBeenCalled();
   expect(await getActiveSystemCommercialDiscoveryGrant(reserved.projectId)).toBeNull();
 });
+
+it('settles an expired standing scan with a stale released producer without retrying it', async () => {
+  vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+  await freshProject();
+  const { closeIndustryRound, createNode, listIndustryRounds } = await import('../server/repos/industry.ts');
+  const { outcomeOf, writeBack } = await import('../server/services/russell/writeback.ts');
+  const { projectId } = (await provisionSystemCommercialDiscoveryAuthority())!;
+  const [initial] = (await runIndustryKernel(projectId)).opened;
+  await closeIndustryRound({ id: initial!.roundId, to: 'HARVESTED', found: 1 });
+  await createNode({ projectId, parentId: null, kind: 'SECTOR', name: 'Wholesale trade', origin: 'SEED' });
+  const [scan] = (await runIndustryKernel(projectId)).opened;
+  expect(scan).toMatchObject({ purpose: 'SCAN' });
+  await judgeCandidate(scan!.candidateId);
+  const candidate = (await getCandidate(scan!.candidateId))!;
+  const launched = await launch({ ...(candidate.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>), candidateId: candidate.id });
+  const mission = launched.mission!;
+  const orchestrationId = mission.orchestrationId!;
+  const [producer] = await listWorkItemsForOrchestration(orchestrationId);
+  const [fragment] = await listFragments(orchestrationId);
+
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'fixture-a,fixture-b' })!;
+  const [worker] = await ensureFreeWorkers(config);
+  const [lease] = await claimWork({
+    workerId: worker!.workerId, systemCommercialFreeLane: true, orchestrationId,
+    workTypes: ['RESEARCH_FRAGMENT'], scopes: [{ projectId, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes] }],
+  });
+  expect(await releaseWork({ ...lease!, workerId: worker!.workerId }, 'Fixture reservation lapsed')).toMatchObject({ ok: true });
+  const leases = await listLeases(producer!.id);
+  const claims = await insertClaims([{
+    orchestrationId, fragmentId: fragment!.id, passId: null, passKey: 'TARGETED',
+    claim: structure, sourceUrl: url, sourceTitle: 'Fixture text', sourcePublisher: 'Fixture',
+    evidenceExcerpt: page, evidenceLocator: 'section 1', evidenceLane: 'demand_signal',
+    sourceDate: '2026-12-01', retrievedAt: '2026-12-01', confidence: 0.8, validationState: 'SOURCED',
+    validationDetail: null, sourced: true, accepted: false, contentHash: 'fixture',
+  }]);
+  const old = new Date(Date.now() - 7 * 3_600_000).toISOString();
+  const db = getDb();
+  await db.run("UPDATE research_fragments SET status = 'QUEUED', attempt = max_repairs WHERE id = ?", [fragment!.id]);
+  await db.run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [old, orchestrationId]);
+  await db.run('UPDATE work_items SET created_at = ?, updated_at = ?, available_at = ? WHERE id = ?', [old, old, old, producer!.id]);
+  await db.run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [old, mission.reservationId]);
+  const hold = await getReservation(mission.reservationId!);
+  const activeUntil = new Date(Date.now() + 3_600_000).toISOString();
+  await db.run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [activeUntil, mission.reservationId]);
+  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  await db.run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [old, mission.reservationId]);
+
+  const fresh = new Date().toISOString();
+  await db.run('UPDATE work_items SET updated_at = ? WHERE id = ?', [fresh, producer!.id]);
+  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  await db.run('UPDATE work_items SET updated_at = ? WHERE id = ?', [old, producer!.id]);
+  let passActive = true;
+  const run = db.run.bind(db);
+  const cancelAtDeadline = vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+    const result = await run(sql, params);
+    if (sql.includes("SET state = 'CANCELLED'") && params?.includes(producer!.id) && result.changes === 1) passActive = false;
+    return result;
+  });
+  expect(await concludeUnworkablePackets(10, undefined, () => passActive)).toEqual([]);
+  cancelAtDeadline.mockRestore();
+  expect(passActive).toBe(false);
+  expect(await getOrchestration(orchestrationId)).toMatchObject({ status: 'RESEARCHING' });
+
+  vi.stubEnv('BRAIN_GB2_STOP', '1');
+  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  expect(await getWorkItem(producer!.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
+  vi.stubEnv('BRAIN_GB2_STOP', undefined);
+  expect(await concludeUnworkablePackets(10)).toEqual([{ orchestrationId, retired: 1 }]);
+  expect(await getOrchestration(orchestrationId)).toMatchObject({ status: 'FAILED', documentId: null });
+  expect(await getWorkItem(producer!.id)).toMatchObject({ state: 'CANCELLED', attemptCount: 0, leaseGeneration: 2 });
+  expect(await listLeases(producer!.id)).toEqual(leases);
+  expect(await listClaimsForFragment(fragment!.id)).toEqual(claims);
+  expect(await getReservation(mission.reservationId!)).toEqual(hold);
+  expect(await concludeUnworkablePackets(10)).toEqual([]);
+
+  expect(await outcomeOf(mission)).toBe('FAILED');
+  expect(await writeBack({ missionId: mission.id, outcome: 'FAILED', conclusion: '', provenance: { orchestrationId } }))
+    .toMatchObject({ ok: true, knowledgeIds: [] });
+  const next = await runIndustryKernel(projectId);
+  expect((await listIndustryRounds(projectId)).find((round) => round.id === scan!.roundId))
+    .toMatchObject({ state: 'ABANDONED', found: 0 });
+  expect(next.opened).not.toHaveLength(0);
+  expect(next.opened.every((round) => round.roundId !== scan!.roundId)).toBe(true);
+}, 30_000);
