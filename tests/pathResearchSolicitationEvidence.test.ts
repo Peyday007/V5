@@ -14,7 +14,12 @@ import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
-import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, getOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { capture } from '../server/services/cash/opportunities.ts';
+import { reconcileDiscoverableGaps } from '../server/services/cash/operate.ts';
+import { evidenceCard } from '../server/services/cash/card.ts';
+import { writeEvidenceAnswerOrWhy } from '../server/services/cash/answers.ts';
+import type { ResearchClaim } from '../server/domain/types.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { differentMethod, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
@@ -52,7 +57,7 @@ async function endedAt(needId: string, at: number): Promise<void> {
 }
 
 describe('field-buyingevidence: current demand is asked from the buyer’s own dated notice', () => {
-  it('reproduces the failure class: a prize-competition opening is asked for the published notice with date, deadline, deliverable, award and eligibility', async () => {
+  it('path research’s own first asking of a prize-competition opening names the published notice with date, deadline, deliverable, award and eligibility', async () => {
     const id = await opening(PRIZE);
     await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0), dryRun: false });
     const [need] = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
@@ -94,5 +99,62 @@ describe('field-buyingevidence: current demand is asked from the buyer’s own d
     expect(differentMethod('Ask.', 3, 'nothing found')).toMatch(/closest comparable published cases/);
     expect(differentMethod('Ask.', 3, 'nothing found', 'buyingEvidence')).not.toMatch(/closest comparable published cases/);
     expect(differentMethod('Ask.', 2, 'nothing found', 'buyingEvidence')).toMatch(/Do not repeat that approach/);
+  });
+});
+
+describe('field-buyingevidence: the need production actually holds — raised by the card path — reaches the notice ask and an answer', () => {
+  /** The production shape: the opening captured, its buying-evidence need raised by the card pass with the card's own task. */
+  async function cardPathNeed(): Promise<{ id: string; needId: string; step: string }> {
+    const captured = await capture({ projectId, actorRef: userId, ownerUserId: userId, title: PRIZE, mechanism: 'EXPLICIT_PAID_REQUEST', currency: 'USD' });
+    if (!captured.ok) throw new Error(captured.reason);
+    const id = captured.value.id;
+    const gaps = await reconcileDiscoverableGaps(projectId);
+    expect(gaps.map((g) => g.field)).toContain('buyingEvidence');
+    const open = (await demandNeeds(id)).filter((n) => n.state === 'OPEN');
+    expect(open).toHaveLength(1);
+    return { id, needId: open[0]!.id, step: open[0]!.nextStep ?? '' };
+  }
+
+  it('reproduces the recorded failure: the card-path need asks only for "the current request … with its source and date", never the buyer’s notice', async () => {
+    const { step } = await cardPathNeed();
+    // The verbatim recorded path of the 57 blocked openings.
+    expect(step).toMatch(/^Record the current request, deadline, prior conversation or confirmed pain/);
+    expect(step).not.toMatch(/buyer’s own published notice/);
+  });
+
+  it('once that need’s research ends without an answer, path research withdraws it and asks from the dated notice instead', async () => {
+    const { id, needId } = await cardPathNeed();
+    await endedAt(needId, t0);
+    await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0 + 2 * DAY), dryRun: false });
+    const all = await demandNeeds(id);
+    expect(all.find((n) => n.id === needId)?.state).toBe('WITHDRAWN');
+    const open = all.filter((n) => n.state === 'OPEN');
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(needId);
+    const step = open[0]!.nextStep ?? '';
+    expect(step).toMatch(/buyer’s own published notice/);
+    expect(step).toMatch(/posting date/);
+    expect(step).toMatch(/eligibility rules/);
+    // The card path's request was asked, ended, and is not dispatched again in the same words.
+    expect(step).not.toMatch(/^Record the current request, deadline, prior conversation or confirmed pain/);
+  }, 60_000);
+
+  it('the answer the notice ask requests is one the card takes: a dated notice settles buying evidence, an undated one does not', async () => {
+    const { id } = await cardPathNeed();
+    const opportunity = (await getOpportunity(id))!;
+    expect(evidenceCard(opportunity).fields.find((f) => f.key === 'buyingEvidence')?.value).toBeNull();
+    const claim = (sourceDate: string | null): ResearchClaim =>
+      ({
+        id: `clm_${Math.random().toString(36).slice(2, 12)}`,
+        claim: 'Challenge.gov notice: the agency requests a working prototype; submissions due 2027-02-15; $250,000 purse; open to U.S. entities and citizens.',
+        sourceUrl: 'https://www.challenge.gov/',
+        sourceDate,
+        retrievedAt: null,
+      }) as unknown as ResearchClaim;
+    expect(await writeEvidenceAnswerOrWhy({ opportunity, field: 'buyingEvidence', claim: claim(null), needId: null })).toBe('SIGNAL_UNDATED');
+    expect(await writeEvidenceAnswerOrWhy({ opportunity, field: 'buyingEvidence', claim: claim('2026-12-10'), needId: null })).toBe(true);
+    const value = evidenceCard((await getOpportunity(id))!).fields.find((f) => f.key === 'buyingEvidence')?.value ?? '';
+    expect(value).toMatch(/Challenge\.gov notice/);
+    expect(value).toMatch(/observed 2026-12-10/);
   });
 });
