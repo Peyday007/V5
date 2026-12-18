@@ -418,10 +418,24 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
   // What a revision must quote verbatim is set aside whole, and the rest fits in what it leaves of the budget.
   const kept = VERBATIM_CONTEXT_KEYS.filter((k) => k in ctx);
   if (kept.length) {
-    const verbatim = Object.fromEntries(kept.map((k) => [k, ctx[k]]));
+    const verbatim: Record<string, unknown> = Object.fromEntries(kept.map((k) => [k, ctx[k]]));
+    // Whole is not unbounded: verbatim keys over half the budget would carry the result past it (review finding F3,
+    // `{...fitted, ...verbatim}` returned regardless of their size). They are never cut, because a cut list reads as a
+    // complete one; the largest is withheld whole instead, named in `compacted` with the paged section that returns it uncut.
+    const withheld: string[] = [];
+    while (size(verbatim) > Math.floor(budget / 2)) {
+      const largest = Object.keys(verbatim).reduce<string | null>((a, k) => (a === null || size(verbatim[k]) > size(verbatim[a]) ? k : a), null);
+      if (largest === null) break;
+      const v = verbatim[largest];
+      delete verbatim[largest];
+      const count = Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : null;
+      const section = (VERBATIM_PAGED_SECTIONS as readonly string[]).includes(largest);
+      withheld.push(`${largest}: withheld whole (${count === null ? '' : `${count} entries, `}${size(v)} bytes, over half the ${budget}-byte budget), never cut — ${section ? `read every entry with brain_planning_context section=${largest}` : 'no entry of it is shown here'}`);
+    }
     const rest = Object.fromEntries(Object.entries(ctx).filter(([k]) => !(kept as readonly string[]).includes(k)));
-    const fitted = fitContext(rest, Math.max(Math.floor(budget / 2), budget - size(verbatim)));
-    return { ...fitted, ...verbatim } as T & { compacted?: string[] };
+    const fitted = fitContext(rest, Math.max(0, budget - size(verbatim) - size(withheld) - 64)) as Record<string, unknown> & { compacted?: string[] };
+    const notes = [...(fitted.compacted ?? []), ...withheld];
+    return { ...fitted, ...verbatim, ...(notes.length ? { compacted: notes } : {}) } as T & { compacted?: string[] };
   }
   const notes: string[] = [];
   const shorten = (v: unknown, max: number): unknown => {
@@ -519,6 +533,15 @@ export async function planningContext(goalId: string) {
  * names: cut, no revision could be complete (production, 2026-12-16: "mustAccount: only the first 81 of 162 shown").
  */
 export const VERBATIM_CONTEXT_KEYS = ['fulfilers', 'intent', 'mustAccount', 'currentRevision', 'revisionCount'] as const;
+/** The verbatim keys `brain_planning_context` also serves alone, uncut and paged, so one withheld from a fitted context stays retrievable. */
+export const VERBATIM_PAGED_SECTIONS = ['mustAccount', 'fulfilers'] as const;
+
+/** Each opening a revision must account for, with its recorded fulfiller: the `fulfilers` section, uncut. */
+export async function contextFulfilers(goalId: string): Promise<{ opportunityId: string; by: string; name: string | null; capability: string | null; capabilityState: string | null }[]> {
+  const ids = await accountForIds(goalId);
+  const f = await fulfilmentOf(ids);
+  return ids.filter((id) => f[id]).map((id) => ({ opportunityId: id, ...(f[id] as { by: string; name: string | null; capability: string | null; capabilityState: string | null }) }));
+}
 
 async function planningContextFull(goalId: string) {
   const goal = await liveGoal(goalId);
