@@ -1,4 +1,4 @@
-import { runIndustryProjectSlice as runBoundedIndustryProjectSlice } from '../server/services/russell/loop.ts';
+import { hungRussellPasses, runIndustryKernelPasses, runIndustryProjectSlice as runBoundedIndustryProjectSlice } from '../server/services/russell/loop.ts';
 /**
  * The self-expanding industry kernel: where Brain looks, and how it decides.
  *
@@ -737,7 +737,7 @@ describe('research prioritization', () => {
 
   it('runs under database pressure, because shedding it starved construction of buyer populations', () => {
     const loop = readFileSync(new URL('../server/services/russell/loop.ts', import.meta.url), 'utf8');
-    const at = loop.indexOf('const kernel = await runIndustryKernel(project.id);');
+    const at = loop.indexOf('const kernel = await runProjectIndustryKernel(projectId, onPhase);');
     const guard = loop.lastIndexOf('if (!shedKernels) try {', at);
     const opened = loop.lastIndexOf('try {', at);
     // The nearest enclosing try is not the shed-guarded one.
@@ -776,13 +776,45 @@ describe('research prioritization', () => {
 
   it('runs independently of the project pass that can be held by feeds or another kernel', () => {
     const loop = readFileSync(new URL('../server/services/russell/loop.ts', import.meta.url), 'utf8');
-    const industry = loop.indexOf("await runPass(report, 'industry-kernels'");
-    const call = loop.indexOf('await runIndustryKernel(project.id)');
+    const industry = loop.indexOf('await runIndustryKernelPasses(report,');
+    const call = loop.indexOf('await visitIndustryProject(project.id, industryPhase)');
     const projects = loop.indexOf("await runPass(report, 'project-kernels'");
     expect(industry).toBeGreaterThanOrEqual(0);
     expect(call).toBeGreaterThan(industry);
     expect(projects).toBeLessThan(industry);
-    expect(loop.match(/await runIndustryKernel\(project\.id\)/g)).toHaveLength(1);
+    expect(loop.match(/await runProjectIndustryKernel\(projectId, onPhase\)/g)).toHaveLength(1);
+    expect(loop.indexOf('await visitIndustryProject(projectId, standingPhase)')).toBeGreaterThan(industry);
+    expect(loop).toContain('.filter((project) => project.id !== SYSTEM_COMMERCIAL_PROJECT_ID)');
+  });
+
+  it('keeps revisiting standing research while an unrelated industry project has not settled', async () => {
+    const calls: string[] = [];
+    let release!: () => void;
+    const foreignGate = new Promise<void>((resolve) => { release = resolve; });
+    const standing = async () => { calls.push('standing'); };
+    const ordinary = async () => {
+      calls.push('foreign');
+      await foreignGate;
+    };
+    const first: Parameters<typeof runIndustryKernelPasses>[0] = { passFailures: [] };
+    const second: Parameters<typeof runIndustryKernelPasses>[0] = { passFailures: [] };
+    try {
+      await runIndustryKernelPasses(first, standing, ordinary, 20);
+      expect(first.passFailures[0]?.pass).toBe('industry-kernels');
+      expect(hungRussellPasses()).toContain('industry-kernels');
+      await runIndustryKernelPasses(second, standing, ordinary, 20);
+      expect(calls).toEqual(['standing', 'foreign', 'standing']);
+      expect(second.passFailures).toEqual([{
+        pass: 'industry-kernels',
+        error: expect.stringContaining('has not settled'),
+      }]);
+    } finally {
+      release();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    expect(hungRussellPasses()).not.toContain('industry-kernels');
+    await runIndustryKernelPasses({ passFailures: [] }, standing, ordinary, 20);
+    expect(calls).toEqual(['standing', 'foreign', 'standing', 'standing', 'foreign']);
   });
 
   it('is a pure decision over a snapshot, so the same input gives the same plan', async () => {
