@@ -694,11 +694,10 @@ export interface GoalsSnapshot {
  * Read every goal the caller may read — or, with `projectIds: null`, every
  * goal in the Brain, which only the durable tick asks for.
  *
- * Ranking is computed over the **whole** Brain and then shown for the goals a
- * caller may read. Because the owner key includes the project, the ranks a
- * reader sees depend only on goals in projects they can already read: the
- * whole-Brain computation and a scoped one give the same numbers, which is
- * what lets the tick and the page agree without either trusting the other.
+ * The tick ranks the whole Brain; scoped readers derive their full rank cohorts
+ * and direct dependency endpoints instead of unrelated private work. Because
+ * the owner key includes the project, the whole-Brain computation and a scoped
+ * one give the same ranks, so the tick and the page agree.
  */
 export async function assembleGoals(options: {
   projectIds: string[] | null;
@@ -750,21 +749,24 @@ export async function assembleGoals(options: {
   // these rows remain redacted when the caller cannot read them.
   const cohort = exact
     ? new Set(all.filter((one) => !one.archivedAt && ownerKeyOf(one) === ownerKeyOf(exact)).map((one) => one.id))
-    : null;
+    : options.projectIds !== null
+      ? visible
+      : null;
   let relevant = all;
-  if (exact && cohort) {
-    const related = new Set([...cohort, exact.id]);
+  if (cohort) {
+    const selected = exact ? new Set([...cohort, exact.id]) : cohort;
+    const related = new Set(selected);
     for (const link of links) {
       if (link.kind !== 'WORKSTREAM' || link.relation !== 'DEPENDS_ON') continue;
-      if (cohort.has(link.workstreamId) || link.workstreamId === exact.id) related.add(link.ref);
-      if (cohort.has(link.ref) || link.ref === exact.id) related.add(link.workstreamId);
+      if (selected.has(link.workstreamId)) related.add(link.ref);
+      if (selected.has(link.ref)) related.add(link.workstreamId);
     }
     relevant = all.filter((one) => related.has(one.id));
   }
 
   // First pass: what every goal's rows say, over the whole Brain, because a
   // dependency's lifecycle and a priority rank may involve goals the caller
-  // cannot read. A detail request already selected its complete rank cohort.
+  // cannot read. A scoped request selects its complete rank cohort.
   const targets = new Map<string, TargetReading | null>();
   const base = new Map<
     string,
