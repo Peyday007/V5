@@ -71,6 +71,14 @@ describe('the watchdog continues an idle Factory line through the guarded dispat
     expect(row?.replacement_action).toBe('one guarded dispatch pass');
   });
 
+  it('attributes a pool read, finding and dispatch without another dispatch', async () => {
+    const phases: string[] = [];
+    const result = await watchUtilization({ onPhase: (phase) => phases.push(phase) });
+    expect(phases).toEqual(['read-pools', 'record-pool-findings', 'continue-dispatch']);
+    expect(state.passes).toBe(1);
+    expect(result.continued).toEqual(['FACTORY']);
+  });
+
   it('runs the pass once when routines and the Factory line are both idle', async () => {
     state.routinesIdle = true;
     const result = await watchUtilization({});
