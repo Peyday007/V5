@@ -16,7 +16,7 @@
  * distinct strategies to the engine as directions; the engine decides. No
  * model call is spent on a calculation.
  *
- * The search, each stage cheap enough to run inside one plan read:
+ * The search, each stage bounded by deterministic work rather than elapsed time:
  *   1. Discover the variables from the problem: every operator family §99
  *      costed becomes a decision variable with its budgets and targets as
  *      levels; price and composition are levels over the plan's own scopes;
@@ -48,14 +48,19 @@ import type { PlannedOpening } from '../portfolio.ts';
 import { clampPrice, inScope, makeDirection, PRICE_ELASTICITY, type Direction, type Scope, type Transform } from './directions.ts';
 import { isEstablished, valuePerContact } from './rank.ts';
 
-/** No sweep evaluates more combinations than this. */
+/** Maximum distinct combinations, including the mandatory backward evidence pass. */
 export const MAX_VARIATIONS = 250_000;
-/** Nor runs longer than this. */
+/**
+ * Every fast read compiles/reads the openings, not just one number. Bound the default work by their count as
+ * well: the established 300-opening fixture with 65,536 variations took ~23s locally (20M opening-variations).
+ * Small goals keep the prior ceiling; large goals receive the same deterministic work regardless of runner speed.
+ */
+export const MAX_OPENING_VARIATIONS = 20_000_000;
+/** Safety deadline: a sweep exceeding it fails rather than returning a speed-dependent strategy. */
 export const DEFAULT_SWEEP_MS = 60_000;
 /**
- * The share of the time bound each stage may use up to, cumulatively: the screen, the factorial, local search, then
- * the conditions. Production, 2026-11-11 (Goals plan 43003547180): one bound for the whole sweep let the factorial take
- * all 49 s, and local search and the conditions read nothing.
+ * The share of the deterministic variation budget each stage may use up to, cumulatively: the screen, the factorial,
+ * local search, then the conditions. Production, 2026-11-11 (Goals plan 43003547180): one bound for the whole sweep let the factorial take all 49 s, and local search and the conditions read nothing.
  */
 export const STAGE_SHARES = { screen: 0.1, factorial: 0.55, local: 0.75, conditions: 1 } as const;
 /** Combinations screened to measure each variable's main effect. */
@@ -713,7 +718,10 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
   const now = ctx.now ?? Date.now;
   const started = now();
   const maxMs = ctx.maxMs ?? DEFAULT_SWEEP_MS;
-  const maxVar = ctx.maxVariations ?? MAX_VARIATIONS;
+  const maxVar = Math.min(MAX_VARIATIONS, ctx.maxVariations ?? Math.floor(MAX_OPENING_VARIATIONS / Math.max(1, ctx.base.openings.length)));
+  const checkDeadline = () => {
+    if (now() - started > maxMs) throw new Error(`variable sweep deadline exceeded (${maxMs} ms); no partial strategy returned`);
+  };
   const ceiling = ctx.limits.capitalCeiling ?? ctx.limits.perWeek ?? ctx.limits.beforeProof ?? 0;
   const perWeek = Math.min(ctx.limits.perWeek ?? ceiling, ceiling);
   const beforeProof = Math.min(ctx.limits.beforeProof ?? perWeek, perWeek);
@@ -731,12 +739,19 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
   // Yield by elapsed time, not by count: one read can cost a microsecond or, when it builds a new operator state, a millisecond.
   let sliceStart = performance.now();
   const breathe = async () => {
+    checkDeadline();
     if (performance.now() - sliceStart < SLICE_MS) return;
     await yieldNow();
     sliceStart = performance.now();
   };
   const variables = discoverVariables(ctx);
   const conditions = discoverConditions(ctx.base);
+  // Keep the backward evidence read complete irrespective of search depth.
+  // A global condition uses at most 2 endpoint and 24 bisection reads;
+  // each per-opening condition needs two reads.
+  const evidenceReserve = conditions.reduce((n, c) => n + (c.scope === 'ALL' ? 26 : 2), 0);
+  const searchCap = maxVar - evidenceReserve;
+  if (searchCap < 2) throw new Error('variable sweep budget cannot cover its required evidence reads');
   const space = variables.reduce((n, v) => n * v.levels.length, 1);
 
   // Operators pointed at a target, built once.
@@ -861,11 +876,11 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
   let equivalent = 0;
   let conditionReads = 0;
   let stageEnd: number = STAGE_SHARES.screen;
-  let timeCut = false;
+  let workCut = false;
   const late = () => {
-    if (variations >= maxVar) return true;
-    if (now() - started <= maxMs * stageEnd) return false;
-    timeCut = true;
+    checkDeadline();
+    if (variations < Math.max(2, Math.floor(searchCap * stageEnd))) return false;
+    workCut = true;
     return true;
   };
   const challengeAdj: Adjust = { respond: 0.5, close: 0.5 };
@@ -997,7 +1012,7 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
   // 3. The factorial over what matters. While it is larger than the budget, the level that screened weakest against its
   // own variable's "as held" goes, across all variables; a variable left with only "as held" is fixed (it changed nothing).
   // A level that matters only beside another family's (capacity with prepaid) is protected from the screen's interactions (S-16).
-  const live = narrowLevels(variables, screenRows, meanOf, Math.max(1, Math.floor((maxVar - variations) * 0.6)));
+  const live = narrowLevels(variables, screenRows, meanOf, Math.max(1, Math.floor((searchCap - variations) * 0.6)));
   const size = () => live.reduce((n, l) => n * l.length, 1);
   variables.forEach((v, j) => (v.fixed = live[j]!.length === 1 && v.levels.length > 1));
   let factorial = 0;
@@ -1196,6 +1211,7 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
     };
     for (const c of globalConds) {
       const at = (m: number) => {
+        checkDeadline();
         conditionReads++;
         variations++;
         return fastReading(af.rows, af.L, af.committed, adjFor(c, inverse(c) ? 1 / m : m)).reach;
@@ -1217,6 +1233,7 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
     }
     // Per-opening conditions: the swing between the bottom and top of each evidenced range.
     for (const c of conditions.filter((x) => x.scope !== 'ALL')) {
+      checkDeadline();
       const o = ctx.base.openings.find((x) => x.opportunity.id === c.scope);
       if (!o) continue;
       const x = o[c.field as keyof ModelledOpportunity] as ModelInput;
@@ -1275,7 +1292,8 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
     .slice(0, 3)
     .map((r) => `What evidence shows ${r.condition} at ×${r.needed!.toFixed(2)} of today's middle estimate (evidence reaches ×${r.evidencedTop.toFixed(2)})?`);
   const elapsedMs = now() - started;
-  const stopped: VariableSweep['stopped'] = variations >= maxVar ? 'VARIATIONS' : timeCut ? 'TIME' : 'COMPLETE';
+  if (elapsedMs > maxMs) throw new Error(`variable sweep deadline exceeded (${maxMs} ms); no partial strategy returned`);
+  const stopped: VariableSweep['stopped'] = workCut ? 'VARIATIONS' : 'COMPLETE';
   const sentence =
     `${variations.toLocaleString('en-US')} variation(s) of ${variables.length} decision variable(s) (space ${space.toLocaleString('en-US')}) and ${conditions.length} condition(s), ${equivalent.toLocaleString('en-US')} equivalent combination(s) not re-read; ` +
     (heldIds
