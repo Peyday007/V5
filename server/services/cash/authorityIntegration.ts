@@ -142,12 +142,18 @@ function byCreatedThenId(a: EventRow, b: EventRow): number {
 /**
  * One snapshot of every row this reading needs, in a single statement.
  *
- * `cash_events` has no index on `kind`, so each kind-filtered read is a full
- * scan; the reading used to issue five of them, four at once, each also sorting
- * its matches (detail text and all) inside the database, and under production
- * load one ran past `statement_timeout` (INT-38-AUTHORITY repair, episode 1).
- * One unsorted scan, partitioned and ordered here, reads the same rows in the
- * same order at a fraction of the cost.
+ * What is measured, and only that (§33; tests/program-ea512f54-repair-int-38-
+ * authority-1-integration.test.ts pins each line):
+ * - the reading used to issue five kind-filtered `cash_events` statements, each
+ *   with `ORDER BY created_at, id`; it now issues one, with none;
+ * - SQLite's query plan for both shapes is `SCAN cash_events` — no index on the
+ *   table leads on `kind`, so this statement is still a full scan. The old shape
+ *   added a temporary B-tree for the ORDER BY; this one does not.
+ * No production timing or row count was measured. This change does NOT remove
+ * the full scan that production cancelled on `statement_timeout`
+ * (INT-38-AUTHORITY repair, episode 1); that needs an index on
+ * `cash_events (kind, created_at, id)` in both migration chains, which this file
+ * cannot add.
  */
 async function readAuthorityEventRows(): Promise<Map<string, EventRow[]>> {
   const marks = READ_KINDS.map(() => '?').join(', ');

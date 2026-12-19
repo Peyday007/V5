@@ -112,3 +112,34 @@ describe('the snapshot reads the same rows, in the same order, as the statements
     expect(reading.detail).toMatch(/^nothing performed yet/);
   });
 });
+
+/**
+ * F2 (review round 1): the reader's cost claims are measurements, not figures.
+ * What can be measured here is the statement count and the query plan; the plan
+ * also records, honestly, that the scan itself is still there.
+ */
+describe('the cost claims are measured', () => {
+  const planOf = async (sql: string, params: unknown[]): Promise<string> =>
+    (await getDb().all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never)).map((r) => r.detail).join(' | ');
+
+  it('five sorted statements became one unsorted one', async () => {
+    const { statements } = await readingWithStatements();
+    const kindReads = statements.filter((s) => /FROM cash_events\s+WHERE kind IN/.test(s.sql));
+    expect(kindReads).toHaveLength(1);
+    expect(kindReads.every((s) => !/ORDER BY/i.test(s.sql))).toBe(true);
+  });
+
+  it('on SQLite: both shapes scan cash_events; only the old one builds a temporary B-tree to sort', async () => {
+    if (getDb().dialect !== 'sqlite') return;
+    const { statements } = await readingWithStatements();
+    const mine = statements.find((s) => /FROM cash_events\s+WHERE kind IN/.test(s.sql));
+    expect(mine).toBeDefined();
+    const now = await planOf(mine!.sql, mine!.params);
+    const before = await planOf(`SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (?) ORDER BY created_at, id`, [AUTHORITY_DECISION_KIND]);
+    expect(before).toMatch(/TEMP B-TREE FOR ORDER BY/);
+    expect(now).not.toMatch(/TEMP B-TREE/);
+    // The full scan the reviewer named is still there: no index leads on kind.
+    expect(before).toMatch(/SCAN cash_events/);
+    expect(now).toMatch(/SCAN cash_events/);
+  });
+});

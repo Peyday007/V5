@@ -304,10 +304,13 @@ function byCreatedThenId(a: EventRow, b: EventRow): number {
  * Every row of the named kinds, read in one statement and partitioned by kind,
  * each partition in (created_at, id) order.
  *
- * The sort is done here rather than in the database: `ORDER BY created_at, id`
- * over `cash_events` once per kind was the statement production cancelled on
- * its statement timeout inside r01.int-38-authority. One unsorted scan for all
- * kinds a check needs, sorted in memory, reads the same rows in the same order.
+ * The sort is done here rather than in the database. `SELECT … ORDER BY
+ * created_at, id` over `cash_events` once per kind was the statement production
+ * cancelled on its statement timeout inside r01.int-38-authority. One unsorted
+ * statement for all kinds a check needs reads the same rows in the same order.
+ * It is still a full scan (no index on the table leads on `kind`; SQLite's plan
+ * is `SCAN cash_events`), and no production timing was measured, so this claims
+ * fewer statements and no database sort — not a cost figure (§33).
  */
 async function rowsByKind(kinds: readonly string[]): Promise<Map<string, EventRow[]>> {
   const wanted = [...new Set(kinds)];
