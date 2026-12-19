@@ -51,7 +51,7 @@ import {
   EMERGENCY_STOP_KIND,
   classifyAction,
 } from './authority.ts';
-import { AUTHORITY_SUSPENDED_KIND, policyToActionEvidence, policyToActionRule } from './authorityEvidence.ts';
+import { AUTHORITY_SUSPENDED_KIND, policyToActionEvidence, policyToActionRule, readCashEventsOfKinds } from './authorityEvidence.ts';
 import { commitmentsHoldOnRows, exceptionsHoldOnRows } from './deliverables/lifecycleProbes.ts';
 import { REMEDY_CARRIED_OUT } from './deliverables/exceptions.ts';
 import type { CashAuthority } from '../../domain/types.ts';
@@ -142,16 +142,15 @@ function byCreatedThenId(a: EventRow, b: EventRow): number {
 /**
  * One snapshot of every row this reading needs, in a single statement.
  *
- * `cash_events` has no index on `kind`, so each kind-filtered read is a full
- * scan; the reading used to issue five of them, four at once, each also sorting
- * its matches (detail text and all) inside the database, and under production
+ * `cash_events` has no index that leads on `kind`, so a statement filtered
+ * only by kind is a sequential scan of the whole table, and under production
  * load one ran past `statement_timeout` (INT-38-AUTHORITY repair, episode 1).
- * One unsorted scan, partitioned and ordered here, reads the same rows in the
- * same order at a fraction of the cost.
+ * `readCashEventsOfKinds` reaches the same rows through the
+ * `(opportunity_id, kind, created_at)` index instead; they are partitioned and
+ * ordered here, in the order the sorted statements gave.
  */
 async function readAuthorityEventRows(): Promise<Map<string, EventRow[]>> {
-  const marks = READ_KINDS.map(() => '?').join(', ');
-  const rows = await getDb().all<EventRow>(`SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (${marks})`, [...READ_KINDS]);
+  const rows = await readCashEventsOfKinds(READ_KINDS);
   const byKind = new Map<string, EventRow[]>(READ_KINDS.map((k) => [k, []]));
   for (const row of rows) byKind.get(row.kind)?.push(row);
   for (const list of byKind.values()) list.sort(byCreatedThenId);

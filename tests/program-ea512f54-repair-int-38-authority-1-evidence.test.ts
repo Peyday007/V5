@@ -4,10 +4,12 @@
  * r01.int-38-authority was cancelled on production by the statement timeout in
  * `SELECT ... FROM cash_events WHERE kind IN (?) ORDER BY created_at, id`,
  * which AUTH-34's `policyToActionEvidence` issued once per kind it reads
- * (decision, effect, stop/resume, suspension). It now reads every kind it needs
- * in one kind-filtered statement with no ORDER BY and sorts in memory, and must
- * judge exactly as before — including rows written out of created_at order and
- * same-instant ties broken by id.
+ * (decision, effect, stop/resume, suspension). The cost was the scan:
+ * `cash_events` has no index leading on `kind`. It now reaches every kind it
+ * needs through the `(opportunity_id, kind, created_at)` index, sorts in
+ * memory, and must judge exactly as before — including rows written out of
+ * created_at order, same-instant ties broken by id, and rows that carry an
+ * opportunity.
  */
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -27,10 +29,10 @@ afterEach(() => {
 
 const T = (n: number): string => `2026-12-01T00:00:0${n}.000Z`;
 
-async function row(id: string, kind: string, at: string, detail: Record<string, unknown>): Promise<void> {
+async function row(id: string, kind: string, at: string, detail: Record<string, unknown>, opportunityId: string | null = null): Promise<void> {
   await getDb().run(
     `INSERT INTO cash_events (id, project_id, opportunity_id, kind, actor_ref, summary, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, projectId, null, kind, 'BRAIN', kind, JSON.stringify(detail), at],
+    [id, projectId, opportunityId, kind, 'BRAIN', kind, JSON.stringify(detail), at],
   );
 }
 
@@ -62,8 +64,11 @@ async function judgedWithQueries(): Promise<{ ok: boolean; detail: string; cashQ
   return { ...result, cashQueries };
 }
 
-describe('AUTH-34 evidence reads cash_events once, unsorted, and judges as before', () => {
-  it('issues one kind-filtered cash_events query with no ORDER BY, and passes on rows written out of order', async () => {
+/** A statement over cash_events that filters on kind alone: the sequential scan production cancelled. */
+const kindOnly = (sql: string) => /FROM\s+cash_events\s+WHERE\s+kind\s+IN/i.test(sql);
+
+describe('AUTH-34 evidence reads cash_events through an index, unsorted, and judges as before', () => {
+  it('sends no kind-only cash_events query and no ORDER BY created_at, and passes on rows written out of order', async () => {
     // Written newest first: the database's insertion order is the reverse of time.
     await row('cse_sus1', AUTHORITY_SUSPENDED_KIND, T(5), suspension);
     await row('cse_eff1', AUTHORITY_EFFECT_KIND, T(4), { disposition: 'PERFORMED', decisionId: 'cse_dec1', action: 'SUBMIT_BID' });
@@ -76,9 +81,11 @@ describe('AUTH-34 evidence reads cash_events once, unsorted, and judges as befor
     expect(judged.detail).toBe(
       '1 ledger decision(s) (0 on a browser path, 0 proposed only), each with principal, scope, class and grant version; no consequential effect under a stop or outside a grant; 1 effect receipt(s) (1 performed), each naming the authorization it followed; 1 suspension(s), each keeping its obligations and naming the renewal',
     );
-    expect(judged.cashQueries).toHaveLength(1);
-    expect(judged.cashQueries[0]).toMatch(/WHERE kind IN \(/);
-    expect(judged.cashQueries.some((sql) => /ORDER BY/i.test(sql))).toBe(false);
+    const kindReads = judged.cashQueries.filter((sql) => /\bkind IN \(/.test(sql));
+    expect(kindReads.length).toBeGreaterThanOrEqual(1);
+    for (const sql of kindReads) expect(sql).toMatch(/WHERE opportunity_id (IS NULL|IN \()/);
+    expect(judged.cashQueries.some(kindOnly)).toBe(false);
+    expect(judged.cashQueries.some((sql) => /ORDER BY\s+created_at/i.test(sql))).toBe(false);
   });
 
   it('still sees a stop that follows a resume, whatever order the rows were written in', async () => {
@@ -87,7 +94,7 @@ describe('AUTH-34 evidence reads cash_events once, unsorted, and judges as befor
     await row('cse_res1', EMERGENCY_RESUME_KIND, T(1), {});
     const judged = await judgedWithQueries();
     expect(judged).toMatchObject({ ok: false, detail: 'decision cse_dec1 performed SUBMIT_BID while the emergency stop was on' });
-    expect(judged.cashQueries).toHaveLength(1);
+    expect(judged.cashQueries.some(kindOnly)).toBe(false);
   });
 
   it('a resume that precedes the decision lifts the stop', async () => {
@@ -119,9 +126,22 @@ describe('AUTH-34 evidence reads cash_events once, unsorted, and judges as befor
     expect(await policyToActionEvidence()).toEqual({ ok: false, detail: 'suspension cse_sus1 names no safe work that continues' });
   });
 
+  it('reads rows that carry an opportunity, and orders them with the rest by (created_at, id)', async () => {
+    await row('cse_b', AUTHORITY_DECISION_KIND, T(1), decision({ action: '' }));
+    await row('cse_a', AUTHORITY_DECISION_KIND, T(1), decision({ path: 'NOWHERE' }), 'opp_int38_ev');
+    await row('cse_c', AUTHORITY_DECISION_KIND, T(0), decision(), 'opp_int38_ev2');
+    expect(await policyToActionEvidence()).toEqual({ ok: false, detail: 'decision cse_a names no path' });
+  });
+
+  it('a stop recorded against an opportunity still stops', async () => {
+    await row('cse_dec1', AUTHORITY_DECISION_KIND, T(3), decision(), 'opp_int38_ev');
+    await row('cse_stp1', EMERGENCY_STOP_KIND, T(2), {}, 'opp_int38_ev');
+    expect(await policyToActionEvidence()).toMatchObject({ ok: false, detail: 'decision cse_dec1 performed SUBMIT_BID while the emergency stop was on' });
+  });
+
   it('is still not demonstrated on an empty ledger', async () => {
     const judged = await judgedWithQueries();
     expect(judged).toMatchObject({ ok: false, detail: 'no authority decision is recorded on this Brain yet' });
-    expect(judged.cashQueries).toHaveLength(1);
+    expect(judged.cashQueries.some(kindOnly)).toBe(false);
   });
 });
