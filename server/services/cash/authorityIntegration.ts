@@ -123,12 +123,45 @@ function parse(raw: string | null): Record<string, unknown> {
   }
 }
 
-async function rowsOfKinds(kinds: readonly string[]): Promise<EventRow[]> {
-  const marks = kinds.map(() => '?').join(', ');
-  return getDb().all<EventRow>(
-    `SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (${marks}) ORDER BY created_at, id`,
-    [...kinds],
-  );
+/** Every `cash_events` kind this reading consumes. */
+const READ_KINDS = [
+  AUTHORITY_DECISION_KIND,
+  AUTHORITY_EFFECT_KIND,
+  REMEDY_CARRIED_OUT,
+  AUTHORITY_SUSPENDED_KIND,
+  EMERGENCY_STOP_KIND,
+  EMERGENCY_RESUME_KIND,
+] as const;
+
+/** (created_at, id) ascending, by code point — the order SQLite's BINARY collation and a C-collated ORDER BY give. */
+function byCreatedThenId(a: EventRow, b: EventRow): number {
+  if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+}
+
+/**
+ * One snapshot of every row this reading needs, in a single statement.
+ *
+ * `cash_events` has no index on `kind`, so each kind-filtered read is a full
+ * scan; the reading used to issue five of them, four at once, each also sorting
+ * its matches (detail text and all) inside the database, and under production
+ * load one ran past `statement_timeout` (INT-38-AUTHORITY repair, episode 1).
+ * One unsorted scan, partitioned and ordered here, reads the same rows in the
+ * same order at a fraction of the cost.
+ */
+async function readAuthorityEventRows(): Promise<Map<string, EventRow[]>> {
+  const marks = READ_KINDS.map(() => '?').join(', ');
+  const rows = await getDb().all<EventRow>(`SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (${marks})`, [...READ_KINDS]);
+  const byKind = new Map<string, EventRow[]>(READ_KINDS.map((k) => [k, []]));
+  for (const row of rows) byKind.get(row.kind)?.push(row);
+  for (const list of byKind.values()) list.sort(byCreatedThenId);
+  return byKind;
+}
+
+/** The snapshot's rows of the given kinds, merged in (created_at, id) order. */
+function rowsOfKinds(snapshot: Map<string, EventRow[]>, kinds: readonly string[]): EventRow[] {
+  const rows = kinds.flatMap((k) => snapshot.get(k) ?? []);
+  return kinds.length > 1 ? rows.sort(byCreatedThenId) : rows;
 }
 
 /** A decision that let the action go ahead: AUTHORIZED, or the legacy PERFORMED label for the same thing. */
@@ -252,8 +285,8 @@ async function checkCashAction(ctx: Context, e: Effect): Promise<string | null> 
   return null;
 }
 
-async function receiptEffects(): Promise<Effect[]> {
-  const rows = await rowsOfKinds([AUTHORITY_EFFECT_KIND]);
+function receiptEffects(snapshot: Map<string, EventRow[]>): Effect[] {
+  const rows = rowsOfKinds(snapshot, [AUTHORITY_EFFECT_KIND]);
   return rows
     .map((r) => ({ id: r.id, projectId: r.project_id, at: r.created_at, detail: parse(r.detail) }))
     .filter((r) => r.detail.disposition === 'PERFORMED')
@@ -279,8 +312,8 @@ async function checkReceipt(ctx: Context, e: Effect): Promise<string | null> {
   return missing ? `${String(e.action)} was performed, but ${missing}` : null;
 }
 
-async function remedyEffects(): Promise<Effect[]> {
-  const rows = await rowsOfKinds([REMEDY_CARRIED_OUT]);
+function remedyEffects(snapshot: Map<string, EventRow[]>): Effect[] {
+  const rows = rowsOfKinds(snapshot, [REMEDY_CARRIED_OUT]);
   return rows.map((r) => {
     const detail = parse(r.detail);
     const authority = (detail.authority ?? null) as Record<string, unknown> | null;
@@ -363,19 +396,17 @@ function fail(counts: AuthorityIntegrationCounts, rowId: string, reason: string)
  * yet) is reported as such and is not a failure; one that fails is.
  */
 export async function actionsObeyAuthorityOnRows(): Promise<AuthorityIntegrationReading> {
-  const decisionRows = await rowsOfKinds([AUTHORITY_DECISION_KIND]);
+  const [snapshot, cashActions] = await Promise.all([readAuthorityEventRows(), cashActionEffects()]);
+  const decisionRows = rowsOfKinds(snapshot, [AUTHORITY_DECISION_KIND]);
   const decisions: Decision[] = decisionRows.map((r) => {
     const detail = parse(r.detail);
     const at = typeof detail.decidedAt === 'string' && detail.decidedAt ? detail.decidedAt : r.created_at;
     return { id: r.id, projectId: r.project_id, at, detail };
   });
-  const [cashActions, receipts, remedies, suspensions, controls] = await Promise.all([
-    cashActionEffects(),
-    receiptEffects(),
-    remedyEffects(),
-    rowsOfKinds([AUTHORITY_SUSPENDED_KIND]),
-    rowsOfKinds([EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND]),
-  ]);
+  const receipts = receiptEffects(snapshot);
+  const remedies = remedyEffects(snapshot);
+  const suspensions = rowsOfKinds(snapshot, [AUTHORITY_SUSPENDED_KIND]);
+  const controls = rowsOfKinds(snapshot, [EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND]);
   const effects = [...cashActions, ...receipts, ...remedies].sort((x, y) => (x.at === y.at ? x.id.localeCompare(y.id) : x.at < y.at ? -1 : 1));
   const ledgerStart = decisions.reduce<string | null>((first, d) => (first === null || d.at < first ? d.at : first), null);
   const history = cashActions.filter((e) => ledgerStart !== null && e.at < ledgerStart);
