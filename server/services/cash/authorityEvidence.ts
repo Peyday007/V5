@@ -252,7 +252,7 @@ export function policyToActionRule(): Failure {
 /* The record: production rows                                                 */
 /* ------------------------------------------------------------------------- */
 
-interface EventRow {
+export interface EventRow {
   id: string;
   project_id: string;
   kind: string;
@@ -300,25 +300,70 @@ function byCreatedThenId(a: EventRow, b: EventRow): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** How many opportunity ids one indexed `IN` probe carries. */
+const OPPORTUNITY_BATCH = 200;
+
 /**
- * Every row of the named kinds, read in one statement and partitioned by kind,
- * each partition in (created_at, id) order.
+ * Every distinct non-null `opportunity_id` in `cash_events`, by a loose index
+ * scan: each step asks the `(opportunity_id, kind, created_at)` index for the
+ * next id above the last, so the cost is one index probe per opportunity and
+ * never a pass over the table's rows.
+ */
+async function eventOpportunityIds(): Promise<string[]> {
+  const rows = await getDb().all<{ id: string | null }>(
+    `WITH RECURSIVE opp(id) AS (
+       SELECT (SELECT c.opportunity_id FROM cash_events c WHERE c.opportunity_id IS NOT NULL ORDER BY c.opportunity_id LIMIT 1)
+       UNION ALL
+       SELECT (SELECT c.opportunity_id FROM cash_events c WHERE c.opportunity_id > opp.id ORDER BY c.opportunity_id LIMIT 1)
+         FROM opp WHERE opp.id IS NOT NULL
+     )
+     SELECT id FROM opp WHERE id IS NOT NULL`,
+    [],
+  );
+  return rows.map((r) => r.id).filter((id): id is string => typeof id === 'string');
+}
+
+/**
+ * Every `cash_events` row of the named kinds, each read through an index.
  *
- * The sort is done here rather than in the database. `SELECT … ORDER BY
- * created_at, id` over `cash_events` once per kind was the statement production
- * cancelled on its statement timeout inside r01.int-38-authority. One unsorted
- * statement for all kinds a check needs reads the same rows in the same order.
- * It is still a full scan (no index on the table leads on `kind`; SQLite's plan
- * is `SCAN cash_events`), and no production timing was measured, so this claims
- * fewer statements and no database sort — not a cost figure (§33).
+ * INT-38-AUTHORITY repair, episode 1: production cancelled
+ * `SELECT … FROM cash_events WHERE kind IN ($1) ORDER BY created_at, id` on its
+ * statement timeout. The cause was not the sort or the number of statements:
+ * `cash_events` has no index that leads on `kind`, so any statement whose only
+ * predicate is `kind` is a sequential scan of the whole, ever-growing table.
+ * The one index that carries `kind` is `(opportunity_id, kind, created_at)`, so
+ * every row is reached through it, the table partitioned on `opportunity_id`:
+ * the null-opportunity rows as one index range `(NULL, kind)`, and the rest as
+ * `(opportunity, kind)` ranges for the opportunities a loose index scan finds.
+ * The partition is exhaustive (an id is null or it is not), so the rows read
+ * are exactly the rows `WHERE kind IN (…)` names, and no statement reads a row
+ * of another kind.
+ */
+export async function readCashEventsOfKinds(kinds: readonly string[]): Promise<EventRow[]> {
+  const wanted = [...new Set(kinds)];
+  if (wanted.length === 0) return [];
+  const kindMarks = wanted.map(() => '?').join(', ');
+  const columns = 'SELECT id, project_id, kind, detail, created_at FROM cash_events';
+  const rows = await getDb().all<EventRow>(`${columns} WHERE opportunity_id IS NULL AND kind IN (${kindMarks})`, wanted);
+  const ids = await eventOpportunityIds();
+  for (let i = 0; i < ids.length; i += OPPORTUNITY_BATCH) {
+    const batch = ids.slice(i, i + OPPORTUNITY_BATCH);
+    const oppMarks = batch.map(() => '?').join(', ');
+    rows.push(...(await getDb().all<EventRow>(`${columns} WHERE opportunity_id IN (${oppMarks}) AND kind IN (${kindMarks})`, [...batch, ...wanted])));
+  }
+  return rows;
+}
+
+/**
+ * Every row of the named kinds, partitioned by kind, each partition in
+ * (created_at, id) order. Read by `readCashEventsOfKinds` — through an index,
+ * never a scan of `cash_events` — and sorted here rather than in the database.
  */
 async function rowsByKind(kinds: readonly string[]): Promise<Map<string, EventRow[]>> {
   const wanted = [...new Set(kinds)];
   const byKind = new Map<string, EventRow[]>(wanted.map((k) => [k, []]));
   if (wanted.length === 0) return byKind;
-  const marks = wanted.map(() => '?').join(', ');
-  const rows = await getDb().all<EventRow>(`SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (${marks})`, wanted);
-  for (const row of rows) byKind.get(row.kind)?.push(row);
+  for (const row of await readCashEventsOfKinds(wanted)) byKind.get(row.kind)?.push(row);
   for (const list of byKind.values()) list.sort(byCreatedThenId);
   return byKind;
 }
@@ -502,7 +547,7 @@ export async function readOnlyLearningEvidence(): Promise<AuthorityEvidence> {
 export async function policyToActionEvidence(): Promise<AuthorityEvidence> {
   const rule = policyToActionRule();
   if (rule) return { ok: false, detail: `the rule does not hold: ${rule}` };
-  // One read of cash_events for every kind this check judges (decision, effect, stop/resume, suspension).
+  // One index-served read of cash_events for every kind this check judges (decision, effect, stop/resume, suspension).
   const byKind = await rowsByKind([AUTHORITY_DECISION_KIND, AUTHORITY_EFFECT_KIND, EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND, AUTHORITY_SUSPENDED_KIND]);
   const { failure, all } = await ledgerSummary(ofKinds(byKind, [AUTHORITY_DECISION_KIND]));
   if (failure) return { ok: false, detail: failure };

@@ -51,7 +51,7 @@ import {
   EMERGENCY_STOP_KIND,
   classifyAction,
 } from './authority.ts';
-import { AUTHORITY_SUSPENDED_KIND, policyToActionEvidence, policyToActionRule } from './authorityEvidence.ts';
+import { AUTHORITY_SUSPENDED_KIND, policyToActionEvidence, policyToActionRule, readCashEventsOfKinds } from './authorityEvidence.ts';
 import { commitmentsHoldOnRows, exceptionsHoldOnRows } from './deliverables/lifecycleProbes.ts';
 import { REMEDY_CARRIED_OUT } from './deliverables/exceptions.ts';
 import type { CashAuthority } from '../../domain/types.ts';
@@ -140,24 +140,17 @@ function byCreatedThenId(a: EventRow, b: EventRow): number {
 }
 
 /**
- * One snapshot of every row this reading needs, in a single statement.
+ * One snapshot of every row this reading needs, read through an index.
  *
- * What is measured, and only that (§33; tests/program-ea512f54-repair-int-38-
- * authority-1-integration.test.ts pins each line):
- * - the reading used to issue five kind-filtered `cash_events` statements, each
- *   with `ORDER BY created_at, id`; it now issues one, with none;
- * - SQLite's query plan for both shapes is `SCAN cash_events` — no index on the
- *   table leads on `kind`, so this statement is still a full scan. The old shape
- *   added a temporary B-tree for the ORDER BY; this one does not.
- * No production timing or row count was measured. This change does NOT remove
- * the full scan that production cancelled on `statement_timeout`
- * (INT-38-AUTHORITY repair, episode 1); that needs an index on
- * `cash_events (kind, created_at, id)` in both migration chains, which this file
- * cannot add.
+ * `cash_events` has no index that leads on `kind`, so a statement filtered
+ * only by kind is a sequential scan of the whole table, and under production
+ * load one ran past `statement_timeout` (INT-38-AUTHORITY repair, episode 1).
+ * `readCashEventsOfKinds` reaches the same rows through the
+ * `(opportunity_id, kind, created_at)` index instead; they are partitioned and
+ * ordered here, in the order the sorted statements gave.
  */
 async function readAuthorityEventRows(): Promise<Map<string, EventRow[]>> {
-  const marks = READ_KINDS.map(() => '?').join(', ');
-  const rows = await getDb().all<EventRow>(`SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (${marks})`, [...READ_KINDS]);
+  const rows = await readCashEventsOfKinds(READ_KINDS);
   const byKind = new Map<string, EventRow[]>(READ_KINDS.map((k) => [k, []]));
   for (const row of rows) byKind.get(row.kind)?.push(row);
   for (const list of byKind.values()) list.sort(byCreatedThenId);

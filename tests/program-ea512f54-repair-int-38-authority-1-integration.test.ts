@@ -3,11 +3,13 @@
  * production with `canceling statement due to statement timeout` in
  * `SELECT … FROM cash_events WHERE kind IN ($1) ORDER BY created_at, id`.
  *
- * `cash_events` has no index on `kind`, and the reader issued that statement
- * five times, four of them at once, each a full scan sorting its matches in the
- * database. The reader now takes one unsorted snapshot of every kind it needs
- * and orders it itself. These tests pin that it asks once, that it asks without
- * ORDER BY, and that it still reads the same rows in the same order.
+ * The cause was the scan, not the sort: `cash_events` has no index that leads
+ * on `kind`, so a statement filtered only by kind reads the whole table. The
+ * reader now reaches its rows through the `(opportunity_id, kind, created_at)`
+ * index — the null-opportunity range plus one range per opportunity a loose
+ * index scan finds — and orders them itself. These tests pin that no statement
+ * it sends scans `cash_events`, that none sorts in the database, and that it
+ * still reads the same rows in the same order, opportunity rows included.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -66,17 +68,44 @@ async function readingWithStatements(): Promise<{ statements: { sql: string; par
 
 const READER_KINDS = [AUTHORITY_DECISION_KIND, AUTHORITY_EFFECT_KIND, REMEDY_CARRIED_OUT, AUTHORITY_SUSPENDED_KIND, EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND];
 
-describe('the INT-38 reader reads cash_events once, unsorted', () => {
-  it('issues one kind-filtered cash_events statement covering every kind it reads, with no ORDER BY', async () => {
+const POSTGRES = Boolean(process.env['BRAIN_TEST_DATABASE_URL']);
+
+/** SQLite's plan lines for a statement that read `cash_events` without an index. */
+async function tableScans(sql: string, params: unknown[]): Promise<string[]> {
+  const plan = await getDb().all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never);
+  return plan.map((p) => p.detail).filter((d) => /^SCAN (cash_events|c)\b/.test(d) && !/INDEX/.test(d));
+}
+
+describe('the INT-38 reader reaches cash_events through an index, unsorted', () => {
+  it('sends no kind-only statement: every read of a kind is bounded by opportunity_id, and none sorts in the database', async () => {
     await setEmergencyStop({ projectId, on: true, actorUserId: userId, reason: 'pause' });
     await setEmergencyStop({ projectId, on: false, actorUserId: userId, reason: 'resume' });
+    await recordCashEvent({ projectId, opportunityId: 'opp_int38_a', kind: REMEDY_CARRIED_OUT, actorRef: 'BRAIN', summary: 'carried out' });
     const { statements, reading } = await readingWithStatements();
     expect(reading.ok).not.toBeUndefined();
     // REMEDY_CARRIED_OUT is read by this reader alone (AUTH-34's evidence never asks for it).
     const mine = statements.filter((s) => /FROM cash_events/.test(s.sql) && s.params.includes(REMEDY_CARRIED_OUT));
-    expect(mine).toHaveLength(1);
-    expect(mine[0]!.sql).not.toMatch(/ORDER BY/i);
-    expect([...mine[0]!.params].sort()).toEqual([...READER_KINDS].sort());
+    expect(mine.length).toBeGreaterThanOrEqual(2);
+    for (const s of mine) {
+      expect(s.sql).toMatch(/WHERE opportunity_id (IS NULL|IN \()/);
+      expect(s.sql).not.toMatch(/ORDER BY/i);
+      expect(s.params.filter((p) => READER_KINDS.includes(p as string)).sort()).toEqual([...READER_KINDS].sort());
+    }
+    expect(statements.some((s) => /FROM cash_events\s+WHERE kind IN/i.test(s.sql))).toBe(false);
+  });
+
+  it.skipIf(POSTGRES)('is served by an index on every statement it sends: no plan scans the cash_events table', async () => {
+    await setEmergencyStop({ projectId, on: true, actorUserId: userId, reason: 'pause' });
+    for (let i = 0; i < 3; i++) {
+      await recordCashEvent({ projectId, opportunityId: `opp_int38_${i}`, kind: REMEDY_CARRIED_OUT, actorRef: 'BRAIN', summary: 'carried out' });
+      await recordCashEvent({ projectId, opportunityId: `opp_int38_${i}`, kind: 'UNRELATED_KIND', actorRef: 'BRAIN', summary: 'not read' });
+    }
+    const { statements } = await readingWithStatements();
+    const reads = statements.filter((s) => /FROM cash_events/.test(s.sql) && s.params.includes(REMEDY_CARRIED_OUT) || /WITH RECURSIVE/.test(s.sql));
+    expect(reads.length).toBeGreaterThanOrEqual(3);
+    for (const s of reads) expect(await tableScans(s.sql, s.params)).toEqual([]);
+    // The statement production cancelled is a table scan here too, so the check above can fail.
+    expect(await tableScans(`SELECT id FROM cash_events WHERE kind IN (?)`, [AUTHORITY_DECISION_KIND])).not.toEqual([]);
   });
 });
 
@@ -105,6 +134,21 @@ describe('the snapshot reads the same rows, in the same order, as the statements
     expect(reading.violation?.rowId).toBe('cse_aa_tie');
   });
 
+  it('reads every row that carries an opportunity, across more opportunities than one indexed probe holds', async () => {
+    for (let i = 0; i < 205; i++) {
+      await recordCashEvent({ projectId, opportunityId: `opp_int38_${String(i).padStart(3, '0')}`, kind: REMEDY_CARRIED_OUT, actorRef: 'BRAIN', summary: 'carried out' });
+    }
+    await recordCashEvent({ projectId, opportunityId: 'opp_int38_000', kind: 'UNRELATED_KIND', actorRef: 'BRAIN', summary: 'not read' });
+    await recordCashEvent({ projectId, opportunityId: 'opp_int38_204', kind: AUTHORITY_SUSPENDED_KIND, actorRef: 'BRAIN', summary: 'held', detail: { heldCommitmentIds: [] } });
+    const legacy = async (kinds: string[]) =>
+      getDb().all<{ id: string }>(`SELECT id FROM cash_events WHERE kind IN (${kinds.map(() => '?').join(', ')})`, kinds);
+    const reading = await actionsObeyAuthorityOnRows();
+    expect(reading.counts.remedies).toBe((await legacy([REMEDY_CARRIED_OUT])).length);
+    expect(reading.counts.remedies).toBeGreaterThanOrEqual(205);
+    expect(reading.counts.suspensions).toBe((await legacy([AUTHORITY_SUSPENDED_KIND])).length);
+    expect(reading.counts.suspensions).toBeGreaterThanOrEqual(1);
+  });
+
   it('with nothing performed, the verdict is unchanged: nothing performed yet, proving nothing', async () => {
     const reading = await actionsObeyAuthorityOnRows();
     expect(reading.ok).toBe(true);
@@ -114,32 +158,29 @@ describe('the snapshot reads the same rows, in the same order, as the statements
 });
 
 /**
- * F2 (review round 1): the reader's cost claims are measurements, not figures.
- * What can be measured here is the statement count and the query plan; the plan
- * also records, honestly, that the scan itself is still there.
+ * F1 (review round 2): the cost claims stay measured (§33), and now they say
+ * the scan is gone. The plan of the statement production cancelled is pinned
+ * beside the plan of every statement the reader sends, so the comparison fails
+ * if either side changes.
  */
 describe('the cost claims are measured', () => {
   const planOf = async (sql: string, params: unknown[]): Promise<string> =>
     (await getDb().all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params as never)).map((r) => r.detail).join(' | ');
 
-  it('five sorted statements became one unsorted one', async () => {
-    const { statements } = await readingWithStatements();
-    const kindReads = statements.filter((s) => /FROM cash_events\s+WHERE kind IN/.test(s.sql));
-    expect(kindReads).toHaveLength(1);
-    expect(kindReads.every((s) => !/ORDER BY/i.test(s.sql))).toBe(true);
-  });
-
-  it('on SQLite: both shapes scan cash_events; only the old one builds a temporary B-tree to sort', async () => {
+  it('on SQLite: the cancelled statement scans cash_events and sorts; no statement the reader sends does either', async () => {
     if (getDb().dialect !== 'sqlite') return;
-    const { statements } = await readingWithStatements();
-    const mine = statements.find((s) => /FROM cash_events\s+WHERE kind IN/.test(s.sql));
-    expect(mine).toBeDefined();
-    const now = await planOf(mine!.sql, mine!.params);
+    await recordCashEvent({ projectId, opportunityId: 'opp_int38_plan', kind: REMEDY_CARRIED_OUT, actorRef: 'BRAIN', summary: 'carried out' });
     const before = await planOf(`SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (?) ORDER BY created_at, id`, [AUTHORITY_DECISION_KIND]);
-    expect(before).toMatch(/TEMP B-TREE FOR ORDER BY/);
-    expect(now).not.toMatch(/TEMP B-TREE/);
-    // The full scan the reviewer named is still there: no index leads on kind.
     expect(before).toMatch(/SCAN cash_events/);
-    expect(now).toMatch(/SCAN cash_events/);
+    expect(before).toMatch(/TEMP B-TREE FOR ORDER BY/);
+    const { statements } = await readingWithStatements();
+    const reads = statements.filter((s) => (/FROM cash_events/.test(s.sql) && s.params.includes(REMEDY_CARRIED_OUT)) || /WITH RECURSIVE/.test(s.sql));
+    expect(reads.length).toBeGreaterThanOrEqual(3);
+    for (const s of reads) {
+      const now = await planOf(s.sql, s.params);
+      expect(now).toMatch(/idx_cash_events_opportunity/);
+      expect(now).not.toMatch(/SCAN cash_events(?! USING)/);
+      expect(now).not.toMatch(/TEMP B-TREE/);
+    }
   });
 });
