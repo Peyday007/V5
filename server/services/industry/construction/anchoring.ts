@@ -244,6 +244,8 @@ export interface RowReadOptions {
   reads?: Partial<RowReads>;
   /** How a read is retried while the pool is saturated; production uses the operator's `withPoolRetry`. */
   retry?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** The ranker judged on each project's rows; production's `rankSubjectMarkets` unless a test substitutes one. */
+  rank?: SubjectRanker;
 }
 
 const DEFAULT_READS: RowReads = {
@@ -260,29 +262,17 @@ async function defaultRetry<T>(work: () => Promise<T>): Promise<T> {
 
 /**
  * A read that still failed on database pressure after its retries is not
- * evidence the requirement fails (invariant 26): the report is UNKNOWN, with
- * the failure named. Any other error is returned as null so the caller rethrows it.
+ * evidence the requirement fails (invariant 26), nor evidence against a failure
+ * already demonstrated: it names what went unread so the caller can stop reading
+ * rows while keeping every violation it has. Any other error returns null so the
+ * caller rethrows it.
  */
-async function unreadable(err: unknown, projectCount: number): Promise<AnchoringReport | null> {
+async function pressureNote(err: unknown): Promise<string | null> {
   const { classifyInfraFailure } = await import('../../../db/infra.ts');
   const kind = classifyInfraFailure(err);
   if (!kind) return null;
   const message = err instanceof Error ? err.message : String(err);
-  return {
-    ok: null,
-    detail: `rows unreadable under database pressure (${kind}): ${message}; nothing was judged`,
-    projects: projectCount,
-    live: 0,
-    ranked: 0,
-    scored: 0,
-    discriminating: 0,
-    seeded: 0,
-    discovered: 0,
-    criteria: Object.keys(RANKING_CRITERIA) as RankingCriterion[],
-    filesScanned: 0,
-    whitelists: [],
-    violations: [],
-  };
+  return `rows unreadable under database pressure (${kind}): ${message}`;
 }
 
 /**
@@ -295,13 +285,14 @@ async function unreadable(err: unknown, projectCount: number): Promise<Anchoring
 export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Promise<AnchoringReport> {
   const reads = { ...DEFAULT_READS, ...(options.reads ?? {}) };
   const retry = options.retry ?? defaultRetry;
-  let projects: Array<{ id: string }>;
+  let projects: Array<{ id: string }> = [];
+  // Set when rows stopped being readable: what was judged before stays judged.
+  let unread: string | null = null;
   try {
     projects = await retry(() => reads.listProjects());
   } catch (err) {
-    const unknown = await unreadable(err, 0);
-    if (unknown) return unknown;
-    throw err;
+    unread = await pressureNote(err);
+    if (!unread) throw err;
   }
   const violations: AnchoringViolation[] = [];
   let live = 0;
@@ -311,7 +302,9 @@ export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Prom
   let seeded = 0;
   let discovered = 0;
   const score = await defaultScorer();
+  let judgedProjects = 0;
   for (const p of projects) {
+    if (unread) break;
     // One read at a time, so this reader never holds more than one pool
     // connection; a saturated pool is retried by the existing owner (§61, §63).
     let rows: { nodes: IndustryNode[]; constraints: OpportunityConstraint[]; recorded: Fact[] };
@@ -323,18 +316,19 @@ export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Prom
         return { nodes, constraints, recorded };
       });
     } catch (err) {
-      const unknown = await unreadable(err, projects.length);
-      if (unknown) return unknown;
-      throw err;
+      unread = await pressureNote(err);
+      if (!unread) throw err;
+      break;
     }
     const { nodes, constraints, recorded } = rows;
     for (const n of nodes) if (!n.retiredAt) { if (n.origin === 'SEED') seeded += 1; else discovered += 1; }
-    const check = await checkSubjects(p.id, nodes, constraints, { score, recorded });
+    const check = await checkSubjects(p.id, nodes, constraints, { score, recorded, rank: options.rank });
     live += check.live;
     ranked += check.ranked;
     scored += check.scored;
     if (check.discriminating) discriminating += 1;
     violations.push(...check.violations);
+    judgedProjects += 1;
   }
 
   const self = new URL(import.meta.url).pathname;
@@ -354,8 +348,11 @@ export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Prom
   const counts: Partial<Record<AnchoringViolationKind, number>> = {};
   for (const v of violations) counts[v.kind] = (counts[v.kind] ?? 0) + 1;
   // A pass must demonstrate something: an order the evidence decides somewhere, not only row order.
-  const ok = live > 0 && discriminating > 0 && violations.length === 0 && scanError === null;
+  // A demonstrated violation is a failure whatever went unread; with none found,
+  // unread rows leave the requirement UNKNOWN rather than holding (invariant 26).
+  const ok = violations.length > 0 ? false : unread ? null : live > 0 && discriminating > 0 && scanError === null;
   const detail =
+    (unread ? `${unread}; ${judgedProjects} of ${projects.length} project(s) judged before reads stopped${judgedProjects === 0 ? ' (nothing was judged on rows)' : ''}; ` : '') +
     `${ranked} of ${live} live subject(s) ranked across ${projects.length} project(s) (${seeded} seeded, ${discovered} discovered); ` +
     `${scored} scored above zero, ${discriminating} project(s) whose order the evidence decides; ` +
     `criteria: ${criteria.join(', ')}; ` +

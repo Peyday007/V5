@@ -8,7 +8,7 @@
  * pass means on readable rows is unchanged.
  */
 import { describe, expect, it } from 'vitest';
-import { noAnchoringHoldsOnRows, type RowReads } from '../server/services/industry/construction/anchoring.ts';
+import { noAnchoringHoldsOnRows, type RowReads, type SubjectRanker } from '../server/services/industry/construction/anchoring.ts';
 import { rankSubjectMarkets } from '../server/services/industry/construction/origins.ts';
 import { withPoolRetry } from '../server/services/operator/snapshot.ts';
 import type { Fact, FactKey } from '../server/domain/construction.ts';
@@ -104,6 +104,31 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
     });
     expect(report.ok).toBeNull();
     expect(report.projects).toBe(2);
+  });
+
+  it('keeps a violation already demonstrated when a later project read stays saturated: FAIL, not UNKNOWN', async () => {
+    const { reads } = fakeReads(0);
+    let nodeReads = 0;
+    // The first project's rows are read; every read of the second project's stays saturated.
+    const listNodes = async () => {
+      nodeReads += 1;
+      if (nodeReads > 1) throw poolExhausted();
+      return NODES;
+    };
+    // A shortlist: the production ranker with its last subject dropped.
+    const shortlist: SubjectRanker = async (n, c, r) => (await rankSubjectMarkets(n, c, r)).slice(0, -1);
+    const report = await noAnchoringHoldsOnRows({ reads: { ...reads, listNodes }, retry: fastRetry, rank: shortlist });
+    expect(report.ok).toBe(false);
+    expect(report.violations.map((v) => v.kind)).toContain('UNRANKED');
+    expect(report.detail).toMatch(/POOL_CHECKOUT_TIMEOUT/);
+    expect(report.detail).toMatch(/1 of 2 project\(s\) judged before reads stopped/);
+  });
+
+  it('still scans source for a category whitelist when rows are unreadable', async () => {
+    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry });
+    expect(report.filesScanned).toBeGreaterThan(0);
+    expect(report.whitelists).toEqual([]);
+    expect(report.ok).toBeNull();
   });
 
   it('still propagates an error that is not database pressure', async () => {
