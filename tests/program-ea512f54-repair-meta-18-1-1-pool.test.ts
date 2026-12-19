@@ -8,7 +8,7 @@
  * pass means on readable rows is unchanged.
  */
 import { describe, expect, it } from 'vitest';
-import { noAnchoringHoldsOnRows, type RowReads } from '../server/services/industry/construction/anchoring.ts';
+import { awaitPoolHeadroom, noAnchoringHoldsOnRows, poolHasHeadroom, type PoolHeadroomReading, type RowReads } from '../server/services/industry/construction/anchoring.ts';
 import { rankSubjectMarkets } from '../server/services/industry/construction/origins.ts';
 import { withPoolRetry } from '../server/services/operator/snapshot.ts';
 import type { Fact, FactKey } from '../server/domain/construction.ts';
@@ -121,5 +121,73 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
     const ranked = await rankSubjectMarkets(NODES, [], RECORDED);
     const roots = ranked.filter((r) => r.node.parentId === null).map((r) => r.node.name);
     expect(roots[0]).toBe('Qorvian lattice tuning');
+  });
+});
+
+/**
+ * Finding F2: the failure was pressure across the whole system, and a reader
+ * that only retried passed only if the pool happened to free within its retry
+ * spacing. The reader now waits off the pool for a free connection before
+ * every attempt, and reads a project that stayed unreadable again after every
+ * other project, so a pool that is saturated in bursts — the condition the
+ * probe met — is read through and judged, not reported UNKNOWN.
+ */
+describe('noAnchoringHoldsOnRows reads through a pool saturated in bursts', () => {
+  it('a pool reading has headroom only when a checkout would not queue', () => {
+    expect(poolHasHeadroom(null)).toBe(true);
+    expect(poolHasHeadroom({ total: 8, idle: 0, waiting: 7, max: 8 })).toBe(false);
+    expect(poolHasHeadroom({ total: 8, idle: 1, waiting: 1, max: 8 })).toBe(false);
+    expect(poolHasHeadroom({ total: 8, idle: 1, waiting: 0, max: 8 })).toBe(true);
+    expect(poolHasHeadroom({ total: 6, idle: 0, waiting: 0, max: 8 })).toBe(true);
+  });
+
+  it('waits, without a statement, until the pool frees, and gives up only at its budget', async () => {
+    const readings: PoolHeadroomReading[] = [
+      { total: 8, idle: 0, waiting: 7, max: 8 },
+      { total: 8, idle: 0, waiting: 3, max: 8 },
+      { total: 8, idle: 2, waiting: 0, max: 8 },
+    ];
+    let looked = 0;
+    let slept = 0;
+    const freed = await awaitPoolHeadroom(() => readings[Math.min(looked++, readings.length - 1)]!, 10_000, 250, async (ms) => { slept += ms; });
+    expect(freed).toBe(true);
+    expect(slept).toBe(500);
+
+    slept = 0;
+    const saturated = await awaitPoolHeadroom(() => ({ total: 8, idle: 0, waiting: 7, max: 8 }), 1_000, 250, async (ms) => { slept += ms; });
+    expect(saturated).toBe(false);
+    expect(slept).toBe(1_000);
+  });
+
+  it('awaits admission before every read attempt', async () => {
+    let admitted = 0;
+    const { reads } = fakeReads(0);
+    const report = await noAnchoringHoldsOnRows({ reads, retry: fastRetry, admit: async () => { admitted += 1; } });
+    expect(report.ok).toBe(true);
+    // listProjects once, then one admitted attempt per project read.
+    expect(admitted).toBe(3);
+  });
+
+  it('a project unreadable through one burst is read again after the others and judged', async () => {
+    const clean = await noAnchoringHoldsOnRows({ reads: fakeReads(0).reads, retry: fastRetry, admit: async () => {} });
+    const { reads } = fakeReads(0);
+    let nodeReads = 0;
+    // The first project's node read fails through all three retries of the first pass, then the burst ends.
+    const bursty: RowReads = { ...reads, listNodes: async (projectId) => { nodeReads += 1; if (nodeReads <= 3) throw poolExhausted(); return reads.listNodes(projectId); } };
+    const report = await noAnchoringHoldsOnRows({ reads: bursty, retry: fastRetry, admit: async () => {} });
+    expect(report.ok).toBe(true);
+    expect(report).toEqual(clean);
+  });
+
+  it('a project unreadable on both passes is UNKNOWN and says how far the reader got', async () => {
+    const { reads } = fakeReads(0);
+    const report = await noAnchoringHoldsOnRows({
+      reads: { ...reads, listNodes: async (projectId) => { if (projectId === 'prj_pool_2') throw poolExhausted(); return reads.listNodes(projectId); } },
+      retry: fastRetry,
+      admit: async () => {},
+    });
+    expect(report.ok).toBeNull();
+    expect(report.violations).toEqual([]);
+    expect(report.detail).toMatch(/1 of 2 project\(s\) read/);
   });
 });

@@ -244,6 +244,74 @@ export interface RowReadOptions {
   reads?: Partial<RowReads>;
   /** How a read is retried while the pool is saturated; production uses the operator's `withPoolRetry`. */
   retry?: <T>(work: () => Promise<T>) => Promise<T>;
+  /**
+   * Awaited before every read attempt: production waits, off the pool, until
+   * the workload pool has a connection to give (`awaitPoolHeadroom`), so the
+   * reader takes a free connection when one appears instead of queueing behind
+   * seven waiters and timing out at the checkout bound.
+   */
+  admit?: () => Promise<void>;
+}
+
+/** One reading of the workload pool, as `databasePoolReadings()` gives it. */
+export interface PoolHeadroomReading {
+  total: number;
+  idle: number;
+  waiting: number;
+  max: number;
+}
+
+/**
+ * Whether a checkout now would be served without queueing: an idle client, or
+ * room to open one, and nobody already waiting. No reading (SQLite, or no
+ * database open) is headroom — there is no pool to queue on. Pure.
+ */
+export function poolHasHeadroom(reading: PoolHeadroomReading | null): boolean {
+  if (!reading) return true;
+  if (reading.waiting > 0) return false;
+  return reading.idle > 0 || reading.total < reading.max;
+}
+
+/** How long the reader waits for headroom before it queues anyway, and how often it looks. */
+export const ADMISSION_BUDGET_MS = 120_000;
+export const ADMISSION_STEP_MS = 250;
+
+/**
+ * Wait, without holding or requesting a connection, until the workload pool
+ * has headroom or the budget is spent. Reads the pool's in-memory counters
+ * (`databasePoolReadings`), which cost no statement. On 2026-12-19 the probe
+ * failed with 8/8 in use and 7 waiting: a reader that joins that queue times
+ * out at 10 s however briefly a connection frees between bursts; one that
+ * waits outside it takes the gap. After the budget the read is issued anyway
+ * and the retry owner (`withPoolRetry`) decides.
+ */
+export async function awaitPoolHeadroom(
+  read: () => PoolHeadroomReading | null = defaultPoolReading,
+  budgetMs = ADMISSION_BUDGET_MS,
+  stepMs = ADMISSION_STEP_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<boolean> {
+  let waited = 0;
+  while (!poolHasHeadroom(read())) {
+    if (waited >= budgetMs) return false;
+    await sleep(stepMs);
+    waited += stepMs;
+  }
+  return true;
+}
+
+let poolReadings: (() => { workload: PoolHeadroomReading } | null) | null = null;
+function defaultPoolReading(): PoolHeadroomReading | null {
+  return poolReadings?.()?.workload ?? null;
+}
+async function loadPoolReadings(): Promise<void> {
+  if (poolReadings) return;
+  const { databasePoolReadings } = await import('../../../db/database.ts');
+  poolReadings = databasePoolReadings;
+}
+async function defaultAdmit(): Promise<void> {
+  await loadPoolReadings();
+  await awaitPoolHeadroom();
 }
 
 const DEFAULT_READS: RowReads = {
@@ -263,14 +331,14 @@ async function defaultRetry<T>(work: () => Promise<T>): Promise<T> {
  * evidence the requirement fails (invariant 26): the report is UNKNOWN, with
  * the failure named. Any other error is returned as null so the caller rethrows it.
  */
-async function unreadable(err: unknown, projectCount: number): Promise<AnchoringReport | null> {
+async function unreadable(err: unknown, projectCount: number, readProjects = 0): Promise<AnchoringReport | null> {
   const { classifyInfraFailure } = await import('../../../db/infra.ts');
   const kind = classifyInfraFailure(err);
   if (!kind) return null;
   const message = err instanceof Error ? err.message : String(err);
   return {
     ok: null,
-    detail: `rows unreadable under database pressure (${kind}): ${message}; nothing was judged`,
+    detail: `rows unreadable under database pressure (${kind}): ${message}; ${readProjects} of ${projectCount} project(s) read; nothing was judged`,
     projects: projectCount,
     live: 0,
     ranked: 0,
@@ -294,7 +362,10 @@ async function unreadable(err: unknown, projectCount: number): Promise<Anchoring
  */
 export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Promise<AnchoringReport> {
   const reads = { ...DEFAULT_READS, ...(options.reads ?? {}) };
-  const retry = options.retry ?? defaultRetry;
+  const baseRetry = options.retry ?? defaultRetry;
+  const admit = options.admit ?? defaultAdmit;
+  // Every attempt first waits off the pool for a connection to be free.
+  const retry = <T>(work: () => Promise<T>) => baseRetry(async () => { await admit(); return work(); });
   let projects: Array<{ id: string }>;
   try {
     projects = await retry(() => reads.listProjects());
@@ -311,23 +382,42 @@ export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Prom
   let seeded = 0;
   let discovered = 0;
   const score = await defaultScorer();
+  // One read at a time, so this reader never holds more than one pool
+  // connection; a saturated pool is waited out off the pool and retried by the
+  // existing owner (§61, §63). A project still unreadable after its retries is
+  // set aside and read again once every other project has been, because pool
+  // pressure comes in bursts and the first pass outlasts many of them. Only a
+  // project unreadable on both passes makes the report UNKNOWN.
+  type Rows = { nodes: IndustryNode[]; constraints: OpportunityConstraint[]; recorded: Fact[] };
+  const readRows = (projectId: string) =>
+    retry(async (): Promise<Rows> => {
+      const nodes = await reads.listNodes(projectId);
+      const constraints = await reads.listConstraintsForProject(projectId);
+      const recorded = await reads.listProjectConstructionFacts(projectId);
+      return { nodes, constraints, recorded };
+    });
+  const { classifyInfraFailure } = await import('../../../db/infra.ts');
+  const rowsOf = new Map<string, Rows>();
+  const setAside: string[] = [];
   for (const p of projects) {
-    // One read at a time, so this reader never holds more than one pool
-    // connection; a saturated pool is retried by the existing owner (§61, §63).
-    let rows: { nodes: IndustryNode[]; constraints: OpportunityConstraint[]; recorded: Fact[] };
     try {
-      rows = await retry(async () => {
-        const nodes = await reads.listNodes(p.id);
-        const constraints = await reads.listConstraintsForProject(p.id);
-        const recorded = await reads.listProjectConstructionFacts(p.id);
-        return { nodes, constraints, recorded };
-      });
+      rowsOf.set(p.id, await readRows(p.id));
     } catch (err) {
-      const unknown = await unreadable(err, projects.length);
+      if (!classifyInfraFailure(err)) throw err;
+      setAside.push(p.id);
+    }
+  }
+  for (const id of setAside) {
+    try {
+      rowsOf.set(id, await readRows(id));
+    } catch (err) {
+      const unknown = await unreadable(err, projects.length, rowsOf.size);
       if (unknown) return unknown;
       throw err;
     }
-    const { nodes, constraints, recorded } = rows;
+  }
+  for (const p of projects) {
+    const { nodes, constraints, recorded } = rowsOf.get(p.id)!;
     for (const n of nodes) if (!n.retiredAt) { if (n.origin === 'SEED') seeded += 1; else discovered += 1; }
     const check = await checkSubjects(p.id, nodes, constraints, { score, recorded });
     live += check.live;
