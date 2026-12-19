@@ -8,7 +8,7 @@
  * pass means on readable rows is unchanged.
  */
 import { describe, expect, it } from 'vitest';
-import { noAnchoringHoldsOnRows, type RowReads, type SubjectRanker } from '../server/services/industry/construction/anchoring.ts';
+import { noAnchoringHoldsOnRows, type PressurePatience, type RowReads, type SubjectRanker } from '../server/services/industry/construction/anchoring.ts';
 import { rankSubjectMarkets } from '../server/services/industry/construction/origins.ts';
 import { withPoolRetry } from '../server/services/operator/snapshot.ts';
 import type { Fact, FactKey } from '../server/domain/construction.ts';
@@ -49,6 +49,21 @@ const poolExhausted = () =>
   });
 
 const fastRetry = <T>(work: () => Promise<T>) => withPoolRetry(work, 3, 0);
+/** Episode 1's behaviour: give up when `withPoolRetry` does. */
+const impatient: Partial<PressurePatience> = { budgetMs: 0, pauseMs: 0, shedding: () => false };
+
+/** A fake clock that a pause advances, so a fifteen-minute budget runs instantly. */
+function fakeClock(shedding: () => boolean = () => false) {
+  let t = 0;
+  const patience: Partial<PressurePatience> = {
+    budgetMs: 15 * 60_000,
+    pauseMs: 15_000,
+    shedding,
+    now: () => t,
+    sleep: async (ms) => { t += ms; },
+  };
+  return { patience, now: () => t };
+}
 
 /** Fake repository reads that count how many are in flight at once and fail the first `failures` calls. */
 function fakeReads(failures: number, error: () => Error = poolExhausted) {
@@ -78,9 +93,9 @@ function fakeReads(failures: number, error: () => Error = poolExhausted) {
 
 describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
   it('judges the rows normally when the pool frees up within the retries', async () => {
-    const clean = await noAnchoringHoldsOnRows({ reads: fakeReads(0).reads, retry: fastRetry });
+    const clean = await noAnchoringHoldsOnRows({ reads: fakeReads(0).reads, retry: fastRetry, patience: impatient });
     const faulted = fakeReads(2);
-    const report = await noAnchoringHoldsOnRows({ reads: faulted.reads, retry: fastRetry });
+    const report = await noAnchoringHoldsOnRows({ reads: faulted.reads, retry: fastRetry, patience: impatient });
     expect(report).toEqual(clean);
     expect(report.ok).toBe(true);
     expect(report.violations).toEqual([]);
@@ -88,7 +103,7 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
   });
 
   it('reports UNKNOWN, never a failure or a throw, when the pool stays saturated', async () => {
-    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry });
+    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry, patience: impatient });
     expect(report.ok).toBeNull();
     expect(report.violations).toEqual([]);
     expect(report.live).toBe(0);
@@ -101,6 +116,7 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
     const report = await noAnchoringHoldsOnRows({
       reads: { ...reads, listNodes: async () => { throw poolExhausted(); } },
       retry: fastRetry,
+      patience: impatient,
     });
     expect(report.ok).toBeNull();
     expect(report.projects).toBe(2);
@@ -117,7 +133,7 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
     };
     // A shortlist: the production ranker with its last subject dropped.
     const shortlist: SubjectRanker = async (n, c, r) => (await rankSubjectMarkets(n, c, r)).slice(0, -1);
-    const report = await noAnchoringHoldsOnRows({ reads: { ...reads, listNodes }, retry: fastRetry, rank: shortlist });
+    const report = await noAnchoringHoldsOnRows({ reads: { ...reads, listNodes }, retry: fastRetry, rank: shortlist, patience: impatient });
     expect(report.ok).toBe(false);
     expect(report.violations.map((v) => v.kind)).toContain('UNRANKED');
     expect(report.detail).toMatch(/POOL_CHECKOUT_TIMEOUT/);
@@ -125,7 +141,7 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
   });
 
   it('still scans source for a category whitelist when rows are unreadable', async () => {
-    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry });
+    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry, patience: impatient });
     expect(report.filesScanned).toBeGreaterThan(0);
     expect(report.whitelists).toEqual([]);
     expect(report.ok).toBeNull();
@@ -133,12 +149,12 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
 
   it('still propagates an error that is not database pressure', async () => {
     const { reads } = fakeReads(1, () => new Error('a defect in the reader'));
-    await expect(noAnchoringHoldsOnRows({ reads, retry: fastRetry })).rejects.toThrow('a defect in the reader');
+    await expect(noAnchoringHoldsOnRows({ reads, retry: fastRetry, patience: impatient })).rejects.toThrow('a defect in the reader');
   });
 
   it('never holds more than one repository read at a time', async () => {
     const faulted = fakeReads(0);
-    await noAnchoringHoldsOnRows({ reads: faulted.reads, retry: fastRetry });
+    await noAnchoringHoldsOnRows({ reads: faulted.reads, retry: fastRetry, patience: impatient });
     expect(faulted.peak()).toBe(1);
   });
 
@@ -146,5 +162,74 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
     const ranked = await rankSubjectMarkets(NODES, [], RECORDED);
     const roots = ranked.filter((r) => r.node.parentId === null).map((r) => r.node.name);
     expect(roots[0]).toBe('Qorvian lattice tuning');
+  });
+});
+
+describe('noAnchoringHoldsOnRows waits out a saturation episode longer than the retries (F2)', () => {
+  it('passes on the rows when the pool stays saturated well past withPoolRetry\'s ~40s, within the budget', async () => {
+    const clean = await noAnchoringHoldsOnRows({ reads: fakeReads(0).reads, retry: fastRetry, patience: impatient });
+    // Twenty failed checkouts: episode 1 gave up after the third.
+    const clock = fakeClock();
+    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(20).reads, retry: fastRetry, patience: clock.patience });
+    expect(report.ok).toBe(true);
+    expect(report.violations).toEqual([]);
+    expect({ ...report, detail: '' }).toEqual({ ...clean, detail: '' });
+    expect(clock.now()).toBeGreaterThan(40_000);
+    expect(report.detail).toMatch(/read after waiting out database pressure/);
+  });
+
+  it('queues no checkout while the process reads SHEDDING, and reads once it recovers', async () => {
+    let sheddingLooks = 0;
+    const clock = fakeClock(() => (sheddingLooks += 1) <= 10);
+    let readsWhileShedding = 0;
+    const { reads } = fakeReads(0);
+    const guarded: RowReads = {
+      listProjects: async () => { if (sheddingLooks <= 10) readsWhileShedding += 1; return reads.listProjects(); },
+      listNodes: reads.listNodes,
+      listConstraintsForProject: reads.listConstraintsForProject,
+      listProjectConstructionFacts: reads.listProjectConstructionFacts,
+    };
+    const report = await noAnchoringHoldsOnRows({ reads: guarded, retry: fastRetry, patience: clock.patience });
+    expect(readsWhileShedding).toBe(0);
+    expect(report.ok).toBe(true);
+    expect(clock.now()).toBeGreaterThanOrEqual(10 * 15_000);
+  });
+
+  it('resumes at the project it stopped on: a project already judged is not read again', async () => {
+    const { reads } = fakeReads(0);
+    let nodeReads = 0;
+    const listNodes = async (projectId: string) => {
+      nodeReads += 1;
+      // The second project's first eight reads meet a saturated pool.
+      if (projectId === 'prj_pool_2' && nodeReads <= 9) throw poolExhausted();
+      return NODES;
+    };
+    const clock = fakeClock();
+    const report = await noAnchoringHoldsOnRows({ reads: { ...reads, listNodes }, retry: fastRetry, patience: clock.patience });
+    expect(report.ok).toBe(true);
+    expect(report.projects).toBe(2);
+    expect(nodeReads).toBe(10);
+  });
+
+  it('is UNKNOWN, never a pass or a failure, only once the whole budget is spent, and says how long it waited', async () => {
+    const clock = fakeClock();
+    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry, patience: clock.patience });
+    expect(report.ok).toBeNull();
+    expect(report.violations).toEqual([]);
+    expect(clock.now()).toBeGreaterThanOrEqual(15 * 60_000);
+    expect(report.detail).toMatch(/after waiting out pressure for 900s of a 900s budget/);
+  });
+
+  it('defaults to a budget longer than the pressure reading\'s own five-minute recovery window', async () => {
+    const { DEFAULT_PRESSURE_PATIENCE } = await import('../server/services/industry/construction/anchoring.ts');
+    const { RECOVER_AFTER_MS } = await import('../server/db/pressure.ts');
+    expect(DEFAULT_PRESSURE_PATIENCE.budgetMs).toBeGreaterThan(RECOVER_AFTER_MS + 3 * 20_000);
+  });
+
+  it('still throws at once on an error that is not database pressure', async () => {
+    const clock = fakeClock();
+    const { reads } = fakeReads(1, () => new Error('a defect in the reader'));
+    await expect(noAnchoringHoldsOnRows({ reads, retry: fastRetry, patience: clock.patience })).rejects.toThrow('a defect in the reader');
+    expect(clock.now()).toBe(0);
   });
 });
