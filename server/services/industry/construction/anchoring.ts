@@ -314,20 +314,20 @@ export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Prom
   for (const p of projects) {
     // One read at a time, so this reader never holds more than one pool
     // connection; a saturated pool is retried by the existing owner (§61, §63).
-    let rows: { nodes: IndustryNode[]; constraints: OpportunityConstraint[]; recorded: Fact[] };
+    // Each read is retried on its own, so a timeout on one never repeats a read
+    // that already succeeded and adds no load to a pool that is already full.
+    let nodes: IndustryNode[];
+    let constraints: OpportunityConstraint[];
+    let recorded: Fact[];
     try {
-      rows = await retry(async () => {
-        const nodes = await reads.listNodes(p.id);
-        const constraints = await reads.listConstraintsForProject(p.id);
-        const recorded = await reads.listProjectConstructionFacts(p.id);
-        return { nodes, constraints, recorded };
-      });
+      nodes = await retry(() => reads.listNodes(p.id));
+      constraints = await retry(() => reads.listConstraintsForProject(p.id));
+      recorded = await retry(() => reads.listProjectConstructionFacts(p.id));
     } catch (err) {
       const unknown = await unreadable(err, projects.length);
       if (unknown) return unknown;
       throw err;
     }
-    const { nodes, constraints, recorded } = rows;
     for (const n of nodes) if (!n.retiredAt) { if (n.origin === 'SEED') seeded += 1; else discovered += 1; }
     const check = await checkSubjects(p.id, nodes, constraints, { score, recorded });
     live += check.live;
