@@ -83,7 +83,8 @@ export interface SubjectCheck {
 }
 
 export interface AnchoringReport {
-  ok: boolean;
+  /** null is UNKNOWN: the rows could not be read (the pool stayed saturated), so nothing was judged. */
+  ok: boolean | null;
   detail: string;
   projects: number;
   live: number;
@@ -231,6 +232,59 @@ async function sourcesUnder(root: string, dir: string, self: string): Promise<Ar
   return out;
 }
 
+/** The repository reads the probe reader makes; a test may substitute them. */
+export interface RowReads {
+  listProjects: () => Promise<Array<{ id: string }>>;
+  listNodes: (projectId: string) => Promise<IndustryNode[]>;
+  listConstraintsForProject: (projectId: string) => Promise<OpportunityConstraint[]>;
+  listProjectConstructionFacts: (projectId: string) => Promise<Fact[]>;
+}
+
+export interface RowReadOptions {
+  reads?: Partial<RowReads>;
+  /** How a read is retried while the pool is saturated; production uses the operator's `withPoolRetry`. */
+  retry?: <T>(work: () => Promise<T>) => Promise<T>;
+}
+
+const DEFAULT_READS: RowReads = {
+  listProjects: () => listProjects(),
+  listNodes: (projectId) => listNodes(projectId),
+  listConstraintsForProject: (projectId) => listConstraintsForProject(projectId),
+  listProjectConstructionFacts: (projectId) => listProjectConstructionFacts(projectId) as Promise<Fact[]>,
+};
+
+async function defaultRetry<T>(work: () => Promise<T>): Promise<T> {
+  const { withPoolRetry } = await import('../../operator/snapshot.ts');
+  return withPoolRetry(work);
+}
+
+/**
+ * A read that still failed on database pressure after its retries is not
+ * evidence the requirement fails (invariant 26): the report is UNKNOWN, with
+ * the failure named. Any other error is returned as null so the caller rethrows it.
+ */
+async function unreadable(err: unknown, projectCount: number): Promise<AnchoringReport | null> {
+  const { classifyInfraFailure } = await import('../../../db/infra.ts');
+  const kind = classifyInfraFailure(err);
+  if (!kind) return null;
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    ok: null,
+    detail: `rows unreadable under database pressure (${kind}): ${message}; nothing was judged`,
+    projects: projectCount,
+    live: 0,
+    ranked: 0,
+    scored: 0,
+    discriminating: 0,
+    seeded: 0,
+    discovered: 0,
+    criteria: Object.keys(RANKING_CRITERIA) as RankingCriterion[],
+    filesScanned: 0,
+    whitelists: [],
+    violations: [],
+  };
+}
+
 /**
  * Reads every project's live industry map through the existing repositories
  * and reports whether META-18-1 holds on it. Writes nothing. Holds only when
@@ -238,8 +292,17 @@ async function sourcesUnder(root: string, dir: string, self: string): Promise<Ar
  * the order is label-invariant, seed origin confers no advantage, every place
  * rests on the stated criteria, and no category whitelist exists in source.
  */
-export async function noAnchoringHoldsOnRows(): Promise<AnchoringReport> {
-  const projects = await listProjects();
+export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Promise<AnchoringReport> {
+  const reads = { ...DEFAULT_READS, ...(options.reads ?? {}) };
+  const retry = options.retry ?? defaultRetry;
+  let projects: Array<{ id: string }>;
+  try {
+    projects = await retry(() => reads.listProjects());
+  } catch (err) {
+    const unknown = await unreadable(err, 0);
+    if (unknown) return unknown;
+    throw err;
+  }
   const violations: AnchoringViolation[] = [];
   let live = 0;
   let ranked = 0;
@@ -249,7 +312,22 @@ export async function noAnchoringHoldsOnRows(): Promise<AnchoringReport> {
   let discovered = 0;
   const score = await defaultScorer();
   for (const p of projects) {
-    const [nodes, constraints, recorded] = await Promise.all([listNodes(p.id), listConstraintsForProject(p.id), listProjectConstructionFacts(p.id)]);
+    // One read at a time, so this reader never holds more than one pool
+    // connection; a saturated pool is retried by the existing owner (§61, §63).
+    let rows: { nodes: IndustryNode[]; constraints: OpportunityConstraint[]; recorded: Fact[] };
+    try {
+      rows = await retry(async () => {
+        const nodes = await reads.listNodes(p.id);
+        const constraints = await reads.listConstraintsForProject(p.id);
+        const recorded = await reads.listProjectConstructionFacts(p.id);
+        return { nodes, constraints, recorded };
+      });
+    } catch (err) {
+      const unknown = await unreadable(err, projects.length);
+      if (unknown) return unknown;
+      throw err;
+    }
+    const { nodes, constraints, recorded } = rows;
     for (const n of nodes) if (!n.retiredAt) { if (n.origin === 'SEED') seeded += 1; else discovered += 1; }
     const check = await checkSubjects(p.id, nodes, constraints, { score, recorded });
     live += check.live;
