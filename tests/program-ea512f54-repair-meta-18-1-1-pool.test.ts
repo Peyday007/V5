@@ -158,6 +158,29 @@ describe('noAnchoringHoldsOnRows under a saturated database pool', () => {
     expect(faulted.peak()).toBe(1);
   });
 
+  it('a saturated read is retried alone, never repeating reads that already succeeded (F3)', async () => {
+    const { reads } = fakeReads(0);
+    const counts = { listNodes: 0, listConstraintsForProject: 0, listProjectConstructionFacts: 0 };
+    let factFailures = 1;
+    const report = await noAnchoringHoldsOnRows({
+      reads: {
+        ...reads,
+        listNodes: async (id) => { counts.listNodes += 1; return reads.listNodes(id); },
+        listConstraintsForProject: async (id) => { counts.listConstraintsForProject += 1; return reads.listConstraintsForProject(id); },
+        listProjectConstructionFacts: async (id) => {
+          counts.listProjectConstructionFacts += 1;
+          if (factFailures > 0) { factFailures -= 1; throw poolExhausted(); }
+          return reads.listProjectConstructionFacts(id);
+        },
+      },
+      retry: fastRetry,
+      patience: impatient,
+    });
+    expect(report.ok).toBe(true);
+    // Two projects: each earlier read ran once per project; only the failed read ran again.
+    expect(counts).toEqual({ listNodes: 2, listConstraintsForProject: 2, listProjectConstructionFacts: 3 });
+  });
+
   it('an unfamiliar, discovered category with favorable evidence outranks the seeded example categories', async () => {
     const ranked = await rankSubjectMarkets(NODES, [], RECORDED);
     const roots = ranked.filter((r) => r.node.parentId === null).map((r) => r.node.name);
