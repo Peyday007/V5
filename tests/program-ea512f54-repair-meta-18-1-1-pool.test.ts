@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { noAnchoringHoldsOnRows, type PressurePatience, type RowReads, type SubjectRanker } from '../server/services/industry/construction/anchoring.ts';
 import { rankSubjectMarkets } from '../server/services/industry/construction/origins.ts';
 import { withPoolRetry } from '../server/services/operator/snapshot.ts';
+import { anchoringVerdict } from '../server/services/factory/program/release01/researchGoalProbe.ts';
 import type { Fact, FactKey } from '../server/domain/construction.ts';
 import type { IndustryNode } from '../server/domain/types.ts';
 
@@ -254,5 +255,66 @@ describe('noAnchoringHoldsOnRows waits out a saturation episode longer than the 
     const { reads } = fakeReads(1, () => new Error('a defect in the reader'));
     await expect(noAnchoringHoldsOnRows({ reads, retry: fastRetry, patience: clock.patience })).rejects.toThrow('a defect in the reader');
     expect(clock.now()).toBe(0);
+  });
+});
+
+/**
+ * F1 (review round 2): the report's only production reader is the probe's
+ * verdict, `anchoringVerdict`. Every reading below goes through it, because a
+ * report that says UNKNOWN to its own tests and FAIL to the probe is the defect.
+ */
+describe('the r01.meta-18-1 verdict reads an incomplete reading as UNKNOWN (F1)', () => {
+  /** p1 is read and judged clean and discriminating; every read of p2 stays saturated. */
+  function partlyReadable() {
+    const { reads } = fakeReads(0);
+    const listNodes = async (projectId: string) => {
+      if (projectId === 'prj_pool_2') throw poolExhausted();
+      return NODES;
+    };
+    return { ...reads, listNodes };
+  }
+
+  it('a project judged clean, then a saturated one: UNKNOWN through the probe, never FAIL', async () => {
+    const report = await noAnchoringHoldsOnRows({ reads: partlyReadable(), retry: fastRetry, patience: impatient });
+    expect(report.ok).toBeNull();
+    expect(report.complete).toBe(false);
+    // What was judged is kept, and is the demonstration a complete reading would carry.
+    expect(report.judged.projects).toBe(1);
+    expect(report.judged.live).toBeGreaterThan(0);
+    expect(report.judged.discriminating).toBe(1);
+    expect(report.violations).toEqual([]);
+    const verdict = anchoringVerdict(report as Parameters<typeof anchoringVerdict>[0]);
+    expect(verdict.ok).toBeNull();
+    expect(verdict.detail).toMatch(/1 of 2 project\(s\) judged before reads stopped/);
+    expect(verdict.detail).toMatch(/incomplete reading/);
+  });
+
+  it('nothing readable at all: UNKNOWN through the probe', async () => {
+    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry, patience: impatient });
+    expect(report.complete).toBe(false);
+    expect(anchoringVerdict(report as Parameters<typeof anchoringVerdict>[0]).ok).toBeNull();
+  });
+
+  it('a violation found before reads stopped: FAIL through the probe', async () => {
+    const shortlist: SubjectRanker = async (n, c, r) => (await rankSubjectMarkets(n, c, r)).slice(0, -1);
+    const report = await noAnchoringHoldsOnRows({ reads: partlyReadable(), retry: fastRetry, rank: shortlist, patience: impatient });
+    expect(report.ok).toBe(false);
+    expect(anchoringVerdict(report as Parameters<typeof anchoringVerdict>[0]).ok).toBe(false);
+  });
+
+  it('a complete reading: PASS through the probe, and its counts are what was judged', async () => {
+    const report = await noAnchoringHoldsOnRows({ reads: fakeReads(0).reads, retry: fastRetry, patience: impatient });
+    expect(report.complete).toBe(true);
+    expect(report.judged).toEqual({ projects: 2, live: report.live, ranked: report.ranked, scored: report.scored, discriminating: report.discriminating });
+    expect(anchoringVerdict(report as Parameters<typeof anchoringVerdict>[0]).ok).toBe(true);
+  });
+
+  it('every reading, complete or not, maps to the same verdict through the probe as the report states', async () => {
+    const readings = [
+      await noAnchoringHoldsOnRows({ reads: fakeReads(0).reads, retry: fastRetry, patience: impatient }),
+      await noAnchoringHoldsOnRows({ reads: partlyReadable(), retry: fastRetry, patience: impatient }),
+      await noAnchoringHoldsOnRows({ reads: fakeReads(Number.POSITIVE_INFINITY).reads, retry: fastRetry, patience: impatient }),
+    ];
+    for (const r of readings) expect(anchoringVerdict(r as Parameters<typeof anchoringVerdict>[0]).ok).toBe(r.ok);
   });
 });

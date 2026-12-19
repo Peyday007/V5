@@ -83,16 +83,27 @@ export interface SubjectCheck {
 }
 
 export interface AnchoringReport {
-  /** null is UNKNOWN: the rows could not be read (the pool stayed saturated), so nothing was judged. */
+  /** null is UNKNOWN: not every row could be read (the pool stayed saturated) and no violation was found in what was. */
   ok: boolean | null;
   detail: string;
   projects: number;
+  /**
+   * Whether every project's rows were read. `live`, `ranked`, `scored` and
+   * `discriminating` count a complete reading only: when it is not complete
+   * they are 0, because no field-wide demonstration exists, and what was judged
+   * before reads stopped is in `judged`. The probe's verdict (`anchoringVerdict`)
+   * reads "nothing demonstrated" as UNKNOWN, so a partial reading can never
+   * become a FAIL by counting the projects it did manage to read.
+   */
+  complete: boolean;
   live: number;
   ranked: number;
   /** Ranked subjects scored above zero by their evidence. */
   scored: number;
   /** Projects whose order the evidence decides (two or more distinct scores); a pass needs at least one. */
   discriminating: number;
+  /** What was judged on rows, complete or not: equal to the counts above when `complete`. */
+  judged: { projects: number; live: number; ranked: number; scored: number; discriminating: number };
   /** Live subjects a person seeded, and those Brain discovered: both are ranked by the same criteria. */
   seeded: number;
   discovered: number;
@@ -442,10 +453,17 @@ export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Prom
     `criteria: ${criteria.join(', ')}; ` +
     (scanError ? `source scan failed: ${scanError}; ` : `${files.length} industry source file(s) scanned, ${whitelists.length} category whitelist(s); `) +
     (violations.length === 0 ? 'order label-invariant and origin-neutral' : `violations: ${Object.entries(counts).map(([k, n]) => `${k}=${n}`).join(', ')} — ${violations.slice(0, 5).map((v) => v.detail).join('; ')}`) +
-    (live === 0
+    (unread
+      ? '; incomplete reading: nothing is demonstrated field-wide until every project is read'
+      : live === 0
       ? '; no live subject to demonstrate on'
       : discriminating === 0
         ? '; vacuous: no project has two subjects its evidence scores differently, so the order is row order and the invariance demonstrates nothing'
         : '');
-  return { ok, detail, projects: projects.length, live, ranked, scored, discriminating, seeded, discovered, criteria, filesScanned: files.length, whitelists, violations };
+  const judged = { projects: judgedProjects, live, ranked, scored, discriminating };
+  // An incomplete reading demonstrates nothing field-wide: its counts are 0, so
+  // every reader of the report, the probe's verdict included, sees UNKNOWN and
+  // never a FAIL made of the projects that happened to be read (invariant 26).
+  const shown = unread ? { live: 0, ranked: 0, scored: 0, discriminating: 0 } : { live, ranked, scored, discriminating };
+  return { ok, detail, projects: projects.length, complete: !unread, ...shown, judged, seeded, discovered, criteria, filesScanned: files.length, whitelists, violations };
 }
