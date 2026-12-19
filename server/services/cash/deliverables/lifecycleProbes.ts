@@ -43,6 +43,9 @@ import type { ProbeResult } from '../../factory/program/probes.ts';
 import type { CommitmentReading } from './commitments.ts';
 import type { StoredRealization } from './realization.ts';
 
+/** The `cash_events` kind a valid rehearsal trace is stored under (exceptions.ts writes it). */
+const REHEARSAL_TRACED_KIND = 'rehearsal.traced';
+
 export const COMMITMENT_PROBE = 'r01.life-29-1';
 export const EXCEPTION_PROBE = 'r01.life-29-3';
 export const REALIZATION_PROBE = 'r01.life-29-2';
@@ -155,7 +158,14 @@ export async function exceptionsHoldOnRows(): Promise<ProbeResult> {
     if (missing) return { ok: false, detail: `opportunity ${deal.opportunity_id}: exception ${missing.id} is shown by the rows but not on record` };
     detected += rows.length;
   }
-  const traces = await db.all<{ id: string; detail: string }>(`SELECT id, detail FROM cash_events WHERE kind = 'rehearsal.traced' ORDER BY created_at, id`);
+  // `cash_events` has no index leading on `kind`, so `WHERE kind = … ORDER BY created_at, id`
+  // is a full scan plus a sort — the shape production cancelled on its statement timeout
+  // inside r01.int-38-authority. Read the traces through the (opportunity_id, kind,
+  // created_at) index instead and order them here, exactly as the statement did.
+  const { readCashEventsOfKinds } = await import('../authorityEvidence.ts');
+  const traces = (await readCashEventsOfKinds([REHEARSAL_TRACED_KIND]))
+    .sort((a, b) => (a.created_at !== b.created_at ? (a.created_at < b.created_at ? -1 : 1) : a.id === b.id ? 0 : a.id < b.id ? -1 : 1))
+    .map((r) => ({ id: r.id, detail: r.detail ?? '{}' }));
   const demonstrated = traces.filter((t) => rehearsalDemonstrates(JSON.parse(t.detail) as StoredTraceDetail));
   if (demonstrated.length === 0) {
     return {
