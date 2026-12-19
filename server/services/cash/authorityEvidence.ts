@@ -294,16 +294,42 @@ function parse(raw: string | null): Record<string, unknown> {
   }
 }
 
-async function rowsOfKinds(kinds: string[]): Promise<EventRow[]> {
-  const marks = kinds.map(() => '?').join(', ');
-  return getDb().all<EventRow>(
-    `SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (${marks}) ORDER BY created_at, id`,
-    kinds,
-  );
+/** (created_at, id): the order every check here reads rows in, ties at one instant broken by id. */
+function byCreatedThenId(a: EventRow, b: EventRow): number {
+  if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-async function decisions(): Promise<Decision[]> {
-  const rows = await rowsOfKinds([AUTHORITY_DECISION_KIND]);
+/**
+ * Every row of the named kinds, read in one statement and partitioned by kind,
+ * each partition in (created_at, id) order.
+ *
+ * The sort is done here rather than in the database: `ORDER BY created_at, id`
+ * over `cash_events` once per kind was the statement production cancelled on
+ * its statement timeout inside r01.int-38-authority. One unsorted scan for all
+ * kinds a check needs, sorted in memory, reads the same rows in the same order.
+ */
+async function rowsByKind(kinds: readonly string[]): Promise<Map<string, EventRow[]>> {
+  const wanted = [...new Set(kinds)];
+  const byKind = new Map<string, EventRow[]>(wanted.map((k) => [k, []]));
+  if (wanted.length === 0) return byKind;
+  const marks = wanted.map(() => '?').join(', ');
+  const rows = await getDb().all<EventRow>(`SELECT id, project_id, kind, detail, created_at FROM cash_events WHERE kind IN (${marks})`, wanted);
+  for (const row of rows) byKind.get(row.kind)?.push(row);
+  for (const list of byKind.values()) list.sort(byCreatedThenId);
+  return byKind;
+}
+
+function ofKinds(byKind: Map<string, EventRow[]>, kinds: readonly string[]): EventRow[] {
+  if (kinds.length === 1) return byKind.get(kinds[0] as string) ?? [];
+  return kinds.flatMap((k) => byKind.get(k) ?? []).sort(byCreatedThenId);
+}
+
+async function rowsOfKinds(kinds: string[]): Promise<EventRow[]> {
+  return ofKinds(await rowsByKind(kinds), kinds);
+}
+
+function toDecisions(rows: readonly EventRow[]): Decision[] {
   return rows.map((r) => {
     const detail = parse(r.detail);
     const decidedAt = typeof detail.decidedAt === 'string' && detail.decidedAt ? detail.decidedAt : r.created_at;
@@ -363,8 +389,8 @@ function grantInForce(grants: readonly CashAuthority[], at: string): boolean {
   return grants.some((g) => g.startsAt <= at && (g.expiresAt === null || g.expiresAt > at) && (g.revokedAt === null || g.revokedAt >= at));
 }
 
-async function ledgerSummary(): Promise<{ failure: Failure; all: Decision[] }> {
-  const all = await decisions();
+async function ledgerSummary(rows?: readonly EventRow[]): Promise<{ failure: Failure; all: Decision[] }> {
+  const all = toDecisions(rows ?? (await rowsOfKinds([AUTHORITY_DECISION_KIND])));
   if (all.length === 0) return { failure: 'no authority decision is recorded on this Brain yet', all };
   const failure = first([...all.map((d) => () => incomplete(d)), () => leaks(all)]);
   return { failure, all };
@@ -412,8 +438,11 @@ const EFFECT_DISPOSITIONS = new Set(['PERFORMED', 'REPLAYED', 'FAILED', 'UNKNOWN
  * action, that allowed it — a performed effect with no authorization, or after
  * a refusal, is exactly the contradiction the ledger exists to expose.
  */
-async function effectSummary(all: readonly Decision[]): Promise<{ failure: Failure; effects: Array<{ id: string; projectId: string; at: string; detail: Record<string, unknown> }> }> {
-  const effects = (await rowsOfKinds([AUTHORITY_EFFECT_KIND])).map((r) => ({ id: r.id, projectId: r.project_id, at: r.created_at, detail: parse(r.detail) }));
+async function effectSummary(
+  all: readonly Decision[],
+  rows?: readonly EventRow[],
+): Promise<{ failure: Failure; effects: Array<{ id: string; projectId: string; at: string; detail: Record<string, unknown> }> }> {
+  const effects = (rows ?? (await rowsOfKinds([AUTHORITY_EFFECT_KIND]))).map((r) => ({ id: r.id, projectId: r.project_id, at: r.created_at, detail: parse(r.detail) }));
   const byId = new Map(all.map((d) => [d.id, d]));
   for (const e of effects) {
     const x = e.detail;
@@ -470,9 +499,11 @@ export async function readOnlyLearningEvidence(): Promise<AuthorityEvidence> {
 export async function policyToActionEvidence(): Promise<AuthorityEvidence> {
   const rule = policyToActionRule();
   if (rule) return { ok: false, detail: `the rule does not hold: ${rule}` };
-  const { failure, all } = await ledgerSummary();
+  // One read of cash_events for every kind this check judges (decision, effect, stop/resume, suspension).
+  const byKind = await rowsByKind([AUTHORITY_DECISION_KIND, AUTHORITY_EFFECT_KIND, EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND, AUTHORITY_SUSPENDED_KIND]);
+  const { failure, all } = await ledgerSummary(ofKinds(byKind, [AUTHORITY_DECISION_KIND]));
   if (failure) return { ok: false, detail: failure };
-  const controls = await rowsOfKinds([EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND]);
+  const controls = ofKinds(byKind, [EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND]);
   const grants = new Map<string, CashAuthority[]>();
   for (const d of all) {
     if (!granted(d) || d.detail.consequenceClass !== 'EXTERNALLY_CONSEQUENTIAL') continue;
@@ -481,7 +512,7 @@ export async function policyToActionEvidence(): Promise<AuthorityEvidence> {
     if (!grants.has(d.projectId)) grants.set(d.projectId, await listAuthorities(d.projectId));
     if (!grantInForce(grants.get(d.projectId) ?? [], d.at)) return { ok: false, detail: `decision ${d.id} performed ${String(d.detail.action)} with no grant in force` };
   }
-  const suspensions = (await rowsOfKinds([AUTHORITY_SUSPENDED_KIND])).map((r) => ({ id: r.id, detail: parse(r.detail) }));
+  const suspensions = ofKinds(byKind, [AUTHORITY_SUSPENDED_KIND]).map((r) => ({ id: r.id, detail: parse(r.detail) }));
   for (const s of suspensions) {
     const x = s.detail;
     if (!Array.isArray(x.heldCommitmentIds) || typeof x.heldCents !== 'number') return { ok: false, detail: `suspension ${s.id} lost track of the obligations held` };
@@ -490,7 +521,7 @@ export async function policyToActionEvidence(): Promise<AuthorityEvidence> {
   }
   const leak = leaks(suspensions);
   if (leak) return { ok: false, detail: leak };
-  const { failure: effectFailure, effects } = await effectSummary(all);
+  const { failure: effectFailure, effects } = await effectSummary(all, ofKinds(byKind, [AUTHORITY_EFFECT_KIND]));
   if (effectFailure) return { ok: false, detail: effectFailure };
   const browser = all.filter((d) => d.detail.path === 'BROWSER').length;
   const proposed = all.filter((d) => d.detail.disposition === 'PROPOSED').length;
