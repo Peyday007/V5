@@ -435,7 +435,26 @@ export interface OutcomeOpening {
   createdAt?: string | null;
 }
 
-const isSuperseded = (o: OutcomeOpening) => o.state === 'ARCHIVED' && (o.archivedReason ?? '').trim().startsWith(SUPERSEDED_PREFIX);
+/** Whether an opening's state reached planning or went further. The one reading every outcome measurement uses. */
+export const reachedPlanning = (state: string | null | undefined): boolean => state != null && FUNNEL_READY_STATES.has(state);
+/** Whether an opening's state ended without reaching planning. */
+export const endedWithoutPlanning = (state: string | null | undefined): boolean => state != null && FUNNEL_ENDED_STATES.has(state);
+
+/** A scouted direction archived as superseded: its research informed its goal's next routes, so it was not refuted. */
+export const isSuperseded = (o: OutcomeOpening): boolean => o.state === 'ARCHIVED' && (o.archivedReason ?? '').trim().startsWith(SUPERSEDED_PREFIX);
+
+/**
+ * What became of an opening an audit re-examined after the funnel deferred or rejected it. MISSED when it reached
+ * planning anyway; ENDED when it ended without reaching planning (the deferral or rejection held); PENDING while it
+ * is still worked. `outcomesOf` (services/research/researchOperation.ts) and `researchDefects`
+ * (services/improvement/scoreboard.ts) both read audits through this, so the two measurements cannot diverge. Pure.
+ */
+export function auditedOutcome(opening: OutcomeOpening | undefined): 'MISSED' | 'ENDED' | 'PENDING' {
+  if (!opening) return 'PENDING';
+  if (reachedPlanning(opening.state)) return 'MISSED';
+  if (endedWithoutPlanning(opening.state)) return 'ENDED';
+  return 'PENDING';
+}
 
 /**
  * What became of an advanced opening. Ready-family: USEFUL. Declined, or archived for any reason but supersession:
@@ -447,8 +466,8 @@ const isSuperseded = (o: OutcomeOpening) => o.state === 'ARCHIVED' && (o.archive
  */
 export function advancedOutcome(opening: OutcomeOpening | undefined, openings: readonly OutcomeOpening[]): 'USEFUL' | 'WASTED' | 'PENDING' {
   if (!opening) return 'PENDING';
-  if (FUNNEL_READY_STATES.has(opening.state)) return 'USEFUL';
-  if (!FUNNEL_ENDED_STATES.has(opening.state)) return 'PENDING';
+  if (reachedPlanning(opening.state)) return 'USEFUL';
+  if (!endedWithoutPlanning(opening.state)) return 'PENDING';
   if (!isSuperseded(opening)) return 'WASTED';
   const goalId = routeGoalOf(opening);
   if (!goalId) return 'PENDING';
@@ -456,8 +475,8 @@ export function advancedOutcome(opening: OutcomeOpening | undefined, openings: r
   const successors = openings.filter(
     (o) => o.id !== opening.id && (o.externalRecordId ?? '').startsWith(prefix) && !isSuperseded(o) && (!opening.createdAt || !o.createdAt || o.createdAt >= opening.createdAt),
   );
-  if (successors.some((o) => FUNNEL_READY_STATES.has(o.state))) return 'USEFUL';
-  if (successors.length > 0 && successors.every((o) => FUNNEL_ENDED_STATES.has(o.state))) return 'WASTED';
+  if (successors.some((o) => reachedPlanning(o.state))) return 'USEFUL';
+  if (successors.length > 0 && successors.every((o) => endedWithoutPlanning(o.state))) return 'WASTED';
   return 'PENDING';
 }
 

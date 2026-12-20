@@ -19,8 +19,8 @@ import {
   type MetricKey,
   type MetricReading,
 } from '../../domain/improvement.ts';
-import { advancedOutcome, FUNNEL_ENDED_STATES, FUNNEL_READY_STATES, type OutcomeOpening } from '../../domain/researchFunnel.ts';
-import { goalRoutePrefix, routeGoalOf, SUPERSEDED_PREFIX } from '../../domain/routeOrigin.ts';
+import { advancedOutcome, auditedOutcome, isSuperseded, type OutcomeOpening } from '../../domain/researchFunnel.ts';
+import { goalRoutePrefix, routeGoalOf } from '../../domain/routeOrigin.ts';
 
 const n = (value: number | string | null | undefined): number => Number(value ?? 0);
 
@@ -285,7 +285,7 @@ export async function researchDefects(from: string, to: string): Promise<{ resol
   const routes = new Map<string, Opening[]>();
   const supersededGoals = new Set<string>();
   for (const o of states.values()) {
-    const goal = o.state === 'ARCHIVED' && (o.archivedReason ?? '').trim().startsWith(SUPERSEDED_PREFIX) ? routeGoalOf(o) : null;
+    const goal = isSuperseded(o) ? routeGoalOf(o) : null;
     if (goal) supersededGoals.add(goal);
   }
   for (const goal of supersededGoals) {
@@ -295,8 +295,6 @@ export async function researchDefects(from: string, to: string): Promise<{ resol
     const got = await getDb().all<OpeningRow>(`SELECT ${columns} FROM cash_opportunities WHERE external_record_id LIKE ? LIMIT 2000`, [`${prefix}%`]);
     routes.set(goal, got.map(toOpening).filter((r) => (r.externalRecordId ?? '').startsWith(prefix)));
   }
-  const ready = FUNNEL_READY_STATES;
-  const ended = FUNNEL_ENDED_STATES;
   // One outcome per discovery per goal: the last pass that decided about it.
   const last = new Map<string, { goal: string; kind: 'ADVANCED' | 'AUDITED'; rule: string; method: string; id: string }>();
   for (const p of passes) {
@@ -331,11 +329,14 @@ export async function researchDefects(from: string, to: string): Promise<{ resol
         defective += 1;
         add(`WASTED:${o.method}`, o.goal, `${o.id} ended ${st}`);
       }
-    } else if (ready.has(st)) {
-      resolved += 1;
-      defective += 1;
-      add(`MISSED:${o.rule}`, o.goal, `${o.id} reached ${st} after being deferred/rejected`);
-    } else if (ended.has(st)) resolved += 1;
+    } else {
+      const audited = auditedOutcome(states.get(o.id));
+      if (audited === 'MISSED') {
+        resolved += 1;
+        defective += 1;
+        add(`MISSED:${o.rule}`, o.goal, `${o.id} reached ${st} after being deferred/rejected`);
+      } else if (audited === 'ENDED') resolved += 1;
+    }
   }
   return { resolved, defective, causes: [...byCause.values()].map(({ goalSet, ...c }) => ({ ...c, goals: goalSet.size })) };
 }

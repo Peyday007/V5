@@ -8,6 +8,7 @@
  * the reproducing case drives that entry point on a real database: a RESEARCH_FUNNEL_PASS advancing a scout, the scout
  * archived as superseded beside a READY successor route of the same goal, and no WASTED cause counted for it.
  */
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -18,7 +19,7 @@ import { createWorkstream, recordWorkstreamEvent } from '../server/repos/registe
 import { getDb } from '../server/db/database.ts';
 import { FUNNEL_EVENT } from '../server/services/research/researchOperation.ts';
 import { researchDefects } from '../server/services/improvement/scoreboard.ts';
-import { advancedOutcome, screeningPerformance, type OutcomeOpening } from '../server/domain/researchFunnel.ts';
+import { advancedOutcome, auditedOutcome, screeningPerformance, type OutcomeOpening } from '../server/domain/researchFunnel.ts';
 import { outcomesOf } from '../server/services/research/researchOperation.ts';
 import { routeRecordId, SUPERSEDED_PREFIX } from '../server/domain/routeOrigin.ts';
 
@@ -148,4 +149,35 @@ describe('researchDefects files no RESEARCH:WASTED weakness for a scout its rout
     const defects = await researchDefects(from, to);
     expect(defects).toMatchObject({ resolved: 0, defective: 0 });
   }, 120_000);
+});
+
+describe('the funnel outcome has one owner, and both measurements read it', () => {
+  // F3: researchOperation.ts and scoreboard.ts each kept their own copy of the ready/ended state sets and the
+  // superseded test, so the two readings could drift apart. Both must classify through researchFunnel.ts.
+  const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  for (const path of ['server/services/research/researchOperation.ts', 'server/services/improvement/scoreboard.ts']) {
+    it(`${path} keeps no copy of the ready/ended states or the superseded test`, () => {
+      const text = source(path);
+      expect(text).not.toMatch(/new Set\(\[\s*'READY',\s*'EXECUTING'/);
+      expect(text).not.toMatch(/new Set\(\[\s*'ARCHIVED',\s*'DECLINED'/);
+      expect(text).not.toMatch(/startsWith\(SUPERSEDED_PREFIX\)/);
+      expect(text).not.toMatch(/FUNNEL_(READY|ENDED)_STATES/);
+    });
+  }
+
+  it('reads an audited opening one way: MISSED once it reaches planning, ENDED once it ends, PENDING while worked', () => {
+    expect(auditedOutcome(route('cop_a', 'COLLECTED'))).toBe('MISSED');
+    expect(auditedOutcome(route('cop_a', 'ARCHIVED'))).toBe('ENDED');
+    expect(auditedOutcome(route('cop_a', 'DECLINED'))).toBe('ENDED');
+    expect(auditedOutcome(route('cop_a', 'EVIDENCE_CARD'))).toBe('PENDING');
+    expect(auditedOutcome(undefined)).toBe('PENDING');
+  });
+
+  it('outcomesOf and the scoreboard agree on an audited opening that reached planning', () => {
+    const opp = route('cop_audited', 'EXECUTING');
+    const passes = [{ at: '2026-12-01T01:00:00.000Z', cut: null, shape: {}, advanced: [], deferred: [], rejected: [{ id: 'cop_audited', why: 'x' }], ready: [], audit: ['cop_audited'] }];
+    const [outcome] = outcomesOf(passes as never, [opp], [], [], null);
+    expect(outcome!.outcome).toBe('MISSED');
+    expect(auditedOutcome(opp)).toBe('MISSED');
+  });
 });
