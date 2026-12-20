@@ -51,8 +51,10 @@
  * Hitting a bound preserves the remaining candidates for the next cycle. It
  * never drops them, and it never consumes a whole tick in one pass.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql, goalProjectsFirst, liveGoalProjectIds } from '../goals/goalWork.ts';
 import {
+  CYCLE_ID,
   claimCycle,
   completeCycle,
   cycleNow,
@@ -981,10 +983,13 @@ export async function runPass(
   }
   try {
     await observeRussellPass(report, name, () =>
-      boundedPass(name, (mayBegin) => withActivity(`russell:${name}`, () => fn(mayBegin)), limitMs),
+      boundedPass(name, (mayBegin) => settlingPass.run(report, () => withActivity(`russell:${name}`, () => fn(mayBegin))), limitMs),
     );
+    await stampRussellProgress(report);
     return true;
   } catch (error) {
+    // A pass that settled with an error is still progress; one that did not settle is not.
+    if (!(error instanceof PassTimedOut)) await stampRussellProgress(report);
     const detail = error instanceof PassTimedOut && timeoutContext ? `${timeoutContext()}: ` : '';
     const message = (detail + (error instanceof Error ? error.message : String(error))).slice(0, 300);
     report.passFailures.push({
@@ -996,6 +1001,61 @@ export async function runPass(
 }
 
 const INFRA_MARK = 'infra: ';
+
+/**
+ * Progress, written when a pass settles rather than on a timer (EXECUTION:supervision_stale).
+ *
+ * `russell_cycle.updated_at` was written only when a tick was claimed and when it completed, so the supervision
+ * reading (`executionLifecycle`, 30-min bound) could not tell a long tick working through its forty-odd passes from a
+ * hung one: every tick longer than the bound read "no Russell tick started or finished", cleared when it ended and
+ * recurred — 229 times from 2026-12-13 to 12-19. A heartbeat means progress only when it is sent as progress happens,
+ * so each pass that settles (success or a recorded error) stamps the row, and one that never settles stamps nothing:
+ * a genuinely hung tick still reads stale. Fenced on the tick's own generation and owner, so a retaken or late tick
+ * stamps nothing; best-effort, so a failed stamp never fails the pass. No lease is extended.
+ */
+let progressFence: { report: object; owner: string; generation: number } | undefined;
+
+/**
+ * A pass the tick starts but does not await (goal-plans, its objective relief) records into a report of its own.
+ * Linking that report to the tick's lets its settling count as the tick's progress while the tick is armed; once the
+ * tick disarms, a link to its report matches no fence, so a detached pass outliving its tick stamps nothing.
+ */
+const progressLinks = new WeakMap<object, object>();
+
+export function linkRussellProgress(pass: object, tick: object): void {
+  progressLinks.set(pass, progressLinks.get(tick) ?? tick);
+}
+
+/** The report of the pass whose work is running, so progress inside a long pass can be stamped as it happens. */
+const settlingPass = new AsyncLocalStorage<object>();
+
+/** Stamp progress from inside a running pass, at a point where real work settled (a goal-plan lane, for one). */
+async function stampProgressWithinPass(): Promise<void> {
+  const report = settlingPass.getStore();
+  if (report) await stampRussellProgress(report);
+}
+
+/** Arm the progress stamp for the tick this process claimed; the returned function disarms it. */
+export function beginRussellProgress(report: object, owner: string, generation: number): () => void {
+  const fence = { report, owner, generation };
+  progressFence = fence;
+  return () => {
+    if (progressFence === fence) progressFence = undefined;
+  };
+}
+
+async function stampRussellProgress(report: object): Promise<void> {
+  const fence = progressFence;
+  if (!fence || fence.report !== (progressLinks.get(report) ?? report)) return;
+  try {
+    await getDb().run(
+      'UPDATE russell_cycle SET updated_at = ? WHERE id = ? AND generation = ? AND lease_owner = ?',
+      [cycleNow(), CYCLE_ID, fence.generation, fence.owner],
+    );
+  } catch {
+    /* liveness evidence, never a reason to fail the pass */
+  }
+}
 
 /**
  * A pass that does not settle must not stop the tick (2026-11-06).
@@ -1323,6 +1383,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
 
   const generation = claim.generation;
   const endTickReading = observeRussellTick(report, generation);
+  const endProgress = beginRussellProgress(report, owner, generation);
   try {
     // Only already-eligible relief beside a fenced TARGETED pass can use the
     // fresh cycle claim here. The ordinary admission stays after goal work.
@@ -3140,6 +3201,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
     }));
     throw error;
   } finally {
+    endProgress();
     endTickReading();
   }
 }
@@ -4430,6 +4492,8 @@ async function goalPlanningLane<T>(name: 'OBJECTIVE' | 'TARGETED', run: () => Pr
     return await run();
   } finally {
     if (goalPlanningRuntime.lane === lane) goalPlanningRuntime.lane = null;
+    // The lane's read settled (returned or threw): progress inside a pass that may run thirty minutes.
+    await stampProgressWithinPass();
   }
 }
 
@@ -4566,6 +4630,7 @@ export function startGoalPlans(
     // The first relief also retires the original deferred objective turn.
     const turn: NonNullable<typeof relief.objectiveRelief> = { startedAt: at, settledAt: null };
     const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+    linkRussellProgress(own, report);
     objectiveReliefGuard = runPass(own, 'goal-plans-objective-relief', async () => {
       relief.objectiveRelief = turn;
       try {
@@ -4593,6 +4658,7 @@ export function startGoalPlans(
   }
   const options = decision === 'THROTTLED' ? { maxReads: 1 } : {};
   const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+  linkRussellProgress(own, report);
   const pass: NonNullable<typeof goalPlanningRuntime.pass> = {
     startedAt: at, workSettledAt: null, guardEndedAt: null, guardEndedWithWorkInFlight: null,
   };
