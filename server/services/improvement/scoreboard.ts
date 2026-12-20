@@ -19,6 +19,8 @@ import {
   type MetricKey,
   type MetricReading,
 } from '../../domain/improvement.ts';
+import { advancedOutcome, FUNNEL_ENDED_STATES, FUNNEL_READY_STATES, type OutcomeOpening } from '../../domain/researchFunnel.ts';
+import { goalRoutePrefix, routeGoalOf } from '../../domain/routeOrigin.ts';
 
 const n = (value: number | string | null | undefined): number => Number(value ?? 0);
 
@@ -268,14 +270,25 @@ export async function researchDefects(from: string, to: string): Promise<{ resol
   type Pass = { at?: string; advanced?: { id: string }[]; ready?: string[]; audit?: string[]; deferred?: { id: string; why: string }[]; rejected?: { id: string; why: string }[] };
   const passes = rows.map((r) => ({ goal: r.workstream_id, at: r.created_at, d: (typeof r.detail === 'string' ? JSON.parse(r.detail || '{}') : (r.detail ?? {})) as Pass }));
   const ids = [...new Set(passes.flatMap((p) => [...(p.d.advanced ?? []).map((a) => a.id), ...(p.d.audit ?? [])]))];
-  const states = new Map<string, { state: string; source: string | null }>();
+  // Each discovery as an outcome opening, plus the sibling route openings of every goal one belongs to: a superseded
+  // scout's outcome is its successors' (`advancedOutcome`), so this reader classifies exactly as the funnel does.
+  type Loaded = OutcomeOpening & { source: string | null };
+  type Raw = { id: string; state: string; source: string | null; archived_reason: string | null; external_record_id: string | null; created_at: string | null };
+  const toOpening = (g: Raw): Loaded => ({ id: g.id, state: g.state, source: g.source, archivedReason: g.archived_reason, externalRecordId: g.external_record_id, createdAt: g.created_at });
+  const cols = 'id, state, source, archived_reason, external_record_id, created_at';
+  const states = new Map<string, Loaded>();
   for (let i = 0; i < ids.length; i += 400) {
     const chunk = ids.slice(i, i + 400);
-    const got = await getDb().all<{ id: string; state: string; source: string | null }>(`SELECT id, state, source FROM cash_opportunities WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
-    for (const g of got) states.set(g.id, { state: g.state, source: g.source });
+    const got = await getDb().all<Raw>(`SELECT ${cols} FROM cash_opportunities WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
+    for (const g of got) states.set(g.id, toOpening(g));
   }
-  const ready = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
-  const ended = new Set(['ARCHIVED', 'DECLINED']);
+  const siblings = new Map<string, Loaded>(states);
+  for (const goalId of [...new Set([...states.values()].map((o) => routeGoalOf(o)).filter((g): g is string => !!g))]) {
+    const prefix = goalRoutePrefix(goalId);
+    const got = await getDb().all<Raw>(`SELECT ${cols} FROM cash_opportunities WHERE substr(external_record_id, 1, ?) = ? LIMIT 2000`, [prefix.length, prefix]);
+    for (const g of got) siblings.set(g.id, toOpening(g));
+  }
+  const openings = [...siblings.values()];
   // One outcome per discovery per goal: the last pass that decided about it.
   const last = new Map<string, { goal: string; kind: 'ADVANCED' | 'AUDITED'; rule: string; method: string; id: string }>();
   for (const p of passes) {
@@ -301,17 +314,18 @@ export async function researchDefects(from: string, to: string): Promise<{ resol
     const st = states.get(o.id)?.state;
     if (!st) continue;
     if (o.kind === 'ADVANCED') {
-      if (ready.has(st)) resolved += 1;
-      else if (ended.has(st)) {
+      const outcome = advancedOutcome(states.get(o.id), openings);
+      if (outcome === 'USEFUL') resolved += 1;
+      else if (outcome === 'WASTED') {
         resolved += 1;
         defective += 1;
         add(`WASTED:${o.method}`, o.goal, `${o.id} ended ${st}`);
       }
-    } else if (ready.has(st)) {
+    } else if (FUNNEL_READY_STATES.has(st)) {
       resolved += 1;
       defective += 1;
       add(`MISSED:${o.rule}`, o.goal, `${o.id} reached ${st} after being deferred/rejected`);
-    } else if (ended.has(st)) resolved += 1;
+    } else if (FUNNEL_ENDED_STATES.has(st)) resolved += 1;
   }
   return { resolved, defective, causes: [...byCause.values()].map(({ goalSet, ...c }) => ({ ...c, goals: goalSet.size })) };
 }
