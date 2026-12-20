@@ -18,7 +18,7 @@
  */
 import { getDb, type SqlParam } from '../../db/database.ts';
 import { recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
-import { advancedOutcome, auditSample, reconsiderDeferred, runFunnel, type OutcomeOpening, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
+import { FUNNEL_READY_STATES, advancedOutcome, auditSample, reconsiderDeferred, runFunnel, type OutcomeOpening, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
 import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
 import { marketCodeIn } from '../../domain/commercialKnowledge.ts';
 
@@ -36,8 +36,8 @@ let lastTickAt = 0;
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
 /** States a discovery is still being worked in. */
 const LIVE = ['DISCOVERED', 'EVIDENCE_CARD', 'READY'];
-/** Reached planning (READY: payer, offer, delivery and exposure credible) or went further into execution. */
-const READY = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+/** Reached planning or went further: the funnel's one reading of it (`FUNNEL_READY_STATES`), never a local copy. */
+const READY = FUNNEL_READY_STATES;
 
 const n = (x: unknown) => Number(x ?? 0) || 0;
 const json = <T>(x: unknown, fallback: T): T => {

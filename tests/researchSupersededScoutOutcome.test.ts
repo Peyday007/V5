@@ -4,8 +4,9 @@
  * funnel's outcome measurement read every ARCHIVED advanced opening as WASTED, so every scout whose research worked was
  * recorded as research that changed no decision. Its outcome is its successors'.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { advancedOutcome, screeningPerformance, type OutcomeOpening } from '../server/domain/researchFunnel.ts';
+import { advancedOutcome, FUNNEL_READY_STATES, screeningPerformance, type OutcomeOpening } from '../server/domain/researchFunnel.ts';
 import { outcomesOf } from '../server/services/research/researchOperation.ts';
 import { routeRecordId, SUPERSEDED_PREFIX } from '../server/domain/routeOrigin.ts';
 
@@ -70,5 +71,25 @@ describe('a superseded scouted direction is judged by the routes its research in
     expect(advancedOutcome(scout({ state: 'EXECUTING' }), [])).toBe('USEFUL');
     expect(advancedOutcome(scout({ state: 'DISCOVERED' }), [])).toBe('PENDING');
     expect(advancedOutcome(undefined, [])).toBe('PENDING');
+  });
+});
+
+describe('the research operation reads the funnel\'s one classification', () => {
+  const src = readFileSync(new URL('../server/services/research/researchOperation.ts', import.meta.url), 'utf8');
+
+  it('holds no local copy of the ready or ended state sets', () => {
+    // A literal set of ready-family or ended states beside advancedOutcome is a second reading that can diverge.
+    expect(src).not.toMatch(/new Set\(\[\s*'READY',\s*'EXECUTING'/);
+    expect(src).not.toMatch(/new Set\(\[\s*'ARCHIVED',\s*'DECLINED'/);
+  });
+
+  it('judges an audited opening ready by the same states advancedOutcome counts as USEFUL', () => {
+    const at = '2026-12-02T00:00:00.000Z';
+    for (const state of FUNNEL_READY_STATES) {
+      const opp = { id: 'cop_a', state, source: 'S', mechanism: null };
+      const [o] = outcomesOf([{ at, advanced: [], ready: [], audit: ['cop_a'], deferred: [], rejected: [] } as never], [opp], [], [], null);
+      expect(o?.outcome).toBe('MISSED');
+      expect(advancedOutcome(opp, [opp])).toBe('USEFUL');
+    }
   });
 });
