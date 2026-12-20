@@ -19,6 +19,8 @@ import {
   type MetricKey,
   type MetricReading,
 } from '../../domain/improvement.ts';
+import { advancedOutcome, FUNNEL_ENDED_STATES, FUNNEL_READY_STATES, type OutcomeOpening } from '../../domain/researchFunnel.ts';
+import { goalRoutePrefix, routeGoalOf, SUPERSEDED_PREFIX } from '../../domain/routeOrigin.ts';
 
 const n = (value: number | string | null | undefined): number => Number(value ?? 0);
 
@@ -268,14 +270,33 @@ export async function researchDefects(from: string, to: string): Promise<{ resol
   type Pass = { at?: string; advanced?: { id: string }[]; ready?: string[]; audit?: string[]; deferred?: { id: string; why: string }[]; rejected?: { id: string; why: string }[] };
   const passes = rows.map((r) => ({ goal: r.workstream_id, at: r.created_at, d: (typeof r.detail === 'string' ? JSON.parse(r.detail || '{}') : (r.detail ?? {})) as Pass }));
   const ids = [...new Set(passes.flatMap((p) => [...(p.d.advanced ?? []).map((a) => a.id), ...(p.d.audit ?? [])]))];
-  const states = new Map<string, { state: string; source: string | null }>();
+  type Opening = OutcomeOpening & { source: string | null };
+  type OpeningRow = { id: string; state: string; source: string | null; archived_reason: string | null; external_record_id: string | null; created_at: string | null };
+  const toOpening = (g: OpeningRow): Opening => ({ id: g.id, state: g.state, source: g.source, archivedReason: g.archived_reason, externalRecordId: g.external_record_id, createdAt: g.created_at });
+  const columns = 'id, state, source, archived_reason, external_record_id, created_at';
+  const states = new Map<string, Opening>();
   for (let i = 0; i < ids.length; i += 400) {
     const chunk = ids.slice(i, i + 400);
-    const got = await getDb().all<{ id: string; state: string; source: string | null }>(`SELECT id, state, source FROM cash_opportunities WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
-    for (const g of got) states.set(g.id, { state: g.state, source: g.source });
+    const got = await getDb().all<OpeningRow>(`SELECT ${columns} FROM cash_opportunities WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
+    for (const g of got) states.set(g.id, toOpening(g));
   }
-  const ready = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
-  const ended = new Set(['ARCHIVED', 'DECLINED']);
+  // A scouted direction archived as superseded is judged by the routes its research informed (`advancedOutcome`),
+  // so the same goal's route openings are read beside it — the measurement `outcomesOf` already makes.
+  const routes = new Map<string, Opening[]>();
+  const supersededGoals = new Set<string>();
+  for (const o of states.values()) {
+    const goal = o.state === 'ARCHIVED' && (o.archivedReason ?? '').trim().startsWith(SUPERSEDED_PREFIX) ? routeGoalOf(o) : null;
+    if (goal) supersededGoals.add(goal);
+  }
+  for (const goal of supersededGoals) {
+    // `_` in a goal id is a LIKE wildcard, so the read may over-match; the exact prefix is applied here and again in
+    // `advancedOutcome`, which is what decides.
+    const prefix = goalRoutePrefix(goal);
+    const got = await getDb().all<OpeningRow>(`SELECT ${columns} FROM cash_opportunities WHERE external_record_id LIKE ? LIMIT 2000`, [`${prefix}%`]);
+    routes.set(goal, got.map(toOpening).filter((r) => (r.externalRecordId ?? '').startsWith(prefix)));
+  }
+  const ready = FUNNEL_READY_STATES;
+  const ended = FUNNEL_ENDED_STATES;
   // One outcome per discovery per goal: the last pass that decided about it.
   const last = new Map<string, { goal: string; kind: 'ADVANCED' | 'AUDITED'; rule: string; method: string; id: string }>();
   for (const p of passes) {
@@ -301,8 +322,11 @@ export async function researchDefects(from: string, to: string): Promise<{ resol
     const st = states.get(o.id)?.state;
     if (!st) continue;
     if (o.kind === 'ADVANCED') {
-      if (ready.has(st)) resolved += 1;
-      else if (ended.has(st)) {
+      const opening = states.get(o.id)!;
+      const goal = routeGoalOf(opening);
+      const outcome = advancedOutcome(opening, (goal && routes.get(goal)) || [opening]);
+      if (outcome === 'USEFUL') resolved += 1;
+      else if (outcome === 'WASTED') {
         resolved += 1;
         defective += 1;
         add(`WASTED:${o.method}`, o.goal, `${o.id} ended ${st}`);
