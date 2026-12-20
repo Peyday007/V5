@@ -24,6 +24,7 @@
  *   * **Rejections are audited.** `auditSample` picks rejected and deferred discoveries for a missed-opportunity
  *     review: every distinct reason is represented, then the largest optimistic values (the costliest possible misses).
  */
+import { goalRoutePrefix, routeGoalOf, SUPERSEDED_PREFIX } from './routeOrigin.ts';
 
 export type ValueBound = { low: number | null; high: number | null };
 
@@ -418,6 +419,46 @@ export interface ScreeningOutcome {
    *  MISSED: an audit found a rejected/deferred one valuable; CONFIRMED: an audit upheld the rejection. */
   outcome: 'USEFUL' | 'WASTED' | 'MISSED' | 'CONFIRMED' | 'PENDING';
   researchMinutes: number;
+}
+
+/** Reached planning (READY: payer, offer, delivery and exposure credible) or went further into execution. */
+export const FUNNEL_READY_STATES: ReadonlySet<string> = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+/** Ended without reaching planning. */
+export const FUNNEL_ENDED_STATES: ReadonlySet<string> = new Set(['ARCHIVED', 'DECLINED']);
+
+/** The parts of an opening its advanced outcome is read from. */
+export interface OutcomeOpening {
+  id: string;
+  state: string;
+  archivedReason?: string | null;
+  externalRecordId?: string | null;
+  createdAt?: string | null;
+}
+
+const isSuperseded = (o: OutcomeOpening) => o.state === 'ARCHIVED' && (o.archivedReason ?? '').trim().startsWith(SUPERSEDED_PREFIX);
+
+/**
+ * What became of an advanced opening. Ready-family: USEFUL. Declined, or archived for any reason but supersession:
+ * WASTED. A scouted direction archived as superseded was not refuted — its research informed the routes its goal
+ * filed next (`goals/routeProposal.ts` supersedeScouts) — so its outcome is theirs: USEFUL when any successor route
+ * of the same goal reached planning, WASTED only when every successor ended, PENDING while any is still worked (or
+ * none is visible). A successor is another route opening of the same goal (its `external_record_id` prefix) filed
+ * no earlier than the scout and not itself superseded. Pure.
+ */
+export function advancedOutcome(opening: OutcomeOpening | undefined, openings: readonly OutcomeOpening[]): 'USEFUL' | 'WASTED' | 'PENDING' {
+  if (!opening) return 'PENDING';
+  if (FUNNEL_READY_STATES.has(opening.state)) return 'USEFUL';
+  if (!FUNNEL_ENDED_STATES.has(opening.state)) return 'PENDING';
+  if (!isSuperseded(opening)) return 'WASTED';
+  const goalId = routeGoalOf(opening);
+  if (!goalId) return 'PENDING';
+  const prefix = goalRoutePrefix(goalId);
+  const successors = openings.filter(
+    (o) => o.id !== opening.id && (o.externalRecordId ?? '').startsWith(prefix) && !isSuperseded(o) && (!opening.createdAt || !o.createdAt || o.createdAt >= opening.createdAt),
+  );
+  if (successors.some((o) => FUNNEL_READY_STATES.has(o.state))) return 'USEFUL';
+  if (successors.length > 0 && successors.every((o) => FUNNEL_ENDED_STATES.has(o.state))) return 'WASTED';
+  return 'PENDING';
 }
 
 export interface ScreeningPerformance {
