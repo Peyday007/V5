@@ -51,6 +51,7 @@
  * Hitting a bound preserves the remaining candidates for the next cycle. It
  * never drops them, and it never consumes a whole tick in one pass.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql, goalProjectsFirst, liveGoalProjectIds } from '../goals/goalWork.ts';
 import {
   CYCLE_ID,
@@ -982,7 +983,7 @@ export async function runPass(
   }
   try {
     await observeRussellPass(report, name, () =>
-      boundedPass(name, (mayBegin) => withActivity(`russell:${name}`, () => fn(mayBegin)), limitMs),
+      boundedPass(name, (mayBegin) => settlingPass.run(report, () => withActivity(`russell:${name}`, () => fn(mayBegin))), limitMs),
     );
     await stampRussellProgress(report);
     return true;
@@ -1014,6 +1015,26 @@ const INFRA_MARK = 'infra: ';
  */
 let progressFence: { report: object; owner: string; generation: number } | undefined;
 
+/**
+ * A pass the tick starts but does not await (goal-plans, its objective relief) records into a report of its own.
+ * Linking that report to the tick's lets its settling count as the tick's progress while the tick is armed; once the
+ * tick disarms, a link to its report matches no fence, so a detached pass outliving its tick stamps nothing.
+ */
+const progressLinks = new WeakMap<object, object>();
+
+export function linkRussellProgress(pass: object, tick: object): void {
+  progressLinks.set(pass, progressLinks.get(tick) ?? tick);
+}
+
+/** The report of the pass whose work is running, so progress inside a long pass can be stamped as it happens. */
+const settlingPass = new AsyncLocalStorage<object>();
+
+/** Stamp progress from inside a running pass, at a point where real work settled (a goal-plan lane, for one). */
+async function stampProgressWithinPass(): Promise<void> {
+  const report = settlingPass.getStore();
+  if (report) await stampRussellProgress(report);
+}
+
 /** Arm the progress stamp for the tick this process claimed; the returned function disarms it. */
 export function beginRussellProgress(report: object, owner: string, generation: number): () => void {
   const fence = { report, owner, generation };
@@ -1025,7 +1046,7 @@ export function beginRussellProgress(report: object, owner: string, generation: 
 
 async function stampRussellProgress(report: object): Promise<void> {
   const fence = progressFence;
-  if (!fence || fence.report !== report) return;
+  if (!fence || fence.report !== (progressLinks.get(report) ?? report)) return;
   try {
     await getDb().run(
       'UPDATE russell_cycle SET updated_at = ? WHERE id = ? AND generation = ? AND lease_owner = ?',
@@ -4471,6 +4492,8 @@ async function goalPlanningLane<T>(name: 'OBJECTIVE' | 'TARGETED', run: () => Pr
     return await run();
   } finally {
     if (goalPlanningRuntime.lane === lane) goalPlanningRuntime.lane = null;
+    // The lane's read settled (returned or threw): progress inside a pass that may run thirty minutes.
+    await stampProgressWithinPass();
   }
 }
 
@@ -4607,6 +4630,7 @@ export function startGoalPlans(
     // The first relief also retires the original deferred objective turn.
     const turn: NonNullable<typeof relief.objectiveRelief> = { startedAt: at, settledAt: null };
     const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+    linkRussellProgress(own, report);
     objectiveReliefGuard = runPass(own, 'goal-plans-objective-relief', async () => {
       relief.objectiveRelief = turn;
       try {
@@ -4634,6 +4658,7 @@ export function startGoalPlans(
   }
   const options = decision === 'THROTTLED' ? { maxReads: 1 } : {};
   const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+  linkRussellProgress(own, report);
   const pass: NonNullable<typeof goalPlanningRuntime.pass> = {
     startedAt: at, workSettledAt: null, guardEndedAt: null, guardEndedWithWorkInFlight: null,
   };
