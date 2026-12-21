@@ -1,0 +1,187 @@
+/**
+ * ORIGINATED:UNMET_NEED:field-buyervolume — openings waiting for ever on "count how many buyers of exactly this kind".
+ *
+ * Two causes in the path-research pass. A question whose research finished (mission DONE) and found nothing the card
+ * could take was read as "with the application pass", which had already reported NO_SUPPORT and left it OPEN, so the
+ * other research methods were never tried. And the question never said whose purchases to count, while the opening it
+ * quoted was a resale listing or a single publication's page.
+ *
+ * These drive the real pass over real rows: needs, ideas, missions, fragments and gated claims.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { activate } from '../server/services/cash/lifecycle.ts';
+import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
+import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration, currentFragments, decideClaim, insertClaims, updateFragment } from '../server/repos/research.ts';
+import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
+import { applyResearchAnswers } from '../server/services/cash/answers.ts';
+import { readVolume } from '../server/services/cash/volume.ts';
+import { MAX_ASKINGS, REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, buyerVolumeAsk, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import type { ConsideredOpening } from '../server/services/goals/plan.ts';
+import type { Layer } from '../server/domain/types.ts';
+
+let projectId = '';
+let userId = '';
+let cashModeId = '';
+let layer: Layer;
+const HOUR = 60 * 60 * 1000;
+const t0 = Date.parse('2026-12-01T00:00:00.000Z');
+
+beforeEach(async () => {
+  const fixture = await freshProject();
+  projectId = fixture.project.id;
+  layer = await fixture.layerByName('Discovery Logic');
+  userId = (await createUser({ email: `vol-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+  expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+  cashModeId = (await getCashMode(projectId))!.id;
+});
+
+async function opening(title: string, payer: string | null = null): Promise<string> {
+  const { id } = await createOpportunity({ projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD', sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK' });
+  if (payer) await getDb().run('UPDATE cash_opportunities SET payer = ? WHERE id = ?', [payer, id]);
+  return id;
+}
+
+function reading(id: string, missing: ConsideredOpening['missing'] = ['MARKET_VOLUME']): PathResearchReading {
+  const one: ConsideredOpening = { opportunityId: id, title: `Opening ${id}`, modelled: true, missing, supportedReach: 10_000, potentialReach: 10_000, competitiveAward: false, volumeEstablished: false, paysOnce: false, stage: 'A_THEORETICAL' };
+  return { considered: [one], target: { remainingCents: 1_000_000 }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
+}
+
+const pass = (at: number, id: string, missing?: ConsideredOpening['missing']) => researchGoalPaths({ reading: reading(id, missing), projectId, now: new Date(at), dryRun: false });
+const volumeNeeds = async (id: string) => (await listNeeds({ projectId })).filter((n) => n.requestKey === `question:${id}:buyerVolume`);
+const openVolume = async (id: string) => (await volumeNeeds(id)).filter((n) => n.state === 'OPEN');
+const attemptsOn = async (id: string) => (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>);
+
+/** The question's research ran to DONE at `at`, its accepted fragment holding these claims. */
+async function finished(needId: string, at: number, claims: { claim: string; type: 'SOURCED_FACT' | 'NEGATIVE_EXISTENCE' }[]): Promise<void> {
+  const idea = await createCandidate({ projectId, title: 'q', statement: 's' });
+  await setNeedCandidate(needId, idea.id);
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'q' });
+  const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 'q', assignment: 'q', provider: 'WORKER', autoApprove: false });
+  await createFragments([
+    {
+      orchestrationId: orchestration.id, projectId, layerId: layer.id, geography: 'the market', requiredEvidence: [{ id: 'lane', description: 'a published source', necessity: 'REQUIRED' }],
+      acceptableSourceTypes: ['published pages'], excludedSourceTypes: [], completionCriteria: ['a passage'], minIndependentSources: 1, maxRepairs: 2, fragmentIndex: 0, fragmentKey: 'q', question: 'q', dependsOn: [], attempt: 1,
+    },
+  ] as unknown as Parameters<typeof createFragments>[0]);
+  const [fragment] = await currentFragments(orchestration.id);
+  await updateFragment(fragment!.id, { status: 'ACCEPTED', completedAt: new Date(at).toISOString(), blockedReason: null });
+  const inserted = await insertClaims(
+    claims.map((one) => ({
+      orchestrationId: orchestration.id, fragmentId: fragment!.id, passId: null, passKey: 'BROAD_SCAN' as const, claim: one.claim, sourceUrl: 'https://example.test/page', sourceTitle: 'A page', sourcePublisher: 'Org',
+      sourceDate: '2026-11-01', evidenceExcerpt: one.claim, evidenceLocator: 'body', evidenceLane: 'lane', retrievedAt: null, confidence: 0.9, validationState: 'SOURCED' as const, validationDetail: null, sourced: true, claimType: one.type, contentHash: `${needId}|${one.claim}`,
+    })) as never,
+  );
+  for (const c of inserted) {
+    await decideClaim(c.id, { accepted: true });
+    await getDb().run('UPDATE research_claims SET created_at = ? WHERE id = ?', [new Date(at - HOUR).toISOString(), c.id]);
+  }
+  const { mission } = await launchMission({ projectId, layerId: layer.id, visibility: 'SHARED', objective: 'q', whyNow: 'w', idempotencyKey: `m:${orchestration.id}`, candidateId: idea.id });
+  await linkMission({ missionId: mission.id, orchestrationId: orchestration.id });
+  await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' });
+  await transitionMission({ missionId: mission.id, from: 'RUNNING', to: 'DONE' });
+  await getDb().run('UPDATE russell_missions SET completed_at = ?, updated_at = ? WHERE id = ?', [new Date(at).toISOString(), new Date(at).toISOString(), mission.id]);
+}
+
+const NOTHING = [{ claim: 'No directory of these buyers was found.', type: 'NEGATIVE_EXISTENCE' as const }];
+
+describe('ORIGINATED:UNMET_NEED:field-buyervolume: finished research that settled nothing', () => {
+  it('reproduces the failure: the question moves on to the next method instead of staying open for ever', async () => {
+    const id = await opening('Artisanal Sudoku publishes submission guidelines: contributors are paid');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    await finished(first!.id, t0, NOTHING);
+    // The application pass has nothing to apply and leaves the question open, as it should.
+    const applied = await applyResearchAnswers(projectId);
+    expect(applied.applied).toEqual([]);
+    expect(applied.unanswered.find((u) => u.needId === first!.id)?.state).toBe('NO_SUPPORT');
+    expect((await openVolume(id)).map((n) => n.id)).toEqual([first!.id]);
+
+    // Not yet a day: nothing is asked again.
+    expect(await pass(t0 + REASK_AFTER_MS - HOUR, id)).toEqual([]);
+    expect((await openVolume(id)).map((n) => n.id)).toEqual([first!.id]);
+
+    const raised = await pass(t0 + REASK_AFTER_MS + HOUR, id);
+    expect(raised).toHaveLength(1);
+    const all = await volumeNeeds(id);
+    expect(all.find((n) => n.id === first!.id)?.state).toBe('WITHDRAWN');
+    expect((await openVolume(id)).map((n) => n.id)).toEqual(raised);
+    expect((await attemptsOn(id)).find((a) => a['needId'] === raised[0])).toMatchObject({ field: 'buyerVolume', link: 'MARKET_VOLUME', method: 'OTHER_SOURCES', tried: ['DIRECT'] });
+    // Research's own question, never a person's.
+    expect(all.every((n) => n.blockerKey === 'FIELD:buyerVolume')).toBe(true);
+  });
+
+  it('never asks again while the finished research holds a claim the application pass could apply', async () => {
+    const id = await opening('Parcel searches for a county');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    await finished(first!.id, t0, [{ claim: '260 title companies are listed in the state register; each orders monthly.', type: 'SOURCED_FACT' }]);
+    expect(await pass(t0 + 10 * REASK_AFTER_MS, id)).toEqual([]);
+    expect((await openVolume(id)).map((n) => n.id)).toEqual([first!.id]);
+    // It is that pass's to settle, and it does.
+    expect((await applyResearchAnswers(projectId)).applied).toMatchObject([{ needId: first!.id, field: 'buyerVolume' }]);
+  });
+
+  it('stops after one attempt per method: finding nothing is not new evidence that starts the methods again', async () => {
+    const id = await opening('Wicked performance tickets listed for resale');
+    let at = t0;
+    await pass(at, id);
+    for (let round = 0; round < MAX_ASKINGS + 2; round += 1) {
+      const [open] = await openVolume(id);
+      // Each round leaves its own accepted "nothing found" claim.
+      if (open && !open.candidateId) await finished(open.id, at, [{ claim: `Nothing found in round ${round}.`, type: 'NEGATIVE_EXISTENCE' }]);
+      at += 2 * REASK_AFTER_MS;
+      await pass(at, id);
+    }
+    expect(await volumeNeeds(id)).toHaveLength(MAX_ASKINGS);
+    expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT', 'OTHER_SOURCES', 'COMPARABLES']);
+    // The last question is not closed to lower a count: nothing replaced it.
+    expect(await openVolume(id)).toHaveLength(1);
+  }, 60_000);
+});
+
+describe('the buyer-count question names whose purchases are counted', () => {
+  it('names the recorded payer, and a single buyer or a listing is never the population', async () => {
+    const id = await opening('Artisanal Sudoku publishes submission guidelines: contributors are paid', 'Artisanal Sudoku, a puzzle publication');
+    await pass(t0, id);
+    const [need] = await openVolume(id);
+    expect(need!.nextStep).toContain('The payer recorded for this opening is "Artisanal Sudoku, a puzzle publication"');
+    expect(need!.nextStep).toMatch(/One named buyer or one listing is not the population/);
+    expect(need!.nextStep).toMatch(/count every buyer of the same deliverable/);
+  });
+
+  it('with no payer recorded, asks for the paying population first and invents none', async () => {
+    const id = await opening('Coachella 2026 general admission tickets were listed for resale on StubHub at $2,905');
+    await pass(t0, id);
+    const [need] = await openVolume(id);
+    expect(need!.nextStep).toMatch(/^No payer is recorded for this opening: first name, from a source/);
+    expect(need!.nextStep).toMatch(/never the seller, the platform or the listing itself/);
+    expect(need!.nextStep).not.toMatch(/The payer recorded/);
+  });
+
+  it('asks for both figures as numbers and for the list\u2019s date, omissions and duplicates', () => {
+    for (const ask of [buyerVolumeAsk(null), buyerVolumeAsk('  '), buyerVolumeAsk('Puzzle magazines')]) {
+      expect(ask).toMatch(/count as a whole number beside the kind of buyer/);
+      expect(ask).toMatch(/how often one buyer buys this as a number/);
+      expect(ask).toMatch(/source and date/);
+      expect(ask).toMatch(/leaves out and which it counts twice/);
+      expect(ask).toMatch(/lower bound, never the total/);
+    }
+    expect(buyerVolumeAsk('  ')).toBe(buyerVolumeAsk(null));
+    // An answer in the form asked for is one the plan's reader can use.
+    expect(readVolume('140 puzzle magazines are listed in the 2026 directory; each buys 2 orders a month.', 30, 'Puzzle magazines')?.buyers).toBe(140);
+  });
+
+  it('leaves every other field\u2019s question alone', async () => {
+    const id = await opening('Monthly owner reports', 'Property managers');
+    await pass(t0, id, ['OFFER_AND_PRICE', 'SETTLES_IN_TIME']);
+    const others = (await listNeeds({ projectId, states: ['OPEN'] })).filter((n) => n.opportunityId === id && n.requestKey !== `question:${id}:buyerVolume`);
+    expect(others.map((n) => n.requestKey).sort()).toEqual([`question:${id}:revenueRange`, `question:${id}:timeToFirstCash`]);
+    for (const n of others) expect(n.nextStep).not.toMatch(/payer recorded|No payer is recorded/);
+  });
+});

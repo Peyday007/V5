@@ -33,10 +33,12 @@ import { cashEventsOfKind, recordCashEvent } from '../../repos/cashMode.ts';
 import { getOpportunity, listNeeds } from '../../repos/cashPortfolio.ts';
 import { closeNeed, raiseNeed } from '../cash/needs.ts';
 import { cardFact } from '../../repos/cashCardFacts.ts';
+import { citableClaims } from '../../repos/research.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions } from '../cash/operate.ts';
+import { missionsForRounds } from '../russell/roundMissions.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
@@ -150,10 +152,15 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
     const rows = await db.all<{ orchestration_id: string | null }>(`SELECT orchestration_id FROM russell_missions WHERE candidate_id IN (${candidates.map(() => '?').join(', ')})`, candidates);
     for (const r of rows) if (r.orchestration_id) orchestrations.push(r.orchestration_id);
   }
+  // Evidence is what could bear on the answer. A finding that nothing was found, one with no source and one whose fragment
+  // was refused are the outcome of an attempt: counted as new evidence, each would restart the methods and never stop.
   const evidence: EvidenceItem[] = orchestrations.length
     ? (
         await db.all<{ id: string; created_at: string }>(
-          `SELECT id, created_at FROM research_claims WHERE accepted = 1 AND invalidation_met_at IS NULL AND orchestration_id IN (${[...new Set(orchestrations)].map(() => '?').join(', ')})`,
+          `SELECT c.id AS id, c.created_at AS created_at FROM research_claims c LEFT JOIN research_fragments f ON f.id = c.fragment_id
+            WHERE c.accepted = 1 AND c.invalidation_met_at IS NULL AND c.source_url IS NOT NULL
+              AND COALESCE(c.claim_type, '') <> 'NEGATIVE_EXISTENCE' AND COALESCE(f.status, '') NOT IN ('REJECTED', 'CANCELLED')
+              AND c.orchestration_id IN (${[...new Set(orchestrations)].map(() => '?').join(', ')})`,
           [...new Set(orchestrations)],
         )
       ).map((c) => ({ id: c.id, at: c.created_at }))
@@ -161,6 +168,31 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
   const fact = await cardFact(opportunityId, field);
   if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
   return { attempts, evidence };
+}
+
+/**
+ * How many buyers exist and how often one buys, asked about a population the question names (pure).
+ *
+ * Production, 2026-12 (ORIGINATED:UNMET_NEED:field-buyervolume): five openings waited on "count how many buyers of
+ * exactly this kind exist" while the only thing the question quoted was a resale listing or one publication's submission
+ * page — a seller, or a single buyer — so the kind to be counted was never stated. The opening's recorded payer names
+ * it; with none recorded the population is established first and never guessed here. The figures are asked for in the
+ * form `readVolume` reads, and a list's own gaps are asked for beside its number, because a list that leaves buyers out
+ * is a lower bound and not the total (OMB Standards for Statistical Surveys, 2.1).
+ */
+export function buyerVolumeAsk(payer: string | null): string {
+  const named = payer?.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const population = named
+    ? `The payer recorded for this opening is "${named}". Count the buyers of that kind`
+    : 'No payer is recorded for this opening: first name, from a source, the kind of organisation or person that pays for exactly this, then count the buyers of that kind';
+  return (
+    `${population} — never the seller, the platform or the listing itself. One named buyer or one listing is not the ` +
+    'population: count every buyer of the same deliverable that can be reached through a published channel — a directory, ' +
+    'register, association list or marketplace category. State the count as a whole number beside the kind of buyer it counts, ' +
+    'and how often one buyer buys this as a number (per week, month or year, or once); "many" or "thousands" is not a count. ' +
+    'Give the list’s name, source and date, and say which buyers it leaves out and which it counts twice: an incomplete list ' +
+    'is a lower bound, never the total.'
+  );
 }
 
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
@@ -212,10 +244,8 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
   MARKET_VOLUME: [
     {
       field: 'buyerVolume',
-      ask:
-        'Count how many buyers of exactly this kind exist and can be reached through a published channel — a directory, ' +
-        'register, association list or marketplace category, with its number and source — and how often one buyer buys this ' +
-        '(weekly, monthly, yearly or once). State both as numbers; "many" or "thousands" is not a count.',
+      // The pass asks it with the opening's own payer named (`buyerVolumeAsk`).
+      ask: buyerVolumeAsk(null),
     },
   ],
   /*
@@ -470,14 +500,16 @@ export async function researchGoalPaths(input: {
       // buyers, how often — is investigated, never assumed (§81).
       asks = [...asks, FIELDS_FOR.MARKET_VOLUME![0]!];
     }
+    const opportunity = await getOpportunity(one.opportunityId);
+    if (!opportunity) continue;
+    // Whose purchases are counted is this opening's own payer, never "this kind" of an unnamed buyer.
+    asks = asks.map((a) => (a.field === 'buyerVolume' ? { ...a, ask: buyerVolumeAsk(opportunity.payer) } : a));
     const moves = movesOf.get(one.opportunityId) ?? [];
     // The question keeps its method and gains the figure the transaction must hit, so the answer is read against the goal.
     asks = asks.map((a) => {
       const move = moves.find((one) => one.field === a.field);
       return move ? { ...a, ask: `${a.ask} For this to matter to the goal: ${move.mustHit}.` } : a;
     });
-    const opportunity = await getOpportunity(one.opportunityId);
-    if (!opportunity) continue;
     // Instruction fidelity (release 03): this goal's own terms decide whether its research may ask about an opening.
     if (input.goalId) {
       const { goalTermsRefusal, recordGoalTermsRefusal } = await import('../research/researchOperation.ts');
@@ -675,12 +707,29 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
 }
 
 /**
- * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * True when finished research holds a claim the application pass could still put on the card: the same claims
+ * `assessResearch` (cash/answers.ts) counts as support, over every attempt the question's idea launched.
+ */
+async function holdsApplicableClaim(candidateId: string): Promise<boolean> {
+  const rounds = (await missionsForRounds([candidateId])).get(candidateId);
+  for (const id of rounds?.orchestrationIds ?? []) {
+    if ((await citableClaims(id)).some((claim) => claim.sourceUrl !== null && claim.claimType !== 'NEGATIVE_EXISTENCE')) return true;
+  }
+  return false;
+}
+
+/**
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
+ *
+ * A DONE mission whose findings could answer the question is the application pass's (`applyResearchAnswers`) and is never
+ * re-asked from here, so a handoff that broke stays visible. One that found nothing usable has no such owner: the pass
+ * reports NO_SUPPORT and leaves the question OPEN, and reading that as "with the application pass" kept the question
+ * waiting for ever with its other methods untried (ORIGINATED:UNMET_NEED:field-buyervolume).
  */
 async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
+  if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
+  if (ending.missionDone && (await holdsApplicableClaim(candidateId!))) return null;
   return { reason: ending.reason };
 }
