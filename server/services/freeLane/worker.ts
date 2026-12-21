@@ -3142,6 +3142,10 @@ const CLAIM_WINDOW = 56;
  * arrives afterwards reads again, so no answer is staler than the read itself,
  * and the number of these reads no longer grows with the number of slots
  * waiting on a slow database (which is exactly when they overlap).
+ *
+ * Because every waiter receives the very same object, the answers are typed
+ * read-only (`ReadonlyMap`, `readonly string[]`) and the packet list is frozen:
+ * a caller that mutated its answer would silently change every other slot's.
  */
 const queueReadsInFlight = new Map<string, Promise<unknown>>();
 function sharedQueueRead<T>(key: string, read: () => Promise<T>): Promise<T> {
@@ -3161,12 +3165,12 @@ export function resetSharedQueueReads(): void {
 
 const scopeKey = (values: readonly string[]): string => JSON.stringify([...new Set(values)].sort());
 
-/** The work types with at least one claimable row in these projects. */
-export function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
+/** The work types with at least one claimable row in these projects; one answer shared by every concurrent caller. */
+export function waitingTypes(projectIds: string[]): Promise<ReadonlyMap<string, number>> {
   return sharedQueueRead(`types:${scopeKey(projectIds)}`, () => readWaitingTypes(projectIds));
 }
 
-async function readWaitingTypes(projectIds: string[]): Promise<Map<string, number>> {
+async function readWaitingTypes(projectIds: string[]): Promise<ReadonlyMap<string, number>> {
   const now = queueNow();
   const rows = await getDb().all<{ work_type: string; top: number | string }>(
     `SELECT work_type, MAX(priority) AS top FROM work_items
@@ -3198,11 +3202,11 @@ export function asksByPriority(
 }
 
 /** Packets holding claimable rows of these types, best priority first, bounded; shared while in flight. */
-export function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
+export function waitingPackets(projectIds: string[], types: readonly string[]): Promise<readonly string[]> {
   return sharedQueueRead(`packets:${scopeKey(projectIds)}:${scopeKey(types)}`, () => readWaitingPackets(projectIds, types));
 }
 
-async function readWaitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
+async function readWaitingPackets(projectIds: string[], types: readonly string[]): Promise<readonly string[]> {
   const now = queueNow();
   const tier = await liveGoalWorkItemClause();
   // Each project's best packet before any project's second, as the claim scan orders rows (`claimWork`).
@@ -3217,9 +3221,9 @@ async function readWaitingPackets(projectIds: string[], types: readonly string[]
       ORDER BY MAX(priority) DESC, live, MIN(available_at), orchestration_id LIMIT 50`,
     [...tier.params, now, now, ...projectIds, ...types],
   );
-  return packetsByAllocation(
+  return Object.freeze(packetsByAllocation(
     rows.map((row) => ({ id: row.orchestration_id, top: Number(row.top) - Number(row.live) / 2, shift: 0, projectId: row.project_id, oldest: row.oldest })),
-  ).slice(0, 10);
+  ).slice(0, 10));
 }
 
 /**

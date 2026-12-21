@@ -103,6 +103,30 @@ describe('the free lane\'s per-turn queue reads under a contended database', () 
     for (const answer of answers) expect(answer).toEqual(answers[0]);
   });
 
+  it('hands every concurrent caller an answer it cannot mutate, so one slot cannot corrupt another\'s', async () => {
+    await queue(2);
+    const [types, alsoTypes] = await Promise.all([waitingTypes([play.project.id]), waitingTypes([play.project.id])]);
+    // One shared object per scope: the sharing is the point, so mutation must be refused.
+    expect(alsoTypes).toBe(types);
+    // @ts-expect-error — the shared answer is a ReadonlyMap; a caller may not set on it.
+    expect(typeof types.set).toBe('function');
+    // @ts-expect-error — nor delete from it.
+    void types.delete;
+    // @ts-expect-error — nor clear it.
+    void types.clear;
+    const [packets, alsoPackets] = await Promise.all([
+      waitingPackets([play.project.id], ['RESEARCH_FRAGMENT']),
+      waitingPackets([play.project.id], ['RESEARCH_FRAGMENT']),
+    ]);
+    expect(alsoPackets).toBe(packets);
+    // @ts-expect-error — the shared packet list is readonly string[]; a caller may not push.
+    void packets.push;
+    // And at run time the list is frozen, so even an untyped caller cannot change it under another slot.
+    expect(Object.isFrozen(packets)).toBe(true);
+    expect(() => (packets as string[]).push('orc_injected')).toThrow(TypeError);
+    expect(alsoPackets).not.toContain('orc_injected');
+  });
+
   it('lets a failed read fail its waiters and reads afresh on the next turn', async () => {
     await queue(1);
     const db = getDb();
