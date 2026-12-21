@@ -3146,6 +3146,17 @@ const CLAIM_WINDOW = 56;
  * Because every waiter receives the very same object, the answers are typed
  * read-only (`ReadonlyMap`, `readonly string[]`) and the packet list is frozen:
  * a caller that mutated its answer would silently change every other slot's.
+ *
+ * What a test can and cannot check (review repair-F1). The tests in
+ * `tests/freeLaneSharedQueueReads.test.ts` assert the bounds this code owns:
+ * one aggregate per scope per turn whatever the slot count, at most one such
+ * aggregate holding a pool connection at a time, and an answer that follows the
+ * backlog as it drains. The outcome the deficiency names — the backlog below
+ * 100 within 7 days, a median release latency of at most 35 minutes, and no
+ * service-level impact elsewhere — is a production reading. It is judged by the
+ * improvement loop's measurement after deploy (OWNER_INTERVENTIONS_PER_DAY, 12 h
+ * after against 12 h before, and the operator's re-read of the goal), and
+ * passing `test:impacted` is never evidence that it was met.
  */
 const queueReadsInFlight = new Map<string, Promise<unknown>>();
 function sharedQueueRead<T>(key: string, read: () => Promise<T>): Promise<T> {

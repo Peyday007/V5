@@ -145,3 +145,67 @@ describe('the free lane\'s per-turn queue reads under a contended database', () 
     expect((await waitingTypes([play.project.id])).size).toBe(1);
   });
 });
+
+/**
+ * Review repair-F1: the outcome (backlog < 100 in 7 days, median release
+ * latency ≤ 35 min, no SLA impact) is measured in production by the
+ * improvement loop, not here. What this test asserts is the bound the code
+ * owns on the way there: across a whole drain of a backlog by K concurrent
+ * slots on a slow database, the lane's per-turn aggregate puts one read — not
+ * K — on the pool each turn, never holds more than one pool connection for it
+ * at once (the connections other services and the claims themselves need),
+ * and every turn's answer follows the backlog down to empty.
+ */
+describe('the free lane\'s queue reads across a backlog drain on a contended database', () => {
+  it('puts one aggregate per turn on the pool, holds at most one connection for it, and tracks the backlog to empty', async () => {
+    const { cancelWork } = await import('../server/repos/workQueue.ts');
+    const BACKLOG = 36;
+    const K = 12;
+    const ids: string[] = [];
+    for (let i = 0; i < BACKLOG; i += 1) {
+      ids.push((await enqueueWork({ projectId: play.project.id, workType: 'RESEARCH_FRAGMENT', priority: 5, createdByType: 'SYSTEM' })).id);
+    }
+    const db = getDb();
+    const original = db.all.bind(db);
+    let reads = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    vi.spyOn(db, 'all').mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (!isTypesAggregate(sql)) return original(sql, params as never);
+      reads += 1;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        // A contended database: the aggregate is slow enough that every slot's turn overlaps it.
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return await original(sql, params as never);
+      } finally {
+        inFlight -= 1;
+      }
+    }) as typeof db.all);
+
+    let turns = 0;
+    let remaining = BACKLOG;
+    while (true) {
+      turns += 1;
+      const answers = await Promise.all(Array.from({ length: K }, () => waitingTypes([play.project.id])));
+      // Every slot sees the same, current answer for this turn.
+      for (const answer of answers) expect(answer).toBe(answers[0]);
+      if (remaining === 0) {
+        expect(answers[0]!.size).toBe(0);
+        break;
+      }
+      expect(answers[0]!.get('RESEARCH_FRAGMENT')).toBe(5);
+      // Each slot takes one item this turn: the backlog falls by K.
+      for (const id of ids.splice(0, K)) await cancelWork(id, 'drained by a slot (test)');
+      remaining = ids.length;
+      expect(turns).toBeLessThanOrEqual(BACKLOG / K + 1);
+    }
+
+    // BACKLOG / K turns to drain plus the turn that sees it empty.
+    expect(turns).toBe(BACKLOG / K + 1);
+    // Before the shared read this was K per turn (K * turns in all).
+    expect(reads).toBe(turns);
+    expect(maxInFlight).toBe(1);
+  });
+});
