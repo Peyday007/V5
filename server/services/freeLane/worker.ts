@@ -3125,8 +3125,63 @@ export function claimAsks(
 /** Rows one claim reads in all (8 + 16 + 32): a claim that declined this many saw no more. */
 const CLAIM_WINDOW = 56;
 
-/** The work types with at least one claimable row in these projects. */
-async function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
+/**
+ * Queue aggregates the slots read on every turn, shared while one is in flight
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:1e461e1624b12a9e).
+ *
+ * Every slot of every model runs `takeOne` twice a turn (its own roles, then
+ * spillover), and each began with `waitingTypes` — a GROUP BY over every
+ * claimable `work_items` row — and, on a fully declined window,
+ * `waitingPackets`, another. With 8,300+ rows queued that was two full-queue
+ * aggregates per slot per turn on the workload pool the claims themselves
+ * need; the pool saturated, the controller halved the lane (`readPressure`),
+ * and the backlog grew. Both reads only decide which asks a take issues —
+ * `claimWork` stays the atomic owner of every claim — so concurrent callers
+ * with the same scope now await the one read already running instead of
+ * issuing their own. Nothing is kept once the read settles: a caller that
+ * arrives afterwards reads again, so no answer is staler than the read itself,
+ * and the number of these reads no longer grows with the number of slots
+ * waiting on a slow database (which is exactly when they overlap).
+ *
+ * Because every waiter receives the very same object, the answers are typed
+ * read-only (`ReadonlyMap`, `readonly string[]`) and the packet list is frozen:
+ * a caller that mutated its answer would silently change every other slot's.
+ *
+ * What a test can and cannot check (review repair-F1). The tests in
+ * `tests/freeLaneSharedQueueReads.test.ts` assert the bounds this code owns:
+ * one aggregate per scope per turn whatever the slot count, at most one such
+ * aggregate holding a pool connection at a time, and an answer that follows the
+ * backlog as it drains. The outcome the deficiency names — the backlog below
+ * 100 within 7 days, a median release latency of at most 35 minutes, and no
+ * service-level impact elsewhere — is a production reading. It is judged by the
+ * improvement loop's measurement after deploy (OWNER_INTERVENTIONS_PER_DAY, 12 h
+ * after against 12 h before, and the operator's re-read of the goal), and
+ * passing `test:impacted` is never evidence that it was met.
+ */
+const queueReadsInFlight = new Map<string, Promise<unknown>>();
+function sharedQueueRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const running = queueReadsInFlight.get(key);
+  if (running) return running as Promise<T>;
+  const started = read().finally(() => {
+    if (queueReadsInFlight.get(key) === started) queueReadsInFlight.delete(key);
+  });
+  queueReadsInFlight.set(key, started);
+  return started;
+}
+
+/** Forget any shared queue read in flight, so the next caller reads afresh (tests). */
+export function resetSharedQueueReads(): void {
+  queueReadsInFlight.clear();
+}
+
+const scopeKey = (values: readonly string[]): string => JSON.stringify([...new Set(values)].sort());
+
+/** The work types with at least one claimable row in these projects; one answer shared by every concurrent caller. */
+export function waitingTypes(projectIds: string[]): Promise<ReadonlyMap<string, number>> {
+  return sharedQueueRead(`types:${scopeKey(projectIds)}`, () => readWaitingTypes(projectIds));
+}
+
+async function readWaitingTypes(projectIds: string[]): Promise<ReadonlyMap<string, number>> {
   const now = queueNow();
   const rows = await getDb().all<{ work_type: string; top: number | string }>(
     `SELECT work_type, MAX(priority) AS top FROM work_items
@@ -3157,8 +3212,12 @@ export function asksByPriority(
     .map((one) => one.types);
 }
 
-/** Packets holding claimable rows of these types, best priority first, bounded. */
-async function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
+/** Packets holding claimable rows of these types, best priority first, bounded; shared while in flight. */
+export function waitingPackets(projectIds: string[], types: readonly string[]): Promise<readonly string[]> {
+  return sharedQueueRead(`packets:${scopeKey(projectIds)}:${scopeKey(types)}`, () => readWaitingPackets(projectIds, types));
+}
+
+async function readWaitingPackets(projectIds: string[], types: readonly string[]): Promise<readonly string[]> {
   const now = queueNow();
   const tier = await liveGoalWorkItemClause();
   // Each project's best packet before any project's second, as the claim scan orders rows (`claimWork`).
@@ -3173,9 +3232,9 @@ async function waitingPackets(projectIds: string[], types: readonly string[]): P
       ORDER BY MAX(priority) DESC, live, MIN(available_at), orchestration_id LIMIT 50`,
     [...tier.params, now, now, ...projectIds, ...types],
   );
-  return packetsByAllocation(
+  return Object.freeze(packetsByAllocation(
     rows.map((row) => ({ id: row.orchestration_id, top: Number(row.top) - Number(row.live) / 2, shift: 0, projectId: row.project_id, oldest: row.oldest })),
-  ).slice(0, 10);
+  ).slice(0, 10));
 }
 
 /**
