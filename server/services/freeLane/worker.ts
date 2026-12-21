@@ -3125,8 +3125,48 @@ export function claimAsks(
 /** Rows one claim reads in all (8 + 16 + 32): a claim that declined this many saw no more. */
 const CLAIM_WINDOW = 56;
 
+/**
+ * Queue aggregates the slots read on every turn, shared while one is in flight
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:1e461e1624b12a9e).
+ *
+ * Every slot of every model runs `takeOne` twice a turn (its own roles, then
+ * spillover), and each began with `waitingTypes` — a GROUP BY over every
+ * claimable `work_items` row — and, on a fully declined window,
+ * `waitingPackets`, another. With 8,300+ rows queued that was two full-queue
+ * aggregates per slot per turn on the workload pool the claims themselves
+ * need; the pool saturated, the controller halved the lane (`readPressure`),
+ * and the backlog grew. Both reads only decide which asks a take issues —
+ * `claimWork` stays the atomic owner of every claim — so concurrent callers
+ * with the same scope now await the one read already running instead of
+ * issuing their own. Nothing is kept once the read settles: a caller that
+ * arrives afterwards reads again, so no answer is staler than the read itself,
+ * and the number of these reads no longer grows with the number of slots
+ * waiting on a slow database (which is exactly when they overlap).
+ */
+const queueReadsInFlight = new Map<string, Promise<unknown>>();
+function sharedQueueRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const running = queueReadsInFlight.get(key);
+  if (running) return running as Promise<T>;
+  const started = read().finally(() => {
+    if (queueReadsInFlight.get(key) === started) queueReadsInFlight.delete(key);
+  });
+  queueReadsInFlight.set(key, started);
+  return started;
+}
+
+/** Forget any shared queue read in flight, so the next caller reads afresh (tests). */
+export function resetSharedQueueReads(): void {
+  queueReadsInFlight.clear();
+}
+
+const scopeKey = (values: readonly string[]): string => JSON.stringify([...new Set(values)].sort());
+
 /** The work types with at least one claimable row in these projects. */
-async function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
+export function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
+  return sharedQueueRead(`types:${scopeKey(projectIds)}`, () => readWaitingTypes(projectIds));
+}
+
+async function readWaitingTypes(projectIds: string[]): Promise<Map<string, number>> {
   const now = queueNow();
   const rows = await getDb().all<{ work_type: string; top: number | string }>(
     `SELECT work_type, MAX(priority) AS top FROM work_items
@@ -3157,8 +3197,12 @@ export function asksByPriority(
     .map((one) => one.types);
 }
 
-/** Packets holding claimable rows of these types, best priority first, bounded. */
-async function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
+/** Packets holding claimable rows of these types, best priority first, bounded; shared while in flight. */
+export function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
+  return sharedQueueRead(`packets:${scopeKey(projectIds)}:${scopeKey(types)}`, () => readWaitingPackets(projectIds, types));
+}
+
+async function readWaitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
   const now = queueNow();
   const tier = await liveGoalWorkItemClause();
   // Each project's best packet before any project's second, as the claim scan orders rows (`claimWork`).
