@@ -3123,7 +3123,7 @@ export function claimAsks(
 }
 
 /** Rows one claim reads in all (8 + 16 + 32): a claim that declined this many saw no more. */
-const CLAIM_WINDOW = 56;
+export const CLAIM_WINDOW = 56;
 
 /**
  * Queue aggregates the slots read on every turn, shared while one is in flight
@@ -3161,6 +3161,7 @@ function sharedQueueRead<T>(key: string, read: () => Promise<T>): Promise<T> {
 /** Forget any shared queue read in flight, so the next caller reads afresh (tests). */
 export function resetSharedQueueReads(): void {
   queueReadsInFlight.clear();
+  resetExhaustedAsks();
 }
 
 const scopeKey = (values: readonly string[]): string => JSON.stringify([...new Set(values)].sort());
@@ -3179,6 +3180,94 @@ async function readWaitingTypes(projectIds: string[]): Promise<ReadonlyMap<strin
     [now, now, ...projectIds],
   );
   return new Map(rows.map((row) => [row.work_type, Number(row.top)]));
+}
+
+/**
+ * Claim windows a slot already found exhausted, shared by every slot of the
+ * same worker (OPERATOR:RECURRING_OPERATIONAL_FAILURE:1e461e1624b12a9e, review F2).
+ *
+ * Coalescing the two aggregates did not touch the claim scans themselves. Every
+ * slot of a model asks the same asks for the same worker, and with 8,300+ rows
+ * queued the head of each ask is mostly work this worker declines, so each ask
+ * read its whole window (`CLAIM_WINDOW`, three pages) and then fanned out once
+ * per waiting packet, up to ten more windows — per slot, per turn. Every
+ * sibling slot repeated the identical exhausted scan moments later and got the
+ * identical answer.
+ *
+ * An ask that declined a full window and claimed nothing (its packet fan-out
+ * included) is now recorded under its worker, own-roles or spillover, scope, types and packet, with the
+ * queue fingerprint it saw: each asked type's top priority (the turn's own
+ * `waitingTypes` read) and its claimable count (`waitingCount`, one
+ * aggregate shared by every concurrent caller and read only when a window is
+ * remembered or checked), so work queued, cancelled, claimed or released
+ * behind it is asked for at once. A sibling slot's same take skips that ask while the fingerprint is unchanged, nothing the lane
+ * holds in memory that bears on admission has changed (`laneEpoch`: route
+ * outcomes, fitness, a fragment slot returned), and at most `EXHAUSTED_ASK_MS`
+ * has passed. Only the adaptive pool's sibling slots share a window
+ * (`TakeInput.slot`): the slot that found it exhausted always scans again on
+ * its own next turn, so a change no fingerprint sees (a grant, a mission, an
+ * operator switch) reaches that slot at once and its siblings within
+ * `EXHAUSTED_ASK_MS`, and a direct caller of `takeOne` is never skipped. A sibling asking while that scan is still running waits
+ * for it rather than reading the same window beside it. Only full windows are
+ * remembered: a small queue costs little to rescan and is where a refusal is
+ * most likely to clear by a change the fingerprint cannot see. `claimWork`
+ * remains the atomic owner of every claim; this only decides whether to ask.
+ */
+export const EXHAUSTED_ASK_MS = 15_000;
+const exhaustedAsks = new Map<string, { at: number; fingerprint: string; epoch: number; slot: string }>();
+const exhaustingAsks = new Map<string, Promise<void>>();
+let laneEpoch = 0;
+const claimScans = { scans: 0, skippedExhausted: 0, joinedInFlight: 0 };
+
+/** Something in memory that bears on admission changed: no remembered exhausted window still holds. */
+function laneChanged(): void {
+  laneEpoch += 1;
+  exhaustedAsks.clear();
+}
+
+async function askFingerprint(waiting: ReadonlyMap<string, number>, projectIds: string[], types: readonly string[]): Promise<string> {
+  const counts = await waitingCount(projectIds, types);
+  return [...types].sort().map((type) => `${type}:${waiting.get(type) ?? '-'}:${counts.get(type) ?? 0}`).join('|');
+}
+
+/** Claimable rows of each of these types in these projects; one answer shared by every concurrent caller. */
+export function waitingCount(projectIds: string[], types: readonly string[]): Promise<ReadonlyMap<string, number>> {
+  return sharedQueueRead(`count:${scopeKey(projectIds)}:${scopeKey(types)}`, async () => {
+    const now = queueNow();
+    const rows = await getDb().all<{ work_type: string; n: number | string }>(
+      `SELECT work_type, COUNT(*) AS n FROM work_items
+        WHERE ${CLAIMABLE_SQL} AND project_id IN (${projectIds.map(() => '?').join(', ')})
+          AND work_type IN (${types.map(() => '?').join(', ')})
+        GROUP BY work_type`,
+      [now, now, ...projectIds, ...types],
+    );
+    return new Map(rows.map((row) => [row.work_type, Number(row.n)]));
+  });
+}
+
+async function exhaustedNow(key: string, slot: string, fingerprint: () => Promise<string>): Promise<boolean> {
+  const seen = exhaustedAsks.get(key);
+  // The slot that found the window exhausted always reads it again on its own next turn.
+  if (!seen || seen.slot === slot) return false;
+  if (seen.epoch !== laneEpoch || Date.now() - seen.at >= EXHAUSTED_ASK_MS || seen.fingerprint !== await fingerprint()) {
+    if (exhaustedAsks.get(key) === seen) exhaustedAsks.delete(key);
+    return false;
+  }
+  return true;
+}
+
+/** Claim scans the lane issued, and the exhausted ones it did not repeat (measured, not assumed). */
+export function claimScanReadings(): { scans: number; skippedExhausted: number; joinedInFlight: number } {
+  return { ...claimScans };
+}
+
+/** Forget every remembered exhausted window and zero the scan counts (tests). */
+export function resetExhaustedAsks(): void {
+  laneChanged();
+  exhaustingAsks.clear();
+  claimScans.scans = 0;
+  claimScans.skippedExhausted = 0;
+  claimScans.joinedInFlight = 0;
 }
 
 /**
@@ -3354,6 +3443,12 @@ export interface TakeInput {
   config: LaneConfig;
   /** Take a job whose role prefers the other model, when that model is saturated. */
   spillover?: boolean;
+  /**
+   * The adaptive pool's slot taking this turn (`capacity.ts`). Only a slot's
+   * siblings share its exhausted claim windows (`exhaustedAsks`); a caller
+   * without one always scans.
+   */
+  slot?: string;
   /** How often the held lease is renewed while the item is worked. Tests shorten it. */
   heartbeatMs?: number;
   /** Source-reader seams, for testing the system discovery lane without going on the network. */
@@ -3686,6 +3781,7 @@ const routeRestored = new Set<string>();
 
 /** Tests: forget every route's health. */
 export function resetRouteHealth(): void {
+  laneChanged();
   routeHealth.clear();
   routeWindow.clear();
   routeRestored.clear();
@@ -3795,6 +3891,14 @@ export function takeRouteProbe(model: string, now = Date.now()): void {
  * one. A route that did not answer is counted, with its cause. Returns whether the route is open.
  */
 export function recordRouteOutcome(model: string, outcome: { ok: boolean; why?: string }, now = Date.now()): boolean {
+  const heldBefore = (routeHealth.get(model)?.failures ?? 0) >= ROUTE_FAILURE_LIMIT;
+  const result = recordRouteOutcomeNow(model, outcome, now);
+  // A route held or released changes which rows this lane admits: remembered exhausted windows no longer hold.
+  if (heldBefore !== ((routeHealth.get(model)?.failures ?? 0) >= ROUTE_FAILURE_LIMIT)) laneChanged();
+  return result;
+}
+
+function recordRouteOutcomeNow(model: string, outcome: { ok: boolean; why?: string }, now: number): boolean {
   if (outcome.ok) {
     noteRouteCall(model, { at: now, ok: true, cause: null });
     if (!routeWindowFailing(model, now)) {
@@ -3953,6 +4057,8 @@ function releaseFragmentSlot(slot: FragmentSlot): void {
   if (!slot.held) return;
   slot.held = false;
   fragmentsInFlight = Math.max(0, fragmentsInFlight - 1);
+  // Room for a fragment again: a window declined for search capacity may now admit one.
+  laneChanged();
   standingFragmentOpportunity?.changed();
 }
 
@@ -4385,9 +4491,47 @@ async function takeOneWith(
     }
     return admitted;
   };
+  // Set once this turn's `waitingTypes` has been read; an ask before then is never remembered.
+  let turnWaiting: ReadonlyMap<string, number> | null = null;
   const ask = async (
     types: FreeLaneWorkType[], orchestrationId: string | null, standingMode?: 'spillover' | 'preferred', replacementId?: string,
   ): Promise<ClaimedWork | undefined> => {
+    const slot = input.slot;
+    if (standingMode !== undefined || replacementId !== undefined || !turnWaiting || slot === undefined) {
+      return (await askOnce(types, orchestrationId, standingMode, replacementId)).claimed;
+    }
+    // Spillover admits what an own-roles take declines by role, so the two never share a window.
+    const key = JSON.stringify([worker.workerId, worker.model, input.spillover === true, scopeKey(projectIds), scopeKey(types), orchestrationId]);
+    const waitingNow = turnWaiting;
+    const fingerprint = () => askFingerprint(waitingNow, projectIds, types);
+    const running = exhaustingAsks.get(key);
+    if (running) {
+      claimScans.joinedInFlight += 1;
+      await running;
+    }
+    if (await exhaustedNow(key, slot, fingerprint)) {
+      claimScans.skippedExhausted += 1;
+      return undefined;
+    }
+    const epoch = laneEpoch;
+    let settle!: () => void;
+    const mine = new Promise<void>((resolve) => { settle = resolve; });
+    if (!exhaustingAsks.has(key)) exhaustingAsks.set(key, mine);
+    try {
+      const outcome = await askOnce(types, orchestrationId);
+      if (!outcome.claimed && outcome.fullWindow && epoch === laneEpoch) {
+        // Read after the scan: a row queued while it ran is counted unseen, and waits at most EXHAUSTED_ASK_MS.
+        exhaustedAsks.set(key, { at: Date.now(), fingerprint: await fingerprint(), epoch, slot });
+      }
+      return outcome.claimed;
+    } finally {
+      if (exhaustingAsks.get(key) === mine) exhaustingAsks.delete(key);
+      settle();
+    }
+  };
+  const askOnce = async (
+    types: FreeLaneWorkType[], orchestrationId: string | null, standingMode?: 'spillover' | 'preferred', replacementId?: string,
+  ): Promise<{ claimed: ClaimedWork | undefined; fullWindow: boolean }> => {
     const standingOnly = standingMode !== undefined;
     let declined = 0;
     let producerRefusals = 0;
@@ -4433,19 +4577,20 @@ async function takeOneWith(
           if (standingOnly) reading.meter.standingOnlyVerifyScans += 1;
         }
       }
+      claimScans.scans += 1;
       const result = await claim(excludeResearchProducer);
       if (reading && verifying) reading.meter.verifyScansCompleted += 1;
       return result;
     };
     const [claimed] = await scan(standingOnly);
-    if (claimed || standingOnly) return claimed;
+    if (claimed || standingOnly) return { claimed, fullWindow: false };
     // A full window of immutable lineage refusals can hide a verifier across
     // every ordinary packet fallback. Repeat the same rank over eligible
     // principals once, only for that saturated class and worker.
     if (orchestrationId === null && types.length === 1 && types[0] === 'RESEARCH_VERIFY' &&
         producerRefusals === CLAIM_WINDOW && declined === CLAIM_WINDOW) {
       const [independent] = await scan(true);
-      if (independent) return independent;
+      if (independent) return { claimed: independent, fullWindow: false };
     }
     // A window the lane declined end to end may hide claimable rows of the same
     // type behind it (e.g. the other role's audits). Ask once per packet holding
@@ -4453,14 +4598,15 @@ async function takeOneWith(
     if (orchestrationId === null && declined >= CLAIM_WINDOW) {
       for (const id of await waitingPackets(projectIds, types)) {
         const inPacket = await ask(types, id);
-        if (inPacket) return inPacket;
+        if (inPacket) return { claimed: inPacket, fullWindow: false };
       }
     }
-    return undefined;
+    return { claimed: undefined, fullWindow: declined >= CLAIM_WINDOW };
   };
   // Only types that have claimable rows are asked for: each ask is a bounded scan.
   if (reading) reading.turn.stage = 'WAITING_TYPES';
   const waiting = await waitingTypes(projectIds);
+  turnWaiting = waiting;
   if (reading) {
     reading.turn.waitingVerifyPriority = waiting.get('RESEARCH_VERIFY') ?? null;
     reading.turn.stage = 'ALLOCATION';

@@ -12,8 +12,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
+import { createBin } from '../server/repos/bins.ts';
 import { enqueueWork } from '../server/repos/workQueue.ts';
-import { resetSharedQueueReads, waitingPackets, waitingTypes } from '../server/services/freeLane/worker.ts';
+import {
+  CLAIM_WINDOW, claimScanReadings, ensureFreeWorkers, EXHAUSTED_ASK_MS, resetFreeLaneMemberships, resetRouteHealth,
+  resetSharedQueueReads, takeOne, waitingPackets, waitingTypes,
+} from '../server/services/freeLane/worker.ts';
+import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 import { freshProject, type TestProject } from './helpers.ts';
 
 let play: TestProject;
@@ -143,5 +148,138 @@ describe('the free lane\'s per-turn queue reads under a contended database', () 
     expect(a.status).toBe('rejected');
     expect(b.status).toBe('rejected');
     expect((await waitingTypes([play.project.id])).size).toBe(1);
+  });
+});
+
+/*
+ * Review F2: coalescing the aggregates did not touch the claim scans. Every
+ * slot of a model asks the same asks for the same worker, and the head of the
+ * queue is mostly work that worker declines — here the other worker's audits,
+ * which a slot asks for by type and refuses by role — so each slot read the
+ * whole window (`CLAIM_WINDOW`, three pages) and got the same nothing. These
+ * tests count the claim scans the lane issues (`claimScanReadings`).
+ */
+describe('the free lane\'s claim scans over a window its worker declines end to end', () => {
+  const CONFIG: LaneConfig = { url: 'http://lane.test/v1', key: null, models: ['brain-a', 'brain-b'], dailyBudget: 100, timeoutMs: 1000 };
+  const never: Completer = async () => { throw new Error('no model call is expected: nothing is admitted'); };
+
+  /** Audits whose role belongs to the other worker (`workerFor`): offered to worker 0 by type, declined by role. */
+  async function othersAudits(n: number, priority = 5): Promise<void> {
+    for (let i = 0; i < n; i += 1) {
+      await enqueueWork({ projectId: play.project.id, workType: 'RESEARCH_AUDIT', priority, payload: { role: 'PRIMARY' }, createdByType: 'SYSTEM' });
+    }
+  }
+
+  async function lane() {
+    // The lane serves a project through an open research bin in it (`ensureMemberships`).
+    const title = 'Claim-scan fixture';
+    await createBin({
+      projectId: play.project.id, kind: 'RESEARCH_PACKET', title, objective: title,
+      manifest: {
+        objective: title, why: 'test', lineage: { projectId: play.project.id, layerId: null, goal: title, orchestrationId: null },
+        units: [], acceptableSources: [], excludedSources: [], evidence: [], outputs: [], authorizedActions: [],
+        prohibitedActions: [], budgetUnits: 1, retry: { maxAttempts: 3, backoffSeconds: 60 }, stoppingConditions: [],
+      },
+      completionContract: 'RESEARCH_PACKET_V1', createdByType: 'SYSTEM', createdById: 'test', ready: true,
+    });
+    resetFreeLaneMemberships();
+    const workers = await ensureFreeWorkers(CONFIG);
+    const turn = (slot: string | undefined = 'slot#0') => takeOne({
+      workers, worker: workers[0]!, index: 0, completer: never, slot,
+      fetchSource: async () => { throw new Error('no fetch expected'); }, search: async () => [], config: CONFIG,
+    });
+    return { turn };
+  }
+
+  it('scans an exhausted window once for K concurrent slots of one worker, not K times, and none of them claims', async () => {
+    await othersAudits(CLAIM_WINDOW + 4);
+    const { turn } = await lane();
+    const K = 6;
+    const results = await Promise.all(Array.from({ length: K }, (_, k) => turn(`slot#${k}`)));
+    for (const result of results) expect(result.claimed).toBeNull();
+    // Before the change every slot read the same declined window: scans === K.
+    expect(claimScanReadings().scans).toBe(1);
+    expect(claimScanReadings().skippedExhausted).toBe(K - 1);
+    // Sibling slots that come after it, inside the window, do not read it again either…
+    await turn('slot#7');
+    await turn('slot#8');
+    expect(claimScanReadings().scans).toBe(1);
+  });
+
+  it('always lets the slot that found the window exhausted read it again, and never skips a caller with no slot', async () => {
+    await othersAudits(CLAIM_WINDOW + 4);
+    const { turn } = await lane();
+    await turn('slot#0');
+    await turn('slot#0');
+    expect(claimScanReadings()).toMatchObject({ scans: 2, skippedExhausted: 0 });
+    await turn(undefined);
+    expect(claimScanReadings()).toMatchObject({ scans: 3, skippedExhausted: 0 });
+  });
+
+  it('scans again as soon as more important work of the asked type is waiting', async () => {
+    await othersAudits(CLAIM_WINDOW + 4);
+    const { turn } = await lane();
+    await turn('slot#0');
+    expect(claimScanReadings().scans).toBe(1);
+    await turn('slot#1');
+    expect(claimScanReadings()).toMatchObject({ scans: 1, skippedExhausted: 1 });
+    // A more important row of the asked type: the fingerprint (top priority) moved.
+    await othersAudits(1, 9);
+    await turn('slot#1');
+    expect(claimScanReadings().scans).toBe(2);
+    // A row of the same priority queued, or one cancelled: the claimable count moved.
+    await othersAudits(1);
+    await turn('slot#2');
+    expect(claimScanReadings().scans).toBe(3);
+    await getDb().run(
+      "UPDATE work_items SET state = 'CANCELLED' WHERE id = (SELECT id FROM work_items WHERE project_id = ? AND work_type = 'RESEARCH_AUDIT' AND priority = 5 LIMIT 1)",
+      [play.project.id],
+    );
+    await turn('slot#3');
+    expect(claimScanReadings().scans).toBe(4);
+  });
+
+  it('lets a sibling scan again once the remembered window is older than EXHAUSTED_ASK_MS', async () => {
+    await othersAudits(CLAIM_WINDOW + 4);
+    const { turn } = await lane();
+    await turn('slot#0');
+    const actual = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(actual + EXHAUSTED_ASK_MS);
+    await turn('slot#1');
+    expect(claimScanReadings().scans).toBe(2);
+  });
+
+  it('scans again when admission state the lane holds in memory changes (route health)', async () => {
+    await othersAudits(CLAIM_WINDOW + 4);
+    const { turn } = await lane();
+    await turn('slot#0');
+    resetRouteHealth();
+    await turn('slot#1');
+    expect(claimScanReadings().scans).toBe(2);
+  });
+
+  it('does not let an own-roles window stand for a spillover take, which admits the other role', async () => {
+    await othersAudits(CLAIM_WINDOW + 4);
+    resetFreeLaneMemberships();
+    const { turn } = await lane();
+    await turn('slot#0');
+    expect(claimScanReadings().scans).toBe(1);
+    const workers = await ensureFreeWorkers(CONFIG);
+    // Spillover may take the other role's audit, so it must read the window itself (and here it claims).
+    const spill = await takeOne({
+      workers, worker: workers[0]!, index: 0, spillover: true, slot: 'slot#1', completer: never,
+      fetchSource: async () => { throw new Error('no fetch expected'); }, search: async () => [], config: CONFIG,
+    }).catch(() => null);
+    expect(claimScanReadings().skippedExhausted).toBe(0);
+    expect(claimScanReadings().scans).toBeGreaterThanOrEqual(2);
+    void spill;
+  });
+
+  it('never remembers a window that was not full: a short queue is rescanned every turn', async () => {
+    await othersAudits(5);
+    const { turn } = await lane();
+    await turn('slot#0');
+    await turn('slot#1');
+    expect(claimScanReadings()).toMatchObject({ scans: 2, skippedExhausted: 0 });
   });
 });

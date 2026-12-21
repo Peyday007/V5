@@ -686,6 +686,8 @@ async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<voi
         fetchSource: poolOptions.fetchSource ?? ((url: string) => readSource(url, { caller: 'free-lane' })),
         search: poolOptions.search ?? discoverCandidates,
         config,
+        // Sibling slots share a claim window one of them found exhausted (`exhaustedAsks`).
+        slot: `${pool.worker.workerId}#${k}`,
       };
       samplePools();
       pool.busy += 1;
