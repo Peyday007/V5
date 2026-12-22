@@ -6982,14 +6982,36 @@ export function forgetGoalReadings(): void {
  * round is linked to the goal, so the goal's rank reaches the bins it creates.
  * When work queues up the spare is zero and this is exactly the old behaviour.
  */
-async function widenGoalSearch(goalId: string, reading: PlanReading, now: Date, spare: number): Promise<{ asked: number; constructed: number; researched: number; opened: string[] }> {
+/**
+ * `lensOnly`: open the goal's next lens round and nothing else. The between-refresh top-up of a short goal with no
+ * spare surface uses it (review F2 of CAPABILITY:GOAL_PLAN.OPENINGS.SEARCH_WIDENS#3): running the whole widening —
+ * route proposal, constructions, path research — every five minutes for every short goal made the pass's database
+ * work grow with the number of short goals exactly while the fleet was busy (§63). The lens keeps a short goal
+ * searching; the rest still runs on every plan read (at most the half-hour refresh) and on any top-up with spare.
+ */
+async function widenGoalSearch(goalId: string, reading: PlanReading, now: Date, spare: number, options: { lensOnly?: boolean } = {}): Promise<{ asked: number; constructed: number; researched: number; opened: string[] }> {
   const goal = await getWorkstream(goalId);
   if (!goal) return { asked: 0, constructed: 0, researched: 0, opened: [] };
   const opened: string[] = [];
   let asked = 0;
-  const attempts = 1 + spare;
+  const lensOnly = options.lensOnly === true;
+  const attempts = lensOnly ? 1 : 1 + spare;
   // The lane remedies the research allocation applied to this goal (RES-15-5): how its questions are now asked.
   const remedyInstruction = remedyInstructions(await remediesInForce(goal.id));
+  if (lensOnly) {
+    const lens = await openGoalDiscovery({
+      goal,
+      target: reading.target,
+      bestReach: reading.bestReach,
+      heldTitles: reading.considered.map((one) => one.title),
+      diagnosis: [reading.pathways?.structures.searchBrief ?? '', diagnosisInstructions(reading.researchDiagnosis), remedyInstruction].filter(Boolean).join(' '),
+      now: now.toISOString(),
+      liveCap: MAX_LIVE_GOAL_ROUNDS,
+    });
+    if (!lens) return { asked: 0, constructed: 0, researched: 0, opened: [] };
+    await linkWorkstream({ workstreamId: goal.id, kind: 'CANDIDATE', ref: lens.candidateId, relation: 'PURSUES', recordedBy: 'BRAIN', recordedByUserId: null });
+    return { asked: 1, constructed: 0, researched: 0, opened: [lens.candidateId] };
+  }
   /*
    * New mechanisms first (§81): arrangements Brain composed itself from the
    * buyer populations, needs and supply it knows of, decomposed so the round
@@ -7894,20 +7916,27 @@ export async function advanceGoalPlans(
           await recordFloorWidening(id, floor, more);
           continue;
         }
-        // Not due for a re-read; top the search up if the fleet has room for it — never past the deadline (C-10).
+        /*
+         * Not due for a re-read; top the search up — never past the deadline (C-10). A goal short of its plan keeps
+         * searching at its base live cap whether or not the fleet has spare surfaces: spare only raises the cap
+         * (`widenGoalSearch`). Production, 2026-12-13 (CAPABILITY:GOAL_PLAN.OPENINGS.SEARCH_WIDENS, 0 of 20): the
+         * top-up widened only with a spare surface, so a short goal not due for a re-read — inputs unchanged, a
+         * NOT_SUPPORTED goal skipped on the clock, a failed read held back — opened no round while the fleet was busy.
+         * The live cap, each lens's cool-off and the discovery gate still decide inside the openers. With no spare
+         * surface the top-up opens only the next lens round (`lensOnly`, review F2): the full widening per short goal
+         * every five minutes would grow the pass's database work with the number of short goals while busy (§63).
+         */
         const toppedUp = lastTopUp.get(id) ?? 0;
         const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
         if (held?.needsMoreOpenings && !pastDue && now.getTime() - toppedUp >= GOAL_TOP_UP_MS) {
-          const spare = await cashSpareSurfaces(held.target.projectId);
+          const spare = Math.max(0, await cashSpareSurfaces(held.target.projectId));
           if (!mayBegin()) break;
           lastTopUp.set(id, now.getTime());
-          if (spare > 0) {
-            onPhase?.('WIDEN_SEARCH', id);
-            const more = await widenGoalSearch(id, held, now, spare);
-            asked += more.asked;
-            constructed += more.constructed;
-            researched += more.researched;
-          }
+          onPhase?.('WIDEN_SEARCH', id);
+          const more = await widenGoalSearch(id, held, now, spare, { lensOnly: spare === 0 });
+          asked += more.asked;
+          constructed += more.constructed;
+          researched += more.researched;
         }
         continue;
       }
