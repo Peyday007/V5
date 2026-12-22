@@ -408,12 +408,21 @@ export async function researchGoalPaths(input: {
    * began, so nothing was ever asked or asked again.
    */
   let openHere = 0;
+  /*
+   * Asked, and still in a queue that will take it (to be judged, or for a cheap look). It is not being researched, so it
+   * is reported apart, but it is open and whatever is raised next joins the same queue: while that queue stands still,
+   * releasing its place raised another full cap every day. An idea no queue will take is not counted: it is replaced
+   * below, and a cap full of those would stop the very pass that replaces them.
+   */
+  let queuedHere = 0;
   for (const one of open) {
     if (!one.opportunityId || !ids.has(one.opportunityId) || !one.requestKey?.startsWith('question:')) continue;
     // One never handed to an idea in a day holds no place either: nothing is researching it.
     if (!one.candidateId && isStale(one.createdAt, now)) continue;
     if (await researchAlive(one.candidateId, now)) openHere += 1;
+    else if (one.candidateId && (await unstartedIdea(one.candidateId, now))?.waitsFor) queuedHere += 1;
   }
+  const capFull = () => openHere + queuedHere >= questionCap;
 
   /*
    * The questions that could change the next decision first: ways that pay in
@@ -481,7 +490,7 @@ export async function researchGoalPaths(input: {
   if (planned.size) order.sort((a, b) => Number(planned.has(b.opportunityId)) - Number(planned.has(a.opportunityId)));
   for (const one of order) {
     const beingSold = (squeeze && selling.has(one.opportunityId)) || planned.has(one.opportunityId);
-    if ((openings >= openingCap || openHere >= questionCap) && !beingSold) break;
+    if ((openings >= openingCap || capFull()) && !beingSold) break;
     /*
      * Research runs beside a SQUEEZE goal's sales and never ahead of them
      * (owner, 2026-11-06, twice): an opening being sold is still asked what
@@ -558,7 +567,7 @@ export async function researchGoalPaths(input: {
     // next ones unresearched.
     let actedHere = false;
     for (const { field, ask } of asks) {
-      if (openHere >= questionCap && !sold) break;
+      if (capFull() && !sold) break;
       const measured = priority.get(`${one.opportunityId}:${field}`);
       // A sale's demand, price and market size are researched beside it whatever the run ranked them.
       if (measured && measured.decision !== 'RESEARCH_FIRST' && !sold) {
@@ -631,7 +640,7 @@ export async function researchGoalPaths(input: {
           const label = `${one.title.slice(0, 60)} ${field}`;
           waiting = true;
           if (unstarted.waitsFor) {
-            // Ready to launch, it holds its place in the budget as before; still to be judged or looked at, it holds none.
+            // Ready to launch, its opening counts as researched; still to be judged or looked at, only the question cap counts it (`queuedHere`).
             if (await researchAlive(a.candidateId, now)) actedHere = true;
             note(`${label}: not started yet, asked ${a.askedAt}: its idea is ${unstarted.waitsFor}`);
           } else if (input.dryRun) {
@@ -734,7 +743,7 @@ export async function researchGoalPaths(input: {
     }
     if (actedHere) openings += 1;
   }
-  note(`live path questions ${openHere} of ${questionCap}; openings researched ${openings} of ${openingCap}`);
+  note(`live path questions ${openHere} of ${questionCap}; ${queuedHere} more waiting to start; openings researched ${openings} of ${openingCap}`);
   return raised;
 }
 
