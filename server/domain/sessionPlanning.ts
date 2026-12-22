@@ -1816,7 +1816,11 @@ export interface ContinuationFacts {
   revisionId: string | null;
   openings: { opportunityId: string; title: string; weighed: boolean; excludedWhy: string | null; ruledOutBy: string | null; fingerprint: string }[];
   alternatives: { title: string; why: string }[];
-  questions: { needId: string; opportunityId: string | null; field: string; parked: boolean; researchAlive: boolean; occurrence: number; maxAskings: number }[];
+  /**
+   * The goal's open research questions. `researchAlive` false alone means the asking ended; with `notStarted` its idea
+   * still waits in research's queue and no research ever ran on it, so this asking has neither ended nor been spent.
+   */
+  questions: { needId: string; opportunityId: string | null; field: string; parked: boolean; researchAlive: boolean; notStarted?: boolean; occurrence: number; maxAskings: number }[];
   /** Open review and verification items; a stop-review item's subject is `<stopKey>:<round>`. */
   pending: { itemId: string; workType: string; subject: string; stop: boolean }[];
   authority: { kind: string; gap: string; action: string | null; granted: boolean } | null;
@@ -1897,6 +1901,8 @@ export function planningContinuationOf(f: ContinuationFacts): PlanningContinuati
     const resolves = `establish ${q.field}${q.opportunityId ? ` on ${q.opportunityId}` : ''}`;
     if (q.parked) actions.push(settle({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, why: 'an open question no research is running for' }));
     else if (q.researchAlive) actions.push({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, state: 'IN_PROGRESS', why: 'its research is under way', dependency: { kind: 'RESEARCH', ref: q.needId, resumeWhen: `the research on ${q.needId} returns` } });
+    // Never started is not ended, whatever the asking: it keeps its place and its method, so it is never exhausted here.
+    else if (q.notStarted) actions.push({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, state: 'WAITING', why: `its research has not started (asking ${q.occurrence} of ${q.maxAskings}); its idea is still queued`, dependency: { kind: 'RESEARCH', ref: q.needId, resumeWhen: `research starts on ${q.needId}, or path research hands it to research again when no queue will take its idea` } });
     else if (q.occurrence < q.maxAskings) actions.push({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, state: 'WAITING', why: `its research ended without an answer (asking ${q.occurrence} of ${q.maxAskings})`, dependency: { kind: 'RESEARCH', ref: q.needId, resumeWhen: `path research asks ${q.needId} again a different way (asking ${q.occurrence + 1} of ${q.maxAskings}) once its re-ask delay has passed` } });
     else actions.push({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, state: 'EXHAUSTED', why: `asked ${q.occurrence} times, each a different way, without an answer` });
   }
