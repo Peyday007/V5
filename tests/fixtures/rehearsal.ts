@@ -34,7 +34,14 @@ export const WORDS = 'Collect $10,000 in customer cash within 30 days. $1,000 to
 /** The same goal in other words. */
 export const WORDS_RESTATED = 'Goal: $10,000 of collected customer payments in 30 days. Maximum TOTAL spending: $1,000, including payment-processing fees. Maximum cumulative spending before proof of demand: $300. The owner does no physical work. A 90% probability is required.';
 
-export const SOURCE_DATE = '2026-11-20';
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+/**
+ * Relative to the run, as the services read the real clock: a fixed 2026-11-20 aged past `demandFreshDays` (30) on
+ * 2026-12-20, and from then on every world lost CURRENT_DEMAND whatever its case was about.
+ */
+export const SOURCE_DATE = daysAgo(10);
+/** A later record of the same source: newer evidence than `SOURCE_DATE`. */
+export const REVISED_SOURCE_DATE = daysAgo(1);
 export const synthetic = (key: string, field: string) => `https://synthetic.rehearsal.test/${key}/${field}`;
 
 // ------------------------------------------------------------------------------------------------ the outside world
