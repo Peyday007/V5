@@ -145,7 +145,10 @@ export async function refereeHold(
 }
 
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
-/** A planner call that has not answered by now is a failed calculation, never a slow success. */
+/**
+ * A planner read that has not answered by now is a failed calculation: nothing certifies on it. The call itself goes
+ * on, and the next read adopts its reading (`lateReads`).
+ */
 export const BRAIN_RUN_TIMEOUT_MS = 300_000;
 
 export class PlanningRefusal extends Error {
@@ -865,6 +868,51 @@ export function noteEvidenceApplied(goalId: string): void {
  */
 const plannerCalls = new Map<string, Promise<void>>();
 
+type GoalReading = Awaited<ReturnType<typeof import('../goals/plan.ts')['readGoalPlan']>>;
+/** One planner call, with when it began reading, the evidence generation it began on, and whether it was judged hung. */
+interface PlannerRead { call: Promise<GoalReading>; at: string; generation: number; hung?: boolean }
+/**
+ * The planner call that outlasted its read's limit, per goal: it is still working, or finished late with a reading no
+ * caller has used. The next read adopts it. Discarding it made a goal whose planner needs longer than the limit
+ * unreadable for ever: every attempt began again under the same limit (production, 2026-12-22, goal
+ * wst_2e937999ee3e4a83a7bb: "no answer within 300 s").
+ */
+const lateReads = new Map<string, PlannerRead>();
+class PlannerTimeout extends Error {}
+
+/**
+ * Keep a planner call that outlasted `limit`, and judge it when it ends: a reading is no failure; an error, or no
+ * reading, is reported as what it was; a call silent for one further limit is hung, reported once and not waited on
+ * again, so the next read starts afresh. Should it answer after all before that, its reading is as usable as any other.
+ */
+function keepLateRead(goalId: string, read: PlannerRead, limit: number): void {
+  lateReads.set(goalId, read);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const hung = new Promise<string>((resolve) => {
+    timer = setTimeout(() => { read.hung = true; resolve(`no answer within ${Math.round((2 * limit) / 1000)} s`); }, limit);
+    timer.unref?.();
+  });
+  const ended = read.call.then(
+    (reading) => { if (!reading) return 'the planner returned no reading'; read.hung = false; return null; },
+    (err: unknown) => (err instanceof Error ? err.message : String(err)),
+  );
+  void Promise.race([ended, hung]).then(async (problem) => {
+    clearTimeout(timer);
+    if (problem === null) return;
+    if (!read.hung && lateReads.get(goalId) === read) lateReads.delete(goalId);
+    await reportPlannerFailure(goalId, problem);
+  }).catch(() => undefined);
+}
+
+/**
+ * RECOVERY: a planner read that failed or never answered is investigated in the shared failure memory; the goal is not
+ * discarded — its next call or scheduled pass reads again.
+ */
+async function reportPlannerFailure(goalId: string, message: string): Promise<void> {
+  const { reportFailure } = await import('../failureMemory/guard.ts');
+  await reportFailure({ cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId, operation: 'brain_planner_read', message, classification: null });
+}
+
 async function summarize(reading: NonNullable<Awaited<ReturnType<typeof import('../goals/plan.ts')['readGoalPlan']>>>, at: string): Promise<BrainRunSummary> {
   return {
     completed: true,
@@ -919,30 +967,42 @@ export function starterReading(at: string): BrainRunSummary {
 export async function runBrain(input: { goalId: string; actor: PlanExecutor; evaluations?: number; timeoutMs?: number; budgetMs?: number }): Promise<BrainRunSummary & { running?: boolean }> {
   await liveGoal(input.goalId);
   let pending = runningReads.get(input.goalId);
+  let late = lateReads.get(input.goalId);
   /*
    * A read already running is joined only if it began after the session's latest contribution. One that began before
    * cannot have seen it (production, 2026-11-28: a reading begun before the session filed its routes was handed back
-   * to the next call and to submitRevision, and weighed none of them), so a fresh read starts behind it.
+   * to the next call and to submitRevision, and weighed none of them), so a fresh read starts behind it. A call kept
+   * from a read that timed out is adopted under the same rule.
    */
-  if (pending) {
-    const began = readStarted.get(pending);
+  if (pending || late) {
     const lastContribution = (await events(input.goalId, PLANNING_EVENTS.contribution)).pop();
-    const generation = readGeneration.get(pending);
-    if (began && ((lastContribution && began < lastContribution.createdAt) || (generation !== undefined && generation < (evidenceGeneration.get(input.goalId) ?? 0)))) pending = undefined;
+    const outdated = (began: string | undefined, generation: number | undefined): boolean =>
+      !!began && ((!!lastContribution && began < lastContribution.createdAt) || (generation !== undefined && generation < (evidenceGeneration.get(input.goalId) ?? 0)));
+    // Read again after the wait: another caller may have started, adopted or finished one meanwhile.
+    pending = runningReads.get(input.goalId);
+    late = lateReads.get(input.goalId);
+    if (pending && outdated(readStarted.get(pending), readGeneration.get(pending))) pending = undefined;
+    if (late && (late.hung || outdated(late.at, late.generation))) late = undefined;
   }
   if (!pending) {
-    let at = new Date().toISOString();
+    const adopted = late;
+    // A fresh read supersedes a kept one.
+    if (!adopted) lateReads.delete(input.goalId);
+    let at = adopted?.at ?? new Date().toISOString();
     const limit = input.timeoutMs ?? BRAIN_RUN_TIMEOUT_MS;
     let self: Promise<BrainRunSummary> | undefined;
     pending = (async (): Promise<BrainRunSummary> => {
       let summary: BrainRunSummary;
+      // The call outlasted a limit: `keepLateRead` reports how it ends, so this attempt does not.
+      let watched = false;
       try {
         const { readGoalPlan } = await import('../goals/plan.ts');
-        const previous = plannerCalls.get(input.goalId);
+        const previous = adopted ? undefined : plannerCalls.get(input.goalId);
         if (previous) await Promise.race([previous, new Promise((r) => setTimeout(r, limit).unref?.())]);
         // The read begins here, on the evidence as it now stands: the time a caller compares against is this one.
-        at = new Date().toISOString();
-        if (self) { readStarted.set(self, at); readGeneration.set(self, evidenceGeneration.get(input.goalId) ?? 0); }
+        if (!adopted) at = new Date().toISOString();
+        const generation = adopted?.generation ?? evidenceGeneration.get(input.goalId) ?? 0;
+        if (self) { readStarted.set(self, at); readGeneration.set(self, generation); }
         /*
          * A starter plan (no numerical target) is supported directly (owner constraint: "For a starter-plan request with
          * no new revenue target, support that request directly. Do not insert a $1 placeholder target"). Brain's money
@@ -957,27 +1017,37 @@ export async function runBrain(input: { goalId: string; actor: PlanExecutor; eva
           await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.brain, summary: `Brain planner read: ${summary.verdict}`, detail: { summary }, actorRef: actorOf(input.actor) });
           return summary;
         }
-        const call = readGoalPlan({ goalId: input.goalId, persist: true, evaluations: input.evaluations ?? 400 });
-        const settled = call.then(() => undefined, () => undefined);
-        plannerCalls.set(input.goalId, settled);
-        void settled.then(() => { if (plannerCalls.get(input.goalId) === settled) plannerCalls.delete(input.goalId); });
+        const read: PlannerRead = adopted ?? { call: readGoalPlan({ goalId: input.goalId, persist: true, evaluations: input.evaluations ?? 400 }), at, generation };
+        if (!adopted) {
+          const settled = read.call.then(() => undefined, () => undefined);
+          plannerCalls.set(input.goalId, settled);
+          void settled.then(() => { if (plannerCalls.get(input.goalId) === settled) plannerCalls.delete(input.goalId); });
+        }
+        watched = !!adopted;
         const reading = await Promise.race([
-          call,
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no answer within ${Math.round(limit / 1000)} s`)), limit).unref?.()),
-        ]);
+          read.call,
+          new Promise<never>((_, reject) => setTimeout(() => reject(new PlannerTimeout(`no answer within ${Math.round(limit / 1000)} s`)), limit).unref?.()),
+        ]).catch((err: unknown) => {
+          if (err instanceof PlannerTimeout && !adopted) {
+            keepLateRead(input.goalId, read, limit);
+            watched = true;
+          }
+          throw err;
+        });
         if (!reading) throw new Error('the planner returned no reading');
+        // Used once: what fails from here on is this attempt's own.
+        if (lateReads.get(input.goalId) === read) lateReads.delete(input.goalId);
+        watched = false;
         summary = await summarize(reading, at);
       } catch (err) {
         summary = { completed: false, error: err instanceof Error ? err.message : String(err), verdict: null, summary: null, acceptance: null, considered: [], integrity: [], steps: [], nextTest: null, openings: [], excluded: [], questions: [], scope: null, at };
-        // RECOVERY: a planner read that failed or never answered is investigated in the shared failure memory; the goal
-        // is not discarded — its next call or scheduled pass reads again.
-        const { reportFailure } = await import('../failureMemory/guard.ts');
-        await reportFailure({ cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId: input.goalId, operation: 'brain_planner_read', message: summary.error ?? 'the planner failed', classification: null });
+        if (!watched) await reportPlannerFailure(input.goalId, summary.error ?? 'the planner failed');
       }
       await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.brain, summary: summary.completed ? `Brain planner read: ${summary.verdict}` : `Brain planner FAILED: ${summary.error}`, detail: { summary }, actorRef: actorOf(input.actor) });
       return summary;
     })();
     self = pending;
+    if (adopted) { readStarted.set(pending, adopted.at); readGeneration.set(pending, adopted.generation); }
     runningReads.set(input.goalId, pending);
     const mine = pending;
     void mine.finally(() => { if (runningReads.get(input.goalId) === mine) runningReads.delete(input.goalId); });

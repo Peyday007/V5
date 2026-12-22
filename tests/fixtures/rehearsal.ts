@@ -34,7 +34,16 @@ export const WORDS = 'Collect $10,000 in customer cash within 30 days. $1,000 to
 /** The same goal in other words. */
 export const WORDS_RESTATED = 'Goal: $10,000 of collected customer payments in 30 days. Maximum TOTAL spending: $1,000, including payment-processing fees. Maximum cumulative spending before proof of demand: $300. The owner does no physical work. A 90% probability is required.';
 
-export const SOURCE_DATE = '2026-11-20';
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+/**
+ * The outside world's records are dated relative to the run. A buying signal is current demand only while it is fresh
+ * (`RECOMMENDATION_POLICY.demandFreshDays`), so the fixed date this held ('2026-11-20') aged out of that policy and
+ * failed the rehearsals on 2026-12-22 with no code change. The spacing is the brief's own: records nine days old, a
+ * revision of one of them a day old.
+ */
+export const TODAY = daysAgo(0);
+export const SOURCE_DATE = daysAgo(9);
+export const REVISED_SOURCE_DATE = daysAgo(1);
 export const synthetic = (key: string, field: string) => `https://synthetic.rehearsal.test/${key}/${field}`;
 
 // ------------------------------------------------------------------------------------------------ the outside world
@@ -304,7 +313,7 @@ export async function settledRun(goalId: string) {
 /** A revision submitted and its forecast waited for: a check longer than the call's budget completes in the background. */
 export async function submit(revision: Partial<PlanRevisionInput>) {
   const s = await import('../../server/services/planning/sessionPlanning.ts');
-  let r = await s.submitRevision({ revision, actor: AUTHOR, today: '2026-11-30' });
+  let r = await s.submitRevision({ revision, actor: AUTHOR, today: TODAY });
   for (let i = 0; r.running && i < 1_200; i++) {
     await new Promise((done) => setTimeout(done, 500));
     const check = (await s.planningState(String(revision.goalId))).currentCheck;
