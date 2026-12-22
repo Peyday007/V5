@@ -30,14 +30,20 @@
 import { createHash } from 'node:crypto';
 import { isArrangementId } from '../cash/goalScenario.ts';
 import { cashEventsOfKind, recordCashEvent } from '../../repos/cashMode.ts';
-import { getOpportunity, listNeeds } from '../../repos/cashPortfolio.ts';
+import { getNeed, getOpportunity, listNeeds } from '../../repos/cashPortfolio.ts';
 import { closeNeed, raiseNeed } from '../cash/needs.ts';
+import { EVIDENCE_REFUSAL_TEXT } from '../cash/answers.ts';
+import { PRICE_SHOWN_FIELDS } from '../cash/construct.ts';
 import { cardFact } from '../../repos/cashCardFacts.ts';
-import { getCandidate } from '../../repos/russellCandidates.ts';
+import { citableClaims } from '../../repos/research.ts';
+import { getCandidate, missionSpecReady, transitionCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
-import { diveOwnsItsQuestions } from '../cash/operate.ts';
-import { parseBlockerKey } from '../../domain/types.ts';
+import { diveOwnsItsQuestions, startNeedWork, type NeedWork } from '../cash/operate.ts';
+import { missionsForRounds } from '../russell/roundMissions.ts';
+import { parseBlockerKey, type RussellCandidate } from '../../domain/types.ts';
+import { checkPriceIsPurchase } from '../../domain/failureMemory.ts';
+import { paymentNatureOf } from '../../domain/paymentNature.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
 /**
@@ -75,7 +81,10 @@ const METHOD_PROMISE: Record<ResearchMethod, string> = {
 export interface PriorAttempt {
   needId: string;
   method: ResearchMethod;
-  /** When its research ended without an answer; null while it runs or if it never ran. */
+  /**
+   * When its research ended without an answer, or its idea was decided against before any ran. Null while it runs, and
+   * for a question whose idea is still waiting to start: a method no search was made by has not been tried.
+   */
   endedAt: string | null;
 }
 export interface EvidenceItem {
@@ -122,6 +131,23 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 }
 
 /**
+ * Why the application pass (`applyResearchAnswers`, cash/answers.ts) refuses this accepted claim for a field asked here,
+ * or null when it does not (pure). The same rules it applies, through the same check and text: a field that says what
+ * buyers pay takes only a purchase, and a buying signal needs a date. Its other refusals are of fields this pass never
+ * asks (a money column, comparable demand, an execution record), or of any claim at all because the card already holds
+ * an answer that outranks research — no other method could land there either, so that one is no reason to ask again.
+ */
+export function refusedForField(field: string, claim: { id: string; claim: string; sourceDate: string | null; retrievedAt: string | null }): string | null {
+  if (PRICE_SHOWN_FIELDS.includes(field)) {
+    const { nature, cue } = paymentNatureOf(claim.claim);
+    const check = checkPriceIsPurchase({ field, priceField: true, claimId: claim.id, nature, cue });
+    if (check.outcome === 'PREVENTED') return check.detail;
+  }
+  if (field === 'buyingEvidence' && !(claim.sourceDate ?? claim.retrievedAt)) return EVIDENCE_REFUSAL_TEXT.SIGNAL_UNDATED;
+  return null;
+}
+
+/**
  * Every attempt on one link of one opening — this pass's own question key and any other path's question that names
  * the same field (`blocker_key` FIELD:<field>) — and the evidence that link rests on: accepted, live claims from those
  * attempts' research and from the opening's own discovery and deep dive, and the card's evidence for the field.
@@ -129,8 +155,8 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 export async function attemptHistory(opportunityId: string, field: string, key: string) {
   const { getDb } = await import('../../db/database.ts');
   const db = getDb();
-  const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
-    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key = ?)`,
+  const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null; created_at: string }>(
+    `SELECT id, request_key, state, candidate_id, next_step, created_at FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key = ?)`,
     [opportunityId, key, `FIELD:${field}`],
   );
   const recorded = new Map<string, ResearchMethod>();
@@ -138,10 +164,10 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
     const d = e.detail as { needId?: unknown; method?: unknown };
     if (typeof d.needId === 'string' && RESEARCH_METHODS.includes(d.method as ResearchMethod)) recorded.set(d.needId, d.method as ResearchMethod);
   }
-  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
+  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; askedAt: string; reason: string | null }> = [];
   for (const n of needs) {
     const ending = await attemptEnding(n.candidate_id);
-    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id, askedAt: n.created_at });
   }
   const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
@@ -150,17 +176,50 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
     const rows = await db.all<{ orchestration_id: string | null }>(`SELECT orchestration_id FROM russell_missions WHERE candidate_id IN (${candidates.map(() => '?').join(', ')})`, candidates);
     for (const r of rows) if (r.orchestration_id) orchestrations.push(r.orchestration_id);
   }
+  // Evidence is what could bear on the answer. A finding that nothing was found, one with no source, one whose fragment
+  // was refused and one the card refuses for this field are the outcome of an attempt: counted as new evidence, each would restart the methods and never stop.
   const evidence: EvidenceItem[] = orchestrations.length
     ? (
-        await db.all<{ id: string; created_at: string }>(
-          `SELECT id, created_at FROM research_claims WHERE accepted = 1 AND invalidation_met_at IS NULL AND orchestration_id IN (${[...new Set(orchestrations)].map(() => '?').join(', ')})`,
+        await db.all<{ id: string; created_at: string; claim: string; source_date: string | null; retrieved_at: string | null }>(
+          `SELECT c.id AS id, c.created_at AS created_at, c.claim AS claim, c.source_date AS source_date, c.retrieved_at AS retrieved_at FROM research_claims c LEFT JOIN research_fragments f ON f.id = c.fragment_id
+            WHERE c.accepted = 1 AND c.invalidation_met_at IS NULL AND c.source_url IS NOT NULL
+              AND COALESCE(c.claim_type, '') <> 'NEGATIVE_EXISTENCE' AND COALESCE(f.status, '') NOT IN ('REJECTED', 'CANCELLED')
+              AND c.orchestration_id IN (${[...new Set(orchestrations)].map(() => '?').join(', ')})`,
           [...new Set(orchestrations)],
         )
-      ).map((c) => ({ id: c.id, at: c.created_at }))
+      )
+        .filter((c) => refusedForField(field, { id: c.id, claim: c.claim, sourceDate: c.source_date, retrievedAt: c.retrieved_at }) === null)
+        .map((c) => ({ id: c.id, at: c.created_at }))
     : [];
   const fact = await cardFact(opportunityId, field);
   if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
   return { attempts, evidence };
+}
+
+/**
+ * How many buyers exist and how often one buys, asked about a population the question names (pure).
+ *
+ * The improvement's own record (ORIGINATED:UNMET_NEED:field-buyervolume) quotes five openings blocked on "count how many
+ * buyers of exactly this kind exist", each titled by a resale listing, a recruitment page or one publication's page — a
+ * seller, or a single buyer — so the kind to be counted was not stated. That is read from the question's words; it is not
+ * a claim about why those five stayed open, which their need and mission rows decide (`EndingKind`). The opening's recorded payer names
+ * it; with none recorded the population is established first and never guessed here. The figures are asked for in the
+ * form `readVolume` reads, and a list's own gaps are asked for beside its number, because a list that leaves buyers out
+ * is a lower bound and not the total (OMB Standards for Statistical Surveys, 2.1).
+ */
+export function buyerVolumeAsk(payer: string | null): string {
+  const named = payer?.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const population = named
+    ? `The payer recorded for this opening is "${named}". Count the buyers of that kind`
+    : 'No payer is recorded for this opening: first name, from a source, the kind of organisation or person that pays for exactly this, then count the buyers of that kind';
+  return (
+    `${population} — never the seller, the platform or the listing itself. One named buyer or one listing is not the ` +
+    'population: count every buyer of the same deliverable that can be reached through a published channel — a directory, ' +
+    'register, association list or marketplace category. State the count as a whole number beside the kind of buyer it counts, ' +
+    'and how often one buyer buys this as a number (per week, month or year, or once); "many" or "thousands" is not a count. ' +
+    'Give the list’s name, source and date, and say which buyers it leaves out and which it counts twice: an incomplete list ' +
+    'is a lower bound, never the total.'
+  );
 }
 
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
@@ -212,10 +271,8 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
   MARKET_VOLUME: [
     {
       field: 'buyerVolume',
-      ask:
-        'Count how many buyers of exactly this kind exist and can be reached through a published channel — a directory, ' +
-        'register, association list or marketplace category, with its number and source — and how often one buyer buys this ' +
-        '(weekly, monthly, yearly or once). State both as numbers; "many" or "thousands" is not a count.',
+      // The pass asks it with the opening's own payer named (`buyerVolumeAsk`).
+      ask: buyerVolumeAsk(null),
     },
   ],
   /*
@@ -351,10 +408,21 @@ export async function researchGoalPaths(input: {
    * began, so nothing was ever asked or asked again.
    */
   let openHere = 0;
+  /*
+   * Asked, and still in a queue that will take it (to be judged, or for a cheap look). It is not being researched, so it
+   * is reported apart, but it is open and whatever is raised next joins the same queue: while that queue stands still,
+   * releasing its place raised another full cap every day. An idea no queue will take is not counted: it is replaced
+   * below, and a cap full of those would stop the very pass that replaces them.
+   */
+  let queuedHere = 0;
   for (const one of open) {
     if (!one.opportunityId || !ids.has(one.opportunityId) || !one.requestKey?.startsWith('question:')) continue;
-    if (await researchAlive(one.candidateId)) openHere += 1;
+    // One never handed to an idea in a day holds no place either: nothing is researching it.
+    if (!one.candidateId && isStale(one.createdAt, now)) continue;
+    if (await researchAlive(one.candidateId, now)) openHere += 1;
+    else if (one.candidateId && (await unstartedIdea(one.candidateId, now))?.waitsFor) queuedHere += 1;
   }
+  const capFull = () => openHere + queuedHere >= questionCap;
 
   /*
    * The questions that could change the next decision first: ways that pay in
@@ -422,7 +490,7 @@ export async function researchGoalPaths(input: {
   if (planned.size) order.sort((a, b) => Number(planned.has(b.opportunityId)) - Number(planned.has(a.opportunityId)));
   for (const one of order) {
     const beingSold = (squeeze && selling.has(one.opportunityId)) || planned.has(one.opportunityId);
-    if ((openings >= openingCap || openHere >= questionCap) && !beingSold) break;
+    if ((openings >= openingCap || capFull()) && !beingSold) break;
     /*
      * Research runs beside a SQUEEZE goal's sales and never ahead of them
      * (owner, 2026-11-06, twice): an opening being sold is still asked what
@@ -470,14 +538,16 @@ export async function researchGoalPaths(input: {
       // buyers, how often — is investigated, never assumed (§81).
       asks = [...asks, FIELDS_FOR.MARKET_VOLUME![0]!];
     }
+    const opportunity = await getOpportunity(one.opportunityId);
+    if (!opportunity) continue;
+    // Whose purchases are counted is this opening's own payer, never "this kind" of an unnamed buyer.
+    asks = asks.map((a) => (a.field === 'buyerVolume' ? { ...a, ask: buyerVolumeAsk(opportunity.payer) } : a));
     const moves = movesOf.get(one.opportunityId) ?? [];
     // The question keeps its method and gains the figure the transaction must hit, so the answer is read against the goal.
     asks = asks.map((a) => {
       const move = moves.find((one) => one.field === a.field);
       return move ? { ...a, ask: `${a.ask} For this to matter to the goal: ${move.mustHit}.` } : a;
     });
-    const opportunity = await getOpportunity(one.opportunityId);
-    if (!opportunity) continue;
     // Instruction fidelity (release 03): this goal's own terms decide whether its research may ask about an opening.
     if (input.goalId) {
       const { goalTermsRefusal, recordGoalTermsRefusal } = await import('../research/researchOperation.ts');
@@ -497,7 +567,7 @@ export async function researchGoalPaths(input: {
     // next ones unresearched.
     let actedHere = false;
     for (const { field, ask } of asks) {
-      if (openHere >= questionCap && !sold) break;
+      if (capFull() && !sold) break;
       const measured = priority.get(`${one.opportunityId}:${field}`);
       // A sale's demand, price and market size are researched beside it whatever the run ranked them.
       if (measured && measured.decision !== 'RESEARCH_FIRST' && !sold) {
@@ -535,17 +605,68 @@ export async function researchGoalPaths(input: {
       const openAttempts = history.attempts.filter((a) => a.state === 'OPEN');
       let waiting = false;
       let lastReason: string | null = null;
+      let lastEnding: EndingKind | null = null;
       for (const a of openAttempts) {
+        /*
+         * Never given an idea at all. `startDependentWork` gives every open question one on its next pass, so a day
+         * without one means that door refuses it, every pass and silently. Asking in other words meets the same
+         * refusal, so the question is handed to the owner that either starts it or says why it will not.
+         */
+        if (!a.candidateId && isStale(a.askedAt, now)) {
+          const label = `${one.title.slice(0, 60)} ${field}`;
+          waiting = true;
+          if (input.dryRun) {
+            note(`${label}: never started since ${a.askedAt}; would be handed to research`);
+            break;
+          }
+          const need = await getNeed(a.needId);
+          const work = need ? await startNeedWork(need, 'RESEARCH') : null;
+          if (work?.kind === 'ALLOCATED') {
+            actedHere = true;
+            openHere += 1;
+            note(`${label}: never started since ${a.askedAt}; handed to research now`);
+          } else {
+            note(`${label}: never started since ${a.askedAt} — ${work?.kind === 'REFUSED' ? work.reason : work ? 'its deep dive owns the question' : 'the question no longer exists'}`);
+          }
+          break;
+        }
+        /*
+         * It has an idea and no research ever ran on it. That is no attempt, so it uses up no method and nothing is
+         * asked in its place: the idea keeps its turn in the queue it waits in, and runs when that queue reaches it.
+         * Only an idea no queue will ever reach is replaced, by the same question.
+         */
+        const unstarted = a.candidateId ? await unstartedIdea(a.candidateId, now) : null;
+        if (unstarted) {
+          const label = `${one.title.slice(0, 60)} ${field}`;
+          waiting = true;
+          if (unstarted.waitsFor) {
+            // Ready to launch, its opening counts as researched; still to be judged or looked at, only the question cap counts it (`queuedHere`).
+            if (await researchAlive(a.candidateId, now)) actedHere = true;
+            note(`${label}: not started yet, asked ${a.askedAt}: its idea is ${unstarted.waitsFor}`);
+          } else if (input.dryRun) {
+            note(`${label}: not started yet, asked ${a.askedAt}: nothing will start its idea; would be handed to research again`);
+          } else {
+            const work = await replaceUnreachableIdea(a.needId, unstarted.candidate);
+            if (work.kind === 'ALLOCATED') {
+              actedHere = true;
+              openHere += 1;
+            }
+            note(`${label}: not started yet, asked ${a.askedAt}: nothing would start its idea; ${work.kind === 'ALLOCATED' ? 'handed to research again' : work.kind === 'REFUSED' ? work.reason : 'its deep dive owns the question'}`);
+          }
+          break;
+        }
         // Asked again only when that research ended without an answer a while ago (production held 161 such questions
         // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again).
-        const ended = await endedWithoutAnswer(a.candidateId, now);
+        const ended = await endedWithoutAnswer(a.candidateId, field, now);
         if (ended) {
           lastReason = ended.reason;
+          lastEnding = ended.kind;
           continue;
         }
-        const alive = await researchAlive(a.candidateId);
+        const alive = await researchAlive(a.candidateId, now);
         if (alive) actedHere = true;
-        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
+        const started = alive && a.candidateId !== null && (await latestMissionForCandidate(a.candidateId)) !== null;
+        note(`${one.title.slice(0, 60)} ${field}: ${started ? 'being researched' : alive ? `not started yet, asked ${a.askedAt}` : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
         waiting = true;
         break;
       }
@@ -616,13 +737,13 @@ export async function researchGoalPaths(input: {
         kind: RESEARCH_ATTEMPT_EVENT,
         actorRef: 'BRAIN',
         summary: `Research on the ${field} (${approach.method}): ${approach.why.slice(0, 200)}`,
-        detail: { needId: need.value.id, field, link: linkOfField(field), method: approach.method, evidenceDigest: approach.digest, evidenceItems: history.evidence.length, tried: approach.tried, newEvidence: approach.newEvidence, why: approach.why },
+        detail: { needId: need.value.id, field, link: linkOfField(field), method: approach.method, evidenceDigest: approach.digest, evidenceItems: history.evidence.length, tried: approach.tried, newEvidence: approach.newEvidence, why: approach.why, previousEnding: lastEnding },
       });
       note(`${one.title.slice(0, 60)} ${field}: asked (${approach.method})`);
     }
     if (actedHere) openings += 1;
   }
-  note(`live path questions ${openHere} of ${questionCap}; openings researched ${openings} of ${openingCap}`);
+  note(`live path questions ${openHere} of ${questionCap}; ${queuedHere} more waiting to start; openings researched ${openings} of ${openingCap}`);
   return raised;
 }
 
@@ -636,51 +757,129 @@ export function differentMethod(ask: string, asking: number, previous: string): 
   const method =
     asking <= 2
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
-      : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
+      : 'No direct answer has been found. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
   return `${ask} An earlier attempt ended without an answer: ${why}. ${method}`;
 }
 
+/**
+ * How a question's research stopped, recorded on the asking that replaces it (`previousEnding` on the
+ * CASH_RESEARCH_ATTEMPT event), so which of these held an opening is read from its rows and never inferred:
+ * - FINISHED_UNSETTLED: the mission is DONE and the question is still open;
+ * - MISSION_ENDED: the mission failed, was cancelled or is parked on a person;
+ * - TURNED_AWAY: the idea was parked, rejected, merged or closed before any mission of its own.
+ *
+ * An idea that merely never started is not here: nothing ended, so its question keeps its method (`unstartedIdea`).
+ */
+export type EndingKind = 'FINISHED_UNSETTLED' | 'MISSION_ENDED' | 'TURNED_AWAY';
+
+const isStale = (at: string, now: Date) => now.getTime() - Date.parse(at) >= REASK_AFTER_MS;
+
+const TURNED_AWAY: readonly RussellCandidate['state'][] = ['PARKED', 'REJECTED', 'MERGED', 'DONE'];
+
+/**
+ * What an idea with no mission is waiting for, or null when nothing will ever take it (pure). Each answer is a query of
+ * Russell's loop (loop.ts) that selects this row: the unjudged, those due or having a cheap look, the launch window,
+ * and the ideas a person queued. All but the last serve the oldest first, so replacing one would send it to the back.
+ */
+function waitsFor(candidate: RussellCandidate): string | null {
+  if (candidate.state === 'QUEUED' && missionSpecReady(candidate.judgment) === 1) return 'queued for a research slot';
+  if (candidate.overrideUserId) return 'where a person put it';
+  if (candidate.state === 'CAPTURED' && candidate.priority === null) return 'waiting to be judged';
+  if (candidate.state === 'CAPTURED' && candidate.priority === 'EXPLORE') return 'waiting on a cheap look';
+  return null;
+}
+
+/** The question's idea when it has sat a day with no mission and was not turned away; null otherwise. */
+async function unstartedIdea(candidateId: string, now: Date): Promise<{ candidate: RussellCandidate; waitsFor: string | null } | null> {
+  const candidate = await getCandidate(candidateId);
+  if (!candidate || TURNED_AWAY.includes(candidate.state) || !isStale(candidate.updatedAt, now)) return null;
+  if (await latestMissionForCandidate(candidateId)) return null;
+  return { candidate, waitsFor: waitsFor(candidate) };
+}
+
+/**
+ * Hand a question whose idea nothing will take back to the owner that starts one (`startNeedWork`), under the same need
+ * and in the same words. The old idea is retired first, because that owner keeps an idea that still looks alive, and is
+ * put back when it refuses: the question was not turned away.
+ */
+async function replaceUnreachableIdea(needId: string, idea: RussellCandidate): Promise<NeedWork> {
+  const need = await getNeed(needId);
+  if (!need) return { kind: 'REFUSED', needId, reason: 'the question no longer exists' };
+  if (!(await transitionCandidate({ candidateId: idea.id, from: idea.state, to: 'REJECTED' }))) return { kind: 'REFUSED', needId, reason: 'its idea changed meanwhile' };
+  const work = await startNeedWork(need, 'RESEARCH');
+  if (work.kind !== 'ALLOCATED') await transitionCandidate({ candidateId: idea.id, from: 'REJECTED', to: idea.state });
+  return work;
+}
+
 /** True while a question is waiting to be asked or its research is still under way. */
-export async function researchAlive(candidateId: string | null): Promise<boolean> {
+export async function researchAlive(candidateId: string | null, now: Date = new Date()): Promise<boolean> {
   if (!candidateId) return true;
   const candidate = await getCandidate(candidateId);
   if (!candidate) return false;
-  if (candidate.state === 'REJECTED' || candidate.state === 'PARKED' || candidate.state === 'MERGED' || candidate.state === 'DONE') return false;
+  if (TURNED_AWAY.includes(candidate.state)) return false;
   const mission = await latestMissionForCandidate(candidateId);
-  if (!mission) return true;
+  // Unstarted for a day is not under way, except in the launch window, where only a free slot is missing.
+  if (!mission) return !isStale(candidate.updatedAt, now) || (candidate.state === 'QUEUED' && missionSpecReady(candidate.judgment) === 1);
   // A mission parked on a person uses no capacity and is not research under way.
   return mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'DONE' && mission.state !== 'NEEDS_HUMAN';
 }
 
 /**
- * When and why a question's research ended without an answer landing — a failed, cancelled or person-parked mission,
- * a DONE mission whose question is still open, or an idea turned away before any research ran. Null while it runs or
- * if it never started.
+ * When and why a question's research ended without an answer landing (`EndingKind`). Null while it runs and while no
+ * research has started. An idea turned away does end its question: it was decided on as worded, so the same words would
+ * be decided the same way again.
  */
-async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; missionDone: boolean } | null> {
+async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; kind: EndingKind } | null> {
   if (!candidateId) return null;
   const candidate = await getCandidate(candidateId);
   if (!candidate) return null;
   const mission = await latestMissionForCandidate(candidateId);
   if (mission) {
-    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', missionDone: true };
+    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', kind: 'FINISHED_UNSETTLED' };
     // A mission parked on a person for a day — the judge asked for more and
     // nothing could be attempted — is as stuck as a failed one.
     if (mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'NEEDS_HUMAN') return null;
-    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, missionDone: false };
+    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, kind: 'MISSION_ENDED' };
   }
-  // No mission: the idea was parked or turned away before any research ran.
-  if (candidate.state !== 'PARKED' && candidate.state !== 'REJECTED') return null;
-  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, missionDone: false };
+  // No mission: only an idea turned away has ended.
+  if (TURNED_AWAY.includes(candidate.state)) return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, kind: 'TURNED_AWAY' };
+  return null;
 }
 
 /**
- * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * What finished research holds for one field: whether any claim is still the application pass's to put on the card, and
+ * otherwise why it refused what was found (null when nothing was). The claims are the ones `assessResearch`
+ * (cash/answers.ts) counts as support, over every attempt the question's idea launched.
  */
-async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
+async function heldFor(candidateId: string, field: string): Promise<{ applicable: boolean; refusal: string | null }> {
+  let refusal: string | null = null;
+  const rounds = (await missionsForRounds([candidateId])).get(candidateId);
+  for (const id of rounds?.orchestrationIds ?? []) {
+    for (const claim of await citableClaims(id)) {
+      if (claim.sourceUrl === null || claim.claimType === 'NEGATIVE_EXISTENCE') continue;
+      const refused = refusedForField(field, claim);
+      if (refused === null) return { applicable: true, refusal: null };
+      refusal ??= refused;
+    }
+  }
+  return { applicable: false, refusal };
+}
+
+/**
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
+ *
+ * A DONE mission holding a claim the application pass does not refuse is that pass's (`applyResearchAnswers`) and is
+ * never re-asked from here, so a handoff that broke stays visible. One that found nothing, or only claims that pass
+ * refuses for this field, has no such owner: the pass reports NO_SUPPORT and leaves the question OPEN, and reading that
+ * as "with the application pass" kept the question waiting for ever with its other methods untried
+ * (ORIGINATED:UNMET_NEED:field-buyervolume). The refusal is carried into the next asking.
+ */
+async function endedWithoutAnswer(candidateId: string | null, field: string, now: Date): Promise<{ reason: string; kind: EndingKind } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
-  if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
-  return { reason: ending.reason };
+  if (!ending) return null;
+  if (!isStale(ending.at, now)) return null;
+  if (ending.kind !== 'FINISHED_UNSETTLED') return { reason: ending.reason, kind: ending.kind };
+  const held = await heldFor(candidateId!, field);
+  if (held.applicable) return null;
+  return { reason: held.refusal ? `${ending.reason}: ${held.refusal}` : ending.reason, kind: ending.kind };
 }
