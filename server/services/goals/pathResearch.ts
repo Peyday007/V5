@@ -32,6 +32,8 @@ import { isArrangementId } from '../cash/goalScenario.ts';
 import { cashEventsOfKind, recordCashEvent } from '../../repos/cashMode.ts';
 import { getOpportunity, listNeeds } from '../../repos/cashPortfolio.ts';
 import { closeNeed, raiseNeed } from '../cash/needs.ts';
+import { EVIDENCE_REFUSAL_TEXT } from '../cash/answers.ts';
+import { PRICE_SHOWN_FIELDS } from '../cash/construct.ts';
 import { cardFact } from '../../repos/cashCardFacts.ts';
 import { citableClaims } from '../../repos/research.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
@@ -40,6 +42,8 @@ import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions } from '../cash/operate.ts';
 import { missionsForRounds } from '../russell/roundMissions.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
+import { checkPriceIsPurchase } from '../../domain/failureMemory.ts';
+import { paymentNatureOf } from '../../domain/paymentNature.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
 /**
@@ -124,6 +128,23 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 }
 
 /**
+ * Why the application pass (`applyResearchAnswers`, cash/answers.ts) refuses this accepted claim for a field asked here,
+ * or null when it does not (pure). The same rules it applies, through the same check and text: a field that says what
+ * buyers pay takes only a purchase, and a buying signal needs a date. Its other refusals are of fields this pass never
+ * asks (a money column, comparable demand, an execution record), or of any claim at all because the card already holds
+ * an answer that outranks research — no other method could land there either, so that one is no reason to ask again.
+ */
+export function refusedForField(field: string, claim: { id: string; claim: string; sourceDate: string | null; retrievedAt: string | null }): string | null {
+  if (PRICE_SHOWN_FIELDS.includes(field)) {
+    const { nature, cue } = paymentNatureOf(claim.claim);
+    const check = checkPriceIsPurchase({ field, priceField: true, claimId: claim.id, nature, cue });
+    if (check.outcome === 'PREVENTED') return check.detail;
+  }
+  if (field === 'buyingEvidence' && !(claim.sourceDate ?? claim.retrievedAt)) return EVIDENCE_REFUSAL_TEXT.SIGNAL_UNDATED;
+  return null;
+}
+
+/**
  * Every attempt on one link of one opening — this pass's own question key and any other path's question that names
  * the same field (`blocker_key` FIELD:<field>) — and the evidence that link rests on: accepted, live claims from those
  * attempts' research and from the opening's own discovery and deep dive, and the card's evidence for the field.
@@ -152,18 +173,20 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
     const rows = await db.all<{ orchestration_id: string | null }>(`SELECT orchestration_id FROM russell_missions WHERE candidate_id IN (${candidates.map(() => '?').join(', ')})`, candidates);
     for (const r of rows) if (r.orchestration_id) orchestrations.push(r.orchestration_id);
   }
-  // Evidence is what could bear on the answer. A finding that nothing was found, one with no source and one whose fragment
-  // was refused are the outcome of an attempt: counted as new evidence, each would restart the methods and never stop.
+  // Evidence is what could bear on the answer. A finding that nothing was found, one with no source, one whose fragment
+  // was refused and one the card refuses for this field are the outcome of an attempt: counted as new evidence, each would restart the methods and never stop.
   const evidence: EvidenceItem[] = orchestrations.length
     ? (
-        await db.all<{ id: string; created_at: string }>(
-          `SELECT c.id AS id, c.created_at AS created_at FROM research_claims c LEFT JOIN research_fragments f ON f.id = c.fragment_id
+        await db.all<{ id: string; created_at: string; claim: string; source_date: string | null; retrieved_at: string | null }>(
+          `SELECT c.id AS id, c.created_at AS created_at, c.claim AS claim, c.source_date AS source_date, c.retrieved_at AS retrieved_at FROM research_claims c LEFT JOIN research_fragments f ON f.id = c.fragment_id
             WHERE c.accepted = 1 AND c.invalidation_met_at IS NULL AND c.source_url IS NOT NULL
               AND COALESCE(c.claim_type, '') <> 'NEGATIVE_EXISTENCE' AND COALESCE(f.status, '') NOT IN ('REJECTED', 'CANCELLED')
               AND c.orchestration_id IN (${[...new Set(orchestrations)].map(() => '?').join(', ')})`,
           [...new Set(orchestrations)],
         )
-      ).map((c) => ({ id: c.id, at: c.created_at }))
+      )
+        .filter((c) => refusedForField(field, { id: c.id, claim: c.claim, sourceDate: c.source_date, retrievedAt: c.retrieved_at }) === null)
+        .map((c) => ({ id: c.id, at: c.created_at }))
     : [];
   const fact = await cardFact(opportunityId, field);
   if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
@@ -570,7 +593,7 @@ export async function researchGoalPaths(input: {
       for (const a of openAttempts) {
         // Asked again only when that research ended without an answer a while ago (production held 161 such questions
         // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again).
-        const ended = await endedWithoutAnswer(a.candidateId, now);
+        const ended = await endedWithoutAnswer(a.candidateId, field, now);
         if (ended) {
           lastReason = ended.reason;
           continue;
@@ -707,29 +730,39 @@ async function attemptEnding(candidateId: string | null): Promise<{ at: string; 
 }
 
 /**
- * True when finished research holds a claim the application pass could still put on the card: the same claims
- * `assessResearch` (cash/answers.ts) counts as support, over every attempt the question's idea launched.
+ * What finished research holds for one field: whether any claim is still the application pass's to put on the card, and
+ * otherwise why it refused what was found (null when nothing was). The claims are the ones `assessResearch`
+ * (cash/answers.ts) counts as support, over every attempt the question's idea launched.
  */
-async function holdsApplicableClaim(candidateId: string): Promise<boolean> {
+async function heldFor(candidateId: string, field: string): Promise<{ applicable: boolean; refusal: string | null }> {
+  let refusal: string | null = null;
   const rounds = (await missionsForRounds([candidateId])).get(candidateId);
   for (const id of rounds?.orchestrationIds ?? []) {
-    if ((await citableClaims(id)).some((claim) => claim.sourceUrl !== null && claim.claimType !== 'NEGATIVE_EXISTENCE')) return true;
+    for (const claim of await citableClaims(id)) {
+      if (claim.sourceUrl === null || claim.claimType === 'NEGATIVE_EXISTENCE') continue;
+      const refused = refusedForField(field, claim);
+      if (refused === null) return { applicable: true, refusal: null };
+      refusal ??= refused;
+    }
   }
-  return false;
+  return { applicable: false, refusal };
 }
 
 /**
  * Why an open question's research ended without an answer, when it did so long enough ago to ask again.
  *
- * A DONE mission whose findings could answer the question is the application pass's (`applyResearchAnswers`) and is never
- * re-asked from here, so a handoff that broke stays visible. One that found nothing usable has no such owner: the pass
- * reports NO_SUPPORT and leaves the question OPEN, and reading that as "with the application pass" kept the question
- * waiting for ever with its other methods untried (ORIGINATED:UNMET_NEED:field-buyervolume).
+ * A DONE mission holding a claim the application pass does not refuse is that pass's (`applyResearchAnswers`) and is
+ * never re-asked from here, so a handoff that broke stays visible. One that found nothing, or only claims that pass
+ * refuses for this field, has no such owner: the pass reports NO_SUPPORT and leaves the question OPEN, and reading that
+ * as "with the application pass" kept the question waiting for ever with its other methods untried
+ * (ORIGINATED:UNMET_NEED:field-buyervolume). The refusal is carried into the next asking.
  */
-async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
+async function endedWithoutAnswer(candidateId: string | null, field: string, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
   if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
-  if (ending.missionDone && (await holdsApplicableClaim(candidateId!))) return null;
-  return { reason: ending.reason };
+  if (!ending.missionDone) return { reason: ending.reason };
+  const held = await heldFor(candidateId!, field);
+  if (held.applicable) return null;
+  return { reason: held.refusal ? `${ending.reason}: ${held.refusal}` : ending.reason };
 }

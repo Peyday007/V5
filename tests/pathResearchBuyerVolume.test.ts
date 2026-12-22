@@ -19,10 +19,12 @@ import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, currentFragments, decideClaim, insertClaims, updateFragment } from '../server/repos/research.ts';
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
-import { applyResearchAnswers } from '../server/services/cash/answers.ts';
+import { MONEY_FIELD, applyResearchAnswers } from '../server/services/cash/answers.ts';
 import { readVolume } from '../server/services/cash/volume.ts';
-import { MAX_ASKINGS, REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, buyerVolumeAsk, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { MAX_ASKINGS, REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, buyerVolumeAsk, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
+import { COMPARABLE_DEMAND_FIELD } from '../server/domain/routeOrigin.ts';
+import { EXECUTION_EVIDENCE_FIELDS } from '../server/services/planning/revisionModel.ts';
 import type { Layer } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -58,7 +60,7 @@ const openVolume = async (id: string) => (await volumeNeeds(id)).filter((n) => n
 const attemptsOn = async (id: string) => (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>);
 
 /** The question's research ran to DONE at `at`, its accepted fragment holding these claims. */
-async function finished(needId: string, at: number, claims: { claim: string; type: 'SOURCED_FACT' | 'NEGATIVE_EXISTENCE' }[]): Promise<void> {
+async function finished(needId: string, at: number, claims: { claim: string; type: 'SOURCED_FACT' | 'NEGATIVE_EXISTENCE'; undated?: boolean }[]): Promise<void> {
   const idea = await createCandidate({ projectId, title: 'q', statement: 's' });
   await setNeedCandidate(needId, idea.id);
   const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'q' });
@@ -74,7 +76,7 @@ async function finished(needId: string, at: number, claims: { claim: string; typ
   const inserted = await insertClaims(
     claims.map((one) => ({
       orchestrationId: orchestration.id, fragmentId: fragment!.id, passId: null, passKey: 'BROAD_SCAN' as const, claim: one.claim, sourceUrl: 'https://example.test/page', sourceTitle: 'A page', sourcePublisher: 'Org',
-      sourceDate: '2026-11-01', evidenceExcerpt: one.claim, evidenceLocator: 'body', evidenceLane: 'lane', retrievedAt: null, confidence: 0.9, validationState: 'SOURCED' as const, validationDetail: null, sourced: true, claimType: one.type, contentHash: `${needId}|${one.claim}`,
+      sourceDate: one.undated ? null : '2026-11-01', evidenceExcerpt: one.claim, evidenceLocator: 'body', evidenceLane: 'lane', retrievedAt: null, confidence: 0.9, validationState: 'SOURCED' as const, validationDetail: null, sourced: true, claimType: one.type, contentHash: `${needId}|${one.claim}`,
     })) as never,
   );
   for (const c of inserted) {
@@ -143,6 +145,68 @@ describe('ORIGINATED:UNMET_NEED:field-buyervolume: finished research that settle
     // The last question is not closed to lower a count: nothing replaced it.
     expect(await openVolume(id)).toHaveLength(1);
   }, 60_000);
+});
+
+describe('finished research whose every claim the application pass refuses', () => {
+  const GRANT = { claim: 'The county awards a $5,000 grant to one applicant each year.', type: 'SOURCED_FACT' as const };
+  const needsOn = async (id: string, field: string) => (await listNeeds({ projectId })).filter((n) => n.requestKey === `question:${id}:${field}`);
+  const openOn = async (id: string, field: string) => (await needsOn(id, field)).filter((n) => n.state === 'OPEN');
+
+  it.each([
+    { field: 'revenueRange', link: 'OFFER_AND_PRICE' as const, claim: GRANT, why: /not a purchase/ },
+    { field: 'buyingEvidence', link: 'CURRENT_DEMAND' as const, claim: { claim: 'A title company posted a request to buy parcel searches for $400.', type: 'SOURCED_FACT' as const, undated: true }, why: /only with the date its source prints/ },
+  ])('moves $field on to the next method, saying why the finding was refused', async ({ field, link, claim, why }) => {
+    const id = await opening('Parcel searches for a county', 'Title companies');
+    await pass(t0, id, [link]);
+    const [first] = await openOn(id, field);
+    await finished(first!.id, t0, [claim]);
+    // The pass itself refuses the claim: this is its verdict, not this test's reading of the claim.
+    const applied = await applyResearchAnswers(projectId);
+    expect(applied.applied).toEqual([]);
+    const verdict = applied.unanswered.find((u) => u.needId === first!.id);
+    expect(verdict?.state).toBe('NO_SUPPORT');
+    expect(verdict?.detail).toMatch(why);
+
+    await pass(t0 + REASK_AFTER_MS - HOUR, id, [link]);
+    expect((await openOn(id, field)).map((n) => n.id)).toEqual([first!.id]);
+
+    await pass(t0 + REASK_AFTER_MS + HOUR, id, [link]);
+    const [next, ...more] = await openOn(id, field);
+    expect(more).toEqual([]);
+    expect(next!.id).not.toBe(first!.id);
+    expect((await needsOn(id, field)).find((n) => n.id === first!.id)?.state).toBe('WITHDRAWN');
+    expect((await attemptsOn(id)).find((a) => a['needId'] === next!.id)).toMatchObject({ field, method: 'OTHER_SOURCES', tried: ['DIRECT'] });
+    expect(next!.nextStep).toMatch(why);
+  });
+
+  it('waits when one claim beside the refused ones can be applied, and the pass applies it', async () => {
+    const id = await opening('Parcel searches for a county', 'Title companies');
+    await pass(t0, id, ['OFFER_AND_PRICE']);
+    const [first] = await openOn(id, 'revenueRange');
+    await finished(first!.id, t0, [GRANT, { claim: 'Title companies pay $400 for each parcel search.', type: 'SOURCED_FACT' }]);
+    await pass(t0 + 10 * REASK_AFTER_MS, id, ['OFFER_AND_PRICE']);
+    expect((await openOn(id, 'revenueRange')).map((n) => n.id)).toEqual([first!.id]);
+    expect((await applyResearchAnswers(projectId)).applied).toMatchObject([{ needId: first!.id, field: 'revenueRange' }]);
+  });
+
+  it('stops after one attempt per method: a refused finding is not new evidence that starts the methods again', async () => {
+    const id = await opening('Parcel searches for a county', 'Title companies');
+    let at = t0;
+    await pass(at, id, ['OFFER_AND_PRICE']);
+    for (let round = 0; round < MAX_ASKINGS + 2; round += 1) {
+      const [open] = await openOn(id, 'revenueRange');
+      if (open && !open.candidateId) await finished(open.id, at, [{ ...GRANT, claim: `In round ${round} the county awards a $5,000 grant to one applicant.` }]);
+      at += 2 * REASK_AFTER_MS;
+      await pass(at, id, ['OFFER_AND_PRICE']);
+    }
+    expect((await attemptsOn(id)).filter((a) => a['field'] === 'revenueRange').map((a) => a['method'])).toEqual(['DIRECT', 'OTHER_SOURCES', 'COMPARABLES']);
+    expect(await openOn(id, 'revenueRange')).toHaveLength(1);
+  }, 60_000);
+
+  it('asks no field whose own refusals it does not read', () => {
+    // Asking one of these here needs its refusal added to `refusedForField` first.
+    for (const field of [...Object.keys(MONEY_FIELD), COMPARABLE_DEMAND_FIELD, ...EXECUTION_EVIDENCE_FIELDS]) expect(linkOfField(field)).toBeNull();
+  });
 });
 
 describe('the buyer-count question names whose purchases are counted', () => {
