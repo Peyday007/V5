@@ -28,8 +28,7 @@
  * is not accepted as current.
  */
 import type { WorkstreamEvent } from '../../domain/register.ts';
-import { getDb } from '../../db/database.ts';
-import { getWorkstream, listWorkstreamEvents } from '../../repos/register.ts';
+import { getWorkstream, listWorkstreamEvents, workstreamEventsOfKind } from '../../repos/register.ts';
 
 /** The owner decision events `decide.ts` writes, one writer each. */
 export const OWNER_POLICY_EVENT_KINDS = [
@@ -142,14 +141,11 @@ export async function governingPolicy(goalId: string, deps: OwnerPolicyDeps = {}
  * and is not an instruction, so the window is compared instead.
  */
 export async function instructionStamp(goalId: string): Promise<string> {
-  const kinds = [...POLICY_KINDS];
   const goal = await getWorkstream(goalId);
-  const versions = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM workstream_events WHERE workstream_id = ? AND kind IN (${kinds.map(() => '?').join(', ')})`,
-    [goalId, ...kinds],
-  );
+  // By kind, not `governingPolicy`: a goal's planning events are large, and none of them is policy.
+  const versions = await Promise.all([...POLICY_KINDS].map((kind) => workstreamEventsOfKind(goalId, kind, new Date(0).toISOString(), POLICY_EVENT_READ_LIMIT)));
   return JSON.stringify([
-    Number(versions?.n ?? 0),
+    versions.flat().length,
     goal && [goal.projectId, goal.title, goal.intent, goal.outcome, goal.executionWindowDays, goal.executionStartedAt, goal.executionWindowDays ? null : goal.dueAt, goal.target],
   ]);
 }
