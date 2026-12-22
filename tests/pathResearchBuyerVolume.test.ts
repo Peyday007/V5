@@ -1,10 +1,12 @@
 /**
  * ORIGINATED:UNMET_NEED:field-buyervolume — openings waiting for ever on "count how many buyers of exactly this kind".
  *
- * Two causes in the path-research pass. A question whose research finished (mission DONE) and found nothing the card
+ * Ways the path-research pass could leave such a question waiting, each reproduced here. These are the paths the code
+ * allows; which one held a given production opening is on its rows, and the pass records it (`previousEnding`). A question whose research finished (mission DONE) and found nothing the card
  * could take was read as "with the application pass", which had already reported NO_SUPPORT and left it OPEN, so the
  * other research methods were never tried. And the question never said whose purchases to count, while the opening it
- * quoted was a resale listing or a single publication's page.
+ * quoted was a resale listing or a single publication's page. And a question whose idea never launched, or that was
+ * never given one, was read as being researched for ever.
  *
  * These drive the real pass over real rows: needs, ideas, missions, fragments and gated claims.
  */
@@ -15,7 +17,7 @@ import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
-import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, currentFragments, decideClaim, insertClaims, updateFragment } from '../server/repos/research.ts';
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
@@ -143,6 +145,100 @@ describe('ORIGINATED:UNMET_NEED:field-buyervolume: finished research that settle
     // The last question is not closed to lower a count: nothing replaced it.
     expect(await openVolume(id)).toHaveLength(1);
   }, 60_000);
+});
+
+describe('a question whose research never started', () => {
+  const iso = (at: number) => new Date(at).toISOString();
+  const tracePass = async (at: number, id: string, dryRun = false) => {
+    const trace: string[] = [];
+    const raised = await researchGoalPaths({ reading: reading(id), projectId, now: new Date(at), dryRun, trace });
+    return { raised, trace: trace.join('\n') };
+  };
+  /** The question's idea exists and has no mission; it was last touched at `at`. */
+  async function ideaOnly(needId: string, at: number, set: { state?: string; priority?: string; judgment?: Record<string, unknown> } = {}): Promise<string> {
+    const idea = await createCandidate({ projectId, title: 'q', statement: 's' });
+    await setNeedCandidate(needId, idea.id);
+    const into = set.state === 'MERGED' ? (await createCandidate({ projectId, title: 'other', statement: 'other' })).id : null;
+    await getDb().run('UPDATE russell_candidates SET canonical_candidate_id = ?, state = ?, priority = ?, judgment = ?, updated_at = ? WHERE id = ?', [into, set.state ?? 'CAPTURED', set.priority ?? null, JSON.stringify(set.judgment ?? {}), iso(at), idea.id]);
+    return idea.id;
+  }
+
+  it.each([
+    ['never judged', {}],
+    ['waiting on a cheap look nobody took', { priority: 'EXPLORE' }],
+    ['queued with no specification to launch from', { state: 'QUEUED', priority: 'WORTH_DOING' }],
+    ['merged into another idea', { state: 'MERGED' }],
+  ])('%s: moves to the next method after a day, records how it ended, and its idea can no longer launch', async (_name, set) => {
+    const id = await opening('Artisanal Sudoku publishes submission guidelines: contributors are paid');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    const ideaId = await ideaOnly(first!.id, t0, set);
+
+    expect(await pass(t0 + REASK_AFTER_MS - HOUR, id)).toEqual([]);
+    expect((await openVolume(id)).map((n) => n.id)).toEqual([first!.id]);
+
+    const raised = await pass(t0 + REASK_AFTER_MS + HOUR, id);
+    expect(raised).toHaveLength(1);
+    expect((await openVolume(id)).map((n) => n.id)).toEqual(raised);
+    const merged = 'state' in set && set.state === 'MERGED';
+    expect((await attemptsOn(id)).find((a) => a['needId'] === raised[0])).toMatchObject({ method: 'OTHER_SOURCES', previousEnding: merged ? 'TURNED_AWAY' : 'NEVER_LAUNCHED' });
+    expect((await getCandidate(ideaId))!.state).toBe(merged ? 'MERGED' : 'REJECTED');
+  });
+
+  it('keeps its place while its idea is ready to take a slot, and never says it is being researched', async () => {
+    const id = await opening('Freight loads');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    const ideaId = await ideaOnly(first!.id, t0, { state: 'QUEUED', priority: 'WORTH_DOING', judgment: { missionSpec: { objective: 'q' } } });
+    const { raised, trace } = await tracePass(t0 + 5 * REASK_AFTER_MS, id);
+    expect(raised).toEqual([]);
+    expect(trace).toMatch(/buyerVolume: not started yet/);
+    expect(trace).not.toMatch(/being researched/);
+    expect((await getCandidate(ideaId))!.state).toBe('QUEUED');
+  });
+
+  it('stops after one asking per method when nothing ever launches', async () => {
+    const id = await opening('Renewal by Andersen recruits 1099 window installers');
+    let at = t0;
+    await pass(at, id);
+    for (let round = 0; round < MAX_ASKINGS + 2; round += 1) {
+      const [open] = await openVolume(id);
+      if (open && !open.candidateId) await ideaOnly(open.id, at);
+      at += 2 * REASK_AFTER_MS;
+      await pass(at, id);
+    }
+    expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT', 'OTHER_SOURCES', 'COMPARABLES']);
+    expect(await openVolume(id)).toHaveLength(1);
+  }, 60_000);
+
+  it('a question never given an idea is handed to research after a day; a dry run only says so', async () => {
+    const id = await opening('Bardel Entertainment published an open call');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    await getDb().run('UPDATE cash_needs SET created_at = ? WHERE id = ?', [iso(t0), first!.id]);
+    const later = t0 + REASK_AFTER_MS + HOUR;
+    expect((await tracePass(later, id, true)).trace).toMatch(/would be handed to research/);
+    expect((await openVolume(id))[0]!.candidateId).toBeNull();
+
+    expect((await tracePass(later, id)).trace).toMatch(/handed to research now/);
+    const [now] = await openVolume(id);
+    // The same question, now with an idea the pipeline launches; no method was used up.
+    expect(now!.id).toBe(first!.id);
+    expect((await getCandidate(now!.candidateId!))!.state).toBe('CAPTURED');
+    expect(await attemptsOn(id)).toHaveLength(1);
+  });
+
+  it('a question research refuses to start says why instead of reading as being researched', async () => {
+    const id = await opening('A closed request for proposals');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    await getDb().run('UPDATE cash_needs SET created_at = ? WHERE id = ?', [iso(t0), first!.id]);
+    await getDb().run('UPDATE cash_opportunities SET expires_at = ? WHERE id = ?', ['2026-01-05T00:00:00.000Z', id]);
+    const { trace } = await tracePass(t0 + REASK_AFTER_MS + HOUR, id);
+    expect(trace).toMatch(/buyerVolume: never started since .* — its opening is not worth researching/);
+    expect(trace).not.toMatch(/being researched/);
+    expect(trace).toMatch(/live path questions 0 of/);
+  });
 });
 
 describe('the buyer-count question names whose purchases are counted', () => {
