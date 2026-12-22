@@ -2585,6 +2585,20 @@ export async function retireUnboundVerifications(goalId: string): Promise<string
   return cancelled;
 }
 
+/**
+ * Whether a question's idea is still open and no research ever ran on it. `researchAlive` (goals/pathResearch.ts) is
+ * false both for this and for research that ended; path research asks again only for the second. An idea turned away
+ * was decided on, which does end its asking (`attemptEnding`, the same file).
+ */
+async function researchNeverStarted(candidateId: string | null): Promise<boolean> {
+  if (!candidateId) return false;
+  const { getCandidate } = await import('../../repos/russellCandidates.ts');
+  const { latestMissionForCandidate } = await import('../../repos/russellMissions.ts');
+  const candidate = await getCandidate(candidateId);
+  if (!candidate || ['PARKED', 'REJECTED', 'MERGED', 'DONE'].includes(candidate.state)) return false;
+  return (await latestMissionForCandidate(candidateId)) === null;
+}
+
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
 export async function planningContinuation(goalId: string, read?: Awaited<ReturnType<typeof planningState>>): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
@@ -2643,7 +2657,9 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
   const questions: ContinuationFacts['questions'] = [];
   for (const q of await openQuestions(goalId)) {
     const need = await getNeed(q.needId);
-    questions.push({ needId: q.needId, opportunityId: q.opportunityId, field: q.field, parked: q.parked, researchAlive: q.parked ? false : await researchAlive(need?.candidateId ?? null), occurrence: need?.occurrence ?? 1, maxAskings: MAX_ASKINGS });
+    const alive = q.parked ? false : await researchAlive(need?.candidateId ?? null);
+    const notStarted = !q.parked && !alive && (await researchNeverStarted(need?.candidateId ?? null));
+    questions.push({ needId: q.needId, opportunityId: q.opportunityId, field: q.field, parked: q.parked, researchAlive: alive, notStarted, occurrence: need?.occurrence ?? 1, maxAskings: MAX_ASKINGS });
   }
   const pending: ContinuationFacts['pending'] = [];
   for (const i of open) {

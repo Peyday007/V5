@@ -44,10 +44,23 @@ describe('planningContinuationOf (pure)', () => {
   });
 
   it('2. a pending review waits without holding back an open question', () => {
-    const c = planningContinuationOf(facts({ stopPoint: 'a revision awaiting its independent review', pending: [{ itemId: 'wi_review', workType: 'PLAN_REVIEW', subject: 'rev_1', stop: false }], questions: [{ needId: 'need_1', opportunityId: 'a', field: 'buyerVolume', parked: true, researchAlive: false, occurrence: 1, maxAskings: 3 }] }));
+    const c = planningContinuationOf(facts({ stopPoint: 'a revision awaiting its independent review', pending: [{ itemId: 'wi_review', workType: 'PLAN_REVIEW', subject: 'rev_1', stop: false }], questions: [{ needId: 'need_1', opportunityId: 'a', field: 'buyerVolume', parked: true, researchAlive: false, notStarted: false, occurrence: 1, maxAskings: 3 }] }));
     expect(c.status).toBe('ACTIVE');
     expect(c.actions.find((a) => a.kind === 'REVIEW_REVISION')).toMatchObject({ state: 'WAITING', dependency: { kind: 'WORK_ITEM', ref: 'wi_review' } });
     expect(c.actions.find((a) => a.kind === 'RESEARCH_QUESTION')?.state).toBe('READY');
+  });
+
+  it('a question whose research never started is waiting at every asking, never ended or exhausted; one that ended is', () => {
+    const asked = (occurrence: number, notStarted: boolean) => planningContinuationOf(facts({ questions: [{ needId: 'need_1', opportunityId: 'a', field: 'buyerVolume', parked: false, researchAlive: false, notStarted, occurrence, maxAskings: 3 }] }));
+    for (const occurrence of [1, 2, 3]) {
+      const c = asked(occurrence, true);
+      expect(c.status).toBe('WAITING');
+      expect(c.actions).toEqual([expect.objectContaining({ kind: 'RESEARCH_QUESTION', state: 'WAITING', why: expect.stringMatching(/has not started/), dependency: expect.objectContaining({ kind: 'RESEARCH', ref: 'need_1' }) })]);
+      expect(c.actions[0]!.why).not.toMatch(/ended/);
+    }
+    expect(asked(1, false).actions[0]).toMatchObject({ state: 'WAITING', why: expect.stringMatching(/ended without an answer/) });
+    expect(asked(3, false).status).toBe('STOP_PROPOSED');
+    expect(asked(3, false).actions[0]).toMatchObject({ kind: 'RESEARCH_QUESTION', state: 'EXHAUSTED' });
   });
 
   it('3. a search with only an authority left is BLOCKED with its resume condition, and resumes once the authority is granted', () => {
@@ -337,5 +350,37 @@ describe('planning continuation on real Brain services', () => {
     expect(settled.continuation.status).toBe('STOPPED');
     expect(settled.queued).toMatchObject({ item: null, stopItem: null, research: [] });
     expect((await itemsOf(goalId)).length).toBe(items.length);
+  }, 300_000);
+
+  it('5. a question whose idea sat unstarted for days keeps the search waiting on its last asking; once the idea is turned away it is exhausted', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { closeNeed } = await import('../server/services/cash/needs.ts');
+    const { getNeed } = await import('../server/repos/cashPortfolio.ts');
+    const { researchAlive, MAX_ASKINGS } = await import('../server/services/goals/pathResearch.ts');
+    const { goalId, digest, ids, others } = await plannedGoal([route({ title: 'Sign repainting for barbers', payer: 'Independent barbers', industry: 'barbers', offer: 'A sign repaint' })]);
+    await svc.submitRevision({ revision: noPlan(goalId, digest, ids, { excluded: others }), actor: AUTHOR, today: '2026-11-29' });
+    const { queued } = await svc.continuePlanning(goalId);
+    const asked = queued.research.find((x) => x.outcome === 'ALLOCATED')!;
+    expect(asked).toBeTruthy();
+    // Only that question is left, on its last asking, its idea captured, never judged and untouched for two days.
+    for (const q of await svc.openQuestions(goalId)) if (q.needId !== asked.needId) await closeNeed({ needId: q.needId, to: 'WITHDRAWN', resolution: 'settled for this test', actorUserId: 'BRAIN' });
+    const candidateId = (await getNeed(asked.needId))!.candidateId!;
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    await getDb().run(`UPDATE russell_candidates SET state = 'CAPTURED', priority = NULL, updated_at = ? WHERE id = ?`, [old, candidateId]);
+    await getDb().run(`UPDATE cash_needs SET occurrence = ? WHERE id = ?`, [MAX_ASKINGS, asked.needId]);
+    expect(await researchAlive(candidateId)).toBe(false);
+
+    const waiting = await svc.planningContinuation(goalId);
+    expect(waiting.facts.questions).toEqual([expect.objectContaining({ needId: asked.needId, researchAlive: false, notStarted: true, occurrence: MAX_ASKINGS })]);
+    expect(waiting.actions.filter((x) => x.kind === 'RESEARCH_QUESTION')).toEqual([expect.objectContaining({ state: 'WAITING', why: expect.stringMatching(/has not started/) })]);
+    expect(waiting.status).toBe('WAITING');
+    expect(waiting.stopKey).toBeNull();
+
+    // An idea that was turned away did end its asking, and that was the last one.
+    await getDb().run(`UPDATE russell_candidates SET state = 'REJECTED' WHERE id = ?`, [candidateId]);
+    const ended = await svc.planningContinuation(goalId);
+    expect(ended.actions.find((x) => x.kind === 'RESEARCH_QUESTION')).toMatchObject({ state: 'EXHAUSTED' });
+    expect(ended.status).toBe('STOP_PROPOSED');
   }, 300_000);
 });
