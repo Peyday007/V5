@@ -9,7 +9,7 @@
  * the old approval being reused.
  */
 import { describe, expect, it } from 'vitest';
-import { AUTHOR, REVIEWER, SKEPTIC, VERIFIER, WORDS, WORDS_RESTATED, buildWorld, candidates, construct, contractTerms, record, search, setupRehearsal, submit, synthetic, MATCH, type Attempt, type World } from './fixtures/rehearsal.ts';
+import { AUTHOR, REVIEWER, REVISED_SOURCE_DATE, SKEPTIC, VERIFIER, WORDS, WORDS_RESTATED, buildWorld, candidates, construct, contractTerms, record, search, setupRehearsal, submit, synthetic, MATCH, type Attempt, type World } from './fixtures/rehearsal.ts';
 
 setupRehearsal('positive');
 
@@ -140,7 +140,7 @@ describe('rehearsal: positive world and workflow', () => {
     expect(raised.ok).toBe(true);
     const q = (await s.openQuestions(w.goalId)).find((one) => one.opportunityId === audit && one.field === 'paymentFees')!;
     const text = 'Synthetic processor fee schedule (revised): 9.9% plus $0.30 per card payment. {"basisPoints":990,"fixedCents":30}';
-    const sub = await s.answerResearch({ goalId: w.goalId, needId: q.needId, actor: AUTHOR, method: 'read the revised synthetic fee schedule', claims: [{ claim: text, sourceUrl: synthetic('audit', 'paymentFees-revised'), sourceTitle: 'SYNTHETIC TEST FIXTURE: revised fees', sourcePublisher: 'Rehearsal fixture (not a real business)', sourceDate: '2026-11-29', evidenceExcerpt: text, evidenceLocator: 'record 2', primarySource: true }] });
+    const sub = await s.answerResearch({ goalId: w.goalId, needId: q.needId, actor: AUTHOR, method: 'read the revised synthetic fee schedule', claims: [{ claim: text, sourceUrl: synthetic('audit', 'paymentFees-revised'), sourceTitle: 'SYNTHETIC TEST FIXTURE: revised fees', sourcePublisher: 'Rehearsal fixture (not a real business)', sourceDate: REVISED_SOURCE_DATE, evidenceExcerpt: text, evidenceLocator: 'record 2', primarySource: true }] });
     const v = await s.verifyResearch({ goalId: w.goalId, needId: q.needId, verifier: VERIFIER, verdicts: sub.claims.map((c) => ({ claimId: c.claimId, supportsClaim: true, scopeMatch: MATCH, note: 'the fixture states it' })), sufficiency: 'SUFFICIENT' });
     // The verified claim is gated and accepted, but a card's EVIDENCE is never replaced by later EVIDENCE through the
     // research door (`mayReplace`, invariant 17), so the re-asked question lands nothing there. The changed figure is
