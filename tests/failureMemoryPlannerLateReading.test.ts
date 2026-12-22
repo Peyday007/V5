@@ -201,4 +201,75 @@ describe('a planner read that outlasts its limit', () => {
       release();
     }
   }, 120_000);
+
+  /** Two planner calls held at once: the hung one, and the fresh read started beside it. */
+  async function holdTwoReads() {
+    const reading = await plan.readGoalPlan({ goalId, persist: true, evaluations: 400 });
+    const release: (() => void)[] = [];
+    const hold = () => new Promise<typeof reading>((resolve) => { release.push(() => resolve(reading)); });
+    const spy = vi.spyOn(plan, 'readGoalPlan').mockImplementationOnce(hold).mockImplementationOnce(hold);
+    return { spy, release };
+  }
+
+  it('is read however long it takes: polled again after it was judged hung, its answer is still used', async () => {
+    const { spy, release } = await holdTwoReads();
+    const first = await timedOut();
+    await vi.waitFor(async () => expect(await investigations()).toHaveLength(1), { timeout: 10_000 });
+    // Polled twice past the hung mark: a fresh call starts beside the hung one and outlasts its limit too.
+    await timedOut();
+    expect(spy).toHaveBeenCalledTimes(2);
+    await timedOut();
+    release[0]!();
+    const next = await svc.runBrain({ goalId, actor: AUTHOR });
+    expect(next.completed).toBe(true);
+    expect(next.at).toBe(first.at);
+    expect(spy).toHaveBeenCalledTimes(2);
+    release[1]!();
+  }, 120_000);
+
+  it('is used by the fresh read already running beside it, and the fresh call serves the read after', async () => {
+    const { spy, release } = await holdTwoReads();
+    const first = await timedOut();
+    await vi.waitFor(async () => expect(await investigations()).toHaveLength(1), { timeout: 10_000 });
+    const polled = svc.runBrain({ goalId, actor: AUTHOR, timeoutMs: 3_000 });
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    release[0]!();
+    const used = await polled;
+    expect(used.completed).toBe(true);
+    expect(used.at).toBe(first.at);
+    release[1]!();
+    const after = await svc.runBrain({ goalId, actor: AUTHOR });
+    expect(after.completed).toBe(true);
+    expect(after.at > first.at).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(2);
+  }, 120_000);
+
+  it('is used by a read waiting behind it, without a second planner call', async () => {
+    const { spy, release } = await holdTwoReads();
+    const first = await timedOut();
+    await vi.waitFor(async () => expect(await investigations()).toHaveLength(1), { timeout: 10_000 });
+    const waiting = svc.runBrain({ goalId, actor: AUTHOR, timeoutMs: 5_000 });
+    await new Promise((r) => setTimeout(r, 100));
+    release[0]!();
+    const run = await waiting;
+    expect(run.completed).toBe(true);
+    expect(run.at).toBe(first.at);
+    expect(spy).toHaveBeenCalledTimes(1);
+  }, 120_000);
+
+  it('is not used by a read waiting behind it when the session contributed during that wait', async () => {
+    const { spy, release } = await holdTwoReads();
+    await timedOut();
+    await vi.waitFor(async () => expect(await investigations()).toHaveLength(1), { timeout: 10_000 });
+    const waiting = svc.runBrain({ goalId, actor: AUTHOR, timeoutMs: 5_000 });
+    await new Promise((r) => setTimeout(r, 100));
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const contribution = await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.contribution, summary: 'routes filed', detail: {}, actorRef: 'test' });
+    release[0]!();
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    release[1]!();
+    const run = await waiting;
+    expect(run.completed).toBe(true);
+    expect(run.at >= contribution.createdAt).toBe(true);
+  }, 120_000);
 });
