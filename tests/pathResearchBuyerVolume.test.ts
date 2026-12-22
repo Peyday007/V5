@@ -24,7 +24,7 @@ import { createProbe, getProbe, startProbe } from '../server/repos/russellProbes
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { MONEY_FIELD, applyResearchAnswers } from '../server/services/cash/answers.ts';
 import { readVolume } from '../server/services/cash/volume.ts';
-import { MAX_ASKINGS, REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, buyerVolumeAsk, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { MAX_ASKINGS, MAX_OPEN_PATH_QUESTIONS, REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, buyerVolumeAsk, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 import { COMPARABLE_DEMAND_FIELD } from '../server/domain/routeOrigin.ts';
 import { EXECUTION_EVIDENCE_FIELDS } from '../server/services/planning/revisionModel.ts';
@@ -243,12 +243,52 @@ describe('a question whose research never started', () => {
       expect(trace).toMatch(/buyerVolume: not started yet/);
       expect(trace).toMatch(why);
       expect(trace).not.toMatch(/being researched|exhausted/);
-      // It takes no live question's place.
+      // It is not counted as live; the cap counts it as waiting (the stalled-queue tests below).
       expect(trace).toMatch(/live path questions 0 of/);
     }
     expect((await volumeNeeds(id)).map((n) => [n.id, n.state, n.candidateId])).toEqual([[first!.id, 'OPEN', ideaId]]);
     expect((await getCandidate(ideaId))!.state).toBe('CAPTURED');
     expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT']);
+  });
+
+  describe('across many openings', () => {
+    /** One pass over all of them; every question it raised gets an idea in the given state, as `startDependentWork` gives one. */
+    async function passOver(ids: string[], at: number, set: Parameters<typeof ideaOnly>[2]): Promise<string[]> {
+      const considered = ids.flatMap((id) => reading(id, ['MARKET_VOLUME', 'OFFER_AND_PRICE']).considered);
+      const raised = await researchGoalPaths({ reading: { ...reading(ids[0]!), considered }, projectId, now: new Date(at), dryRun: false });
+      for (const needId of raised) await ideaOnly(needId, at, set);
+      return raised;
+    }
+    const openings = (count: number) => Promise.all(Array.from({ length: count }, (_, i) => opening(`Opening number ${i}`)));
+    const openNow = async () => (await listNeeds({ projectId, states: ['OPEN'] })).filter((n) => n.requestKey?.startsWith('question:'));
+
+    it.each([
+      ['to be judged', {}],
+      ['for a cheap look', { priority: 'EXPLORE' }],
+    ])('while the queue %s stands still, no pass adds to it past the cap, and asking resumes as it moves', async (_name, set) => {
+      const ids = await openings(3 * MAX_OPEN_PATH_QUESTIONS);
+      const first = await passOver(ids, t0, set);
+      expect(first).toHaveLength(MAX_OPEN_PATH_QUESTIONS);
+      for (const days of [2, 4, 6]) {
+        expect(await passOver(ids, t0 + days * REASK_AFTER_MS, set)).toEqual([]);
+        expect((await openNow()).map((n) => n.id).sort()).toEqual([...first].sort());
+      }
+      // Two leave the queue answered: exactly their places are asked for again.
+      for (const id of first.slice(0, 2)) await getDb().run("UPDATE cash_needs SET state = 'RESOLVED' WHERE id = ?", [id]);
+      expect(await passOver(ids, t0 + 8 * REASK_AFTER_MS, set)).toHaveLength(2);
+      expect(await openNow()).toHaveLength(MAX_OPEN_PATH_QUESTIONS);
+    }, 60_000);
+
+    it('ideas nothing will ever take do not fill the cap, so the pass still replaces them', async () => {
+      const ids = await openings(MAX_OPEN_PATH_QUESTIONS);
+      const first = await passOver(ids, t0, { state: 'QUEUED', priority: 'WORTH_DOING' });
+      expect(first).toHaveLength(MAX_OPEN_PATH_QUESTIONS);
+      const before = new Map((await openNow()).map((n) => [n.id, n.candidateId]));
+      expect(await passOver(ids, t0 + 2 * REASK_AFTER_MS, {})).toEqual([]);
+      const after = await openNow();
+      expect(after.map((n) => n.id).sort()).toEqual([...first].sort());
+      for (const n of after) expect(n.candidateId).not.toBe(before.get(n.id));
+    }, 60_000);
   });
 
   it('a cheap look under way is not thrown away', async () => {
