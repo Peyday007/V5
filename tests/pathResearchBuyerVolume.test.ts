@@ -2,7 +2,7 @@
  * ORIGINATED:UNMET_NEED:field-buyervolume — openings waiting for ever on "count how many buyers of exactly this kind".
  *
  * Ways the path-research pass could leave such a question waiting, each reproduced here. These are the paths the code
- * allows; which one held a given production opening is on its rows, and the pass records it (`previousEnding`). A question whose research finished (mission DONE) and found nothing the card
+ * allows; which one held a given production opening is on its rows (an ending is recorded as `previousEnding`). A question whose research finished (mission DONE) and found nothing the card
  * could take was read as "with the application pass", which had already reported NO_SUPPORT and left it OPEN, so the
  * other research methods were never tried. And the question never said whose purchases to count, while the opening it
  * quoted was a resale listing or a single publication's page. And a question whose idea never launched, or that was
@@ -20,6 +20,7 @@ import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/
 import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, currentFragments, decideClaim, insertClaims, updateFragment } from '../server/repos/research.ts';
+import { createProbe, getProbe, startProbe } from '../server/repos/russellProbes.ts';
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { MONEY_FIELD, applyResearchAnswers } from '../server/services/cash/answers.ts';
 import { readVolume } from '../server/services/cash/volume.ts';
@@ -61,10 +62,11 @@ const volumeNeeds = async (id: string) => (await listNeeds({ projectId })).filte
 const openVolume = async (id: string) => (await volumeNeeds(id)).filter((n) => n.state === 'OPEN');
 const attemptsOn = async (id: string) => (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>);
 
-/** The question's research ran to DONE at `at`, its accepted fragment holding these claims. */
+/** The question's research ran to DONE at `at`, its accepted fragment holding these claims; the idea it already has is the one that ran. */
 async function finished(needId: string, at: number, claims: { claim: string; type: 'SOURCED_FACT' | 'NEGATIVE_EXISTENCE'; undated?: boolean }[]): Promise<void> {
-  const idea = await createCandidate({ projectId, title: 'q', statement: 's' });
-  await setNeedCandidate(needId, idea.id);
+  const had = (await listNeeds({ projectId })).find((n) => n.id === needId)!.candidateId;
+  const idea = had ? (await getCandidate(had))! : await createCandidate({ projectId, title: 'q', statement: 's' });
+  if (!had) await setNeedCandidate(needId, idea.id);
   const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'q' });
   const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 'q', assignment: 'q', provider: 'WORKER', autoApprove: false });
   await createFragments([
@@ -228,15 +230,45 @@ describe('a question whose research never started', () => {
   }
 
   it.each([
-    ['never judged', {}],
-    ['waiting on a cheap look nobody took', { priority: 'EXPLORE' }],
-    ['queued with no specification to launch from', { state: 'QUEUED', priority: 'WORTH_DOING' }],
-    ['merged into another idea', { state: 'MERGED' }],
-  ])('%s: moves to the next method after a day, records how it ended, and its idea can no longer launch', async (_name, set) => {
+    ['never judged', {}, /waiting to be judged/],
+    ['waiting on a cheap look nobody took', { priority: 'EXPLORE' }, /waiting on a cheap look/],
+  ])('%s: keeps its idea, its turn and its method however long it waits, and is not called being researched', async (_name, set, why) => {
     const id = await opening('Artisanal Sudoku publishes submission guidelines: contributors are paid');
     await pass(t0, id);
     const [first] = await openVolume(id);
     const ideaId = await ideaOnly(first!.id, t0, set);
+    for (const days of [2, 4, 6, 8]) {
+      const { raised, trace } = await tracePass(t0 + days * REASK_AFTER_MS, id);
+      expect(raised).toEqual([]);
+      expect(trace).toMatch(/buyerVolume: not started yet/);
+      expect(trace).toMatch(why);
+      expect(trace).not.toMatch(/being researched|exhausted/);
+      // It takes no live question's place.
+      expect(trace).toMatch(/live path questions 0 of/);
+    }
+    expect((await volumeNeeds(id)).map((n) => [n.id, n.state, n.candidateId])).toEqual([[first!.id, 'OPEN', ideaId]]);
+    expect((await getCandidate(ideaId))!.state).toBe('CAPTURED');
+    expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT']);
+  });
+
+  it('a cheap look under way is not thrown away', async () => {
+    const id = await opening('Parcel searches for a county');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    const ideaId = await ideaOnly(first!.id, t0, { priority: 'EXPLORE' });
+    const probe = await createProbe({ candidateId: ideaId, projectId, visibility: 'SHARED', question: 'q', allowedSources: ['published pages'], maxLookups: 3, deadlineMinutes: 60, idempotencyKey: `probe:${ideaId}` });
+    expect(await startProbe(probe.id)).toBe(true);
+    await pass(t0 + 3 * REASK_AFTER_MS, id);
+    // The verdict is read only from an idea still CAPTURED (`probedAwaitingDecision`).
+    expect((await getCandidate(ideaId))!.state).toBe('CAPTURED');
+    expect((await getProbe(probe.id))!.state).toBe('RUNNING');
+  });
+
+  it('merged into another idea: moves to the next method after a day and records how it ended', async () => {
+    const id = await opening('Artisanal Sudoku publishes submission guidelines: contributors are paid');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    const ideaId = await ideaOnly(first!.id, t0, { state: 'MERGED' });
 
     expect(await pass(t0 + REASK_AFTER_MS - HOUR, id)).toEqual([]);
     expect((await openVolume(id)).map((n) => n.id)).toEqual([first!.id]);
@@ -244,9 +276,44 @@ describe('a question whose research never started', () => {
     const raised = await pass(t0 + REASK_AFTER_MS + HOUR, id);
     expect(raised).toHaveLength(1);
     expect((await openVolume(id)).map((n) => n.id)).toEqual(raised);
-    const merged = 'state' in set && set.state === 'MERGED';
-    expect((await attemptsOn(id)).find((a) => a['needId'] === raised[0])).toMatchObject({ method: 'OTHER_SOURCES', previousEnding: merged ? 'TURNED_AWAY' : 'NEVER_LAUNCHED' });
-    expect((await getCandidate(ideaId))!.state).toBe(merged ? 'MERGED' : 'REJECTED');
+    expect((await attemptsOn(id)).find((a) => a['needId'] === raised[0])).toMatchObject({ method: 'OTHER_SOURCES', previousEnding: 'TURNED_AWAY' });
+    expect((await getCandidate(ideaId))!.state).toBe('MERGED');
+  });
+
+  it('queued with no specification to launch from, which nothing reads: gets a new idea for the same question and method', async () => {
+    const id = await opening('Artisanal Sudoku publishes submission guidelines: contributors are paid');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    const ideaId = await ideaOnly(first!.id, t0, { state: 'QUEUED', priority: 'WORTH_DOING' });
+
+    await pass(t0 + REASK_AFTER_MS - HOUR, id);
+    expect((await openVolume(id))[0]!.candidateId).toBe(ideaId);
+    const later = t0 + REASK_AFTER_MS + HOUR;
+    expect((await tracePass(later, id, true)).trace).toMatch(/would be handed to research again/);
+    expect((await openVolume(id))[0]!.candidateId).toBe(ideaId);
+
+    expect((await tracePass(later, id)).trace).toMatch(/handed to research again/);
+    const [now, ...more] = await openVolume(id);
+    expect(more).toEqual([]);
+    expect(now!.id).toBe(first!.id);
+    expect(now!.nextStep).toBe(first!.nextStep);
+    expect(now!.candidateId).not.toBe(ideaId);
+    expect((await getCandidate(now!.candidateId!))!.state).toBe('CAPTURED');
+    // The old idea can no longer launch beside it.
+    expect((await getCandidate(ideaId))!.state).toBe('REJECTED');
+    expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT']);
+  });
+
+  it('when research refuses the replacement, the idea is put back and no method is used up', async () => {
+    const id = await opening('A closed request for proposals');
+    await pass(t0, id);
+    const [first] = await openVolume(id);
+    const ideaId = await ideaOnly(first!.id, t0, { state: 'QUEUED', priority: 'WORTH_DOING' });
+    await getDb().run('UPDATE cash_opportunities SET expires_at = ? WHERE id = ?', ['2026-01-05T00:00:00.000Z', id]);
+    expect((await tracePass(t0 + 2 * REASK_AFTER_MS, id)).trace).toMatch(/its opening is not worth researching/);
+    expect((await openVolume(id)).map((n) => [n.id, n.candidateId])).toEqual([[first!.id, ideaId]]);
+    expect((await getCandidate(ideaId))!.state).toBe('QUEUED');
+    expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT']);
   });
 
   it('keeps its place while its idea is ready to take a slot, and never says it is being researched', async () => {
@@ -261,18 +328,37 @@ describe('a question whose research never started', () => {
     expect((await getCandidate(ideaId))!.state).toBe('QUEUED');
   });
 
-  it('stops after one asking per method when nothing ever launches', async () => {
+  it('reproduces the failure: a backlog of days uses up no method, and every method still searches once it clears', async () => {
     const id = await opening('Renewal by Andersen recruits 1099 window installers');
     let at = t0;
     await pass(at, id);
+    const [first] = await openVolume(id);
+    await ideaOnly(first!.id, at);
     for (let round = 0; round < MAX_ASKINGS + 2; round += 1) {
-      const [open] = await openVolume(id);
-      if (open && !open.candidateId) await ideaOnly(open.id, at);
       at += 2 * REASK_AFTER_MS;
       await pass(at, id);
     }
+    expect((await volumeNeeds(id)).map((n) => n.id)).toEqual([first!.id]);
+    expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT']);
+
+    // The backlog clears. Each question's research now runs and finds nothing.
+    const searched: string[] = [];
+    for (let round = 0; round < MAX_ASKINGS + 2; round += 1) {
+      const [open] = await openVolume(id);
+      if (!searched.includes(open!.id)) {
+        // No question tells its worker of a search that was not made.
+        if (searched.length === 0) expect(open!.nextStep).not.toMatch(/earlier attempt|No direct answer/i);
+        else expect(open!.nextStep).toMatch(/An earlier attempt ended without an answer: the research finished/);
+        searched.push(open!.id);
+        await finished(open!.id, at, NOTHING);
+      }
+      at += 2 * REASK_AFTER_MS;
+      await pass(at, id);
+    }
+    expect(searched).toHaveLength(MAX_ASKINGS);
     expect((await attemptsOn(id)).map((a) => a['method'])).toEqual(['DIRECT', 'OTHER_SOURCES', 'COMPARABLES']);
-    expect(await openVolume(id)).toHaveLength(1);
+    // Only now, with all three searched, does it stop.
+    expect((await tracePass(at + REASK_AFTER_MS, id)).trace).toMatch(/exhausted/);
   }, 60_000);
 
   it('a question never given an idea is handed to research after a day; a dry run only says so', async () => {
