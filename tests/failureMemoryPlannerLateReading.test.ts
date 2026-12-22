@@ -157,6 +157,92 @@ describe('a planner read that outlasts its limit', () => {
     expect(spy).toHaveBeenCalledTimes(2);
   }, 120_000);
 
+  /** A read that timed out and then answered, with nobody having used it yet. */
+  async function keptReading() {
+    const { spy, release } = await holdNextRead();
+    await timedOut(1_000);
+    release();
+    await spy.mock.results[0]!.value;
+    return spy;
+  }
+  const goalNow = async () => (await (await import('../server/repos/register.ts')).getWorkstream(goalId))!;
+
+  it('is not adopted once the owner moved the target after it began', async () => {
+    const spy = await keptReading();
+    const { setTarget } = await import('../server/services/goals/target.ts');
+    const goal = await goalNow();
+    expect(goal.target!.amountCents).toBe(300_000);
+    expect((await setTarget({ goal, metric: goal.target!.metric, amountCents: 900_000, currency: 'USD', projectId: goal.target!.projectId })).ok).toBe(true);
+    const fresh = await svc.runBrain({ goalId, actor: AUTHOR });
+    expect(fresh.completed).toBe(true);
+    expect(fresh.scope?.targetCents).toBe(900_000);
+    expect(spy).toHaveBeenCalledTimes(2);
+  }, 120_000);
+
+  it('is not adopted once the owner changed only the limits, which writes no event or one dated before the read', async () => {
+    const { setTarget, setTargetLimits } = await import('../server/services/goals/target.ts');
+    const spy = await keptReading();
+    expect((await setTargetLimits({ goal: await goalNow(), hoursCeiling: 7 })).ok).toBe(true);
+    const limited = await svc.runBrain({ goalId, actor: AUTHOR });
+    expect(limited.scope?.hoursCeiling).toBe(7);
+    expect(spy).toHaveBeenCalledTimes(2);
+    vi.restoreAllMocks();
+
+    const again = await keptReading();
+    const goal = await goalNow();
+    expect((await setTarget({ goal, metric: goal.target!.metric, amountCents: goal.target!.amountCents, currency: 'USD', projectId: goal.target!.projectId, hoursCeiling: 9 })).ok).toBe(true);
+    const reset = await svc.runBrain({ goalId, actor: AUTHOR });
+    expect(reset.scope?.hoursCeiling).toBe(9);
+    expect(again.mock.calls.length).toBeGreaterThan(1);
+  }, 120_000);
+
+  it.each(['GOAL_TERMS_SET', 'WORKSTREAM_AMENDED'])('is not adopted once the owner decided %s after it began', async (kind) => {
+    const spy = await keptReading();
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    await recordWorkstreamEvent({ workstreamId: goalId, kind, summary: 'the owner changed the goal', detail: {}, actorRef: 'test' });
+    expect((await svc.runBrain({ goalId, actor: AUTHOR })).completed).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(2);
+  }, 120_000);
+
+  it('is not adopted once the planning contract moved to a new version after it began', async () => {
+    const spy = await keptReading();
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.contract, summary: 'contract', detail: { contract: { version: 1, digest: 'd1' } }, actorRef: 'test' });
+    expect((await svc.runBrain({ goalId, actor: AUTHOR })).completed).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(2);
+  }, 120_000);
+
+  it('is not used by a read waiting behind it when the owner changed the goal during that wait', async () => {
+    const { spy, release } = await holdNextRead();
+    await timedOut();
+    await vi.waitFor(async () => expect(await investigations()).toHaveLength(1), { timeout: 10_000 });
+    const waiting = svc.runBrain({ goalId, actor: AUTHOR, timeoutMs: 20_000 });
+    await new Promise((r) => setTimeout(r, 100));
+    const { setTargetLimits } = await import('../server/services/goals/target.ts');
+    expect((await setTargetLimits({ goal: await goalNow(), hoursCeiling: 7 })).ok).toBe(true);
+    release();
+    const run = await waiting;
+    expect(run.completed).toBe(true);
+    expect(run.scope?.hoursCeiling).toBe(7);
+    expect(spy).toHaveBeenCalledTimes(2);
+  }, 120_000);
+
+  it('is not adopted when nobody used it for longer than a kept reading may wait', async () => {
+    const spy = await keptReading();
+    const real = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + svc.LATE_READING_KEPT_MS + 1_000);
+    expect((await svc.runBrain({ goalId, actor: AUTHOR })).completed).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(2);
+  }, 120_000);
+
+  it('is still adopted when Brain only linked work to the goal, which is not an owner instruction', async () => {
+    const spy = await keptReading();
+    const { linkWorkstream } = await import('../server/repos/register.ts');
+    await linkWorkstream({ workstreamId: goalId, kind: 'OPPORTUNITY', ref: 'cop_linked', relation: 'PURSUES', label: 'test', recordedBy: 'BRAIN' });
+    expect((await svc.runBrain({ goalId, actor: AUTHOR })).completed).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+  }, 120_000);
+
   it('is reported with its real error when it fails late, and the next call reads afresh', async () => {
     const unhandled: unknown[] = [];
     const note = (e: unknown) => { unhandled.push(e); };

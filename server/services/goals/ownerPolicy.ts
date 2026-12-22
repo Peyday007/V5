@@ -28,7 +28,7 @@
  * is not accepted as current.
  */
 import type { WorkstreamEvent } from '../../domain/register.ts';
-import { listWorkstreamEvents } from '../../repos/register.ts';
+import { getWorkstream, listWorkstreamEvents, workstreamEventsOfKind } from '../../repos/register.ts';
 
 /** The owner decision events `decide.ts` writes, one writer each. */
 export const OWNER_POLICY_EVENT_KINDS = [
@@ -127,6 +127,27 @@ export async function governingPolicy(goalId: string, deps: OwnerPolicyDeps = {}
   // The store answers newest first; reversing gives the order the decisions were made in.
   const events = [...(await list(goalId))].reverse();
   return governingFrom(goalId, policyVersions(goalId, events));
+}
+
+/**
+ * What the owner's instruction to a goal is now, as one comparable value: two equal stamps mean nothing the owner
+ * decides about it moved between them. A reader whose work outlasts the call that asked for it takes one before it
+ * begins and compares before the result is used.
+ *
+ * The number of policy versions says a decision was made (the events are append-only). The goal's own terms are
+ * compared as well because not every writer leaves a version behind: `setTargetLimits` moves only the row, and
+ * `setTarget` dates its event from when the target counts, which for changed limits is before the change. Values, not
+ * `updated_at`: linking an opening moves that too. The deadline of a window that has not started moves with the clock
+ * and is not an instruction, so the window is compared instead.
+ */
+export async function instructionStamp(goalId: string): Promise<string> {
+  const goal = await getWorkstream(goalId);
+  // By kind, not `governingPolicy`: a goal's planning events are large, and none of them is policy.
+  const versions = await Promise.all([...POLICY_KINDS].map((kind) => workstreamEventsOfKind(goalId, kind, new Date(0).toISOString(), POLICY_EVENT_READ_LIMIT)));
+  return JSON.stringify([
+    versions.flat().length,
+    goal && [goal.projectId, goal.title, goal.intent, goal.outcome, goal.executionWindowDays, goal.executionStartedAt, goal.executionWindowDays ? null : goal.dueAt, goal.target],
+  ]);
 }
 
 export type PolicyVerdict =
