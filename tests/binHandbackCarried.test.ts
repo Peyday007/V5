@@ -22,9 +22,9 @@ import {
   MAX_REASON_CHARS,
   type BinProof,
 } from '../server/repos/bins.ts';
-import { checkIn, checkpoint, nextItemInBin, reconcileBins, release } from '../server/services/bins/service.ts';
+import { checkIn, checkpoint, describeBin, nextItemInBin, reconcileBins, release } from '../server/services/bins/service.ts';
 import { enqueueWork } from '../server/repos/workQueue.ts';
-import type { Principal } from '../server/domain/types.ts';
+import type { BinManifest, Principal } from '../server/domain/types.ts';
 
 type Checkpoint = Record<string, unknown> & { handbacks?: { attempt: number; reason: string }[] };
 
@@ -132,7 +132,7 @@ function principal(): Principal {
   };
 }
 
-async function take(): Promise<{ proof: BinProof; checkpoint: Checkpoint | null; attempt: number }> {
+async function take(): Promise<{ proof: BinProof; checkpoint: Checkpoint | null; attempt: number; manifest: BinManifest }> {
   const answer = await checkIn({ principal: principal(), workerId, sessionRef: `cse_${Math.random()}` });
   if (!answer.assigned) throw new Error(`nothing was assigned: ${JSON.stringify(answer)}`);
   const one = answer.assignment;
@@ -141,6 +141,7 @@ async function take(): Promise<{ proof: BinProof; checkpoint: Checkpoint | null;
     proof: { binId, workerId, leaseId: one.leaseId, leaseGeneration: one.leaseGeneration },
     checkpoint: one.checkpoint as Checkpoint | null,
     attempt: one.attempt,
+    manifest: one.manifest,
   };
 }
 
@@ -224,6 +225,24 @@ describe('a worker’s reason for giving a bin back', () => {
     const after = (await stored())!;
     expect(after['note']).toBe(note.note);
     expect(after.handbacks?.map((one) => one.reason.slice(0, 3))).toEqual(['new']);
+  });
+});
+
+describe('a planner that releases without ever asking for completion', () => {
+  it('was told the blocked shape at check-in and on a re-read, and so is every later holder', async () => {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const held = await take();
+      expect(held.attempt).toBe(attempt);
+      const reread = (await describeBin(binId))!.manifest;
+      expect(reread).toEqual(held.manifest);
+      const said = held.manifest.units[0]!.establishes;
+      expect(said.startsWith('a plan')).toBe(true);
+      expect(said.split('{"units":[],"blocked":{"reason":')).toHaveLength(2);
+      expect(said).toContain('brain_bin_complete');
+      expect(await release(held.proof, 'the objective cannot be planned')).toBe('OK');
+    }
+    // Served, not written: the stored manifest is what the bin was created with.
+    expect((await getBin(binId))!.manifest.units[0]!.establishes).toBe('a plan');
   });
 });
 
