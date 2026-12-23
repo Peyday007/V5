@@ -89,7 +89,14 @@ import {
   listWorkItemsForBin,
   type ClaimScope,
 } from '../../repos/workQueue.ts';
-import { evaluateContract, hashUnitValue, manifestForHolder, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
+import {
+  evaluateContract,
+  hashUnitValue,
+  manifestForHolder,
+  parkedPlanBlocker,
+  researchPacketParkReason,
+  type ContractVerdict,
+} from './contracts.ts';
 import { getWorkerRouting } from '../../repos/identity.ts';
 import { observeFiredSessionArrival } from '../fleet/arrivalIdentity.ts';
 import {
@@ -2346,6 +2353,29 @@ export async function reopenParkedBin(input: {
           `Packet ${orchestrationId} is ${orchestration.status}, and its completion contract ` +
           `still answers HUMAN: ${verdict.reasons.join(' ')} Reopening would spend an activation ` +
           'to be refused for the same reason.',
+      };
+    }
+  }
+
+  /*
+   * A planner's blocker is answered by a person's reopen or by an amended contract,
+   * never by a pass of Brain's own. Left to those passes the bin was handed out until
+   * its attempts ran out: this module's reconcile reopened it on every tick, and the
+   * Factory's hourly unblock raised its budget to 12 and reopened it as "parked for
+   * scope". That pass signs with the approver's id, so its claim is what is checked:
+   * it holds only when the contract has moved since the planner spoke.
+   */
+  const blocker = await parkedPlanBlocker(bin);
+  if (blocker) {
+    evidence['planBlockerAmendedSince'] = blocker.amendedSince;
+    const byBrain = input.operator.startsWith('brain:') || /\bparked for scope\b/.test(input.reason);
+    if (byBrain && !blocker.amendedSince) {
+      return {
+        ok: false,
+        refusal: 'WRONG_STATE',
+        reason:
+          `Bin ${bin.id} is waiting on what its planner reported, and the contract has not been ` +
+          `amended since: ${blocker.quoted}`,
       };
     }
   }
