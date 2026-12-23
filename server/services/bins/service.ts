@@ -61,6 +61,8 @@ import {
   strandedPinnedBins,
   unpinBin,
   binWorkReady,
+  MAX_CHECKPOINT_BYTES,
+  MAX_REASON_CHARS,
   type BinProof,
   type ReopenOutcome,
   dispatchExhaustedFor,
@@ -1722,13 +1724,88 @@ export async function heartbeat(proof: BinProof, leaseMs?: number) {
   return await heartbeatBin(proof, leaseMs);
 }
 
+/**
+ * Why a worker gave the bin back, carried in the checkpoint the next holder reads.
+ *
+ * The reason used to reach only the BIN_RELEASED event, which no later holder is
+ * shown, so every session met the same dead end from the beginning until the
+ * attempts ran out and the bin parked quoting only its contract's generic refusal.
+ */
+interface Handback {
+  attempt: number;
+  reason: string;
+}
+
+const MAX_HANDBACKS = 5;
+const MAX_HANDBACK_REASON_CHARS = 600;
+
+/** Oldest first. Anything that is not a recorded handback is ignored. */
+function handbacksIn(checkpoint: Record<string, unknown> | null): Handback[] {
+  const recorded = checkpoint?.['handbacks'];
+  if (!Array.isArray(recorded)) return [];
+  return recorded.filter(
+    (one): one is Handback =>
+      typeof one === 'object' &&
+      one !== null &&
+      typeof (one as Handback).attempt === 'number' &&
+      typeof (one as Handback).reason === 'string',
+  );
+}
+
+/** The note with as many of the newest handbacks as fit; the note itself is never cut. */
+function withHandbacks(note: Record<string, unknown>, handbacks: Handback[]): Record<string, unknown> {
+  for (let kept = handbacks.slice(-MAX_HANDBACKS); kept.length > 0; kept = kept.slice(1)) {
+    const merged = { ...note, handbacks: kept };
+    if (Buffer.byteLength(JSON.stringify(merged), 'utf8') <= MAX_CHECKPOINT_BYTES) return merged;
+  }
+  return note;
+}
+
+function clipped(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Best-effort: a reason that cannot be stored must never keep the bin from being released. */
+async function recordHandback(bin: Bin, proof: BinProof, reason: string): Promise<void> {
+  try {
+    const { handbacks: _carried, ...note } = bin.checkpoint ?? {};
+    const merged = withHandbacks(note, [
+      ...handbacksIn(bin.checkpoint),
+      { attempt: bin.attemptCount, reason: clipped(reason, MAX_HANDBACK_REASON_CHARS) },
+    ]);
+    if ('handbacks' in merged) await checkpointBin(proof, merged);
+  } catch {
+    // The release that follows still records the reason on its event.
+  }
+}
+
+/**
+ * The handbacks as one sentence of at most `room` characters, newest first; ''
+ * when there are none. Straight quotes are replaced because the failure-pattern
+ * grouping removes quoted spans before it reads a reason's opening words, and an
+ * apostrophe in a worker's text could pair with one there.
+ */
+function describeHandbacks(checkpoint: Record<string, unknown> | null, room: number): string {
+  const handbacks = handbacksIn(checkpoint).reverse();
+  if (handbacks.length === 0) return '';
+  const plain = (text: string) => text.replace(/\s+/g, ' ').replace(/'/g, '’').replace(/"/g, '”');
+  const said = handbacks.map((one) => `attempt ${one.attempt}: “${plain(one.reason)}”`).join('; ');
+  const text = ` Worker-reported reasons for handing it back, newest first: ${said}.`;
+  return room < 120 ? '' : clipped(text, room);
+}
+
 export async function checkpoint(proof: BinProof, note: Record<string, unknown>) {
-  return await checkpointBin(proof, note);
+  // A new note replaces the last holder's, but not what earlier holders reported.
+  const carried = handbacksIn((await proveBinOwnership(proof))?.checkpoint ?? null);
+  return await checkpointBin(proof, withHandbacks(note, carried));
 }
 
 export async function release(proof: BinProof, reason?: string | null) {
   const bin = await proveBinOwnership(proof);
   if (!bin) return await releaseBin(proof, reason);
+  // Here and not in `handBack`: Brain's own handbacks are not worker findings.
+  const said = reason?.trim();
+  if (said) await recordHandback(bin, proof, said);
   return await handBack(bin, proof, reason ?? null);
 }
 
@@ -2099,13 +2176,18 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
         continue;
       }
     }
-    const reason =
+    const outstanding =
       `The bin used all ${full.maxAttempts} attempts without satisfying ` +
       `${full.completionContract} v${full.contractVersion}. ` +
       (verdict.reasons.length > 0
         ? `Outstanding: ${verdict.reasons.join(' ')}`
-        : 'The contract reported no outstanding reason, which is itself worth reading.') +
+        : 'The contract reported no outstanding reason, which is itself worth reading.');
+    const decide =
       ' Decide whether to raise its attempt budget, change its manifest, or close it unfinished.';
+    const reason =
+      outstanding +
+      describeHandbacks(full.checkpoint, MAX_REASON_CHARS - outstanding.length - decide.length) +
+      decide;
 
     const escalated = await terminateUnleasedBin(bin.id, bin.leaseGeneration, 'NEEDS_HUMAN', reason);
     if (escalated) {
