@@ -539,7 +539,7 @@ const MIN_PLAN_BLOCKER_CHARS = 24;
 const MAX_PLAN_BLOCKER_QUOTE = 700;
 
 /**
- * Said in every no-plan refusal. Without it a planner that found the objective
+ * Said in the manifest a planner is served and in every no-plan refusal. Without it a planner that found the objective
  * unplannable had only `brain_bin_release`, and the bin was handed out again until
  * its attempts ran out on "No plan was submitted" (production, 2026-12: 10 of 24
  * plan bins in seven days).
@@ -548,6 +548,32 @@ const PLAN_BLOCKED_SHAPE =
   'If no plan can be made, do not leave without answering: submit ' +
   '{"units":[],"blocked":{"reason":"what stops a plan, and what you checked","needs":"the one ' +
   'change that would make it plannable"}} under the same key.';
+
+/**
+ * The manifest as the holder is shown it: a plan bin's `plan` unit also says that a
+ * blocked answer exists. The refusals reach only a worker that asks for completion,
+ * and one that finds the objective unplannable and releases directly never does.
+ *
+ * Added when the manifest is served rather than when it is written, so bins already
+ * queued say it too and the shape stays beside the evaluator that reads it.
+ */
+export function manifestForHolder(bin: Pick<Bin, 'completionContract' | 'manifest'>): BinManifest {
+  if (bin.completionContract !== 'FACTORY_PLAN_V1') return bin.manifest;
+  return {
+    ...bin.manifest,
+    units: (bin.manifest.units ?? []).map((unit) =>
+      unit.key === 'plan'
+        ? {
+            ...unit,
+            establishes:
+              `${unit.establishes}\n\n${PLAN_BLOCKED_SHAPE} Then call brain_bin_complete, which records the ` +
+              'blocker for a person to decide. This is for an objective you read the repository for and found ' +
+              'unplannable; if only your own session cannot continue, release the bin with the reason.',
+          }
+        : unit,
+    ),
+  };
+}
 
 /** The planner's blocker, or null when the proposal is a plan (or claims to be one). */
 function planBlockerOf(proposal: unknown): { reason: string; needs: string } | null {

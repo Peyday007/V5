@@ -89,7 +89,7 @@ import {
   listWorkItemsForBin,
   type ClaimScope,
 } from '../../repos/workQueue.ts';
-import { evaluateContract, hashUnitValue, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
+import { evaluateContract, hashUnitValue, manifestForHolder, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
 import { getWorkerRouting } from '../../repos/identity.ts';
 import { observeFiredSessionArrival } from '../fleet/arrivalIdentity.ts';
 import {
@@ -1067,7 +1067,7 @@ async function chooseWork(
       title: bin.title,
       objective: bin.objective,
       rationale: bin.rationale,
-      manifest: bin.manifest,
+      manifest: manifestForHolder(bin),
       completionContract: bin.completionContract,
       contractVersion: bin.contractVersion,
       priority: bin.priority,
@@ -2359,6 +2359,8 @@ export async function reopenParkedBin(input: {
   });
 }
 
+/** The bin as its holder reads it, so a re-read says what check-in said. */
 export async function describeBin(binId: string): Promise<Bin | null> {
-  return await getBin(binId);
+  const bin = await getBin(binId);
+  return bin && { ...bin, manifest: manifestForHolder(bin) };
 }

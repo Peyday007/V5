@@ -15,7 +15,8 @@ import { freshProject, teardown, type TestProject } from './helpers.ts';
 import { createUser, createWorker } from '../server/repos/identity.ts';
 import { approveChangeRequest, ensureCampaign, ensureChangeRequest, listUnits } from '../server/repos/factory.ts';
 import { assignNextBin, getBin, type BinProof } from '../server/repos/bins.ts';
-import { reconcileBins, release, reopenParkedBin, requestCompletion, submitUnit } from '../server/services/bins/service.ts';
+import { describeBin, reconcileBins, release, reopenParkedBin, requestCompletion, submitUnit } from '../server/services/bins/service.ts';
+import { manifestForHolder } from '../server/services/bins/contracts.ts';
 import { createPlanBin } from '../server/services/factory/remote.ts';
 import { validatePlan } from '../server/services/factory/planner.ts';
 import type { FactoryChangeRequest } from '../server/domain/factory.ts';
@@ -202,5 +203,24 @@ describe('the other refusals say which fault it was', () => {
       expect(verdict!.disposition).toBe('RETRY');
       expect(verdict!.reasons.slice(0, expected.errors.length)).toEqual(expected.errors);
     }
+  });
+});
+
+describe('the manifest says a blocked answer exists before anything is refused', () => {
+  it('states a shape the contract accepts, beside the ordinary plan shape', async () => {
+    const proof = await take();
+    const said = (await describeBin(binId))!.manifest.units.find((unit) => unit.key === 'plan')!.establishes;
+    expect(said).toContain('{"units":[{"key"');
+    const shape = JSON.parse(/\{"units":\[\],"blocked":\{[^}]*\}\}/.exec(said)![0]);
+    // The shape as shown, with its two texts filled in, is read as a blocker.
+    expect(Object.keys(shape.blocked)).toEqual(['reason', 'needs']);
+    Object.assign(shape.blocked, { reason: REASON, needs: NEEDS });
+    expect(await answer(proof, shape)).toMatchObject({ terminal: true, state: 'NEEDS_HUMAN' });
+    expect((await getBin(binId))!.terminalReason).toContain(NEEDS);
+  });
+
+  it('leaves every other contract’s manifest exactly as it was written', async () => {
+    const { manifest } = (await getBin(binId))!;
+    expect(manifestForHolder({ completionContract: 'FACTORY_UNITS_V1', manifest })).toBe(manifest);
   });
 });
