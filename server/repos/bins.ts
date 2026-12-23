@@ -3139,6 +3139,10 @@ export interface PutUnitResultOutcome {
  * rewrite the winner's work. That proof lives inside both statements rather
  * than in a check before them — the ownership the caller last saw is carried in
  * the clause, so there is no read-then-write window for a race to live in.
+ *
+ * An identical value is a duplicate, except where the contract asks who said it
+ * (`HOLDER_JUDGED_CONTRACTS`): there, a later holder sending the same text is
+ * confirming it, and the row moves to that holder's lease under the same proof.
  */
 export async function putBinUnitResult(
   input: PutUnitResultInput,
@@ -3191,7 +3195,11 @@ export async function putBinUnitResult(
     [input.binId, input.unitKey],
   );
   if (!existing) return { stored: false, corrected: false, previousHash: null };
-  if (existing.content_hash === input.contentHash) {
+  const confirming = existing.content_hash === input.contentHash;
+  if (
+    confirming &&
+    (existing.lease_generation === input.leaseGeneration || !(await isHolderJudged(input.binId)))
+  ) {
     return { stored: false, corrected: false, previousHash: existing.content_hash };
   }
 
@@ -3229,7 +3237,28 @@ export async function putBinUnitResult(
   if (updated.changes !== 1) {
     return { stored: false, corrected: false, previousHash: existing.content_hash };
   }
-  return { stored: true, corrected: true, previousHash: existing.content_hash };
+  // A confirmation replaced no value, so it names no replaced hash.
+  return confirming
+    ? { stored: true, corrected: false, previousHash: null }
+    : { stored: true, corrected: true, previousHash: existing.content_hash };
+}
+
+/**
+ * Contracts whose verdict depends on which holder submitted the stored value.
+ *
+ * `FACTORY_PLAN_V1` parks a bin on a blocked answer only when the current holder
+ * gave it. Everywhere else the row keeps its first author on an identical
+ * resubmission, because that authorship is evidence: `extractingSessions` reads
+ * it to keep a session from auditing its own reading.
+ */
+const HOLDER_JUDGED_CONTRACTS: ReadonlySet<string> = new Set(['FACTORY_PLAN_V1']);
+
+async function isHolderJudged(binId: string): Promise<boolean> {
+  const row = await getDb().get<{ completion_contract: string }>(
+    `SELECT completion_contract FROM bins WHERE id = ?`,
+    [binId],
+  );
+  return row !== undefined && HOLDER_JUDGED_CONTRACTS.has(row.completion_contract);
 }
 
 export async function listBinUnitResults(binId: string): Promise<BinUnitResult[]> {
