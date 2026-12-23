@@ -13,11 +13,20 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { freshProject, teardown, type TestProject } from './helpers.ts';
 import { createUser, createWorker } from '../server/repos/identity.ts';
-import { approveChangeRequest, ensureCampaign, ensureChangeRequest, listUnits } from '../server/repos/factory.ts';
+import {
+  approveChangeRequest,
+  ensureCampaign,
+  ensureChangeRequest,
+  getCampaign,
+  listUnits,
+  recordAmendment,
+} from '../server/repos/factory.ts';
 import { assignNextBin, getBin, type BinProof } from '../server/repos/bins.ts';
 import { reconcileBins, release, reopenParkedBin, requestCompletion, submitUnit } from '../server/services/bins/service.ts';
 import { createPlanBin } from '../server/services/factory/remote.ts';
 import { validatePlan } from '../server/services/factory/planner.ts';
+import { tickRemoteCampaign } from '../server/services/factory/remoteLoop.ts';
+import { reconcileBlockedScopes } from '../server/services/factory/program/unblock.ts';
 import type { FactoryChangeRequest } from '../server/domain/factory.ts';
 
 const BASE = 'a'.repeat(40);
@@ -133,6 +142,78 @@ describe('the recorded failure: a planner that cannot plan', () => {
     expect(bin.terminalReason).toContain(REASON);
     expect(bin.terminalReason).toContain(NEEDS);
     expect(await listUnits(campaignId)).toHaveLength(0);
+  });
+});
+
+describe('a blocker nobody has answered stays parked through Brain’s own passes', () => {
+  /** What production runs between two assignments: the campaign tick, the hourly unblock, the reconcile. */
+  async function brainPasses() {
+    await tickRemoteCampaign(campaignId);
+    expect(await getCampaign(campaignId)).toMatchObject({ state: 'BLOCKED', blockerKind: 'UNIT_EXHAUSTED_ATTEMPTS' });
+    const steps = await reconcileBlockedScopes(Date.now(), true);
+    await reconcileBins();
+    return steps;
+  }
+
+  it('keeps the bin, its one attempt and its reason, however often the passes run', async () => {
+    await answer(await take(), BLOCKED);
+    // Alone first: the reconcile needs no help from the unblock pass to reopen it.
+    await reconcileBins();
+    expect((await getBin(binId))!.state).toBe('NEEDS_HUMAN');
+
+    for (let pass = 0; pass < 7; pass += 1) {
+      const steps = await brainPasses();
+      expect(steps.map((step) => step.action)).not.toContain('REOPEN');
+      const bin = (await getBin(binId))!;
+      expect(bin).toMatchObject({ state: 'NEEDS_HUMAN', attemptCount: 1 });
+      expect(bin.terminalReason).toContain(REASON);
+      expect(bin.terminalReason).toContain(NEEDS);
+    }
+    expect(await assignNextBin({ workerId, projectIds: [fixture.project.id] })).toBeNull();
+  });
+
+  it('refuses the approved-program unblock, which gives its own reason', async () => {
+    await answer(await take(), BLOCKED);
+    const refused = await reopenParkedBin({
+      binId,
+      operator: 'operator:the-approver',
+      reason: 'Program approver reopened a bin parked for scope or capacity, not for the work.',
+    });
+    expect(refused).toMatchObject({ ok: false, refusal: 'WRONG_STATE' });
+    expect(refused.ok ? '' : refused.reason).toContain(NEEDS);
+  });
+
+  it('is handed out again once the contract has been amended, and parks again if that was not the answer', async () => {
+    await answer(await take(), BLOCKED);
+    await recordAmendment({
+      changeRequestId: request.id,
+      campaignId,
+      field: 'mutation_scope',
+      oldValue: '["**"]',
+      newValue: '["**"]',
+      reason: 'the scope was widened',
+      actorType: 'PERSON',
+      actorId: null,
+      affectedWork: [],
+      requiresReverification: false,
+    });
+    await brainPasses();
+    expect((await getBin(binId))!.state).toBe('READY');
+
+    const again = { units: [], blocked: { reason: `${REASON} Still true after the amendment.`, needs: NEEDS } };
+    await answer(await take(), again);
+    await brainPasses();
+    expect(await getBin(binId)).toMatchObject({ state: 'NEEDS_HUMAN', attemptCount: 2 });
+  });
+
+  it('still reopens a parked plan bin whose planner reported no blocker', async () => {
+    const { maxAttempts } = (await getBin(binId))!;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) await release(await take(), REASON);
+    await reconcileBins();
+    expect((await getBin(binId))!.state).toBe('NEEDS_HUMAN');
+    const steps = await brainPasses();
+    expect(steps.map((step) => step.action)).toContain('REOPEN');
+    expect((await getBin(binId))!.state).toBe('READY');
   });
 });
 

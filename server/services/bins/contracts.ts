@@ -23,7 +23,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { Bin, BinManifest, BinUnitSpec } from '../../domain/types.ts';
-import { listBinUnitResults } from '../../repos/bins.ts';
+import { getBin, listBinUnitResults } from '../../repos/bins.ts';
 import { getOrchestration } from '../../repos/research.ts';
 import { listWorkItemsForBin, listWorkItemsForOrchestration } from '../../repos/workQueue.ts';
 import { getDocument } from '../../repos/documents.ts';
@@ -561,6 +561,52 @@ function planBlockerOf(proposal: unknown): { reason: string; needs: string } | n
   return { reason: text(body['reason']), needs: text(body['needs']) };
 }
 
+/** The halves of a blocker that say too little to act on; empty when it is usable. */
+function thinHalves(blocker: { reason: string; needs: string }): ('reason' | 'needs')[] {
+  return (['reason', 'needs'] as const).filter((key) => blocker[key].length < MIN_PLAN_BLOCKER_CHARS);
+}
+
+function quotePlanBlocker(blocker: { reason: string; needs: string }): string {
+  return (
+    `${blocker.reason.slice(0, MAX_PLAN_BLOCKER_QUOTE)} ` +
+    `Needs: ${blocker.needs.slice(0, MAX_PLAN_BLOCKER_QUOTE)}`
+  );
+}
+
+/**
+ * The blocker a parked plan bin is waiting on, and whether the contract has been
+ * amended since it was reported. Null when the last holder left none.
+ *
+ * Asked of a parked bin, where `evaluateFactoryPlan` cannot answer: it says HUMAN
+ * only to the holder. Finishing or releasing advances the generation by one, so
+ * the last holder's row is the one exactly one behind.
+ */
+export async function parkedPlanBlocker(
+  bin: Pick<Bin, 'id' | 'state' | 'leaseGeneration' | 'completionContract'>,
+): Promise<{ quoted: string; amendedSince: boolean } | null> {
+  if (bin.completionContract !== 'FACTORY_PLAN_V1' || bin.state !== 'NEEDS_HUMAN') return null;
+  const stored = (await listBinUnitResults(bin.id)).find((row) => row.unitKey === 'plan');
+  if (!stored || stored.leaseGeneration !== bin.leaseGeneration - 1) return null;
+  let proposal: unknown;
+  try {
+    proposal = JSON.parse(stored.value);
+  } catch {
+    return null;
+  }
+  const blocker = planBlockerOf(proposal);
+  if (!blocker || thinHalves(blocker).length > 0) return null;
+
+  const { getCampaign, listAmendments } = await import('../../repos/factory.ts');
+  // The callers hold a head, which does not carry the campaign.
+  const campaignId = (await getBin(bin.id))?.factoryCampaignId;
+  const campaign = campaignId ? await getCampaign(campaignId) : null;
+  const amendments = campaign ? await listAmendments(campaign.changeRequestId) : [];
+  return {
+    quoted: quotePlanBlocker(blocker),
+    amendedSince: amendments.some((one) => one.createdAt >= stored.createdAt),
+  };
+}
+
 /**
  * A proposed decomposition, judged by the validator that will have to install it.
  *
@@ -623,7 +669,7 @@ async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
 
   const blocker = planBlockerOf(proposal);
   if (blocker) {
-    const thin = (['reason', 'needs'] as const).filter((key) => blocker[key].length < MIN_PLAN_BLOCKER_CHARS);
+    const thin = thinHalves(blocker);
     if (thin.length > 0) {
       return refuse(
         'RETRY',
@@ -635,9 +681,7 @@ async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
         { campaignId, planBlocked: false },
       );
     }
-    const quoted =
-      `${blocker.reason.slice(0, MAX_PLAN_BLOCKER_QUOTE)} ` +
-      `Needs: ${blocker.needs.slice(0, MAX_PLAN_BLOCKER_QUOTE)}`;
+    const quoted = quotePlanBlocker(blocker);
     /*
      * Only the holder that said it may park the bin with it. The row outlives the
      * lease, so a blocker somebody has since answered would otherwise park the
