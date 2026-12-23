@@ -1,0 +1,206 @@
+/**
+ * A planner that cannot plan has an answer, and it costs one attempt.
+ *
+ * The recorded failure class (ORIGINATED:FAILURE_PATTERN:factory-plan:the-bin-
+ * used-all-n-attempts-without-sati): 10 of 24 plan bins in seven days spent every
+ * attempt on "No plan was submitted under unit key `plan`, or it was not valid
+ * JSON". Every other Factory stage can report BLOCKED; the plan stage could not, so
+ * a session that found the objective unplannable could only hand the bin back for
+ * the next one to find the same thing.
+ *
+ * These drive the real lease, submission and completion path.
+ */
+import { beforeEach, afterEach, describe, expect, it } from 'vitest';
+import { freshProject, teardown, type TestProject } from './helpers.ts';
+import { createUser, createWorker } from '../server/repos/identity.ts';
+import { approveChangeRequest, ensureCampaign, ensureChangeRequest, listUnits } from '../server/repos/factory.ts';
+import { assignNextBin, getBin, type BinProof } from '../server/repos/bins.ts';
+import { reconcileBins, release, reopenParkedBin, requestCompletion, submitUnit } from '../server/services/bins/service.ts';
+import { createPlanBin } from '../server/services/factory/remote.ts';
+import { validatePlan } from '../server/services/factory/planner.ts';
+import type { FactoryChangeRequest } from '../server/domain/factory.ts';
+
+const BASE = 'a'.repeat(40);
+const REASON = 'The approved scope holds only tests/**, and the behaviour lives in server/services/x.ts.';
+const NEEDS = 'Add server/services/x.ts to the approved mutation scope.';
+const BLOCKED = { units: [], blocked: { reason: REASON, needs: NEEDS } };
+const UNIT = {
+  key: 'form-contract',
+  kind: 'TEST',
+  title: 'Assert the form contract',
+  objective: 'Assert the quote form posts over https to an absolute endpoint.',
+  acceptance: ['the suite fails when the endpoint is relative'],
+  ownedPaths: ['test/form.test.js'],
+  requiredContext: [],
+  verification: ['npm test'],
+  expectedArtifact: 'a test file',
+  risk: 'LOW',
+  criticalPath: true,
+  dependsOn: [],
+  serves: ['A01'],
+};
+
+let fixture: TestProject;
+let workerId = '';
+let binId = '';
+let campaignId = '';
+let request: FactoryChangeRequest;
+
+beforeEach(async () => {
+  fixture = await freshProject();
+  const approver = await createUser({
+    email: 'approver@example.test',
+    displayName: 'An approver',
+    password: 'a-long-enough-password',
+    isBrainAdmin: true,
+    createdByType: 'SYSTEM',
+    createdById: 't',
+  });
+  workerId = (await createWorker({ name: 'planner', createdByType: 'SYSTEM', createdById: 't' })).id;
+  const { changeRequest } = await ensureChangeRequest({
+    projectId: fixture.project.id,
+    submissionKey: 'plan-blocked',
+    objective: 'Guard the quote form against silent breakage.',
+    expectedOutcome: 'npm test fails when the form contract breaks.',
+    nonGoals: [],
+    acceptanceConditions: [
+      { id: 'A01', statement: 'the suite asserts the form', verification: 'npm test', mandatory: true },
+    ],
+    repository: 'https://github.com/Peyday007/oakwood-junk-removal',
+    repositoryRoot: '',
+    baseBranch: 'main',
+    baseSha: BASE,
+    environment: 'LOCAL',
+    riskClass: 'LOW',
+    mutationScope: ['**'],
+    deploymentPolicy: 'NONE',
+    rollbackRequirement: 'decline',
+    verificationCommands: ['npm test'],
+  });
+  request = changeRequest;
+  await approveChangeRequest({ changeRequestId: request.id, via: 'PERSON', userId: approver.id, authorityId: null });
+  const { campaign } = await ensureCampaign({
+    changeRequestId: request.id,
+    projectId: fixture.project.id,
+    baseSha: BASE,
+    laneTarget: 2,
+    laneTargetReason: 'test',
+    executionMode: 'REMOTE',
+  });
+  campaignId = campaign.id;
+  binId = (await createPlanBin(campaign, request)).id;
+});
+
+afterEach(async () => {
+  await teardown();
+});
+
+async function take(): Promise<BinProof> {
+  const assigned = await assignNextBin({ workerId, projectIds: [fixture.project.id] });
+  expect(assigned?.bin.id).toBe(binId);
+  return { binId, workerId, leaseId: assigned!.leaseId, leaseGeneration: assigned!.leaseGeneration };
+}
+
+async function answer(proof: BinProof, value: unknown) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  expect(await submitUnit({ workerId, proof, unitKey: 'plan', value: text })).toMatchObject({ held: true, stored: true });
+  return requestCompletion({ workerId, proof });
+}
+
+describe('the recorded failure: a planner that cannot plan', () => {
+  it('spends every attempt when each session can only hand the bin back', async () => {
+    const { maxAttempts } = (await getBin(binId))!;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const proof = await take();
+      expect((await requestCompletion({ workerId, proof })).verdict?.disposition).toBe('RETRY');
+      expect(await release(proof, REASON)).toBe('OK');
+    }
+    await reconcileBins();
+    const bin = (await getBin(binId))!;
+    expect(bin.state).toBe('NEEDS_HUMAN');
+    expect(bin.attemptCount).toBe(maxAttempts);
+    expect(bin.terminalReason).toMatch(/used all \d+ attempts .*No plan was submitted under unit key `plan`/);
+  });
+
+  it('becomes one named decision on the first attempt when the planner answers BLOCKED', async () => {
+    const outcome = await answer(await take(), BLOCKED);
+    expect(outcome).toMatchObject({ terminal: true, state: 'NEEDS_HUMAN' });
+    expect(outcome.verdict).toMatchObject({ satisfied: false, disposition: 'HUMAN' });
+
+    const bin = (await getBin(binId))!;
+    expect(bin.state).toBe('NEEDS_HUMAN');
+    expect(bin.attemptCount).toBe(1);
+    expect(bin.terminalReason).toContain(REASON);
+    expect(bin.terminalReason).toContain(NEEDS);
+    expect(await listUnits(campaignId)).toHaveLength(0);
+  });
+});
+
+describe('a blocked answer is held to a standard and never satisfies the contract', () => {
+  it.each([
+    ['needs', { units: [], blocked: { reason: REASON } }],
+    ['needs', { units: [], blocked: { reason: REASON, needs: 'scope' } }],
+    ['reason', { units: [], blocked: { reason: '   ', needs: NEEDS } }],
+    ['reason', { blocked: 'no' }],
+  ])('refuses one with no usable %s, and leaves the worker holding the bin', async (field, value) => {
+    const outcome = await answer(await take(), value);
+    expect(outcome).toMatchObject({ terminal: false, verdict: { satisfied: false, disposition: 'RETRY' } });
+    expect(outcome.verdict!.reasons.join(' ')).toContain(`\`${field}\``);
+    expect((await getBin(binId))!.state).toBe('LEASED');
+  });
+
+  it('keeps both halves of a very long blocker in the stored reason', async () => {
+    await answer(await take(), {
+      units: [],
+      blocked: { reason: `${REASON} ${'r'.repeat(9_000)}`, needs: `${NEEDS} ${'n'.repeat(9_000)}` },
+    });
+    const { terminalReason } = (await getBin(binId))!;
+    expect(terminalReason).toContain(REASON);
+    expect(terminalReason).toContain(NEEDS);
+  });
+
+  it('judges a proposal carrying units as a plan, whatever it also says', async () => {
+    const outcome = await answer(await take(), { units: [UNIT], blocked: BLOCKED.blocked });
+    expect(outcome).toMatchObject({ terminal: true, state: 'COMPLETE' });
+  });
+});
+
+describe('a blocker that has been answered does not park the bin again', () => {
+  it('is quoted to the next holder, whose plan then satisfies the contract', async () => {
+    await answer(await take(), BLOCKED);
+    const reopened = await reopenParkedBin({ binId, operator: 'test', reason: 'the scope was widened' });
+    expect(reopened.ok).toBe(true);
+
+    const proof = await take();
+    const early = await requestCompletion({ workerId, proof });
+    expect(early).toMatchObject({ terminal: false, verdict: { satisfied: false, disposition: 'RETRY' } });
+    expect(early.verdict!.reasons.join(' ')).toContain(REASON);
+
+    expect(await answer(proof, { units: [UNIT] })).toMatchObject({ terminal: true, state: 'COMPLETE' });
+  });
+});
+
+describe('the other refusals say which fault it was', () => {
+  it('tells an absent plan from an unparseable one, and states the blocked shape in both', async () => {
+    const proof = await take();
+    const absent = (await requestCompletion({ workerId, proof })).verdict!.reasons.join(' ');
+    const garbled = (await answer(proof, '{"units": [ {"key": "cut-o')).verdict!.reasons.join(' ');
+
+    expect(absent).toContain('No plan was submitted');
+    expect(absent).not.toContain('not valid JSON');
+    expect(garbled).toContain('not valid JSON (');
+    expect(garbled).not.toContain('No plan was submitted');
+    for (const reason of [absent, garbled]) expect(reason).toContain('{"units":[],"blocked":{"reason":');
+  });
+
+  it('still refuses an ordinary bad plan with exactly what validatePlan says', async () => {
+    const proof = await take();
+    for (const bad of [{ units: [] }, { units: [{ ...UNIT, verification: ['npm run invented'] }] }, [1]]) {
+      const { verdict } = await answer(proof, bad);
+      const expected = validatePlan(bad, request);
+      expect(expected.errors.length).toBeGreaterThan(0);
+      expect(verdict!.disposition).toBe('RETRY');
+      expect(verdict!.reasons.slice(0, expected.errors.length)).toEqual(expected.errors);
+    }
+  });
+});
