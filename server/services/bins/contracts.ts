@@ -533,6 +533,34 @@ export async function readSurfaceProbe(bin: Bin): Promise<SurfaceProbeReading[]>
 /* FACTORY_PLAN_V1 and FACTORY_UNITS_V1                                       */
 /* ------------------------------------------------------------------------- */
 
+/** Shorter than this, a blocker names nothing a person could act on. */
+const MIN_PLAN_BLOCKER_CHARS = 24;
+/** Each half of a blocker is quoted into a bounded reason; the stored row keeps it whole. */
+const MAX_PLAN_BLOCKER_QUOTE = 700;
+
+/**
+ * Said in every no-plan refusal. Without it a planner that found the objective
+ * unplannable had only `brain_bin_release`, and the bin was handed out again until
+ * its attempts ran out on "No plan was submitted" (production, 2026-12: 10 of 24
+ * plan bins in seven days).
+ */
+const PLAN_BLOCKED_SHAPE =
+  'If no plan can be made, do not leave without answering: submit ' +
+  '{"units":[],"blocked":{"reason":"what stops a plan, and what you checked","needs":"the one ' +
+  'change that would make it plannable"}} under the same key.';
+
+/** The planner's blocker, or null when the proposal is a plan (or claims to be one). */
+function planBlockerOf(proposal: unknown): { reason: string; needs: string } | null {
+  if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal)) return null;
+  const { units, blocked } = proposal as { units?: unknown; blocked?: unknown };
+  if (blocked === undefined || blocked === null) return null;
+  // Units and a blocker together is a plan, and `validatePlan` judges it.
+  if (units !== undefined && !(Array.isArray(units) && units.length === 0)) return null;
+  const body = (typeof blocked === 'object' ? blocked : {}) as Record<string, unknown>;
+  const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+  return { reason: text(body['reason']), needs: text(body['needs']) };
+}
+
 /**
  * A proposed decomposition, judged by the validator that will have to install it.
  *
@@ -544,11 +572,11 @@ export async function readSurfaceProbe(bin: Bin): Promise<SurfaceProbeReading[]>
  * worker its reasons verbatim.
  *
  * `RETRY` rather than `HUMAN` for every refusal: a plan is a proposal, and a
- * worker that read the repository can propose a better one. Only a campaign whose
- * contract has vanished is a decision for a person.
+ * worker that read the repository can propose a better one. Two things are a
+ * decision for a person: a campaign whose contract has vanished, and a planner that
+ * read the repository and named what stops any plan (`planBlockerOf`).
  */
 async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
-  const { readPlanProposal } = await import('../factory/remote.ts');
   const { validatePlan } = await import('../factory/planner.ts');
   const { getCampaign, getChangeRequest } = await import('../../repos/factory.ts');
 
@@ -566,15 +594,69 @@ async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
     );
   }
 
-  const proposal = await readPlanProposal(bin.id);
-  if (proposal === null) {
+  // Absent and unparseable are different faults with different remedies.
+  const stored = (await listBinUnitResults(bin.id)).find((row) => row.unitKey === 'plan');
+  if (!stored) {
     return refuse(
       'RETRY',
       [
-        'No plan was submitted under unit key `plan`, or it was not valid JSON. Submit the ' +
-          'decomposition and Brain will tell you whether it is installable.',
+        'No plan was submitted under unit key `plan`. Submit the decomposition with ' +
+          `brain_bin_submit_unit and Brain will tell you whether it is installable. ${PLAN_BLOCKED_SHAPE}`,
       ],
-      { campaignId },
+      { campaignId, planSubmitted: false },
+    );
+  }
+  let proposal: unknown;
+  try {
+    proposal = JSON.parse(stored.value);
+  } catch (error) {
+    return refuse(
+      'RETRY',
+      [
+        'The value submitted under unit key `plan` is not valid JSON ' +
+          `(${error instanceof Error ? error.message : String(error)}). Submit the JSON object alone. ` +
+          PLAN_BLOCKED_SHAPE,
+      ],
+      { campaignId, planSubmitted: true },
+    );
+  }
+
+  const blocker = planBlockerOf(proposal);
+  if (blocker) {
+    const thin = (['reason', 'needs'] as const).filter((key) => blocker[key].length < MIN_PLAN_BLOCKER_CHARS);
+    if (thin.length > 0) {
+      return refuse(
+        'RETRY',
+        thin.map(
+          (key) =>
+            `The blocked answer's \`${key}\` is missing or says too little to act on ` +
+            `(at least ${MIN_PLAN_BLOCKER_CHARS} characters).`,
+        ),
+        { campaignId, planBlocked: false },
+      );
+    }
+    const quoted =
+      `${blocker.reason.slice(0, MAX_PLAN_BLOCKER_QUOTE)} ` +
+      `Needs: ${blocker.needs.slice(0, MAX_PLAN_BLOCKER_QUOTE)}`;
+    /*
+     * Only the holder that said it may park the bin with it. The row outlives the
+     * lease, so a blocker somebody has since answered would otherwise park the
+     * reopened bin again before its next worker had looked.
+     */
+    if (bin.state === 'LEASED' && stored.leaseGeneration === bin.leaseGeneration) {
+      return refuse('HUMAN', [`The planner reports that no plan can be made: ${quoted}`], {
+        campaignId,
+        planBlocked: true,
+      });
+    }
+    return refuse(
+      'RETRY',
+      [
+        `No plan was submitted in this assignment; an earlier planner reported: ${quoted} Check whether ` +
+          'that still holds. If it does not, submit the plan. If it does, submit the blocked answer again ' +
+          'with what you checked.',
+      ],
+      { campaignId, planBlocked: false, earlierBlocker: true },
     );
   }
 
