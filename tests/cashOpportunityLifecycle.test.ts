@@ -422,8 +422,11 @@ describe('marking an opening exhausted', () => {
       expect(row?.exhaustedReason).toBe('The buyer took the one-off and moved on.');
     });
 
-    const events = await listCashEventsFor(id);
-    expect(events.some((event) => event.kind === 'CASH_OPENING_EXHAUSTED')).toBe(true);
+    // The event is written just after the row, so seeing the row does not mean the event is there yet.
+    await waitFor(async () => {
+      const events = await listCashEventsFor(id);
+      expect(events.some((event) => event.kind === 'CASH_OPENING_EXHAUSTED')).toBe(true);
+    });
 
     // Reached only while `exhaustedAt` is null, so a re-read must not offer it
     // again for the same piece.
