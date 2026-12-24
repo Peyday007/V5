@@ -30,7 +30,8 @@
  * verified by a different model than found it.
  */
 import { createHash } from 'node:crypto';
-import { getDb } from '../../db/database.ts';
+import { databasePoolReadings, getDb } from '../../db/database.ts';
+import { databaseFailuresSince, longestCheckoutSince } from '../../db/infra.ts';
 import { CONNECTOR_SCOPES, type ClaimedWork, type Principal, type WorkItemRow } from '../../domain/types.ts';
 import { findingTakesQualifier, isStructuralFinding } from '../../domain/industry.ts';
 import { isBrainProject } from '../../domain/binPurpose.ts';
@@ -1539,6 +1540,8 @@ interface Ctx {
   worker: FreeWorker;
   principal: Principal;
   claimed: ClaimedWork;
+  /** The packet this item belongs to, whose completions, failures and refunds take turns (`inPacketTurn`). */
+  packetId?: string | null;
   completer: Completer;
   fetchSource: (url: string) => Promise<SourceFetch>;
   search: (query: string) => Promise<string[]>;
@@ -1791,7 +1794,14 @@ async function askFor(ctx: Ctx, prompt: string, options: AskOptions = {}): Promi
 /** The queue's words for a lease that is gone: `refuseLease` and the effect fence. */
 export const LEASE_LOST = /lease is (?:no longer current|not current for that work item)/i;
 
-export const BRAIN_NOT_REACHED = /database pool had no free connection|Connection terminated due to connection timeout|too many clients/i;
+/*
+ * Every sentence for "no connection was obtained": Brain's own pool full, its pool below the ceiling with
+ * nothing handed out (`describePoolExhaustion`'s two), the pooler refusing the client or finding it no
+ * backend, and Postgres' own two refusals. Only the first and "too many clients" used to be named, so the
+ * others charged the work item an attempt for a database outage.
+ */
+export const BRAIN_NOT_REACHED =
+  /database pool had no free connection|database would not give this pool a connection|Connection terminated due to connection timeout|too many clients|remaining connection slots are reserved|\(EMAXCONNSESSION\)|\(ECHECKOUTTIMEOUT\)/i;
 /** Waits between attempts when Brain's database was not reached. Exported for tests. */
 export const NOT_REACHED_BACKOFF_MS = [1_000, 3_000, 9_000];
 
@@ -1953,9 +1963,32 @@ async function submitWithRepair(
   return false;
 }
 
+/** The last completion, failure or refund the lane started in each packet; the next one in that packet waits for it. */
+const packetTurn = new Map<string, Promise<unknown>>();
+
+/**
+ * Run `fn` after every earlier call for the same packet has settled. Other packets never wait.
+ *
+ * A completion, a failure and a release each advance the packet, and the advance reads the packet's items and
+ * then queues what is missing. Items of one packet finishing together each read "no check queued yet" and each queued one:
+ * measured in `freeLaneDatabaseExhaustion.test.ts`, 15 finishing at once left 15 checks per fragment, so
+ * the queue grew as it was worked, and every overlapping advance was a caller in the same full pool.
+ */
+export async function inPacketTurn<T>(packetId: string | null, fn: () => Promise<T>): Promise<T> {
+  if (!packetId) return fn();
+  const mine = (packetTurn.get(packetId) ?? Promise.resolve()).then(fn);
+  const settled = mine.catch(() => undefined);
+  packetTurn.set(packetId, settled);
+  try {
+    return await mine;
+  } finally {
+    if (packetTurn.get(packetId) === settled) packetTurn.delete(packetId);
+  }
+}
+
 async function complete(ctx: Ctx, summary: string): Promise<void> {
   try {
-    await call(ctx, 'brain_complete_work', { ...proof(ctx), summary });
+    await inPacketTurn(ctx.packetId ?? null, () => call(ctx, 'brain_complete_work', { ...proof(ctx), summary }));
   } catch {
     // Already finished by the submission, or not current: the record stands.
   }
@@ -3395,7 +3428,8 @@ const HEARTBEAT_MS = Math.floor(LEASE_MS / 4);
  */
 /** A provider failure that says the provider was busy or unreachable, not that the work was wrong. */
 /** Brain's own database or gateway was unavailable: an outage, never the work's fault. */
-export const BRAIN_UNAVAILABLE = /database pool had no free connection|Connection terminated due to connection timeout|too many clients|Brain is temporarily busy|database did not answer in time/i;
+/** Built on `BRAIN_NOT_REACHED`, so a connection failure is never known to one and not the other. */
+export const BRAIN_UNAVAILABLE = new RegExp(`${BRAIN_NOT_REACHED.source}|Brain is temporarily busy|database did not answer in time`, 'i');
 
 export const PROVIDER_BUSY = /\b(?:HTTP (?:408|409|425|429|5\d\d)|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|overloaded|rate.?limit)/i;
 
@@ -3406,6 +3440,50 @@ export const PROVIDER_BUSY = /\b(?:HTTP (?:408|409|425|429|5\d\d)|timed? ?out|ti
 const skipTally = new Map<string, number>();
 export function freeLaneSkips(): Record<string, number> {
   return Object.fromEntries([...skipTally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10));
+}
+
+/** Why a slot started no claim: every connection was in use, callers were queued, and the queue had cost a real wait. */
+export const POOL_FULL = 'the database pool is full and callers are waiting; no claim started';
+
+/** A checkout wait that says the queue cost something: the controller's `SATURATION_WAIT_MS` (`capacity.ts` imports this module). */
+export const CLAIM_HOLD_WAIT_MS = 1_000;
+
+/** The workload pool now, and the longest a caller waited for one of its connections lately. */
+export interface ClaimPoolReading {
+  total: number;
+  idle: number;
+  waiting: number;
+  max: number;
+  longestWaitMs: number;
+}
+
+/**
+ * Whether a slot should start no claim now. Pure.
+ *
+ * The controller (`capacity.ts`) resizes the lane once per control step; between steps each slot went on
+ * adding its claim reads to a pool that was already full. A count of waiters alone does not say full:
+ * pg-pool queues every caller for a tick even when connections are idle, and a burst over busy ones clears
+ * in milliseconds. So a hold needs every connection in use (`describePoolExhaustion`'s test), a full pool's
+ * worth of callers queued, and a measured wait. Work already leased is never held here, and an unmeasured
+ * pool (SQLite) never holds.
+ */
+export function poolTooFullToClaim(pool: ClaimPoolReading | null): boolean {
+  return (
+    pool !== null && pool.max > 0 && pool.total >= pool.max && pool.idle === 0 &&
+    pool.waiting >= pool.max && pool.longestWaitMs >= CLAIM_HOLD_WAIT_MS
+  );
+}
+
+/**
+ * The gate's reading of the live pool, over the last checkout timeout: the longest one caller can wait.
+ * A caller that gave up records no wait, only a failure, so its timeout is the wait it had.
+ */
+function claimPoolReading(): ClaimPoolReading | null {
+  const pool = databasePoolReadings()?.workload;
+  if (!pool) return null;
+  const since = Date.now() - pool.timeoutMs;
+  const gaveUp = (databaseFailuresSince(since).POOL_CHECKOUT_TIMEOUT ?? 0) > 0;
+  return { ...pool, longestWaitMs: Math.max(longestCheckoutSince(since).WORKLOAD ?? 0, gaveUp ? pool.timeoutMs : 0) };
 }
 
 type StandingVerifierAdmissionRefusal =
@@ -4122,6 +4200,11 @@ async function takeOneWith(
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
+  // Before the first read: a claim is many statements, and all of them would join the queue.
+  if (poolTooFullToClaim(claimPoolReading())) {
+    skipTally.set(POOL_FULL, (skipTally.get(POOL_FULL) ?? 0) + 1);
+    return { claimed: null, ok: false, ms: 0 };
+  }
   const projectIds = await projectsFor(worker);
   if (reading) reading.turn.standingScope = projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (projectIds.length === 0) return { claimed: null, ok: false, ms: 0 };
@@ -4566,6 +4649,7 @@ async function takeOneWith(
     worker,
     principal: principalFor(worker, projectIds, session),
     claimed: one,
+    packetId: lineage.get(one.workItemId)?.orchestrationId ?? null,
     completer: io.completer,
     fetchSource: io.fetchSource,
     search: io.search,
@@ -4696,7 +4780,9 @@ async function takeOneWith(
     if (providerFailure) routeCooled.add(key);
     else routeCooled.delete(key);
     try {
-      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) });
+      // A release advances the packet as a completion does, so it takes the same turn.
+      await inPacketTurn(ctx.packetId ?? null, () =>
+        call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) }));
     } catch {
       // Lease already gone: the queue's expiry returns it.
     }
@@ -4705,13 +4791,14 @@ async function takeOneWith(
     // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
     if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, failureModel);
     try {
-      await call(ctx, 'brain_fail_work', {
+      // A failure advances the packet too, so it takes the same turn.
+      await inPacketTurn(ctx.packetId ?? null, () => call(ctx, 'brain_fail_work', {
         ...proof(ctx),
         category: 'WORKER_ERROR',
         retryable: true,
         // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
         detail: chargedFailureDetail(failureModel, one.workType, ctx.why),
-      });
+      }));
     } catch {
       // Lease already gone: the queue's expiry returns it.
     }
