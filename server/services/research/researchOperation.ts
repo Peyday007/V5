@@ -21,6 +21,7 @@ import { recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/regis
 import { auditSample, reconsiderDeferred, runFunnel, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
 import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
 import { marketCodeIn } from '../../domain/commercialKnowledge.ts';
+import { routeGoalOf, SUPERSEDED_PREFIX } from '../../domain/routeOrigin.ts';
 
 export const FUNNEL_EVENT = 'RESEARCH_FUNNEL_PASS';
 /** A pass the instruction referee held before dispatch (the reason is in its detail). */
@@ -69,12 +70,17 @@ type OpeningRow = OpportunityRow & {
   peakFundingCents: number | null;
   /** The currency its price and costs are stated in: what the unit-economics reading reads figures in. */
   currency: string | null;
+  /** Why it was archived: a `SUPERSEDED_PREFIX` reason is a scout its research replaced, not a refutation. */
+  archivedReason: string | null;
+  /** Its origin record (`route:<goalId>:<key>` for a goal's route or scout). */
+  externalRecordId: string | null;
 };
 
 async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
   const rows = await getDb().all<Record<string, unknown>>(
     `SELECT id, title, state, mechanism, industry, source, source_claim_id, duplicate_of_id, created_at, payer, price_cents, expires_at,
-            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents, currency
+            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents, currency,
+            archived_reason, external_record_id
        FROM cash_opportunities WHERE project_id = ? ORDER BY created_at DESC LIMIT 2000`,
     [projectId],
   );
@@ -99,6 +105,8 @@ async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
     paymentTerms: text(r['payment_terms']),
     peakFundingCents: r['peak_funding_cents'] === null || r['peak_funding_cents'] === undefined ? null : n(r['peak_funding_cents']),
     currency: text(r['currency']),
+    archivedReason: text(r['archived_reason']),
+    externalRecordId: text(r['external_record_id']),
   }));
 }
 
@@ -742,14 +750,49 @@ function screeningShare(outcomes: readonly ScreeningOutcome[]): number | null {
   return useful.length >= 3 ? useful.filter((o) => !o.familiar).length / useful.length : null;
 }
 
+type OutcomeOpening = Pick<OpportunityRow, 'id' | 'state' | 'source' | 'mechanism'> & {
+  createdAt?: string;
+  archivedReason?: string | null;
+  externalRecordId?: string | null;
+};
+
+/** Whether an opening was archived because a grounded route replaced it — not refuted (`knowledge/discovery.ts` refutedReason). */
+function superseded(o: OutcomeOpening): boolean {
+  return o.state === 'ARCHIVED' && (o.archivedReason ?? '').trim().startsWith(SUPERSEDED_PREFIX);
+}
+
+/**
+ * The outcome of a scout a grounded route superseded: its research is what the goal's next routes were built from, so
+ * it is judged by them. USEFUL when any later, non-superseded opening of the same goal reached planning; WASTED only
+ * when every one of them ended; PENDING while one is still open or none is found.
+ */
+function supersededOutcome(scout: OutcomeOpening, opps: readonly OutcomeOpening[]): 'USEFUL' | 'WASTED' | 'PENDING' {
+  const goal = routeGoalOf(scout);
+  if (!goal) return 'PENDING';
+  const after = scout.createdAt ?? '';
+  const successors = opps.filter((o) => o.id !== scout.id && !superseded(o) && routeGoalOf(o) === goal && (o.createdAt ?? '') >= after);
+  if (successors.some((o) => READY.has(o.state))) return 'USEFUL';
+  if (successors.length > 0 && successors.every((o) => ENDED.has(o.state))) return 'WASTED';
+  return 'PENDING';
+}
+
 /**
  * What became of each discovery a past pass decided about — the measurement screening is judged by. Advanced and
- * now ready: USEFUL. Advanced and ended without reaching planning: WASTED. Audited and now ready: MISSED. Audited
- * and decided again (still rejected) after the audit: CONFIRMED. Anything else: PENDING.
+ * now ready: USEFUL. Advanced and ended without reaching planning: WASTED — except a scout a grounded route
+ * superseded, which is judged by the routes its research produced (`supersededOutcome`). Audited and now ready:
+ * MISSED. Audited and decided again (still rejected) after the audit: CONFIRMED. Anything else: PENDING.
+ *
+ * Ownership, recorded so the deviation is explicit: the RESEARCH:WASTED weakness on "Brain direction to scout for a
+ * goal" names `server/services/cash/discovery.ts` as the owner of the behaviour, but that module creates and
+ * archives openings and never computes a funnel outcome. This function is the producer of the USEFUL / WASTED /
+ * MISSED / CONFIRMED measurement the weakness was read from, so the superseded-scout rule lives here and nowhere
+ * else; the archive reason it reads (`SUPERSEDED_PREFIX`, `domain/routeOrigin.ts`) is written where a grounded route
+ * replaces a scout (`services/knowledge/discovery.ts`, `services/goals/routeProposal.ts`).
+ * Regression: `tests/researchScoutSupersededOutcome.test.ts`.
  */
 export function outcomesOf(
   passes: readonly FunnelPassRecord[],
-  opps: ReadonlyArray<Pick<OpportunityRow, 'id' | 'state' | 'source' | 'mechanism'>>,
+  opps: readonly OutcomeOpening[],
   decisions: readonly DecisionRow[],
   needs: readonly NeedRow[],
   medianMinutes: number | null,
@@ -767,7 +810,7 @@ export function outcomesOf(
     };
     for (const a of p.advanced) {
       const o = state.get(a.id);
-      const outcome = o && READY.has(o.state) ? 'USEFUL' : o && ENDED.has(o.state) ? 'WASTED' : 'PENDING';
+      const outcome = o && READY.has(o.state) ? 'USEFUL' : o && superseded(o) ? supersededOutcome(o, opps) : o && ENDED.has(o.state) ? 'WASTED' : 'PENDING';
       out.set(a.id, { ...base(a.id), decision: 'ADVANCE', outcome });
     }
     for (const id of p.ready) out.set(id, { ...base(id), decision: 'READY', outcome: 'USEFUL' });
@@ -779,6 +822,58 @@ export function outcomesOf(
     }
   }
   return [...out.values()];
+}
+
+/** The cause an ended opening's own row states: its terminal state and, when archived, the reason's prefix (pure). */
+function endingCause(o: OutcomeOpening): string {
+  if (o.state !== 'ARCHIVED') return o.state;
+  const reason = (o.archivedReason ?? '').trim();
+  if (!reason) return 'ARCHIVED: no reason recorded';
+  const colon = reason.indexOf(':');
+  return `ARCHIVED: ${(colon > 0 && colon <= 40 ? reason.slice(0, colon + 1) : reason.slice(0, 40)).trim()}`;
+}
+
+export interface AdvancedEndings {
+  /** Advanced openings (latest decision ADVANCE) the outcomes judge. */
+  advanced: number;
+  /** Advanced scouts archived as superseded by the routes their research produced, by how their successors ended. */
+  superseded: { total: number; useful: number; wasted: number; pending: number };
+  /** WASTED outcomes per the ending cause their row records — so a WASTED count says how much of it is supersession. */
+  wastedByCause: Record<string, number>;
+  /** Per method (discovery source): its WASTED outcomes split by ending cause. */
+  wastedByMethod: Array<{ method: string; wasted: number; supersededWasted: number; byCause: Record<string, number> }>;
+}
+
+/**
+ * Why each advanced opening that ended did not reach planning, read from the rows (pure). A WASTED total alone cannot
+ * say how many were scouts their own research superseded versus refuted or declined ones; this splits it by the
+ * archived reason each row states, so the production figure is measured rather than assumed.
+ */
+export function advancedEndings(outcomes: readonly ScreeningOutcome[], opps: readonly OutcomeOpening[]): AdvancedEndings {
+  const byId = new Map(opps.map((o) => [o.id, o]));
+  const advanced = outcomes.filter((o) => o.decision === 'ADVANCE');
+  const sup = { total: 0, useful: 0, wasted: 0, pending: 0 };
+  const wastedByCause: Record<string, number> = {};
+  const methods = new Map<string, { method: string; wasted: number; supersededWasted: number; byCause: Record<string, number> }>();
+  for (const x of advanced) {
+    const row = byId.get(x.id);
+    const isSuperseded = Boolean(row && superseded(row));
+    if (isSuperseded) {
+      sup.total++;
+      if (x.outcome === 'USEFUL') sup.useful++;
+      else if (x.outcome === 'WASTED') sup.wasted++;
+      else sup.pending++;
+    }
+    if (x.outcome !== 'WASTED') continue;
+    const cause = row ? endingCause(row) : 'UNKNOWN: opening not found';
+    wastedByCause[cause] = (wastedByCause[cause] ?? 0) + 1;
+    const m = methods.get(x.method) ?? { method: x.method, wasted: 0, supersededWasted: 0, byCause: {} };
+    m.wasted++;
+    if (isSuperseded) m.supersededWasted++;
+    m.byCause[cause] = (m.byCause[cause] ?? 0) + 1;
+    methods.set(x.method, m);
+  }
+  return { advanced: advanced.length, superseded: sup, wastedByCause, wastedByMethod: [...methods.values()].sort((a, b) => b.wasted - a.wasted) };
 }
 
 export function passRecord(pass: FunnelPass, audit: readonly string[], at: string): FunnelPassRecord {
@@ -1121,6 +1216,7 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
   const researchHeader = (await gate.intentHeaders(gate.RESEARCH_INTENT).catch(() => ({ governing: null }))).governing;
   const passes = allPasses.filter((p) => researchHeader && p.intent?.digest === researchHeader.digest);
   const supersededPasses = allPasses.length - passes.length;
+  const outcomes = outcomesOf(allPasses, opps, decisions, needs, minutes.median);
   /*
    * A fragment's timing as its work items measured it: created (queued), leased (started), completed — the last
    * attempt's. Production, 2026-11-30: research_fragments rows carried no started/completed times, so the report read
@@ -1151,7 +1247,7 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
     // History is read whole (a malformed record stays a visible defect); readiness is counted below from `passes`.
     funnel: allPasses,
     readings,
-    outcomes: outcomesOf(allPasses, opps, decisions, needs, minutes.median),
+    outcomes,
     gpu: ((g) => (g ? { ...g, status: g.status ?? 'UNKNOWN' } : null))(await gpuReading()),
     repairs: repairs.map((r) => {
       const before = json<{ value?: number | null } | null>(r['baseline'], null);
@@ -1218,7 +1314,9 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
   // each ESTABLISHED (a sourced fact), ESTIMATE or explicitly UNKNOWN — never silently assumed.
   const readyIds = new Set(meter.found.readyForPlanning.map((r) => r.opportunityId));
   const planningHandoff = models.filter((m) => readyIds.has(m.opportunityId)).map((m) => handoffLinks(m));
-  return { ...meter, opportunityModels: models, failureMemory, toolkit, planningHandoff, intent };
+  // The WASTED figure split by the cause each row records: how much of it is supersession, how much refutation (F1).
+  const endings = advancedEndings(outcomes, opps);
+  return { ...meter, opportunityModels: models, failureMemory, toolkit, planningHandoff, intent, advancedEndings: endings };
 }
 
 /** Each opening the funnel found ready, once, at the first pass that found it so (pure). */
