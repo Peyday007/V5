@@ -1540,7 +1540,7 @@ interface Ctx {
   worker: FreeWorker;
   principal: Principal;
   claimed: ClaimedWork;
-  /** The packet this item belongs to, whose completions take turns (`inPacketTurn`). */
+  /** The packet this item belongs to, whose completions and failures take turns (`inPacketTurn`). */
   packetId?: string | null;
   completer: Completer;
   fetchSource: (url: string) => Promise<SourceFetch>;
@@ -1963,13 +1963,13 @@ async function submitWithRepair(
   return false;
 }
 
-/** The last completion the lane started in each packet; the next one in that packet waits for it. */
+/** The last completion or failure the lane started in each packet; the next one in that packet waits for it. */
 const packetTurn = new Map<string, Promise<unknown>>();
 
 /**
  * Run `fn` after every earlier call for the same packet has settled. Other packets never wait.
  *
- * A completion advances its packet, and the advance reads the packet's items and then queues what is
+ * A completion or a failure advances its packet, and the advance reads the packet's items and then queues what is
  * missing. Items of one packet finishing together each read "no check queued yet" and each queued one:
  * measured in `freeLaneDatabaseExhaustion.test.ts`, 15 finishing at once left 15 checks per fragment, so
  * the queue grew as it was worked, and every overlapping advance was a caller in the same full pool.
@@ -4789,13 +4789,14 @@ async function takeOneWith(
     // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
     if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, failureModel);
     try {
-      await call(ctx, 'brain_fail_work', {
+      // A failure advances the packet exactly as a completion does, so it takes the same turn.
+      await inPacketTurn(ctx.packetId ?? null, () => call(ctx, 'brain_fail_work', {
         ...proof(ctx),
         category: 'WORKER_ERROR',
         retryable: true,
         // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
         detail: chargedFailureDetail(failureModel, one.workType, ctx.why),
-      });
+      }));
     } catch {
       // Lease already gone: the queue's expiry returns it.
     }
