@@ -30,7 +30,7 @@
  * verified by a different model than found it.
  */
 import { createHash } from 'node:crypto';
-import { getDb } from '../../db/database.ts';
+import { databasePoolReadings, getDb } from '../../db/database.ts';
 import { CONNECTOR_SCOPES, type ClaimedWork, type Principal, type WorkItemRow } from '../../domain/types.ts';
 import { findingTakesQualifier, isStructuralFinding } from '../../domain/industry.ts';
 import { isBrainProject } from '../../domain/binPurpose.ts';
@@ -1791,7 +1791,14 @@ async function askFor(ctx: Ctx, prompt: string, options: AskOptions = {}): Promi
 /** The queue's words for a lease that is gone: `refuseLease` and the effect fence. */
 export const LEASE_LOST = /lease is (?:no longer current|not current for that work item)/i;
 
-export const BRAIN_NOT_REACHED = /database pool had no free connection|Connection terminated due to connection timeout|too many clients/i;
+/*
+ * Every sentence for "no connection was obtained": Brain's own pool full, its pool below the ceiling with
+ * nothing handed out (`describePoolExhaustion`'s two), the pooler refusing the client or finding it no
+ * backend, and Postgres' own two refusals. Only the first and "too many clients" used to be named, so the
+ * others charged the work item an attempt for a database outage.
+ */
+export const BRAIN_NOT_REACHED =
+  /database pool had no free connection|database would not give this pool a connection|Connection terminated due to connection timeout|too many clients|remaining connection slots are reserved|\(EMAXCONNSESSION\)|\(ECHECKOUTTIMEOUT\)/i;
 /** Waits between attempts when Brain's database was not reached. Exported for tests. */
 export const NOT_REACHED_BACKOFF_MS = [1_000, 3_000, 9_000];
 
@@ -3395,7 +3402,8 @@ const HEARTBEAT_MS = Math.floor(LEASE_MS / 4);
  */
 /** A provider failure that says the provider was busy or unreachable, not that the work was wrong. */
 /** Brain's own database or gateway was unavailable: an outage, never the work's fault. */
-export const BRAIN_UNAVAILABLE = /database pool had no free connection|Connection terminated due to connection timeout|too many clients|Brain is temporarily busy|database did not answer in time/i;
+/** Built on `BRAIN_NOT_REACHED`, so a connection failure is never known to one and not the other. */
+export const BRAIN_UNAVAILABLE = new RegExp(`${BRAIN_NOT_REACHED.source}|Brain is temporarily busy|database did not answer in time`, 'i');
 
 export const PROVIDER_BUSY = /\b(?:HTTP (?:408|409|425|429|5\d\d)|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|overloaded|rate.?limit)/i;
 
@@ -3406,6 +3414,21 @@ export const PROVIDER_BUSY = /\b(?:HTTP (?:408|409|425|429|5\d\d)|timed? ?out|ti
 const skipTally = new Map<string, number>();
 export function freeLaneSkips(): Record<string, number> {
   return Object.fromEntries([...skipTally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10));
+}
+
+/** Why a slot started no claim: the database pool already had a full pool's worth of callers queued. */
+export const POOL_FULL = 'the database pool is full and callers are queued; no claim started';
+
+/**
+ * Whether a slot should start no claim now. Pure.
+ *
+ * The controller (`capacity.ts`) resizes the lane once per control step; between steps each slot went on
+ * adding its claim reads to a pool that was already full. The bound is the controller's own queue test
+ * (as many callers waiting as the pool has connections): one momentary waiter is ordinary. Work already
+ * leased is never held here, and an unmeasured pool (SQLite) never holds.
+ */
+export function poolTooFullToClaim(pool: { waiting: number; max: number } | null): boolean {
+  return pool !== null && pool.max > 0 && pool.waiting >= pool.max;
 }
 
 type StandingVerifierAdmissionRefusal =
@@ -4122,6 +4145,11 @@ async function takeOneWith(
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
+  // Before the first read: a claim is many statements, and all of them would join the queue.
+  if (poolTooFullToClaim(databasePoolReadings()?.workload ?? null)) {
+    skipTally.set(POOL_FULL, (skipTally.get(POOL_FULL) ?? 0) + 1);
+    return { claimed: null, ok: false, ms: 0 };
+  }
   const projectIds = await projectsFor(worker);
   if (reading) reading.turn.standingScope = projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (projectIds.length === 0) return { claimed: null, ok: false, ms: 0 };
