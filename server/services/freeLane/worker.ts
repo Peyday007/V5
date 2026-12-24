@@ -1540,7 +1540,7 @@ interface Ctx {
   worker: FreeWorker;
   principal: Principal;
   claimed: ClaimedWork;
-  /** The packet this item belongs to, whose completions and failures take turns (`inPacketTurn`). */
+  /** The packet this item belongs to, whose completions, failures and refunds take turns (`inPacketTurn`). */
   packetId?: string | null;
   completer: Completer;
   fetchSource: (url: string) => Promise<SourceFetch>;
@@ -1963,14 +1963,14 @@ async function submitWithRepair(
   return false;
 }
 
-/** The last completion or failure the lane started in each packet; the next one in that packet waits for it. */
+/** The last completion, failure or refund the lane started in each packet; the next one in that packet waits for it. */
 const packetTurn = new Map<string, Promise<unknown>>();
 
 /**
  * Run `fn` after every earlier call for the same packet has settled. Other packets never wait.
  *
- * A completion or a failure advances its packet, and the advance reads the packet's items and then queues what is
- * missing. Items of one packet finishing together each read "no check queued yet" and each queued one:
+ * A completion, a failure and a release each advance the packet, and the advance reads the packet's items and
+ * then queues what is missing. Items of one packet finishing together each read "no check queued yet" and each queued one:
  * measured in `freeLaneDatabaseExhaustion.test.ts`, 15 finishing at once left 15 checks per fragment, so
  * the queue grew as it was worked, and every overlapping advance was a caller in the same full pool.
  */
@@ -4780,7 +4780,9 @@ async function takeOneWith(
     if (providerFailure) routeCooled.add(key);
     else routeCooled.delete(key);
     try {
-      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) });
+      // A release advances the packet as a completion does, so it takes the same turn.
+      await inPacketTurn(ctx.packetId ?? null, () =>
+        call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) }));
     } catch {
       // Lease already gone: the queue's expiry returns it.
     }
@@ -4789,7 +4791,7 @@ async function takeOneWith(
     // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
     if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, failureModel);
     try {
-      // A failure advances the packet exactly as a completion does, so it takes the same turn.
+      // A failure advances the packet too, so it takes the same turn.
       await inPacketTurn(ctx.packetId ?? null, () => call(ctx, 'brain_fail_work', {
         ...proof(ctx),
         category: 'WORKER_ERROR',
