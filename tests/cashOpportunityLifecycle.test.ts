@@ -75,7 +75,10 @@ for (const key of [
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react');
+const { cleanup, configure, fireEvent, render, screen, waitFor } = await import('@testing-library/react');
+// A click here writes to the database and re-reads the whole Cash page. On a busy Postgres runner that takes longer
+// than the library's one second (run 51552186287), so it is given ten. What must appear is unchanged.
+configure({ asyncUtilTimeout: 10_000 });
 const { act, createElement } = await import('react');
 const { CashSection } = await import('../client/src/russell/Cash.tsx');
 
