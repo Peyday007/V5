@@ -1,0 +1,155 @@
+# V4's GB2 commercial research, reasoning on a self-hosted model.
+#
+# GB2 (Peyday007/V4, experiments/glass_ball) is Brain's independent opportunity discovery engine. Its CPU models
+# could not reason about commerce, and the RunPod account key lives only in this repository's production
+# environment. So this run rents one 80 GB card for GB2 alone, lets GB2 use it, and gives it back:
+#
+#   1. check    V4's own tests pass at the revision asked for, before a dollar is spent.
+#   2. up       one temporary `gb2-` pod (scripts/gb2-pod.ts): refused past the owner's $50 total, never above
+#               $2.50/h, never Brain's pod.
+#   3. session  V4's gpu_session.py, inside a container that is given the pod's address and its one-run key and
+#               nothing else: no account key, no repository token, only V4's checkout and an output directory.
+#   4. down     the pod is deleted whatever happened. A second job on another runner deletes it again, so a lost
+#               runner does not leave a card billing.
+#
+# The research ledger is uploaded as `gb2-ledger` and the next run starts from it. V4 decides what enters it.
+name: GB2 research
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'evaluate (held-out reasoning and real GB2 inputs, ledger untouched) | research (live cycles)'
+        required: true
+        default: evaluate
+        type: choice
+        options: [evaluate, research]
+      v4_ref:
+        description: 'The V4 branch or commit to run.'
+        required: false
+        default: codex/isolated-glass-ball-baseline
+      recipe:
+        description: 'The self-hosted model (server/services/cheap/runpodRestore.ts RECIPES).'
+        required: false
+        default: gpt-oss-120b-a100
+      minutes:
+        description: 'The longest GB2 may use the model, 10-180. Loading it is extra.'
+        required: false
+        default: '60'
+
+concurrency:
+  group: gb2-research
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  session:
+    name: GB2 on a self-hosted model
+    environment: production
+    runs-on: ubuntu-latest
+    # 20 min for a card, 45 to serve, 180 of use, and the edges.
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Peyday007/V4
+          ref: ${{ inputs.v4_ref }}
+          path: v4
+          persist-credentials: false
+      - name: V4 passes its own tests before anything is rented
+        run: |
+          set -euo pipefail
+          test -f v4/experiments/glass_ball/gpu_session.py || { echo "::error::this V4 revision has no gpu_session.py"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/gb2/out" "$RUNNER_TEMP/gb2/prior"
+          docker run --rm --network none -v "$PWD/v4:/v4" -w /v4/experiments/glass_ball python:3.12-slim \
+            python3 -m unittest discover -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: The ledger the last run left
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=gb2-ledger&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .id // empty')
+          if [ -z "$id" ]; then echo "no earlier ledger; V4's committed one is used"; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/gb2/prior.zip"
+          unzip -qo "$RUNNER_TEMP/gb2/prior.zip" -d "$RUNNER_TEMP/gb2/prior"
+          ls -l "$RUNNER_TEMP/gb2/prior"
+      - name: Rent the card
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GB2_RECIPE: ${{ inputs.recipe }}
+          MINUTES_INPUT: ${{ inputs.minutes }}
+          GB2_POD_FILE: ${{ runner.temp }}/gb2/pod.env
+        run: |
+          set -euo pipefail
+          use=$(printf '%s' "$MINUTES_INPUT" | tr -cd '0-9'); use=$((10#${use:-60}))
+          [ "$use" -ge 10 ] && [ "$use" -le 180 ] || { echo "::error::minutes must be 10-180"; exit 1; }
+          echo "GB2_USE_MINUTES=$use" >> "$GITHUB_ENV"
+          # The budget is asked for the longest this run can hold a card: wait, load, use and hand back.
+          GB2_MINUTES=$((use + 85)) npx tsx scripts/gb2-pod.ts up
+      - name: GB2 uses it
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          deadline=$(($(date +%s) + GB2_USE_MINUTES * 60))
+          timeout --signal=TERM --kill-after=60 "$((GB2_USE_MINUTES * 60 + 120))" \
+            docker run --rm --name gb2 --env-file "$RUNNER_TEMP/gb2/pod.env" \
+              -e GB2_DEADLINE_EPOCH="$deadline" -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
+              -v "$PWD/v4:/v4" -v "$RUNNER_TEMP/gb2/out:/out" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
+              -w /v4/experiments/glass_ball python:3.12-slim \
+              python3 gpu_session.py --mode "$MODE" --prior /prior --output /out
+      - name: Give the card back
+        if: always()
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: |
+          docker rm -f gb2 >/dev/null 2>&1 || echo "no GB2 container is running"
+          npx tsx scripts/gb2-pod.ts down
+      - name: Every receipt, failures included
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gb2-receipts
+          path: ${{ runner.temp }}/gb2/out/
+          if-no-files-found: warn
+          retention-days: 90
+      - name: The ledger the next run starts from
+        if: always() && inputs.mode == 'research' && hashFiles('v4/experiments/glass_ball/ledger-out/*.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: gb2-ledger
+          path: v4/experiments/glass_ball/ledger-out/
+          retention-days: 90
+
+  handback:
+    name: No GB2 card is left billing
+    needs: session
+    if: always()
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: npx tsx scripts/gb2-pod.ts down
