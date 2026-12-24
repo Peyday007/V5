@@ -23,6 +23,11 @@ import { createPod, deletePod, listPods, recipeFor } from '../server/services/ch
 export const GB2_PREFIX = 'gb2-';
 /** The owner's total for GB2's GPU, 2026-12-24: "Initial incremental RunPod spending ceiling: $50". */
 export const GB2_BUDGET_USD = 50;
+/**
+ * Spent on this work outside this workflow, so its own runs do not show it: cheap-lane runpod-bench 51522614984
+ * (2026-12-24), a temporary A100 for 12.3 min, counted at the rate ceiling like every other run.
+ */
+export const GB2_SPENT_ELSEWHERE_USD = 0.52;
 /** The most one GB2 pod may cost per hour: the A100 80 GB lists at $2.09-2.19. */
 export const GB2_MAX_USD_PER_HOUR = 2.5;
 /** What must be left in the shared account after a run, so GB2 never starves Brain's own pod. */
@@ -52,7 +57,7 @@ export function spentCeilingUsd(
     }
     hours += Math.max(0, to - from) / 3_600_000;
   }
-  return hours * rate;
+  return GB2_SPENT_ELSEWHERE_USD + hours * rate;
 }
 
 /** Pure: why a run may not start, or null. An unread balance refuses. */

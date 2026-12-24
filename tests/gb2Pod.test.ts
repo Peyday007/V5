@@ -4,6 +4,7 @@ import {
   GB2_BUDGET_USD,
   GB2_MAX_USD_PER_HOUR,
   GB2_PREFIX,
+  GB2_SPENT_ELSEWHERE_USD,
   refusal,
   spentCeilingUsd,
   type RunRecord,
@@ -25,7 +26,7 @@ describe("GB2's GPU money", () => {
       run(2, '2026-12-24T11:00:00Z', '2026-12-24T11:00:05Z', 'in_progress'),
       run(3, '2026-12-24T11:59:00Z', '2026-12-24T11:59:00Z', 'in_progress'),
     ];
-    expect(spentCeilingUsd(runs, 3, now)).toBeCloseTo(3 * GB2_MAX_USD_PER_HOUR);
+    expect(spentCeilingUsd(runs, 3, now)).toBeCloseTo(GB2_SPENT_ELSEWHERE_USD + 3 * GB2_MAX_USD_PER_HOUR);
   });
   it('refuses to guess the cost of a run whose times cannot be read', () => {
     expect(() => spentCeilingUsd([run(1, 'x', 'y')], 9, now)).toThrow(/unknown/);
