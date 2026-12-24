@@ -1539,6 +1539,8 @@ interface Ctx {
   worker: FreeWorker;
   principal: Principal;
   claimed: ClaimedWork;
+  /** The packet this item belongs to, whose completions take turns (`inPacketTurn`). */
+  packetId?: string | null;
   completer: Completer;
   fetchSource: (url: string) => Promise<SourceFetch>;
   search: (query: string) => Promise<string[]>;
@@ -1960,9 +1962,32 @@ async function submitWithRepair(
   return false;
 }
 
+/** The last completion the lane started in each packet; the next one in that packet waits for it. */
+const packetTurn = new Map<string, Promise<unknown>>();
+
+/**
+ * Run `fn` after every earlier call for the same packet has settled. Other packets never wait.
+ *
+ * A completion advances its packet, and the advance reads the packet's items and then queues what is
+ * missing. Items of one packet finishing together each read "no check queued yet" and each queued one:
+ * measured in `freeLaneDatabaseExhaustion.test.ts`, 15 finishing at once left 15 checks per fragment, so
+ * the queue grew as it was worked, and every overlapping advance was a caller in the same full pool.
+ */
+export async function inPacketTurn<T>(packetId: string | null, fn: () => Promise<T>): Promise<T> {
+  if (!packetId) return fn();
+  const mine = (packetTurn.get(packetId) ?? Promise.resolve()).then(fn);
+  const settled = mine.catch(() => undefined);
+  packetTurn.set(packetId, settled);
+  try {
+    return await mine;
+  } finally {
+    if (packetTurn.get(packetId) === settled) packetTurn.delete(packetId);
+  }
+}
+
 async function complete(ctx: Ctx, summary: string): Promise<void> {
   try {
-    await call(ctx, 'brain_complete_work', { ...proof(ctx), summary });
+    await inPacketTurn(ctx.packetId ?? null, () => call(ctx, 'brain_complete_work', { ...proof(ctx), summary }));
   } catch {
     // Already finished by the submission, or not current: the record stands.
   }
@@ -4594,6 +4619,7 @@ async function takeOneWith(
     worker,
     principal: principalFor(worker, projectIds, session),
     claimed: one,
+    packetId: lineage.get(one.workItemId)?.orchestrationId ?? null,
     completer: io.completer,
     fetchSource: io.fetchSource,
     search: io.search,
