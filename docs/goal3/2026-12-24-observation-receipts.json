@@ -1,0 +1,21 @@
+{
+  "latest": {
+    "run": 51686644943,
+    "job": 159774745268,
+    "line": "2026-12-24T23:37:01.6776505Z   delivery: 1294 sent, 19 bounced, 13 replied, 448 leads in the campaign (Instantly's records)"
+  },
+  "prior": {
+    "run": 51647194227,
+    "job": 159643970423,
+    "line": "2026-12-24T18:54:39.4463671Z   delivery: 1294 sent, 19 bounced, 13 replied, 448 leads in the campaign (Instantly's records)"
+  },
+  "expansion": {
+    "run": 51684630544,
+    "job": 159768080560,
+    "lines": [
+      "2026-12-24T23:15:30.2546877Z   grant-prospects: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+      "2026-12-24T23:15:30.2548063Z   bid-digest: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+      "2026-12-24T23:15:30.2548982Z   access-audit: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out"
+    ]
+  }
+}

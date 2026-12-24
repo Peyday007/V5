@@ -2811,7 +2811,7 @@ export async function modelOpportunity(
   }
 
   const agreements = (await agreementsFor(opportunity.id, opportunity.projectId ?? undefined)).filter((one) => !one.releasedAt);
-  const lesson = lessons.find((one) => one.mechanism === opportunity.mechanism && one.contacts >= LESSON_MIN_SAMPLE);
+  const lesson = lessons.find((one) => one.mechanism === opportunity.mechanism && one.channel === opportunity.reachableChannel && one.contacts >= LESSON_MIN_SAMPLE);
   // An inbound offer's own money-committed count (pre-orders, deposits, pledges
   // against unique visitors), recorded on the card's conversionRates field.
   const inboundFact = fact('conversionRates');
@@ -2850,17 +2850,14 @@ export async function modelOpportunity(
       source: kindToProvenance(inboundFact).source,
       note: `measured on this offer's own inbound page: ${inbound.paid} money-committed ${inbound.unit} from ${inbound.visitors} unique visitors`,
     };
-  } else if (lesson) {
-    // Brain's own record carries its counts, so the assurance reads it as a
-    // sized sample (Surge B, Q2-4 follow-up), not as bounds without a size.
-    close = {
-      ...measuredRateInput({ trials: lesson.contacts, low: lesson.agreements, high: lesson.agreements }),
-      provenance: 'HISTORICAL',
-      source: { kind: 'OTHER', ref: `cash_outcomes:${opportunity.mechanism}`, note: `${lesson.agreements} agreements from ${lesson.contacts} contacts` },
-      note: `measured on this Brain: ${lesson.agreements} of ${lesson.contacts} contacts agreed`,
-    };
   } else {
-    close = inferOr(knowledge, 'close', opportunity, now, unknown(0.02, 0.5, 'no buyer has been asked yet; swept from 2% to 50% of buyers agreeing'));
+    // The journey lesson is a mechanism/channel aggregate, not this offer's
+    // independently exposed and mature buyer cohort. It can mix follow-ups,
+    // bounces, unfinished contacts, multiple agreements and different offer
+    // versions. It must not turn into a HISTORICAL Bernoulli input or replace
+    // the reply stage. A scoped, measured conversion fact above can do that.
+    close = inferOr(knowledge, 'close', opportunity, now, unknown(0.02, 0.5, 'no buyer conversion rate has been established for this offer; swept from 2% to 50% of buyers agreeing'));
+    if (lesson) close = { ...close, note: `${close.note}; mechanism/channel history is context only until the exact offer, unique eligible buyers, outcomes and observation window are reconciled` };
   }
   // Agreements per contact (or paid commitments per visitor) already include whether the person replied.
   const respond: ModelInput = clickWins && clicksMeasured
@@ -2869,8 +2866,6 @@ export async function modelOpportunity(
     ? known(1, 'HISTORICAL', close.source, 'the measured rate is accepted offers per priced offer, which includes replying')
     : inbound && inboundMeasured
     ? known(1, 'HISTORICAL', close.source, 'the measured rate is paid commitments per unique visitor, which includes showing interest')
-    : lesson
-    ? known(1, 'HISTORICAL', close.source, 'the measured rate is agreements per contact, which includes replying')
     : inferOr(knowledge, 'respond', opportunity, now, unknown(0.002, 0.15, 'nobody has established how many prospects of this kind reply; swept from 0.2% to 15%'));
 
   const volumeFact = fact('buyerVolume');

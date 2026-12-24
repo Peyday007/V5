@@ -116,12 +116,17 @@ export async function countActions(opportunityId: string): Promise<number> {
 /**
  * The contact a provider's own reference answers to, in one project — how a
  * reply read from a provider finds the deal it belongs to. Null when no
- * recorded contact carries that reference.
+ * unique deal carries that reference; a null id on a known deal means the
+ * reference is shared by multiple contact actions.
  */
-export async function contactByReference(projectId: string, reference: string): Promise<{ id: string; opportunityId: string } | null> {
-  const row = await getDb().get<{ id: string; opportunity_id: string }>(
-    `SELECT id, opportunity_id FROM cash_actions WHERE project_id = ? AND action = 'CONTACT_BUYER' AND reference = ? ORDER BY created_at DESC LIMIT 1`,
+export async function contactByReference(projectId: string, reference: string): Promise<{ id: string | null; opportunityId: string } | null> {
+  const rows = await getDb().all<{ id: string; opportunity_id: string; n: number }>(
+    `SELECT MIN(id) AS id, opportunity_id, COUNT(*) AS n FROM cash_actions WHERE project_id = ? AND action = 'CONTACT_BUYER' AND reference = ? GROUP BY opportunity_id ORDER BY opportunity_id LIMIT 2`,
     [projectId, reference],
   );
-  return row ? { id: row.id, opportunityId: row.opportunity_id } : null;
+  // A reused lead can still identify one deal; preserve its receipt there,
+  // but never guess which of its offers it answers. If even the deal is
+  // ambiguous, no opportunity owns this receipt without reconciliation.
+  const row = rows.length === 1 ? rows[0] : null;
+  return row ? { id: Number(row.n) === 1 ? row.id : null, opportunityId: row.opportunity_id } : null;
 }

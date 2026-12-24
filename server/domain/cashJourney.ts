@@ -118,14 +118,103 @@ export interface CashOutcome {
  * first). The one rule the tick's silence derivation and learning both read.
  */
 export function agreementAnswering<
-  C extends { createdAt: string },
-  A extends { createdAt: string },
->(contact: C, contacts: readonly C[], agreements: readonly A[], silencedAt: string | null): A | null {
+  C extends { createdAt: string; id?: string },
+  A extends { createdAt: string; observationId?: string | null },
+>(contact: C, contacts: readonly C[], agreements: readonly A[], silencedAt: string | null, observations?: readonly CashObservation[]): A | null {
   for (const agreement of agreements) {
+    if (agreement.observationId && observations) {
+      // The acceptance receipt identifies its own contact, even when its
+      // agreement was recorded after a later follow-up.
+      const linked = observations.find((one) => one.id === agreement.observationId);
+      const identified = contacts.filter((one): one is C & { id: string } => typeof one.id === 'string');
+      if (linked && contact.id && observationContact(linked, identified)?.id === contact.id) return agreement;
+      continue;
+    }
     if (agreement.createdAt < contact.createdAt) continue;
     if (contacts.some((other) => other.createdAt > contact.createdAt && other.createdAt <= agreement.createdAt)) continue;
     if (silencedAt !== null && silencedAt < agreement.createdAt) continue;
     return agreement;
   }
   return null;
+}
+
+type ContactMoment = { id: string; createdAt: string };
+
+/** The provider's matched contact is part of the evidence locator, not the
+ * idempotency key. Older observations have no such locator. */
+export function contactEvidenceRef(receipt: string, contactId: string): string {
+  return `${receipt};contact=${encodeURIComponent(contactId)}`;
+}
+
+function providerContactId(observation: CashObservation): string | null {
+  if (observation.source !== 'PROVIDER' || observation.recordedBy !== 'BRAIN'
+    || !observation.requestKey.startsWith('observation:instantly:')
+    || !observation.evidenceRef.startsWith('instantly:email:')) return null;
+  const match = observation.evidenceRef.match(/;contact=([^;]+)$/);
+  if (!match) return null;
+  const receipt = observation.evidenceRef.slice(0, match.index);
+  const emailId = receipt.slice('instantly:email:'.length).split(':i_status:')[0];
+  const expectedKey = `observation:instantly:${emailId}${observation.kind === 'BUYER_REPLIED' ? '' : ':' + observation.kind}`;
+  if (!emailId || observation.requestKey !== expectedKey) return '';
+  try { return decodeURIComponent(match[1]!); } catch { return ''; }
+}
+
+function possibleContacts<C extends ContactMoment>(observation: CashObservation, contacts: readonly C[]): C[] {
+  const at = Date.parse(observation.observedAt);
+  if (!Number.isFinite(at)) return [];
+  return contacts.filter((contact) => {
+    const sent = Date.parse(contact.createdAt);
+    return Number.isFinite(sent) && sent <= at;
+  });
+}
+
+/** Resolve an observation to exactly one contact, never one reply per prior send.
+ * A timestamp by itself only identifies a contact if there was one possible
+ * contact. A follow-up does not prove that an earlier message was unanswered.
+ * A legacy unbound receipt may inform deal-level context, not offer terms.
+ */
+export function observationContact<C extends ContactMoment>(observation: CashObservation, contacts: readonly C[]): C | null {
+  const possible = possibleContacts(observation, contacts);
+  if (observation.kind === 'BUYER_SILENT') {
+    if (observation.source !== 'BRAIN') return null;
+    const bound = possible.filter((contact) => observation.requestKey === `silent:${contact.id}`);
+    return bound.length === 1 ? bound[0]! : null;
+  }
+  const providerId = providerContactId(observation);
+  const bound = providerId === null ? possible : possible.filter((contact) => contact.id === providerId);
+  return bound.length === 1 ? bound[0]! : null;
+}
+
+/** An ambiguous reply or delivery failure is not a reason to count either
+ * candidate contact as silent. It can keep a decision pending without being
+ * counted as a reply for every candidate. */
+export function observationMayAnswer<C extends ContactMoment>(observation: CashObservation, contact: C, contacts: readonly C[]): boolean {
+  const bound = observationContact(observation, contacts);
+  if (bound) return bound.id === contact.id;
+  if (observation.kind === 'BUYER_SILENT') return false;
+  const providerId = providerContactId(observation);
+  if (providerId !== null) {
+    if (contacts.some((one) => one.id === providerId)) return contact.id === providerId;
+    // The provider identified this deal but not its exact offer, or a
+    // historical link no longer reconciles. Do not infer silence from it.
+    return true;
+  }
+  if (!Number.isFinite(Date.parse(observation.observedAt))) return true;
+  return possibleContacts(observation, contacts).some((one) => one.id === contact.id);
+}
+
+/** A receipt can be genuine and still disagree with another receipt about the
+ * same offer. Without a resolution of the terms/status, record the signal and
+ * hold creation of a new agreement. A generic reply is not a contradiction. */
+export function acceptanceContested<C extends ContactMoment>(
+  observation: CashObservation, contact: C, contacts: readonly C[], observations: readonly CashObservation[],
+): boolean {
+  return observations.some((other) => {
+    if (other.id === observation.id || !observationMayAnswer(other, contact, contacts)) return false;
+    if (other.kind === 'BUYER_DECLINED') return true;
+    if (other.kind === 'BUYER_COUNTERED') {
+      return observation.kind !== 'BUYER_COUNTERED' || other.amountCents !== observation.amountCents || other.currency !== observation.currency;
+    }
+    return other.kind === 'BUYER_ACCEPTED' && observation.kind === 'BUYER_COUNTERED';
+  });
 }

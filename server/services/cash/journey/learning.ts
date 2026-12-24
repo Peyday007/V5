@@ -23,7 +23,7 @@ import { contactOfferVersions } from '../effects.ts';
 import { composeBuyerMessage } from '../outreach.ts';
 import { offerVersion } from '../perform.ts';
 import type { CashOpportunity } from '../../../domain/types.ts';
-import { agreementAnswering, type CashOutcome, type OutcomeKind } from '../../../domain/cashJourney.ts';
+import { agreementAnswering, observationContact, observationMayAnswer, type CashOutcome, type OutcomeKind } from '../../../domain/cashJourney.ts';
 import { asReason, reasonBinds, reasonClass, type GoalConditions, type OutcomeReason } from '../../../domain/cashOutcomeReasons.ts';
 
 /** Below this many observations a figure is an anecdote, and says so. */
@@ -91,22 +91,22 @@ export async function recordOutcomes(opportunity: CashOpportunity, currency: str
   for (const contact of contacts) {
     const answered = position.observations.find(
       (one) =>
-        one.observedAt >= contact.createdAt &&
-        one.kind !== 'BUYER_SILENT' &&
-        (one.kind.startsWith('BUYER_') || one.kind === 'CONTACT_UNDELIVERABLE'),
+        one.kind !== 'BUYER_SILENT' && observationContact(one, contacts)?.id === contact.id,
     );
     const silence = position.observations.find(
-      (one) => one.kind === 'BUYER_SILENT' && one.observedAt >= contact.createdAt,
+      (one) => one.kind === 'BUYER_SILENT' && observationContact(one, contacts)?.id === contact.id,
     );
     // An agreement recorded after the contact is the buyer's answer whether or
     // not anybody also recorded their reply as an observation: a buyer who
     // signed is never learned as silent.
-    const agreedAfter = agreementAnswering(contact, contacts, position.agreements, silence?.observedAt ?? null);
+    const agreedAfter = agreementAnswering(contact, contacts, position.agreements, silence?.observedAt ?? null, position.observations);
     if (answered) {
       await write('CONTACT_RESULT', contact.id, { text: answered.kind }, `action ${contact.id}; observation ${answered.id}`);
     } else if (agreedAfter) {
       await write('CONTACT_RESULT', contact.id, { text: 'BUYER_ACCEPTED' }, `action ${contact.id}; agreement ${agreedAfter.id}`);
-    } else if (silence && (ended || position.agreements.length > 0)) {
+    } else if (silence && (ended || position.agreements.length > 0) && !position.observations.some(
+      (one) => one.kind !== 'BUYER_SILENT' && observationMayAnswer(one, contact, contacts),
+    )) {
       await write(
         'CONTACT_RESULT',
         contact.id,

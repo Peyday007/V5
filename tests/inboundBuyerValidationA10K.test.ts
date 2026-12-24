@@ -94,7 +94,8 @@ import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { createOpportunity } from '../server/repos/cashPortfolio.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
-import { INBOUND_MIN_VISITORS } from '../server/services/cash/journey/learning.ts';
+import { observationsFor as quantObservationsFor, type CashKnowledge } from '../server/services/quant/knowledge.ts';
+import { INBOUND_MIN_VISITORS, type CashLesson } from '../server/services/cash/journey/learning.ts';
 
 const uid = () => Math.random().toString(36).slice(2, 8);
 const ctx = { runId: 'opr_99026b0ef4c04df9b03d', actor: 'test' };
@@ -475,7 +476,7 @@ describe('OPERATOR:MISSING_CAPABILITY:aed45eeb30f0ec42 — the inbound count is 
     expect(readInboundCommitments('5 pre-orders from 0 visitors')).toBeNull();
   });
 
-  async function inboundOpening(fact: { kind: 'PERSON' | 'RECOMMENDATION' | 'EVIDENCE'; value: string } | null) {
+  async function inboundOpening(fact: { kind: 'PERSON' | 'RECOMMENDATION' | 'EVIDENCE'; value: string } | null, mixedHistory = false) {
     const projectId = (await freshProject()).project.id;
     const userId = (await createUser({ email: `inbound-${uid()}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
     expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Collect 10000 dollars of settled cash within 30 days.' })).ok).toBe(true);
@@ -484,10 +485,37 @@ describe('OPERATOR:MISSING_CAPABILITY:aed45eeb30f0ec42 — the inbound count is 
     if (fact) {
       await recordCardFact({ projectId, opportunityId: opportunity.id, field: 'conversionRates', kind: fact.kind, value: fact.value, claimId: fact.kind === 'EVIDENCE' ? `clm_inbound_${uid()}` : undefined, decidedBy: fact.kind === 'RECOMMENDATION' ? 'BRAIN' : userId });
     }
-    const modelled = await modelOpportunity({ ...opportunity, priceCents: 1_000_000 }, 0, 'A', mode.currency, [], null, new Date('2026-11-16T00:00:00.000Z'));
+    // Deliberately synthetic, mechanism/channel aggregate on other offers; no
+    // unique prospect denominator or matching offer version is established.
+    const lessons: CashLesson[] = mixedHistory ? [{
+      mechanism: opportunity.mechanism, channel: opportunity.reachableChannel,
+      contacts: 3, answered: 3, agreements: 3, medianTimeToAgreementMs: null,
+      medianAcceptedOverOfferedBp: null, completed: 1, realizedContributionCents: 1_000,
+      failures: [], anecdote: false,
+    }] : [];
+    const knowledge: CashKnowledge | null = mixedHistory ? {
+      projectId, opportunities: new Map([[opportunity.id, opportunity]]), facts: [], lessons,
+      sources: new Map(), watermark: '', routeMoney: new Map(), routeScores: new Map(),
+      routeMoneyError: null, estimates: new Map(), learning: null,
+    } : null;
+    if (knowledge) {
+      expect(quantObservationsFor(knowledge, 'close', opportunity).some((one) => one.id.startsWith('lesson:'))).toBe(false);
+    }
+    const modelled = await modelOpportunity({ ...opportunity, priceCents: 1_000_000 }, 0, 'A', mode.currency, lessons, knowledge, new Date('2026-11-16T00:00:00.000Z'));
     if ('reason' in modelled) throw new Error(modelled.reason);
     return modelled;
   }
+
+  it('a mixed mechanism/channel lesson does not establish this offer’s conversion or bypass its reply stage', async () => {
+    const modelled = await inboundOpening(null, true);
+    expect(modelled.close.provenance).not.toBe('HISTORICAL');
+    expect(modelled.close.note).toContain('context only');
+    expect(modelled.respond.value).not.toBe(1);
+    expect(conversionState(modelled).state).toBe('NONE');
+    const measured = await inboundOpening({ kind: 'PERSON', value: '12 pre-orders from 240 unique visitors' }, true);
+    expect(measured.close.provenance).toBe('HISTORICAL');
+    expect(measured.respond.value).toBe(1);
+  });
 
   it('a paid pre-order count a person recorded on the card is the measured close, HISTORICAL, and reads as conversion', async () => {
     const modelled = await inboundOpening({ kind: 'PERSON', value: '12 pre-orders from 240 unique visitors' });

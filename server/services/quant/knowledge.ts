@@ -1253,22 +1253,10 @@ export function holdsOwnEvidence(knowledge: CashKnowledge, quantity: CashQuantit
 /** The observations a project holds about one quantity. */
 export function observationsFor(knowledge: CashKnowledge, quantity: CashQuantity, target: InferenceTarget): Observation[] {
   const out: Observation[] = [];
-  if (quantity === 'close') {
-    for (const lesson of knowledge.lessons) {
-      if (lesson.contacts <= 0) continue;
-      const same = lesson.mechanism === target.mechanism;
-      out.push({
-        id: `lesson:${lesson.mechanism ?? '-'}:${lesson.channel ?? '-'}`,
-        value: { kind: 'COUNT', successes: lesson.agreements, trials: lesson.contacts },
-        // Agreements per contact on this Brain's own offers: the stage a close rate measures.
-        context: { mechanism: lesson.mechanism ?? 'unstated', channel: lesson.channel ?? 'unstated', funnelStage: 'LEAD_TO_CLOSE' },
-        lineage: [`cash_outcomes:${knowledge.projectId}:${lesson.mechanism ?? '-'}:${lesson.channel ?? '-'}`],
-        source: { kind: 'OTHER', ref: `cash_outcomes:${lesson.mechanism ?? '-'}`, note: `${lesson.agreements} of ${lesson.contacts} contacts agreed` },
-        broad: !same,
-        measures: 'agreements per contact, measured on this Brain',
-      });
-    }
-  }
+  // Journey lessons remain retained project context. An aggregate of
+  // agreements per contact is not a lead-to-close measurement: it includes
+  // replies, may count repeated sends, and does not identify the offer cohort.
+  // Do not feed it back through the quant pool as if it measured this stage.
   // The path the acquisition dependency runs on after a switch, measured on this Brain's own contacts (FALL-37-2).
   if (quantity === 'respond') out.push(...switchedPathObservations(knowledge, target));
   // What money actually did on a route outranks what research says it would do, so it comes first.

@@ -9,7 +9,7 @@ import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { capture } from '../server/services/cash/opportunities.ts';
-import { recordAction } from '../server/repos/cashActions.ts';
+import { actionsFor, recordAction } from '../server/repos/cashActions.ts';
 import { createAuthority } from '../server/repos/cashAuthority.ts';
 import { ALWAYS_PROHIBITED_COMMERCIAL, COMMERCIAL_ACTIONS } from '../server/services/cash/authority.ts';
 import { observationsFor } from '../server/repos/cashJourney.ts';
@@ -68,12 +68,26 @@ describe('syncInstantlyReplies records the answer Instantly states', () => {
     const observed = await observationsFor(opportunityId);
     const accepted = observed.filter((o) => o.kind === 'BUYER_ACCEPTED');
     expect(accepted).toHaveLength(1);
-    expect(accepted[0]).toMatchObject({ source: 'PROVIDER', evidenceRef: 'instantly:email:em_won:i_status:4', amountCents: null });
+    expect(accepted[0]).toMatchObject({ source: 'PROVIDER', evidenceRef: expect.stringMatching(/^instantly:email:em_won:i_status:4;contact=cac_/), amountCents: null });
     expect(observed.filter((o) => o.kind === 'BUYER_REPLIED')).toHaveLength(1);
     const second = await syncInstantlyReplies(projectId, { fetch: f.fetchImpl, env: ENV });
     expect(second).toMatchObject({ recorded: 0, answers: 0 });
     expect((await observationsFor(opportunityId)).filter((o) => o.kind === 'BUYER_ACCEPTED')).toHaveLength(1);
     expect(f.methods.every((m) => m === 'GET')).toBe(true);
+  });
+
+  it('a reused provider lead reference retains a deal-level receipt without guessing its offer', async () => {
+    const [first] = await actionsFor(opportunityId);
+    await recordAction({
+      projectId, opportunityId, authorityId: first!.authorityId, action: 'CONTACT_BUYER',
+      performedBy: 'BRAIN', reference: 'lead_7', detail: 'A separate send with a reused lead reference',
+      confirmedBy: 'BRAIN', requestKey: `another:${opportunityId}`,
+    });
+    const synced = await syncInstantlyReplies(projectId, { fetch: fake([reply('em_ambiguous', { i_status: 4 })]).fetchImpl, env: ENV });
+    expect(synced).toMatchObject({ read: 1, recorded: 1, answers: 1, unmatched: 1 });
+    const retained = await observationsFor(opportunityId);
+    expect(retained).toHaveLength(2);
+    expect(retained.every((one) => one.evidenceRef.endsWith(';contact=ambiguous'))).toBe(true);
   });
 
   it('a status set after the reply was first read is still recorded on the next pass', async () => {

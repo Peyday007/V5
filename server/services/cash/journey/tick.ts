@@ -53,8 +53,7 @@ import { contactOfferVersions } from '../effects.ts';
 import { composeBuyerMessage } from '../outreach.ts';
 import { offerVersion } from '../perform.ts';
 import type { CashAction, CashOpportunity } from '../../../domain/types.ts';
-import type { CashObservation } from '../../../domain/cashJourney.ts';
-import { agreementAnswering } from '../../../domain/cashJourney.ts';
+import { acceptanceContested, agreementAnswering, observationContact, observationMayAnswer } from '../../../domain/cashJourney.ts';
 import { advanceFulfillment, moveToDelivering, type FulfillmentPass } from './fulfillment.ts';
 import { collectable, dealPosition } from './position.ts';
 import { recordOutcomes } from './learning.ts';
@@ -136,9 +135,9 @@ export async function advanceJourney(
       const agreements = await agreementsFor(listed.id);
       for (const contact of contacts) {
         // The agreement that answers this contact answers it, observation or not.
-        const answered = agreementAnswering(contact, contacts, agreements, null) !== null || observed.some(
-          (one) => one.kind !== 'BUYER_SILENT' && one.kind.startsWith('BUYER_') && one.observedAt >= contact.createdAt,
-        ) || observed.some((one) => one.kind === 'CONTACT_UNDELIVERABLE' && one.observedAt >= contact.createdAt);
+        const answered = agreementAnswering(contact, contacts, agreements, null, observed) !== null || observed.some(
+          (one) => one.kind !== 'BUYER_SILENT' && observationMayAnswer(one, contact, contacts),
+        );
         const age = now.getTime() - new Date(contact.createdAt).getTime();
         if (!answered && age >= RESPONSE_WINDOW_MS) {
           const written = await insertObservation({
@@ -251,13 +250,6 @@ async function sentOfferTerms(opportunity: CashOpportunity, contact: CashAction)
   return { ok: true, deliverable, acceptanceCondition, priceCents, version: now };
 }
 
-/** The contact an observation answers: the latest one made at or before it. */
-function contactAnswered(observation: CashObservation, contacts: CashAction[]): CashAction | null {
-  let found: CashAction | null = null;
-  for (const contact of contacts) if (contact.createdAt <= observation.observedAt) found = contact;
-  return found;
-}
-
 /**
  * Every acceptance or counter-offer on a piece being pursued that no agreement
  * answers yet becomes one, through `recordAgreement` and nothing beside it —
@@ -268,7 +260,8 @@ function contactAnswered(observation: CashObservation, contacts: CashAction[]): 
 async function agreeFromAcceptances(projectId: string): Promise<JourneyTickReport['acceptances']> {
   const out: JourneyTickReport['acceptances'] = { agreed: 0, needs: 0, refused: [] };
   for (const opportunity of await listOpportunities({ projectId, states: ['EXECUTING', 'DELIVERING'] })) {
-    const answers = (await observationsFor(opportunity.id)).filter(
+    const observations = await observationsFor(opportunity.id);
+    const answers = observations.filter(
       (one) => one.kind === 'BUYER_ACCEPTED' || (one.kind === 'BUYER_COUNTERED' && (one.amountCents ?? 0) > 0),
     );
     if (answers.length === 0) continue;
@@ -276,10 +269,27 @@ async function agreeFromAcceptances(projectId: string): Promise<JourneyTickRepor
     let agreements = await agreementsFor(opportunity.id);
     for (const observation of answers) {
       if (agreements.some((one) => one.observationId === observation.id)) continue;
-      const contact = contactAnswered(observation, contacts);
-      if (!contact) continue; // an acceptance before any offer answers nothing Brain sent
+      const contact = observationContact(observation, contacts);
+      if (!contact) {
+        out.refused.push({ observationId: observation.id, reason: 'The acceptance cannot be attributed to one recorded contact and offer; do not infer the agreed terms from a later send.' });
+        continue;
+      }
       // Somebody already recorded the agreement this offer led to.
-      if (agreementAnswering(contact, contacts, agreements, null) !== null) continue;
+      if (agreementAnswering(contact, contacts, agreements, null, observations) !== null) continue;
+      // An earlier agreement whose linked acceptance cannot be attributed
+      // may already cover this contact. Do not create a second commitment.
+      if (agreements.some((one) => {
+        if (!one.observationId) return false;
+        const linked = observations.find((seen) => seen.id === one.observationId);
+        return !linked || (!observationContact(linked, contacts) && observationMayAnswer(linked, contact, contacts));
+      })) {
+        out.refused.push({ observationId: observation.id, reason: 'An earlier agreement has unresolved contact attribution; a second agreement may duplicate the commitment.' });
+        continue;
+      }
+      if (acceptanceContested(observation, contact, contacts, observations)) {
+        out.refused.push({ observationId: observation.id, reason: 'Buyer receipts conflict about this contact’s acceptance or terms. Reconcile the evidence before recording an agreement.' });
+        continue;
+      }
       const terms = await sentOfferTerms(opportunity, contact);
       if (!terms.ok) {
         const raised = await raiseNeed({

@@ -5,7 +5,9 @@
  * A contact Brain made through Instantly is recorded with the lead's id as
  * its reference (`perform.ts` stores the provider receipt). A received email
  * on Brain's campaign carries that lead id, so the reply is matched to the
- * contact by a row, never by guessing from an address. Each becomes one
+ * contact by a row, never by guessing from an address. A shared reference
+ * on one deal retains an unbound receipt; across deals it stays unmatched.
+ * Each becomes one
  * `BUYER_REPLIED` observation from the PROVIDER, keyed by the email id, so a
  * second pass records nothing twice. Auto-replies (out-of-office) are not a
  * buyer's answer and are skipped. `journey/learning.ts` turns these into the
@@ -23,6 +25,7 @@
  *
  * Read-only toward Instantly: nothing is sent, marked or moved there.
  */
+import { contactEvidenceRef } from '../../../domain/cashJourney.ts';
 import { contactByReference } from '../../../repos/cashActions.ts';
 import { recordObservation } from '../journey/deal.ts';
 import { messagingConfig } from './config.ts';
@@ -34,6 +37,7 @@ export interface ReplySyncReport {
   recorded: number;
   /** Buyer answers the provider stated (accepted or declined), newly recorded on this pass. */
   answers: number;
+  /** No exact matched contact (possibly a known deal with multiple contacts). */
   unmatched: number;
   autoReplies: number;
   skipped: string | null;
@@ -68,11 +72,13 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
       report.unmatched += 1;
       continue;
     }
+    if (!contact.id) report.unmatched += 1; // Deal known, exact contact still unresolved.
+    const contactId = contact.id ?? 'ambiguous';
     const written = await recordObservation({
       opportunityId: contact.opportunityId,
       kind: 'BUYER_REPLIED',
       source: 'PROVIDER',
-      evidenceRef: `instantly:email:${reply.emailId}`,
+      evidenceRef: contactEvidenceRef(`instantly:email:${reply.emailId}`, contactId),
       channel: 'email (Instantly)',
       observedAt: reply.at ?? undefined,
       note: 'A reply in the Instantly unibox to the lead Brain added for this deal.',
@@ -86,7 +92,7 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
         opportunityId: contact.opportunityId,
         kind: answer,
         source: 'PROVIDER',
-        evidenceRef: `instantly:email:${reply.emailId}:i_status:${reply.interestStatus}`,
+        evidenceRef: contactEvidenceRef(`instantly:email:${reply.emailId}:i_status:${reply.interestStatus}`, contactId),
         channel: 'email (Instantly)',
         observedAt: reply.at ?? undefined,
         note: `Instantly's interest status on this reply (${reply.interestStatus}) states the buyer ${answer === 'BUYER_ACCEPTED' ? 'accepted' : 'declined'}.`,
