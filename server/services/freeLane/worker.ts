@@ -31,6 +31,7 @@
  */
 import { createHash } from 'node:crypto';
 import { databasePoolReadings, getDb } from '../../db/database.ts';
+import { databaseFailuresSince, longestCheckoutSince } from '../../db/infra.ts';
 import { CONNECTOR_SCOPES, type ClaimedWork, type Principal, type WorkItemRow } from '../../domain/types.ts';
 import { findingTakesQualifier, isStructuralFinding } from '../../domain/industry.ts';
 import { isBrainProject } from '../../domain/binPurpose.ts';
@@ -3416,19 +3417,48 @@ export function freeLaneSkips(): Record<string, number> {
   return Object.fromEntries([...skipTally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10));
 }
 
-/** Why a slot started no claim: the database pool already had a full pool's worth of callers queued. */
-export const POOL_FULL = 'the database pool is full and callers are queued; no claim started';
+/** Why a slot started no claim: every connection was in use, callers were queued, and the queue had cost a real wait. */
+export const POOL_FULL = 'the database pool is full and callers are waiting; no claim started';
+
+/** A checkout wait that says the queue cost something: the controller's `SATURATION_WAIT_MS` (`capacity.ts` imports this module). */
+export const CLAIM_HOLD_WAIT_MS = 1_000;
+
+/** The workload pool now, and the longest a caller waited for one of its connections lately. */
+export interface ClaimPoolReading {
+  total: number;
+  idle: number;
+  waiting: number;
+  max: number;
+  longestWaitMs: number;
+}
 
 /**
  * Whether a slot should start no claim now. Pure.
  *
  * The controller (`capacity.ts`) resizes the lane once per control step; between steps each slot went on
- * adding its claim reads to a pool that was already full. The bound is the controller's own queue test
- * (as many callers waiting as the pool has connections): one momentary waiter is ordinary. Work already
- * leased is never held here, and an unmeasured pool (SQLite) never holds.
+ * adding its claim reads to a pool that was already full. A count of waiters alone does not say full:
+ * pg-pool queues every caller for a tick even when connections are idle, and a burst over busy ones clears
+ * in milliseconds. So a hold needs every connection in use (`describePoolExhaustion`'s test), a full pool's
+ * worth of callers queued, and a measured wait. Work already leased is never held here, and an unmeasured
+ * pool (SQLite) never holds.
  */
-export function poolTooFullToClaim(pool: { waiting: number; max: number } | null): boolean {
-  return pool !== null && pool.max > 0 && pool.waiting >= pool.max;
+export function poolTooFullToClaim(pool: ClaimPoolReading | null): boolean {
+  return (
+    pool !== null && pool.max > 0 && pool.total >= pool.max && pool.idle === 0 &&
+    pool.waiting >= pool.max && pool.longestWaitMs >= CLAIM_HOLD_WAIT_MS
+  );
+}
+
+/**
+ * The gate's reading of the live pool, over the last checkout timeout: the longest one caller can wait.
+ * A caller that gave up records no wait, only a failure, so its timeout is the wait it had.
+ */
+function claimPoolReading(): ClaimPoolReading | null {
+  const pool = databasePoolReadings()?.workload;
+  if (!pool) return null;
+  const since = Date.now() - pool.timeoutMs;
+  const gaveUp = (databaseFailuresSince(since).POOL_CHECKOUT_TIMEOUT ?? 0) > 0;
+  return { ...pool, longestWaitMs: Math.max(longestCheckoutSince(since).WORKLOAD ?? 0, gaveUp ? pool.timeoutMs : 0) };
 }
 
 type StandingVerifierAdmissionRefusal =
@@ -4146,7 +4176,7 @@ async function takeOneWith(
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
   // Before the first read: a claim is many statements, and all of them would join the queue.
-  if (poolTooFullToClaim(databasePoolReadings()?.workload ?? null)) {
+  if (poolTooFullToClaim(claimPoolReading())) {
     skipTally.set(POOL_FULL, (skipTally.get(POOL_FULL) ?? 0) + 1);
     return { claimed: null, ok: false, ms: 0 };
   }
