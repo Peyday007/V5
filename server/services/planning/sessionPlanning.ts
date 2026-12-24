@@ -2701,7 +2701,36 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
  * challenge is asked once per proposed stop and round. Nothing is queued while a session is still constructing
  * (no stop point yet): that work is the session's in hand.
  */
-export async function continuePlanning(goalId: string): Promise<{ continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown }> {
+export async function continuePlanning(goalId: string): Promise<ContinuePlanningResult> {
+  try {
+    const result = await continuePlanningPass(goalId);
+    // Only a pass that returned is a success: one that threw is recorded by its caller as a RECOVERY failure, and
+    // supervision reads the age of the last success, never the last attempt.
+    succeededContinuations.set(goalId, Date.now());
+    return result;
+  } finally {
+    // The pass's continue_planning CHECKED/ALLOWED rows are held in memory until a flush; written here, on every return
+    // path, they reach the database when the pass completes — the stage's own last-success record every reader (watchdog,
+    // coordinator, a restarted process) reads — rather than whenever another check happens to arrive. A failed flush keeps
+    // the rows for the next one and never fails the pass.
+    await import('../../repos/failureMemory.ts')
+      .then((m) => m.flushChecks())
+      .catch((error: unknown) => console.warn(`[planning] flushing continue_planning checks for ${goalId} failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  }
+}
+
+const succeededContinuations = new Map<string, number>();
+
+/** The planning continuations this process completed without throwing, newest first: the pass's own last success. */
+export function planningContinuationsSucceeded(): Array<{ goalId: string; at: string }> {
+  return [...succeededContinuations.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([goalId, at]) => ({ goalId, at: new Date(at).toISOString() }));
+}
+
+type ContinuePlanningResult = { continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown };
+
+async function continuePlanningPass(goalId: string): Promise<ContinuePlanningResult> {
   // Instruction fidelity (§128): a contract carrying a stand-in or an inherited limit is corrected before the work resumes.
   await correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   // Research's handoff reaches planning as a recorded decision on each opening it handed over (release 04).
@@ -2727,7 +2756,15 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   // A review dispatch held because the referee could not judge is retried once it can (independent audit, finding 4).
   if (c.facts.reviewHeldOutage && c.facts.revisionId) await retryHeldReview(goalId, c.facts.revisionId).catch((e) => console.warn('[planning] retry of a held review failed:', (e as Error).message));
   // A goal with no revision yet has no stop point, and still has work: constructing its first revision (CONSTRUCT_PLAN).
-  if ((!c.facts.stopPoint && c.facts.revisionId) || !c.projectId) return { continuation: strip(c), queued };
+  if ((!c.facts.stopPoint && c.facts.revisionId) || !c.projectId) {
+    // The pass still ran, and its MONITORING checks are its own record of that: every path a pass completes on leaves
+    // them, so a contracted goal whose session is still constructing is read as continued by every process and every
+    // restart, not only once an hour when the terms check next falls due (EXECUTION:supervision_stale, recurring on
+    // unchanged input and clearing by itself on that hourly check). Its STATE event is written only on a change, so it
+    // cannot be that record.
+    if (c.projectId) await memory.planningMonitoring(goalId, c.projectId, c);
+    return { continuation: strip(c), queued };
+  }
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
   const { enqueueWork, cancelWork } = await import('../../repos/workQueue.ts');
