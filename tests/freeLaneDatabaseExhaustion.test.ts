@@ -2,17 +2,20 @@
  * The free lane when the database has no connection to give (recorded failure class
  * RECURRING_OPERATIONAL_FAILURE, "Free Lane DB connections exhausted"): every way a connection
  * is refused is Brain's outage and never the item's failure, and a slot starts no claim into a
- * pool that already has a full pool's worth of callers queued.
+ * pool whose connections are all in use while its queue is costing callers a real wait. A burst
+ * that clears in milliseconds, over idle connections or busy ones, holds nothing.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as database from '../server/db/database.ts';
 import { describePoolExhaustion } from '../server/db/adapters/postgres.ts';
+import { countDatabaseFailure, noteCheckout, resetInfraCounters } from '../server/db/infra.ts';
 import { createBin } from '../server/repos/bins.ts';
 import { createFragments, createOrchestration, listClaimsForFragment } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { enqueueWork, getWorkItem } from '../server/repos/workQueue.ts';
 import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
 import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
+import { SATURATION_WAIT_MS } from '../server/services/freeLane/capacity.ts';
 import * as lane from '../server/services/freeLane/worker.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
@@ -106,8 +109,8 @@ describe('a claim while the database pool is full', () => {
   let itemId = '';
   let fragmentId = '';
 
-  const pool = (waiting: number, max = 7) =>
-    vi.spyOn(database, 'databasePoolReadings').mockReturnValue({ workload: { total: max, idle: 0, waiting, max, timeoutMs: 10_000 }, control: null });
+  const pool = (waiting: number, { max = 7, idle = 0, total = 7 }: { max?: number; idle?: number; total?: number } = {}) =>
+    vi.spyOn(database, 'databasePoolReadings').mockReturnValue({ workload: { total, idle, waiting, max, timeoutMs: 10_000 }, control: null });
 
   async function take(over: Partial<lane.TakeInput> = {}) {
     const workers = await lane.ensureFreeWorkers(CONFIG);
@@ -116,6 +119,7 @@ describe('a claim while the database pool is full', () => {
 
   beforeEach(async () => {
     play = await freshProject();
+    resetInfraCounters();
     lane.resetFreeLaneFitness();
     lane.resetFreeLaneMemberships();
     lane.resetPurposeCache();
@@ -152,11 +156,15 @@ describe('a claim while the database pool is full', () => {
     })).id;
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetInfraCounters();
+  });
 
   it('starts nothing and reads nothing, leaves the item queued, says why, and takes it once the pool drains', async () => {
     const run = await take();
     const reading = pool(7);
+    noteCheckout('WORKLOAD', 1_500);
     const db = database.getDb();
     const statements = [vi.spyOn(db, 'all'), vi.spyOn(db, 'get'), vi.spyOn(db, 'run')];
     const before = lane.freeLaneSkips()[lane.POOL_FULL] ?? 0;
@@ -181,7 +189,10 @@ describe('a claim while the database pool is full', () => {
   it('keeps renewing and submits work already leased when the pool fills', async () => {
     let filled = false;
     const slow: Completer = async (...args) => {
-      if (!filled) pool(50);
+      if (!filled) {
+        pool(50);
+        noteCheckout('WORKLOAD', 1_500);
+      }
       filled = true;
       await new Promise((resolve) => setTimeout(resolve, 120));
       return completer(...args);
@@ -198,10 +209,57 @@ describe('a claim while the database pool is full', () => {
     expect(await listClaimsForFragment(fragmentId)).toHaveLength(1);
   });
 
-  it('holds only at a full pool’s worth of waiters, and never on an unmeasured pool', () => {
+  it.each([
+    ['every connection idle, the burst not yet handed out', { idle: 7 }, 1_500],
+    ['one connection idle', { idle: 1 }, 1_500],
+    ['the pool still opening connections', { total: 3 }, 1_500],
+    ['every connection in use, no caller having really waited', {}, 28],
+  ])('claims through a momentary queue as long as the pool: %s', async (_name, shape, waitedMs) => {
+    const run = await take();
+    pool(12, shape);
+    noteCheckout('WORKLOAD', waitedMs);
+    expect((await run()).claimed?.workItemId).toBe(itemId);
+  });
+
+  it('holds when the callers ahead gave up without ever getting a connection', async () => {
+    const run = await take();
+    pool(12);
+    countDatabaseFailure('POOL_CHECKOUT_TIMEOUT');
+    expect((await run()).claimed).toBeNull();
+    expect(await getWorkItem(itemId)).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+  });
+
+  it('does not hold on a wait older than one checkout timeout, or on the control pool’s', async () => {
+    const run = await take();
+    pool(12);
+    noteCheckout('CONTROL', 5_000);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 11_000);
+    noteCheckout('WORKLOAD', 5_000);
+    clock.mockRestore();
+    expect((await run()).claimed?.workItemId).toBe(itemId);
+  });
+
+  it('claims while a burst of reads is queued on the real pool', async () => {
+    const run = await take();
+    const max = database.databasePoolReadings()?.workload.max ?? 4;
+    // Issued in the same tick as the claim: on Postgres all of them are queued when the gate reads the pool.
+    const burst = Array.from({ length: max * 2 }, () => database.getDb().get('SELECT 1 AS n'));
+    const before = lane.freeLaneSkips()[lane.POOL_FULL] ?? 0;
+    const claim = run();
+    expect(lane.freeLaneSkips()[lane.POOL_FULL] ?? 0).toBe(before);
+    await Promise.all(burst);
+    expect((await claim).claimed?.workItemId).toBe(itemId);
+  });
+
+  it('holds only when every connection is in use, a full pool’s worth waits, and the wait was real', () => {
+    const full = { total: 7, idle: 0, waiting: 7, max: 7, longestWaitMs: lane.CLAIM_HOLD_WAIT_MS };
+    expect(lane.poolTooFullToClaim(full)).toBe(true);
     expect(lane.poolTooFullToClaim(null)).toBe(false);
-    expect(lane.poolTooFullToClaim({ waiting: 0, max: 0 })).toBe(false);
-    expect(lane.poolTooFullToClaim({ waiting: 6, max: 7 })).toBe(false);
-    expect(lane.poolTooFullToClaim({ waiting: 7, max: 7 })).toBe(true);
+    for (const short of [{ total: 0, waiting: 0, max: 0 }, { waiting: 6 }, { idle: 1 }, { total: 6 }, { longestWaitMs: lane.CLAIM_HOLD_WAIT_MS - 1 }]) {
+      expect(lane.poolTooFullToClaim({ ...full, ...short }), JSON.stringify(short)).toBe(false);
+    }
+    // One line for the lane's two readers of the same queue.
+    expect(lane.CLAIM_HOLD_WAIT_MS).toBe(SATURATION_WAIT_MS);
   });
 });
