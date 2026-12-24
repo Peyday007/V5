@@ -21,6 +21,11 @@ name: GB2 research
 on:
   schedule:
     - cron: '37 2,10,18 * * *'
+  # A reviewed, explicit request is another normal way to run this exact
+  # protected workflow. No other push rents anything.
+  push:
+    branches: [production]
+    paths: ['.github/gb2-live-request.json']
   workflow_dispatch:
     inputs:
       mode:
@@ -55,23 +60,41 @@ jobs:
     name: GB2 on a self-hosted model
     environment: production
     runs-on: ubuntu-latest
-    # 20 min for a card, 45 to serve, 180 of use, and the edges.
-    timeout-minutes: 270
+    # Add a bounded 15-minute CPU preparation before the existing card lifetime envelope.
+    timeout-minutes: 285
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Resolve reviewed one-shot request
+        id: request
+        if: github.event_name == 'push'
+        run: |
+          python3 - <<'PYREQUEST'
+          import json, os, re
+          with open('.github/gb2-live-request.json') as f:
+              request = json.load(f)
+          if set(request) != {'request_id', 'v4_ref'}:
+              raise SystemExit('invalid reviewed run request')
+          if not isinstance(request['request_id'], str) or not re.fullmatch(r'goal1-[a-z0-9-]{1,80}', request['request_id']):
+              raise SystemExit('invalid reviewed request identity')
+          if not isinstance(request['v4_ref'], str) or not re.fullmatch(r'[0-9a-f]{40}', request['v4_ref']):
+              raise SystemExit('the reviewed request must name an exact V4 commit')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write('v4_ref=' + request['v4_ref'] + '\nmode=research\nrecipe=gpt-oss-120b-a100\nminutes=45\n')
+          print('Reviewed GB2 request:', request['request_id'], request['v4_ref'])
+          PYREQUEST
       - uses: actions/checkout@v4
         with:
           repository: Peyday007/V4
-          ref: ${{ inputs.v4_ref || 'codex/isolated-glass-ball-baseline' }}
+          ref: ${{ steps.request.outputs.v4_ref || inputs.v4_ref || 'codex/isolated-glass-ball-baseline' }}
           path: v4
           persist-credentials: false
       - name: V4 passes its own tests before anything is rented
         run: |
           set -euo pipefail
           test -f v4/experiments/glass_ball/gpu_session.py || { echo "::error::this V4 revision has no gpu_session.py"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/gb2/out" "$RUNNER_TEMP/gb2/prior"
+          mkdir -p "$RUNNER_TEMP/gb2/out" "$RUNNER_TEMP/gb2/prior" "$RUNNER_TEMP/gb2/prepared"
           docker run --rm --network none -v "$PWD/v4:/v4" -w /v4/experiments/glass_ball python:3.12-slim \
             python3 -m unittest discover -q
       - uses: actions/setup-node@v4
@@ -90,15 +113,39 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/gb2/prior.zip"
           unzip -qo "$RUNNER_TEMP/gb2/prior.zip" -d "$RUNNER_TEMP/gb2/prior"
           ls -l "$RUNNER_TEMP/gb2/prior"
+      - name: CPU evidence preparation before any GPU is rented
+        if: inputs.mode != 'evaluate'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          # Search/fetch public sources only. The full untrusted page bodies stay
+          # in the temporary job directory, not in public workflow artifacts.
+          rc=0
+          docker run --rm -v "$PWD/v4:/v4:ro" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
+            -v "$RUNNER_TEMP/gb2/prepared:/prepared" -w /v4/experiments/glass_ball python:3.12-slim \
+            python3 research_preflight.py --prior /prior --fetch --max-queries 36 --min-prepared 6 --output /prepared/preflight.json || rc=$?
+          if [ -s "$RUNNER_TEMP/gb2/prepared/preflight.json" ]; then
+          python3 - "$RUNNER_TEMP/gb2/prepared/preflight.json" "$RUNNER_TEMP/gb2/out/preflight-summary.json" <<'PYSUMMARY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              p=json.load(f)
+          summary={k:p[k] for k in ('protocol','ledger_fingerprint','query_count','attempted_queries','prepared_candidate_count','authority')}
+          summary['freshly_retrieved_page_count']=len(p['pages'])
+          summary['retrieval_error_count']=len(p['retrieval_errors'])
+          with open(sys.argv[2],'w') as f:
+              json.dump(summary,f,indent=2)
+          PYSUMMARY
+          fi
+          exit "$rc"
       - name: Rent the card
         id: rent
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
-          GB2_RECIPE: ${{ inputs.recipe || '' }}
+          GB2_RECIPE: ${{ steps.request.outputs.recipe || inputs.recipe || '' }}
           GB2_RECIPE_FILE: v4/experiments/glass_ball/recipe.txt
           GB2_SCHEDULED: ${{ github.event_name == 'schedule' }}
-          MINUTES_INPUT: ${{ inputs.minutes || '60' }}
+          MINUTES_INPUT: ${{ steps.request.outputs.minutes || inputs.minutes || '60' }}
           GB2_POD_FILE: ${{ runner.temp }}/gb2/pod.env
         run: |
           set -euo pipefail
@@ -110,16 +157,22 @@ jobs:
       - name: GB2 uses it
         if: steps.rent.outputs.rented == 'true'
         env:
-          MODE: ${{ inputs.mode || 'research' }}
+          MODE: ${{ steps.request.outputs.mode || inputs.mode || 'research' }}
         run: |
           set -euo pipefail
           deadline=$(($(date +%s) + GB2_USE_MINUTES * 60))
+          args=(--mode "$MODE" --prior /prior --output /out)
+          if [ "$MODE" = research ]; then
+            test -s "$RUNNER_TEMP/gb2/prepared/preflight.json"
+            args+=(--prepared /prepared/preflight.json)
+          fi
           timeout --signal=TERM --kill-after=60 "$((GB2_USE_MINUTES * 60 + 120))" \
             docker run --rm --name gb2 --env-file "$RUNNER_TEMP/gb2/pod.env" \
               -e GB2_DEADLINE_EPOCH="$deadline" -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
               -v "$PWD/v4:/v4" -v "$RUNNER_TEMP/gb2/out:/out" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
+              -v "$RUNNER_TEMP/gb2/prepared:/prepared:ro" \
               -w /v4/experiments/glass_ball python:3.12-slim \
-              python3 gpu_session.py --mode "$MODE" --prior /prior --output /out
+              python3 gpu_session.py "${args[@]}"
       - name: Give the card back
         if: always()
         env:
@@ -162,3 +215,4 @@ jobs:
       - env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
         run: npx tsx scripts/gb2-pod.ts down
+
