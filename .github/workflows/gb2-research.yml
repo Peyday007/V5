@@ -6,7 +6,7 @@
 #
 #   1. check    V4's own tests pass at the revision asked for, before a dollar is spent.
 #   2. up       one temporary `gb2-` pod (scripts/gb2-pod.ts): refused past the owner's $50 total, never above
-#               $2.50/h, never Brain's pod.
+#               $3.00/h, never Brain's pod.
 #   3. session  V4's gpu_session.py, inside a container that is given the pod's address and its one-run key and
 #               nothing else: no account key, no repository token, only V4's checkout and an output directory.
 #   4. down     the pod is deleted whatever happened. A second job on another runner deletes it again, so a lost
@@ -34,9 +34,9 @@ on:
         required: false
         default: codex/isolated-glass-ball-baseline
       recipe:
-        description: 'The self-hosted model (server/services/cheap/runpodRestore.ts RECIPES).'
+        description: 'The self-hosted model (scripts/gb2-pod.ts GB2_RECIPES). Empty: the one V4 names in recipe.txt.'
         required: false
-        default: gpt-oss-120b-a100
+        default: ''
       minutes:
         description: 'The longest GB2 may use the model, 10-180. Loading it is extra.'
         required: false
@@ -95,7 +95,8 @@ jobs:
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
-          GB2_RECIPE: ${{ inputs.recipe || 'gpt-oss-120b-a100' }}
+          GB2_RECIPE: ${{ inputs.recipe || '' }}
+          GB2_RECIPE_FILE: v4/experiments/glass_ball/recipe.txt
           GB2_SCHEDULED: ${{ github.event_name == 'schedule' }}
           MINUTES_INPUT: ${{ inputs.minutes || '60' }}
           GB2_POD_FILE: ${{ runner.temp }}/gb2/pod.env

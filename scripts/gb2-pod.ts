@@ -15,7 +15,7 @@
  * below what RunPod billed, and a run starts only when its longest possible life still fits.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { accountReading } from '../server/services/cheap/runpodAccount.ts';
 import { createPod, deletePod, listPods, recipeFor } from '../server/services/cheap/runpodRestore.ts';
@@ -28,8 +28,16 @@ export const GB2_BUDGET_USD = 50;
  * (2026-12-24), a temporary A100 for 12.3 min, counted at the rate ceiling like every other run.
  */
 export const GB2_SPENT_ELSEWHERE_USD = 0.52;
-/** The most one GB2 pod may cost per hour: the A100 80 GB lists at $2.09-2.19. */
-export const GB2_MAX_USD_PER_HOUR = 2.5;
+/**
+ * The most one GB2 pod may cost per hour. An H100 80 GB lists at $1.99-2.89 (survey 51609718628, 2026-12-24), an A100 at
+ * $2.09-2.19. Earlier runs are counted at it too, so raising it only makes the count of what was spent more careful.
+ */
+export const GB2_MAX_USD_PER_HOUR = 3;
+/**
+ * The models GB2 may reason on, its own choice among them: V4 names one in `experiments/glass_ball/recipe.txt`, so it can
+ * move to the model that passed its evaluation, and back, without a release here. Any other name is refused.
+ */
+export const GB2_RECIPES = ['gpt-oss-120b-a100', 'mistral-5-nano-h100'] as const;
 /** What must be left in the shared account after a run, so GB2 never starves Brain's own pod. */
 export const GB2_BALANCE_FLOOR_USD = 40;
 
@@ -84,6 +92,13 @@ export function refusal(input: {
 /** Pure: money running out ends unattended research quietly. Anything else that refuses is a fault, and stays one. */
 export function endsQuietly(why: string, scheduled: boolean): boolean {
   return scheduled && (why.includes("past the owner's") || why.includes("kept for Brain's own pod"));
+}
+
+/** Pure: the dispatch's recipe, else V4's, else the first; never one outside GB2_RECIPES. */
+export function chosenRecipe(dispatched: string | undefined, v4s: string | null): string {
+  const key = dispatched?.trim() || v4s?.trim() || GB2_RECIPES[0];
+  if (!(GB2_RECIPES as readonly string[]).includes(key)) throw new Error(`"${key.slice(0, 60)}" is not a GB2 model; allowed: ${GB2_RECIPES.join(', ')}`);
+  return key;
 }
 
 function rented(yes: boolean): void {
@@ -174,7 +189,8 @@ async function up(apiKey: string): Promise<void> {
     return;
   }
   if (why) throw new Error(why);
-  const recipe = recipeFor(process.env['GB2_RECIPE'] || 'gpt-oss-120b-a100');
+  const named = process.env['GB2_RECIPE_FILE'];
+  const recipe = recipeFor(chosenRecipe(process.env['GB2_RECIPE'], named && existsSync(named) ? readFileSync(named, 'utf8') : null));
   const key = randomBytes(24).toString('hex');
   console.log(`::add-mask::${key}`);
   const asked = Date.now();
