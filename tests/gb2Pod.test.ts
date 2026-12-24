@@ -5,6 +5,7 @@ import {
   GB2_MAX_USD_PER_HOUR,
   GB2_PREFIX,
   GB2_SPENT_ELSEWHERE_USD,
+  endsQuietly,
   refusal,
   spentCeilingUsd,
   type RunRecord,
@@ -45,6 +46,16 @@ describe("GB2's GPU money", () => {
   });
 });
 
+describe('unattended research', () => {
+  it('ends quietly when the money does, and only then', () => {
+    const spent = refusal({ spentUsd: GB2_BUDGET_USD, plannedMinutes: 60, balanceUsd: 130 }) ?? '';
+    const floor = refusal({ spentUsd: 0, plannedMinutes: 60, balanceUsd: 41 }) ?? '';
+    const unread = refusal({ spentUsd: 0, plannedMinutes: 60, balanceUsd: null }) ?? '';
+    expect([spent, floor, unread].map((w) => endsQuietly(w, true))).toEqual([true, true, false]);
+    expect(endsQuietly(spent, false)).toBe(false);
+  });
+});
+
 describe("GB2's pod and Brain's pods are never confused", () => {
   it('is named so that neither side can select the other', () => {
     expect(POD_NAME.startsWith(GB2_PREFIX)).toBe(false);
@@ -69,6 +80,13 @@ describe('the workflow', () => {
   it('deletes the pod whatever happened, and again from a second runner', () => {
     expect(step('Give the card back')).toMatch(/if: always\(\)[\s\S]*gb2-pod\.ts down/);
     expect(text).toMatch(/\n {2}handback:[\s\S]*needs: session\n {4}if: always\(\)[\s\S]*gb2-pod\.ts down/);
+  });
+  it('continues by itself on the kept ledger, and uses a card only when one was rented', () => {
+    expect(text).toMatch(/schedule:\n {4}- cron:/);
+    expect(step('GB2 uses it')).toContain("if: steps.rent.outputs.rented == 'true'");
+    expect(step('GB2 uses it')).toContain("inputs.mode || 'research'");
+    expect(step('The ledger the next run starts from')).toContain("inputs.mode != 'evaluate'");
+    expect(text).not.toMatch(/\$\{\{ inputs\.(?:v4_ref|recipe|minutes|mode) \}\}/);
   });
   it('runs one at a time and asks for no write permission', () => {
     expect(text).toMatch(/group: gb2-research\n {2}cancel-in-progress: false/);

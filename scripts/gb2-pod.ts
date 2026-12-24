@@ -15,7 +15,7 @@
  * below what RunPod billed, and a run starts only when its longest possible life still fits.
  */
 import { randomBytes } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { accountReading } from '../server/services/cheap/runpodAccount.ts';
 import { createPod, deletePod, listPods, recipeFor } from '../server/services/cheap/runpodRestore.ts';
@@ -79,6 +79,16 @@ export function refusal(input: {
     return `the balance is $${input.balanceUsd.toFixed(2)} and this run could cost $${planned.toFixed(2)}: under the $${GB2_BALANCE_FLOOR_USD} kept for Brain's own pod`;
   }
   return null;
+}
+
+/** Pure: money running out ends unattended research quietly. Anything else that refuses is a fault, and stays one. */
+export function endsQuietly(why: string, scheduled: boolean): boolean {
+  return scheduled && (why.includes("past the owner's") || why.includes("kept for Brain's own pod"));
+}
+
+function rented(yes: boolean): void {
+  const file = process.env['GITHUB_OUTPUT'];
+  if (file) appendFileSync(file, `rented=${yes}\n`);
 }
 
 async function workflowRuns(): Promise<RunRecord[]> {
@@ -158,6 +168,11 @@ async function up(apiKey: string): Promise<void> {
     balanceUsd: account.balance,
     runAttempt: Number(process.env['GITHUB_RUN_ATTEMPT'] ?? 1),
   });
+  if (why && endsQuietly(why, process.env['GB2_SCHEDULED'] === 'true')) {
+    console.log(`::notice::GB2 rented nothing: ${why}`);
+    rented(false);
+    return;
+  }
   if (why) throw new Error(why);
   const recipe = recipeFor(process.env['GB2_RECIPE'] || 'gpt-oss-120b-a100');
   const key = randomBytes(24).toString('hex');
@@ -185,6 +200,7 @@ async function up(apiKey: string): Promise<void> {
     throw new Error(`pod ${pod.podId} did not serve within 45 minutes; deleted`);
   }
   writeFileSync(file, `GB2_LLM_URL=${pod.url}\nGB2_LLM_KEY=${key}\nGB2_LLM_MODEL=${recipe.served}\n`, { mode: 0o600 });
+  rented(true);
   console.log(
     `READY ${pod.podId} serving ${recipe.served} at $${pod.costPerHr}/h, ${Math.round((Date.now() - asked) / 60_000)} min after it was asked for`,
   );

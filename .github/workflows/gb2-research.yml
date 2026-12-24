@@ -13,9 +13,14 @@
 #               runner does not leave a card billing.
 #
 # The research ledger is uploaded as `gb2-ledger` and the next run starts from it. V4 decides what enters it.
+#
+# It continues by itself: three research sessions a day, each from the last one's ledger, until the owner's total or
+# Brain's share of the balance is reached. From then on a scheduled run rents nothing and says so; it does not fail.
 name: GB2 research
 
 on:
+  schedule:
+    - cron: '37 2,10,18 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -59,7 +64,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Peyday007/V4
-          ref: ${{ inputs.v4_ref }}
+          ref: ${{ inputs.v4_ref || 'codex/isolated-glass-ball-baseline' }}
           path: v4
           persist-credentials: false
       - name: V4 passes its own tests before anything is rented
@@ -86,11 +91,13 @@ jobs:
           unzip -qo "$RUNNER_TEMP/gb2/prior.zip" -d "$RUNNER_TEMP/gb2/prior"
           ls -l "$RUNNER_TEMP/gb2/prior"
       - name: Rent the card
+        id: rent
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
-          GB2_RECIPE: ${{ inputs.recipe }}
-          MINUTES_INPUT: ${{ inputs.minutes }}
+          GB2_RECIPE: ${{ inputs.recipe || 'gpt-oss-120b-a100' }}
+          GB2_SCHEDULED: ${{ github.event_name == 'schedule' }}
+          MINUTES_INPUT: ${{ inputs.minutes || '60' }}
           GB2_POD_FILE: ${{ runner.temp }}/gb2/pod.env
         run: |
           set -euo pipefail
@@ -100,8 +107,9 @@ jobs:
           # The budget is asked for the longest this run can hold a card: wait, load, use and hand back.
           GB2_MINUTES=$((use + 85)) npx tsx scripts/gb2-pod.ts up
       - name: GB2 uses it
+        if: steps.rent.outputs.rented == 'true'
         env:
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ inputs.mode || 'research' }}
         run: |
           set -euo pipefail
           deadline=$(($(date +%s) + GB2_USE_MINUTES * 60))
@@ -127,7 +135,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
       - name: The ledger the next run starts from
-        if: always() && inputs.mode == 'research' && hashFiles('v4/experiments/glass_ball/ledger-out/*.json') != ''
+        if: always() && inputs.mode != 'evaluate' && hashFiles('v4/experiments/glass_ball/ledger-out/*.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: gb2-ledger
