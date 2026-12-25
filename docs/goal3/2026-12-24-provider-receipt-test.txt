@@ -1,0 +1,130 @@
+Candidate parent e42ce1f45d642cce6426053636c93cccc6aefaab (actual remote ref verified). Controlled injected provider GET responses, exact parser and synchronizer, mock contact and observation repositories (no real effects or DB writes). Actual provider report contains no individual source events and cannot establish these cases occurred. The three red batches reproduce distinct defects; final green combines these cases with the prior fallback and attribution tests. The local harness is docs/goal3/2026-12-24-fallback-{local-setup.ts,vitest-config.ts}.txt; in the snapshot test's own mocks also explicitly refuse effects and return controlled repositories. Actual provider payload compatibility, complete project typecheck, real market receipt replay and independent review remain pending.
+
+ RUN  v2.1.9 /workspace/scratch/1a3d31600700/goal3
+
+ ❯ tests/goal3ProviderReceipt.test.ts (2 tests | 2 failed) 21ms
+   × provider receipt integrity before attribution > never substitutes record creation time for an absent email event time or coerces a malformed status to accepted 16ms
+     → expected [ [ 'em-missing-time', …(2) ], …(2) ] to deeply equal [ Array(3) ]
+   × provider receipt integrity before attribution > does not attach missing-time, missing-scope, or foreign-campaign email receipts to a deal, but retains a diagnostic 4ms
+     → expected "spy" to be called 1 times, but got 4 times
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3ProviderReceipt.test.ts > provider receipt integrity before attribution > never substitutes record creation time for an absent email event time or coerces a malformed status to accepted
+AssertionError: expected [ [ 'em-missing-time', …(2) ], …(2) ] to deeply equal [ Array(3) ]
+
+- Expected
++ Received
+
+  Array [
+    Array [
+      "em-missing-time",
+-     null,
++     "2026-11-14T12:00:00Z",
+      4,
+    ],
+    Array [
+      "em-invalid-time",
+-     null,
++     "not a date",
+      4,
+    ],
+    Array [
+      "em-invalid-status",
+      "2026-11-12T10:00:00.000Z",
+-     null,
++     4,
+    ],
+  ]
+
+ ❯ tests/goal3ProviderReceipt.test.ts:39:71
+     37|     expect(r.ok).toBe(true);
+     38|     if (!r.ok) throw Error(r.reason);
+     39|     expect(r.replies.map((r) => [r.emailId, r.at, r.interestStatus])).…
+       |                                                                       ^
+     40|       ['em-missing-time', null, 4], ['em-invalid-time', null, 4], ['em…
+     41|     ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/goal3ProviderReceipt.test.ts > provider receipt integrity before attribution > does not attach missing-time, missing-scope, or foreign-campaign email receipts to a deal, but retains a diagnostic
+AssertionError: expected "spy" to be called 1 times, but got 4 times
+ ❯ tests/goal3ProviderReceipt.test.ts:51:24
+     49|       good,
+     50|     ]) });
+     51|     expect(io.contact).toHaveBeenCalledTimes(1);
+       |                        ^
+     52|     expect(io.record).toHaveBeenCalledTimes(2);
+     53|     expect(io.record.mock.calls.every(([input]) => (input as { observe…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  20:39:00
+   Duration  1.37s (transform 504ms, setup 199ms, collect 329ms, tests 21ms, environment 2ms, prepare 245ms)
+
+
+ RUN  v2.1.9 /workspace/scratch/1a3d31600700/goal3
+
+ ❯ tests/goal3ProviderReceipt.test.ts (3 tests | 1 failed) 44ms
+   × provider receipt integrity before attribution > deduplicates an identical receipt and holds conflicting email identity and unknown auto-reply status 16ms
+     → expected "spy" to be called 1 times, but got 6 times
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3ProviderReceipt.test.ts > provider receipt integrity before attribution > deduplicates an identical receipt and holds conflicting email identity and unknown auto-reply status
+AssertionError: expected "spy" to be called 1 times, but got 6 times
+ ❯ tests/goal3ProviderReceipt.test.ts:70:24
+     68|       { ...good, id: 'invalid-hour', timestamp_email: '2026-11-12T24:0…
+     69|     ]) });
+     70|     expect(io.contact).toHaveBeenCalledTimes(1);
+       |                        ^
+     71|     expect(io.record).toHaveBeenCalledTimes(2);
+     72|     expect(report).toMatchObject({ read: 5, recorded: 1, answers: 1, u…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  20:39:49
+   Duration  1.48s (transform 519ms, setup 73ms, collect 548ms, tests 44ms, environment 0ms, prepare 192ms)
+
+
+ RUN  v2.1.9 /workspace/scratch/1a3d31600700/goal3
+
+ ❯ tests/goal3ProviderReceipt.test.ts (4 tests | 1 failed) 70ms
+   × provider receipt integrity before attribution > does not mint a status acceptance on a different deal when a previous idempotent email receipt is already bound 29ms
+     → expected "spy" to be called 1 times, but got 2 times
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3ProviderReceipt.test.ts > provider receipt integrity before attribution > does not mint a status acceptance on a different deal when a previous idempotent email receipt is already bound
+AssertionError: expected "spy" to be called 1 times, but got 2 times
+ ❯ tests/goal3ProviderReceipt.test.ts:86:23
+     84|     } });
+     85|     const report = await syncInstantlyReplies('project-a', { env, fetc…
+     86|     expect(io.record).toHaveBeenCalledTimes(1);
+       |                       ^
+     87|     expect(report).toMatchObject({ recorded: 0, answers: 0, unmatched:…
+     88|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 3 passed (4)
+   Start at  20:40:37
+   Duration  2.28s (transform 870ms, setup 116ms, collect 955ms, tests 70ms, environment 1ms, prepare 366ms)
+
+
+ RUN  v2.1.9 /workspace/scratch/1a3d31600700/goal3
+
+ ✓ tests/goal3ProviderReceipt.test.ts (4 tests) 24ms
+ ✓ tests/goal3ObservationBinding.test.ts (8 tests) 6ms
+ ✓ tests/goal3FallbackEvidence.test.ts (6 tests) 11ms
+
+ Test Files  3 passed (3)
+      Tests  18 passed (18)
+   Start at  20:40:55
+   Duration  3.12s (transform 1.24s, setup 139ms, collect 1.46s, tests 42ms, environment 0ms, prepare 444ms)
+

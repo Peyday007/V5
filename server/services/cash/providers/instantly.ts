@@ -595,7 +595,9 @@ export interface InstantlyReply {
   lead: string | null;
   campaignId: string | null;
   at: string | null;
-  autoReply: boolean;
+  autoReply: boolean | null;
+  /** Contradictory readings of the same provider email ID cannot be attributed. */
+  receiptConflict?: true;
   /**
    * Instantly's own interest status on the email (`i_status`), as the provider
    * reports it — set by the owner in the unibox or by Instantly — never read
@@ -621,33 +623,60 @@ export function answerFromInterestStatus(status: number | null): 'BUYER_ACCEPTED
   return null;
 }
 
+/** Provider email event time is not the creation/ingestion time of its row.
+ * Require an unambiguous timestamp. Do not fill absent event time with now. */
+function emailEventTime(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  if (year < 100 || month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return null;
+  if (Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && parsed <= Date.now() ? new Date(parsed).toISOString() : null;
+}
+
+function providerInterestStatus(value: unknown): number | null {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+$/.test(value))) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /** Received mail on one campaign, newest first, read only. The unibox allows 20 requests a minute, so at most a few pages. */
 export async function readInstantlyReplies(input: { campaignId: string; fetch?: FetchLike; env?: NodeJS.ProcessEnv; pages?: number }): Promise<{ ok: true; replies: InstantlyReply[] } | { ok: false; reason: string }> {
   const ctx = ctxOf(input);
-  const out: InstantlyReply[] = [];
+  const byEmail = new Map<string, InstantlyReply>();
   let after: string | null = null;
   for (let page = 0; page < (input.pages ?? 3); page += 1) {
     const answer = await call(ctx, 'GET', `/emails?campaign_id=${encodeURIComponent(input.campaignId)}&email_type=received&limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ''}`);
     if (answer.kind !== 'OK') return { ok: false, reason: answer.kind === 'REFUSED' ? answer.detail : answer.reason };
     for (const one of items(answer)) {
-      if (typeof one.id !== 'string') continue;
+      if (!one || typeof one !== 'object' || typeof one.id !== 'string' || !one.id.trim()) continue;
       // ue_type 2 is received; anything else on this filter is not a buyer's answer.
-      if (one.ue_type !== undefined && one.ue_type !== null && Number(one.ue_type) !== 2) continue;
-      out.push({
+      if (one.ue_type !== undefined && one.ue_type !== null && providerInterestStatus(one.ue_type) !== 2) continue;
+      const reply: InstantlyReply = {
         emailId: one.id,
         leadId: typeof one.lead_id === 'string' ? one.lead_id : null,
         lead: typeof one.lead === 'string' ? one.lead : null,
         campaignId: typeof one.campaign_id === 'string' ? one.campaign_id : null,
-        at: typeof one.timestamp_email === 'string' ? one.timestamp_email : typeof one.timestamp_created === 'string' ? one.timestamp_created : null,
-        autoReply: Number(one.is_auto_reply ?? 0) === 1,
-        interestStatus: one.i_status === undefined || one.i_status === null || one.i_status === '' || !Number.isFinite(Number(one.i_status)) ? null : Number(one.i_status),
-      });
+        at: emailEventTime(one.timestamp_email),
+        autoReply: one.is_auto_reply === true || one.is_auto_reply === 1 || one.is_auto_reply === '1' ? true
+          : one.is_auto_reply === false || one.is_auto_reply === 0 || one.is_auto_reply === '0' ? false : null,
+        interestStatus: providerInterestStatus(one.i_status),
+      };
+      const prior = byEmail.get(reply.emailId);
+      if (!prior) byEmail.set(reply.emailId, reply);
+      else if (!prior.receiptConflict && JSON.stringify(prior) !== JSON.stringify(reply)) {
+        // Neither reply can choose the contact/offer or an interest status
+        // when the same provider ID has conflicting readings on one pass.
+        byEmail.set(reply.emailId, { ...prior, receiptConflict: true });
+      }
     }
     const next = answer.body.next_starting_after;
     if (typeof next !== 'string' || next === '' || items(answer).length < 100) break;
     after = next;
   }
-  return { ok: true, replies: out };
+  return { ok: true, replies: [...byEmail.values()] };
 }
 
 /**

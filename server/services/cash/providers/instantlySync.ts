@@ -33,6 +33,7 @@ import { answerFromInterestStatus, ensureBrainCampaign, readInstantlyReplies } f
 import type { FetchLike } from './http.ts';
 
 export interface ReplySyncReport {
+  /** Distinct provider email IDs read on this pass, not raw page rows. */
   read: number;
   recorded: number;
   /** Buyer answers the provider stated (accepted or declined), newly recorded on this pass. */
@@ -40,11 +41,14 @@ export interface ReplySyncReport {
   /** No exact matched contact (possibly a known deal with multiple contacts). */
   unmatched: number;
   autoReplies: number;
+  /** Observed email IDs whose source scope or occurrence time cannot bind an
+   * observation. Return diagnostics without assigning a guessed buyer/deal. */
+  unattributed: { emailId: string; campaignId: string | null; reason: 'UNVERIFIED_CAMPAIGN' | 'MISSING_OR_INVALID_EVENT_TIME' | 'CONFLICTING_EMAIL_ID' | 'UNVERIFIED_REPLY_TYPE' | 'OBSERVATION_BINDING_CONFLICT' | 'OBSERVATION_REFUSED' }[];
   skipped: string | null;
 }
 
 export async function syncInstantlyReplies(projectId: string, options: { fetch?: FetchLike; env?: NodeJS.ProcessEnv } = {}): Promise<ReplySyncReport> {
-  const report: ReplySyncReport = { read: 0, recorded: 0, answers: 0, unmatched: 0, autoReplies: 0, skipped: null };
+  const report: ReplySyncReport = { read: 0, recorded: 0, answers: 0, unmatched: 0, autoReplies: 0, unattributed: [], skipped: null };
   const config = messagingConfig(options.env ?? process.env);
   if (config.provider !== 'instantly' || !config.configured) {
     report.skipped = 'Instantly is not the configured messaging provider';
@@ -63,6 +67,19 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
   }
   for (const reply of replies.replies) {
     report.read += 1;
+    const defect = reply.receiptConflict ? 'CONFLICTING_EMAIL_ID'
+      : reply.campaignId !== campaign.id ? 'UNVERIFIED_CAMPAIGN'
+      : reply.at === null ? 'MISSING_OR_INVALID_EVENT_TIME'
+      : reply.autoReply === null ? 'UNVERIFIED_REPLY_TYPE' : null;
+    if (defect) {
+      report.unmatched += 1;
+      report.unattributed.push({ emailId: reply.emailId, campaignId: reply.campaignId, reason: defect });
+      continue;
+    }
+    // Keep the occurrence time source-bound; never allow recordObservation to
+    // default it to the current ingestion time.
+    const observedAt = reply.at;
+    if (observedAt === null) continue;
     if (reply.autoReply) {
       report.autoReplies += 1;
       continue;
@@ -74,17 +91,31 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
     }
     if (!contact.id) report.unmatched += 1; // Deal known, exact contact still unresolved.
     const contactId = contact.id ?? 'ambiguous';
+    const evidenceRef = contactEvidenceRef(`instantly:email:${reply.emailId}`, contactId);
+    const requestKey = `observation:instantly:${reply.emailId}`;
     const written = await recordObservation({
       opportunityId: contact.opportunityId,
       kind: 'BUYER_REPLIED',
       source: 'PROVIDER',
-      evidenceRef: contactEvidenceRef(`instantly:email:${reply.emailId}`, contactId),
+      evidenceRef,
       channel: 'email (Instantly)',
-      observedAt: reply.at ?? undefined,
+      observedAt,
       note: 'A reply in the Instantly unibox to the lead Brain added for this deal.',
       actorRef: 'BRAIN',
-      requestKey: `observation:instantly:${reply.emailId}`,
+      requestKey,
     });
+    // Idempotent insertion can return an earlier row under the same project
+    // key. A later changed lead/contact must not create a fresh ACCEPTED row
+    // against a different deal when the generic reply was not bound to it.
+    const held = written.ok ? written.value : null;
+    if (!held || held.projectId !== projectId || held.opportunityId !== contact.opportunityId
+      || held.kind !== 'BUYER_REPLIED' || held.source !== 'PROVIDER' || held.recordedBy !== 'BRAIN'
+      || held.requestKey !== requestKey || held.evidenceRef !== evidenceRef
+      || Date.parse(held.observedAt) !== Date.parse(observedAt)) {
+      if (contact.id) report.unmatched += 1;
+      report.unattributed.push({ emailId: reply.emailId, campaignId: reply.campaignId, reason: written.ok ? 'OBSERVATION_BINDING_CONFLICT' : 'OBSERVATION_REFUSED' });
+      continue;
+    }
     if (written.ok && written.message === 'Recorded.') report.recorded += 1;
     const answer = answerFromInterestStatus(reply.interestStatus);
     if (answer) {
@@ -94,7 +125,7 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
         source: 'PROVIDER',
         evidenceRef: contactEvidenceRef(`instantly:email:${reply.emailId}:i_status:${reply.interestStatus}`, contactId),
         channel: 'email (Instantly)',
-        observedAt: reply.at ?? undefined,
+        observedAt,
         note: `Instantly's interest status on this reply (${reply.interestStatus}) states the buyer ${answer === 'BUYER_ACCEPTED' ? 'accepted' : 'declined'}.`,
         actorRef: 'BRAIN',
         requestKey: `observation:instantly:${reply.emailId}:${answer}`,
