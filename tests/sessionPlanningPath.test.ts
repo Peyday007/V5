@@ -631,6 +631,29 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(contradicted.staleBecause.join(' ')).toMatch(new RegExp(`opening ${opp}`));
     await recordCardFact({ projectId: world.projectId, opportunityId: opp, field: fact.field, kind: fact.kind, value: fact.value, decidedBy: 'BRAIN' });
     expect((await svc.planningState(goalId)).final?.revisionId).toBe(clean.revision.revisionId);
+
+    // Controlled ledger receipt on this suite's temporary database, not a real
+    // withdrawal. No card, agreement, contract or goal record changes.
+    const { recordMoney } = await import('../server/repos/cashLedger.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const withdrawal = { projectId: world.projectId, currency: 'USD', kind: 'CAPITAL_OUT' as const, amountCents: 1234,
+      idempotencyKey: `test:cash-basis:${goalId}`, recordedBy: 'test', verifiedReference: 'controlled-fixture-withdrawal' };
+    const receipt = await recordMoney(withdrawal);
+    expect(receipt.ok).toBe(true);
+    try {
+      expect((await recordMoney(withdrawal)).replayed).toBe(true);
+      const cashChanged = await svc.planningState(goalId);
+      expect(cashChanged.final).toBeNull();
+      expect(cashChanged.staleFinal?.revisionId).toBe(clean.revision.revisionId);
+      expect(cashChanged.staleBecause.join(' ')).toMatch(/actual project cash/);
+      const blocked = await svc.finalizePlan({ goalId, revisionId: clean.revision.revisionId, actor: AUTHOR });
+      expect(blocked.published).toBe(false);
+      if (!blocked.published) expect(blocked.blockers.join(' ')).toMatch(/actual project cash/);
+    } finally {
+      // Fixture teardown only: the other cases share this copied test DB.
+      // The production ledger has no update/delete API.
+      await getDb().run('DELETE FROM cash_money_entries WHERE project_id = ? AND idempotency_key = ?', [world.projectId, withdrawal.idempotencyKey]);
+    }
   }, 240_000);
 
   it('a new quote before publication invalidates the earlier check instead of being blessed at finalize', async () => {

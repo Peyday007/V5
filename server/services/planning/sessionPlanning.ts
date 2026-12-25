@@ -28,6 +28,7 @@ import type { ChainLink } from '../goals/plan.ts';
 import type { CashCardFact, CashOpportunity } from '../../domain/types.ts';
 import type { CashAgreement } from '../../domain/cashJourney.ts';
 import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
+import { cashPlanningBasis } from '../../repos/cashLedger.ts';
 import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
 import { CORE_CHAIN_LINK, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
@@ -2133,15 +2134,15 @@ async function discoveredIds(goalId: string, ids: readonly string[]): Promise<st
   return out;
 }
 
-/** What a published plan rests on, fingerprinted: the goal's words, its stored terms, and each weighed opening's record. */
-interface PlanBasis { intent: string; terms: string; openings: Record<string, string>; quantProjectId?: string; quantEvidence?: string }
+/** What a published plan rests on: the goal, weighed openings, and its material actual financial feedback. */
+interface PlanBasis { intent: string; terms: string; openings: Record<string, string>; financialFeedback?: string; quantProjectId?: string; quantEvidence?: string }
 
 const fingerprint = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
 
 async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
   const goal = await liveGoal(goalId);
   // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
-  const { proven: _proven, projectId: _project, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId);
+  const { proven, projectId, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId);
   const openings: Record<string, string> = {};
   const ids = [...new Set(opportunityIds)].sort();
   const records = await openingRecords(ids);
@@ -2149,7 +2150,16 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
     const { card, agreements, facts } = records.get(id)!;
     openings[id] = fingerprint({ card, agreements, facts });
   }
-  return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings };
+  // Actual money and obligations can change while every card and the owner's
+  // stated terms remain identical. A fresh check/review is required even for
+  // a conditional plan with no exact-plan forecast. Unknown scope is not
+  // assigned an invented currency; nonfinancial goals need no ledger query.
+  const financialFeedback = projectId && terms.currency ? createHash('sha256').update(JSON.stringify({
+    ledger: await cashPlanningBasis({ projectId, currency: terms.currency }),
+    proven, metric: goal.target?.metric ?? null, setAt: goal.target?.setAt ?? null,
+    weeklyCapital: goal.target?.capitalPerWeekCents ?? null,
+  })).digest('hex') : undefined;
+  return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings, ...(financialFeedback ? { financialFeedback } : {}) };
 }
 
 /** The openings a revision weighs (its strategy and chain): the only openings its basis rests on. */
@@ -2171,10 +2181,11 @@ async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRe
     basis = { ...basis, openings: Object.fromEntries(Object.entries(basis.openings).filter(([id]) => keep.has(id))) };
   }
   const now = await planBasis(goalId, Object.keys(basis.openings)).catch(() => null);
-  if (!now) return ['the goal could not be read'];
+  if (!now) return ['the goal could not be read with its current financial/evidence basis'];
   const out: string[] = [];
   if (now.intent !== basis.intent) out.push("the owner's objective changed since publication");
   if (now.terms !== basis.terms) out.push("the goal's stored terms (target, window, capital or hours) changed since publication");
+  if (now.financialFeedback !== basis.financialFeedback) out.push('the actual project cash, financial commitments, or target proof basis changed since the plan was checked');
   for (const [id, fp] of Object.entries(basis.openings)) if (now.openings[id] !== fp) out.push(`the record of opening ${id} (its card, facts or agreements) changed since publication`);
   if (basis.quantProjectId && basis.quantEvidence) {
     const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');

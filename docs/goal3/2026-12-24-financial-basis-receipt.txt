@@ -1,0 +1,125 @@
+Goal 3 local no-effect controlled diagnostic receipt — source parent 8b5ddc00cba35b48ab63f4a69906fd3503d70509.
+Red: exact planner slice stale result; new repo function does not yet exist. Green: repository real function + exact private source slice, mocked IO. Not whole planner, no real receipts.
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/324b2548410c
+
+ ❯ tests/goal3FinancialBasis.test.ts (3 tests | 3 failed) 70ms
+   × binds all same-currency financial events, including old/reversed/zero-net changes, never just the newest 2,000 60ms
+     → cashPlanningBasis is not a function
+   × does not invalidate for replay, unrelated project, different currency or non-money pipeline churn 2ms
+     → cashPlanningBasis is not a function
+   × propagates an unreadable ledger instead of certifying unchanged assumptions 2ms
+     → cashPlanningBasis is not a function
+ ❯ tests/goal3FinancialBasisSlice.local.test.ts (1 test | 1 failed) 13ms
+   × actual existing basisChanges must invalidate a formerly checked basis when only the financial ledger changes 13ms
+     → expected [] to deeply equal ArrayContaining{…}
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3FinancialBasis.test.ts > binds all same-currency financial events, including old/reversed/zero-net changes, never just the newest 2,000
+TypeError: cashPlanningBasis is not a function
+ ❯ basis tests/goal3FinancialBasis.test.ts:25:28
+     23| vi.mock('../server/repos/util.ts', () => ({newId: () => 'test-only', n…
+     24| 
+     25| const basis = () => ledger.cashPlanningBasis({projectId: 'p', currency…
+       |                            ^
+     26| function add(kind: string, amount: number, key: string, project = 'p',…
+     27|   // Fixture for the ledger's existing project-scoped idempotent appen…
+ ❯ tests/goal3FinancialBasis.test.ts:33:21
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  tests/goal3FinancialBasis.test.ts > does not invalidate for replay, unrelated project, different currency or non-money pipeline churn
+TypeError: cashPlanningBasis is not a function
+ ❯ basis tests/goal3FinancialBasis.test.ts:25:28
+     23| vi.mock('../server/repos/util.ts', () => ({newId: () => 'test-only', n…
+     24| 
+     25| const basis = () => ledger.cashPlanningBasis({projectId: 'p', currency…
+       |                            ^
+     26| function add(kind: string, amount: number, key: string, project = 'p',…
+     27|   // Fixture for the ledger's existing project-scoped idempotent appen…
+ ❯ tests/goal3FinancialBasis.test.ts:48:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  tests/goal3FinancialBasis.test.ts > propagates an unreadable ledger instead of certifying unchanged assumptions
+TypeError: cashPlanningBasis is not a function
+ ❯ basis tests/goal3FinancialBasis.test.ts:25:28
+     23| vi.mock('../server/repos/util.ts', () => ({newId: () => 'test-only', n…
+     24| 
+     25| const basis = () => ledger.cashPlanningBasis({projectId: 'p', currency…
+       |                            ^
+     26| function add(kind: string, amount: number, key: string, project = 'p',…
+     27|   // Fixture for the ledger's existing project-scoped idempotent appen…
+ ❯ tests/goal3FinancialBasis.test.ts:60:16
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  tests/goal3FinancialBasisSlice.local.test.ts > actual existing basisChanges must invalidate a formerly checked basis when only the financial ledger changes
+AssertionError: expected [] to deeply equal ArrayContaining{…}
+
+- Expected
++ Received
+
+- ArrayContaining [
+-   StringMatching /cash|financial/i,
+- ]
++ Array []
+
+ ❯ tests/goal3FinancialBasisSlice.local.test.ts:14:70
+     12| it('actual existing basisChanges must invalidate a formerly checked ba…
+     13|   const a=make(); const prior=await a.planBasis('g',[]); expect(await …
+     14|   state.money='late-refund'; expect(await a.basisChanges('g',prior)).t…
+       |                                                                      ^
+     15|   const after=await a.planBasis('g',[]); expect(await a.basisChanges('…
+     16|   state.proof=true; expect(await a.basisChanges('g',after)).toEqual(ex…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+ Test Files  2 failed (2)
+      Tests  4 failed (4)
+   Start at  21:46:04
+   Duration  3.24s (transform 383ms, setup 0ms, collect 2.26s, tests 83ms, environment 2ms, prepare 230ms)
+
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/324b2548410c
+
+ ✓ tests/goal3ProviderReceipt.test.ts (7 tests) 50ms
+ ✓ tests/goal3ContactReconciliation.test.ts (6 tests) 7ms
+ ✓ tests/goal3LegacyWorkChargeGate.test.ts (2 tests) 11ms
+ ✓ tests/goal3LegacyAgreementGate.test.ts (3 tests) 12ms
+ ✓ tests/goal3ObservationBinding.test.ts (8 tests) 10ms
+ ✓ tests/goal3FinancialBasis.test.ts (3 tests) 89ms
+ ✓ tests/goal3FinancialBasisSlice.local.test.ts (1 test) 12ms
+ ✓ tests/goal3ReceiptRepository.test.ts (1 test) 4ms
+
+ Test Files  8 passed (8)
+      Tests  31 passed (31)
+   Start at  21:47:07
+   Duration  4.79s (transform 1.37s, setup 0ms, collect 3.59s, tests 195ms, environment 0ms, prepare 269ms)
+
+
+Exact local-only private function extraction harness (not a default test):
+import { expect, it } from 'vitest';
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import ts from 'typescript';
+const source = fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8');
+const part = source.slice(source.indexOf('interface PlanBasis '), source.indexOf('/** Publish the current revision'));
+const js = ts.transpileModule(part, { compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS} }).outputText;
+const state = { money: 'snapshot-one', proof: false, currency: 'USD' as string | null, calls: 0 };
+const goal = { intent: 'Collect $3000 in thirty days', target: { metric: 'COLLECTED_CASH', setAt: '2026-12-01', capitalPerWeekCents: null }};
+const make = () => new Function('createHash','liveGoal','storedTerms','openingRecords','cashPlanningBasis','require',js+'\nreturn {planBasis,basisChanges};')(
+  createHash, async()=>goal, async()=>({projectId:'p',currency:state.currency,proven:state.proof,exclusions:[],ownerPhysicalWork:'UNKNOWN',requiredProbability:null,targetCents:300000}), async()=>new Map(), async()=>{state.calls++;return state.money;}, ()=>{throw Error('unexpected external dependency');});
+it('actual existing basisChanges must invalidate a formerly checked basis when only the financial ledger changes', async()=>{
+  const a=make(); const prior=await a.planBasis('g',[]); expect(await a.basisChanges('g',prior)).toEqual([]);
+  state.money='late-refund'; expect(await a.basisChanges('g',prior)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const after=await a.planBasis('g',[]); expect(await a.basisChanges('g',after)).toEqual([]);
+  state.proof=true; expect(await a.basisChanges('g',after)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const {financialFeedback: _, ...legacy}=await a.planBasis('g',[]); expect(await a.basisChanges('g',legacy)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  state.currency=null; state.calls=0; const generic=await a.planBasis('g',[]); expect(await a.basisChanges('g',generic)).toEqual([]); expect(state.calls).toBe(0);
+});
+
+Actual SQL isolated SQLite result: COST count=2001 total=2001; same after unrelated project/currency and PIPELINE_AGREED; after a new REFUND count=1 total=50.

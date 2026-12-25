@@ -277,6 +277,34 @@ export async function listMoneyEntries(input: {
 }
 
 /**
+ * The material financial ledger basis for a checked plan. This is a scoped
+ * append version, not an estimate of market demand or a balance. Counts
+ * matter as well as sums: even a correction that restores a prior net
+ * balance is new evidence. A late entry changes the basis just as a new
+ * entry does; idempotent replay of an existing row does not.
+ *
+ * All financial entries in the project's own currency share the capital
+ * and collection constraint. Pipeline entries are not money (weighed
+ * agreements already have their own plan dependency). One grouped,
+ * untruncated query avoids copying the entire ledger or its references.
+ */
+export async function cashPlanningBasis(input: { projectId: string; currency: string }): Promise<string> {
+  const rows = await getDb().all<{ kind: string; entry_count: number | string; total_cents: number | string }>(
+    `SELECT kind, COUNT(*) AS entry_count, COALESCE(SUM(amount_cents), 0) AS total_cents
+       FROM cash_money_entries
+      WHERE project_id = ? AND currency = ?
+        AND kind NOT IN ('PIPELINE_AGREED', 'PIPELINE_RELEASED')
+      GROUP BY kind
+      ORDER BY kind ASC`,
+    [input.projectId, input.currency],
+  );
+  return crypto.createHash('sha256').update(JSON.stringify([
+    'cash-planning-basis-v1', input.projectId, input.currency,
+    rows.map((row) => [row.kind, String(row.entry_count), String(row.total_cents)]),
+  ])).digest('hex');
+}
+
+/**
  * The newest entries of each of several opportunities, in one statement per
  * few hundred ids rather than one per opportunity (production 2026-11-11: the
  * money route read added a statement per opening to the goal plan, 159 for 40
