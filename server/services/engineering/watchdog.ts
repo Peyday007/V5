@@ -763,6 +763,16 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const dispatchAliveAt = alive?.at ?? null;
   const russellLastRanAt = russell?.at ?? null;
   const lag = (at: string | null) => (at ? now.getTime() - Date.parse(at) : Number.POSITIVE_INFINITY);
+  /*
+   * The dispatch-liveness reading is a true reading, not a lagging signal like the planning continuation below:
+   * `runtime_liveness` is stamped by every dispatch tick (dispatch/loop.ts, `touchLiveness`, at most every 30 s on a
+   * 10 s interval), and a long tick skips rather than stacks, so a lapse past DISPATCH_ALIVE_BOUND_MS means no tick
+   * reached its stamp. Investigated for EXECUTION:supervision_stale ("no dispatch liveness since 2026-12-02T17:26…",
+   * 31 occurrences 07:31 → 17:43Z, none since): it did not reproduce as a watchdog defect. That day's ticks were
+   * stuck behind the coordinator's report-due statements, repaired in dispatch/loop.ts (coordinator supervision runs
+   * only after a tick settles, `superviseCoordinatorFromDispatch`). The reading is pinned in
+   * tests/executionLifecycleSupervision.test.ts and deliberately unchanged here.
+   */
   const problems = [
     lag(dispatchAliveAt) > DISPATCH_ALIVE_BOUND_MS ? `no dispatch liveness since ${dispatchAliveAt ?? 'ever'}` : '',
     own?.at && lag(own.at) > DISPATCH_ALIVE_BOUND_MS ? `this instance's dispatch liveness stopped at ${own.at}` : '',
@@ -797,6 +807,19 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       WHERE operation = 'continue_planning'`,
     [hourAgo],
   ).catch(() => null);
+  /*
+   * And this process's own passes. A continuation writes a `continue_planning` row only through its checks, and
+   * those are throttled: the ASSIGNMENT terms check re-runs once per TERMS_RECHECK_MS (60 min), longer than the
+   * 45-min lapse bound, and MONITORING runs only for a goal past its stop point. A contracted goal still constructing
+   * (no stop point yet) is continued every pass and leaves at most one row an hour, so a reading from the rows alone
+   * called a running continuation stopped (EXECUTION:supervision_stale, 26 recurrences on unchanged input,
+   * 2026-12-06). A pass this process ran is the continuation running, observed where it ran; the rows still carry
+   * every other process and every restart.
+   */
+  const ranHere = await import('../goals/plan.ts').then((m) => m.planningContinuationsRan()).catch(() => []);
+  const ranHereAt = ranHere[0]?.at ?? null;
+  const continuationAt = [continuation?.at ?? null, ranHereAt].filter((x): x is string => !!x).sort().pop() ?? null;
+  const ranHereLastHour = ranHere.filter((r) => r.at > hourAgo).length;
   // Consumption, as the consuming stage's own check counted it; and recovery, as failure memory recorded it.
   const consumed = await db.all<{ kind: string; n: number | string | null }>(
     `SELECT kind, SUM(occurrences) AS n FROM failure_events WHERE last_at > ? AND check_id = 'ACCEPTED_EVIDENCE_CONSUMED' AND kind IN ('CHECKED', 'ALLOWED', 'DETECTED') GROUP BY kind`,
@@ -840,8 +863,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     `SELECT COUNT(DISTINCT e.workstream_id) AS n FROM workstream_events e JOIN workstreams w ON w.id = e.workstream_id
       WHERE e.kind = 'PLANNING_CONTRACT' AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL`,
   ).catch(() => null);
-  if (Number(contracted?.n ?? 0) > 0 && lag(continuation?.at ?? null) > PLANNING_CONTINUATION_LAPSE_MS) {
-    problems.push(`no planning continuation since ${continuation?.at ?? 'ever'} with ${Number(contracted?.n)} contracted live goal(s)`);
+  if (Number(contracted?.n ?? 0) > 0 && lag(continuationAt) > PLANNING_CONTINUATION_LAPSE_MS) {
+    problems.push(`no planning continuation since ${continuationAt ?? 'ever'} with ${Number(contracted?.n)} contracted live goal(s)`);
   }
   return {
     readAt: iso,
@@ -896,8 +919,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       russellLastRanAt,
       stale: problems.length > 0,
       reason: problems.length ? problems.join('; ') : 'dispatch, Russell and planning-continuation supervision all ran within their bounds',
-      planningContinuationLastAt: continuation?.at ?? null,
-      planningContinuationsLastHour: Number(continuation?.goals ?? 0),
+      planningContinuationLastAt: continuationAt,
+      planningContinuationsLastHour: Math.max(Number(continuation?.goals ?? 0), ranHereLastHour),
     },
   };
 }
