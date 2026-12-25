@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assessOutreachRecord,
+  reportedSendRatioScenario,
   LIST_DEFECT_BOUNCE,
   MIN_RECORD_SENDS,
   MIN_REPLIES_FOR_INTEREST,
@@ -22,7 +23,7 @@ import {
   type OutreachRecord,
 } from '../server/services/goals/evidenceAuthority.ts';
 import { GOAL_10K_RECORD } from './fixtures/goal10k.ts';
-import { evaluateGoalPortfolio, measuredReplyInterval } from '../server/services/goals/portfolio.ts';
+import { evaluateGoalPortfolio } from '../server/services/goals/portfolio.ts';
 import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 
 const withCampaign = (c: OutreachCampaignRecord): OutreachRecord => ({
@@ -35,23 +36,23 @@ const withCampaign = (c: OutreachCampaignRecord): OutreachRecord => ({
 
 const sound: OutreachCampaignRecord = { name: 'Brain: opening A', sent: 800, replies: 24, opportunities: 3, bounced: 8, brainOwned: true, opportunityId: 'opp_a' };
 
-describe('a Brain-owned campaign on a sound list is judged on its own counts', () => {
+describe('Brain-owned campaigns do not establish a buyer cohort from send events', () => {
   it('thresholds are unchanged', () => {
     expect(LIST_DEFECT_BOUNCE).toBe(0.05);
     expect(MIN_RECORD_SENDS).toBe(500);
     expect(MIN_REPLIES_FOR_INTEREST).toBe(20);
   });
 
-  it('workspace-wide (as both production callers ask) it informs the estimate instead of being folded into the owner\'s campaigns', () => {
-    const a = assessOutreachRecord(withCampaign(sound));
-    expect(a.authority).toBe('COMPARABLE');
-    expect(a.defects.map((d) => d.kind)).not.toContain('LIST_QUALITY');
-    expect(a.defects.map((d) => d.kind)).not.toContain('DIFFERENT_OFFER');
-    expect(a.replyRate).toBeCloseTo(24 / 800);
+  it('workspace-wide evidence cannot bind without a deduplicated cohort and exact offer', () => {
+    const all = withCampaign(sound);
+    const a = assessOutreachRecord(all);
+    expect(a.authority).toBe('CONTEXT_ONLY');
+    expect(a.defects.map((d) => d.kind)).toContain('UNSCOPED_SEND_EVENTS');
+    expect(a.replyRate).toBeCloseTo(all.replies / all.sent);
   });
 
-  it('for the opening it was run for, it binds', () => {
-    expect(assessOutreachRecord(withCampaign(sound), 'opp_a').authority).toBe('TRANSFERABLE');
+  it('even an opening ID does not establish the exact eligible buyer cohort', () => {
+    expect(assessOutreachRecord(withCampaign(sound), 'opp_a').authority).toBe('CONTEXT_ONLY');
   });
 
   it('the owner\'s defective campaigns alone stay CONTEXT_ONLY', () => {
@@ -69,16 +70,12 @@ describe('a Brain-owned campaign on a sound list is judged on its own counts', (
 });
 
 describe('the reading names whose campaigns it measured', () => {
-  it('judged on Brain\'s own subset, it quotes Brain\'s campaigns as Brain\'s, never as the owner\'s earlier ones', () => {
-    const a = assessOutreachRecord(withCampaign(sound));
-    expect(a.authority).toBe('COMPARABLE');
-    // The counts quoted are the subset's: they must be attributed to Brain's campaign.
-    expect(a.answers).toContain('24 replies and 3 opportunities on 800 sends');
-    expect(a.answers).not.toMatch(/how the owner's earlier campaigns performed/);
-    expect(a.answers).toMatch(/Brain's own campaigns? \(Brain: opening A\)/);
-    // And it says the owner's other campaigns in the workspace were judged apart, not silently dropped.
+  it('makes the scope of a mixed workspace explicit without treating a Brain-named subset as a buyer cohort', () => {
     const all = withCampaign(sound);
-    expect(a.answers).toContain(`${all.sent} sends in all`);
+    const a = assessOutreachRecord(all);
+    expect(a.authority).toBe('CONTEXT_ONLY');
+    expect(a.answers).toContain(`${all.replies} replies and ${all.opportunities} opportunities on ${all.sent} sends`);
+    expect(a.answers).toMatch(/Brain's own and the owner's earlier ones/);
   });
 
   it('the owner\'s campaigns alone are still read as the owner\'s earlier campaigns', () => {
@@ -110,39 +107,26 @@ describe('what a plan receives is the record the authority was judged on', () =>
     respond, directCost: fixed(100), volume: fixed(500), agreed: false, agreedValue: 0, agreedDeals: 0, fulfilledBy: null, competitiveAward: false,
   });
   const limits = { remaining: 10_000, daysLeft: 24, capitalCeiling: 3000, beforeProof: 375, perWeek: 750, resources: '40 emails a day', worlds: 1500, seed: 7 };
-  const subset = { sent: 800, replies: 24, opportunities: 3, bounced: 8 };
 
-  it('the assessment carries the counts it judged: Brain\'s subset when that cleared the bar, the aggregate otherwise', () => {
+  it('the assessment carries the reported aggregate; names and IDs are not cohort proof', () => {
     const all = withCampaign(sound);
-    expect(assessOutreachRecord(all).judged).toEqual(subset);
-    const bouncy = withCampaign({ ...sound, bounced: 60 });
-    expect(assessOutreachRecord(bouncy).judged).toEqual({ sent: bouncy.sent, replies: bouncy.replies, opportunities: bouncy.opportunities, bounced: bouncy.bounced });
+    expect(assessOutreachRecord(all).judged).toEqual({ sent: all.sent, replies: all.replies, opportunities: all.opportunities, bounced: all.bounced });
     expect(assessOutreachRecord(GOAL_10K_RECORD).judged.sent).toBe(GOAL_10K_RECORD.sent);
   });
 
-  it('the portfolio applies the subset\'s interval as the floor, never the defective workspace aggregate', () => {
+  it('the portfolio preserves the base plan and keeps send ratios only as a hypothetical stress scenario', () => {
     const all = withCampaign(sound);
-    const aggregate = measuredReplyInterval(all)!;
-    const own = measuredReplyInterval(subset)!;
-    expect(all.bounced / all.sent).toBeGreaterThan(LIST_DEFECT_BOUNCE); // the aggregate is a defective list
-    expect(own.high).toBeGreaterThan(aggregate.high);
-    // An unknown with a tiny range: FLOOR_OF_RANGE lifts it to the applied interval, so what it reaches shows which one.
+    const counts = reportedSendRatioScenario(all)!;
     const openings = [opening('swept', swept(0.00001, 0.00002), 1), opening('card', fixed(0.03), 2)];
     const result = evaluateGoalPortfolio({ ...limits, openings, measuredRates: all });
+    const plain = evaluateGoalPortfolio({ ...limits, openings });
     const m = result.measuredRates!;
-    expect(m.assessment.authority).toBe('COMPARABLE');
-    expect(m.applied).toBe('FLOOR_OF_RANGE');
-    // One record throughout: the counts, the interval and the assessment's rates agree.
-    expect({ sent: m.sent, replies: m.replies, opportunities: m.opportunities, bounced: m.bounced }).toEqual(subset);
-    expect(m.low).toBeCloseTo(own.low, 12);
-    expect(m.high).toBeCloseTo(own.high, 12);
-    expect(m.assessment.replyRate).toBeCloseTo(m.replies / m.sent, 12);
-    expect(m.assessment.bounceRate).toBeCloseTo(m.bounced / m.sent, 12);
-    const swepted = result.demand.find((d) => d.opportunityId === 'swept')!.respond;
-    expect(swepted.p10).toBeGreaterThanOrEqual(own.low - 1e-9);
-    expect(swepted.p90).toBeGreaterThan(aggregate.high);
-    expect(swepted.p90).toBeLessThanOrEqual(own.high + 1e-9);
-    // A card's own rate still stands.
+    expect(m.assessment.authority).toBe('CONTEXT_ONLY');
+    expect(m.applied).toBe('AS_IS_FLOOR_ONLY');
+    expect({ sent: m.sent, replies: m.replies, opportunities: m.opportunities, bounced: m.bounced }).toEqual(assessOutreachRecord(all).judged);
+    expect(m.low).toBeCloseTo(counts.low, 12);
+    expect(m.high).toBeCloseTo(counts.high, 12);
+    expect(result.demand.find((d) => d.opportunityId === 'swept')!.respond).toEqual(plain.demand.find((d) => d.opportunityId === 'swept')!.respond);
     expect(result.demand.find((d) => d.opportunityId === 'card')!.respond.p50).toBeCloseTo(0.03, 9);
   });
 
@@ -152,6 +136,6 @@ describe('what a plan receives is the record the authority was judged on', () =>
     const m = evaluateGoalPortfolio({ ...limits, openings, measuredRates: bouncy, worlds: 300 }).measuredRates!;
     expect(m.applied).toBe('AS_IS_FLOOR_ONLY');
     expect(m.sent).toBe(bouncy.sent);
-    expect(m.low).toBeCloseTo(measuredReplyInterval(bouncy)!.low, 12);
+    expect(m.low).toBeCloseTo(reportedSendRatioScenario(bouncy)!.low, 12);
   });
 });

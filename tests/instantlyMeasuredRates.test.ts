@@ -1,12 +1,11 @@
 /**
- * The owner's own sends answer ahead of a published reply-rate range (§92):
- * `instantlyMeasuredRates()` reads the workspace's analytics, and the quant
- * engine samples every cold-outreach opening's reply rate inside what those
- * sends allow. The fetch is injected; api.instantly.ai is never called.
+ * Workspace analytics count email events, not mature eligible buyer cohorts.
+ * The fetch is injected; api.instantly.ai is never called.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { forgetInstantlyCapacity, instantlyMeasuredRates } from '../server/services/cash/providers/instantly.ts';
 import { evaluateGoalPortfolio, measuredReplyInterval } from '../server/services/goals/portfolio.ts';
+import { reportedSendRatioScenario } from '../server/services/goals/evidenceAuthority.ts';
 import type { FetchLike } from '../server/services/cash/providers/http.ts';
 import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 
@@ -75,6 +74,14 @@ describe('instantlyMeasuredRates', () => {
     expect(f.calls).toHaveLength(2);
   });
 
+  it('does not manufacture missing opportunity, reply or bounce counts from an analytics response', async () => {
+    const missing = [{ emails_sent_count: 800, reply_count_unique: 24, bounced_count: 8 }];
+    expect(await instantlyMeasuredRates({ fetch: fake(missing).fetchImpl, env: ENV })).toBeNull();
+    forgetInstantlyCapacity();
+    const inconsistent = [{ emails_sent_count: 800, reply_count_unique: 801, total_opportunities: 3, bounced_count: 8 }];
+    expect(await instantlyMeasuredRates({ fetch: fake(inconsistent).fetchImpl, env: ENV })).toBeNull();
+  });
+
   it('is null under 500 sends', async () => {
     const f = fake([{ emails_sent_count: 300, reply_count_unique: 3, total_opportunities: 1, bounced_count: 5 }]);
     expect(await instantlyMeasuredRates({ fetch: f.fetchImpl, env: ENV })).toBeNull();
@@ -111,24 +118,26 @@ describe('cold-outreach reply rates from the owner\'s own sends', () => {
     expect(result.measuredRates!.asIs!.settledP50).toBeLessThan(result.best!.settledP50);
   });
 
-  it('binds only when told to (the as-is floor itself), sampling inside the measured interval', () => {
+  it('forces only an illustrative scenario, never a binding historical posterior', () => {
     const openings = [opening('swept', swept(0.0045, 0.0343)), opening('card', fixed(0.03))].map((one, i) => ({ ...one, index: i + 1 }));
     const result = evaluateGoalPortfolio({ ...limits, openings, measuredRates: rates, forceMeasured: true });
+    const descriptive = reportedSendRatioScenario(rates)!;
     for (const d of result.demand) {
-      expect(d.respond.p10).toBeGreaterThanOrEqual(interval.low - 1e-9);
-      expect(d.respond.p90).toBeLessThanOrEqual(interval.high + 1e-9);
+      expect(d.respond.p10).toBeGreaterThanOrEqual(descriptive.low - 1e-9);
+      expect(d.respond.p90).toBeLessThanOrEqual(descriptive.high + 1e-9);
     }
-    expect(result.measuredRates!.applied).toBe('BINDS');
+    expect(result.measuredRates!.applied).toBe('AS_IS_FLOOR_ONLY');
+    expect(result.basis).toBe('COVERAGE');
   });
 
-  it('a sound record from Brain\'s own campaigns is comparable: it moves an unknown\'s floor and leaves a card\'s rate', () => {
+  it('a sound Brain-owned campaign cannot move another unknown buyer rate', () => {
     const sound = { sent: 4000, replies: 60, opportunities: 12, bounced: 40, campaigns: [{ name: 'Brain · buyer outreach', sent: 4000, replies: 60, opportunities: 12, bounced: 40, brainOwned: true }] };
     const openings = [opening('swept', swept(0.0005, 0.0343)), opening('card', fixed(0.03))].map((one, i) => ({ ...one, index: i + 1 }));
     const result = evaluateGoalPortfolio({ ...limits, openings, measuredRates: sound });
-    expect(result.measuredRates!.assessment.authority).toBe('COMPARABLE');
-    expect(result.measuredRates!.applied).toBe('FLOOR_OF_RANGE');
-    const floor = measuredReplyInterval(sound)!.low;
-    expect(result.demand.find((d) => d.opportunityId === 'swept')!.respond.p10).toBeGreaterThanOrEqual(floor - 1e-9);
+    expect(result.measuredRates!.assessment.authority).toBe('CONTEXT_ONLY');
+    expect(result.measuredRates!.applied).toBe('AS_IS_FLOOR_ONLY');
+    const unmeasured = evaluateGoalPortfolio({ ...limits, openings });
+    expect(result.demand.find((d) => d.opportunityId === 'swept')!.respond).toEqual(unmeasured.demand.find((d) => d.opportunityId === 'swept')!.respond);
     expect(result.demand.find((d) => d.opportunityId === 'card')!.respond.p50).toBeCloseTo(0.03, 9);
   });
 

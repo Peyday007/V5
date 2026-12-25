@@ -215,17 +215,20 @@ export const MEASURED_RATES_MIN_SENT = 500;
 
 let cachedRates: { at: number; value: InstantlyMeasuredRates | null } | null = null;
 
-function count(row: Record<string, unknown>, key: string): number {
-  const n = Number(row[key]);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+function count(row: Record<string, unknown>, key: string): number | null {
+  const raw = row[key];
+  if ((typeof raw !== 'number' && typeof raw !== 'string') || (typeof raw === 'string' && raw.trim() === '')) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
 /**
  * The reply and opportunity rates the owner's workspace has measured on its own
  * sends (read only: `GET /campaigns/analytics`), or null when Instantly is not
  * the configured provider (no request is made), cannot be read, or has sent too
- * few emails to say anything. An observed figure answers ahead of a published
- * estimate (§92); it is read at the same ten-minute freshness as the capacity.
+ * few emails to say anything. Missing or inconsistent counts reject the
+ * aggregate rather than manufacture zeros. Email-event counts are descriptive,
+ * not a cohort-matched buyer rate; read at the same ten-minute freshness as capacity.
  */
 export async function instantlyMeasuredRates(options: { fetch?: FetchLike; env?: NodeJS.ProcessEnv; now?: number } = {}): Promise<InstantlyMeasuredRates | null> {
   const env = options.env ?? process.env;
@@ -239,18 +242,25 @@ export async function instantlyMeasuredRates(options: { fetch?: FetchLike; env?:
     const body: unknown = answer.body;
     const rows = (Array.isArray(body) ? body : items(answer)) as unknown[];
     const total: InstantlyMeasuredRates = { sent: 0, replies: 0, opportunities: 0, bounced: 0, campaigns: [] };
+    let complete = true;
     for (const row of rows) {
-      if (typeof row !== 'object' || row === null) continue;
+      if (typeof row !== 'object' || row === null) { complete = false; break; }
       const one = row as Record<string, unknown>;
       const name = String(one['campaign_name'] ?? '');
-      const c = { name, sent: count(one, 'emails_sent_count'), replies: count(one, 'reply_count_unique'), opportunities: count(one, 'total_opportunities'), bounced: count(one, 'bounced_count'), brainOwned: name.startsWith(BRAIN_CAMPAIGN_PREFIX) };
+      const sent = count(one, 'emails_sent_count');
+      const replies = count(one, 'reply_count_unique');
+      const opportunities = count(one, 'total_opportunities');
+      const bounced = count(one, 'bounced_count');
+      if (sent === null || replies === null || opportunities === null || bounced === null
+        || replies > sent || opportunities > replies || bounced > sent) { complete = false; break; }
+      const c = { name, sent, replies, opportunities, bounced, brainOwned: name.startsWith(BRAIN_CAMPAIGN_PREFIX) };
       total.sent += c.sent;
       total.replies += c.replies;
       total.opportunities += c.opportunities;
       total.bounced += c.bounced;
       total.campaigns.push(c);
     }
-    value = total.sent >= MEASURED_RATES_MIN_SENT ? total : null;
+    value = complete && total.sent >= MEASURED_RATES_MIN_SENT ? total : null;
   }
   // A failed read is not cached: the next plan asks again rather than trusting a gap for ten minutes.
   if (answer && answer.kind === 'OK') cachedRates = { at: now, value };

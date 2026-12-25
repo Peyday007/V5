@@ -46,7 +46,7 @@ import { costedDeals } from '../cash/towardTarget.ts';
 import { contactsWithin } from '../cash/volume.ts';
 import { AFTER_DELIVERY_TERMS, modelledTiming, PREPAID_TERMS } from '../cash/paymentTiming.ts';
 import { MIN_SHARE_WORTH_RESEARCHING } from './materiality.ts';
-import { assessOutreachRecord, type EvidenceAssessment, type OutreachCampaignRecord } from './evidenceAuthority.ts';
+import { assessOutreachRecord, reportedSendRatioScenario, type EvidenceAssessment, type OutreachCampaignRecord } from './evidenceAuthority.ts';
 import {
   addAction,
   addMoneyRoute,
@@ -225,7 +225,7 @@ export interface PortfolioCombination {
   dealsP50?: number;
 }
 
-/** What the owner's own sends measured, and the interval it puts on a cold-outreach reply rate (§92). */
+/** Reported send-event counts and illustrative count-ratio bounds, never a prospect-rate posterior. */
 export interface MeasuredRatesReading {
   sent: number;
   replies: number;
@@ -237,7 +237,7 @@ export interface MeasuredRatesReading {
   assessment: EvidenceAssessment;
   /** How it was used: binding the estimate, moving its floor, or only as the as-is floor reading. */
   applied: 'BINDS' | 'FLOOR_OF_RANGE' | 'AS_IS_FLOOR_ONLY';
-  /** The plan if the new implementation performs no better than the record: never the plan's own reading. */
+  /** Illustrative scenario using the raw send ratios; never a measured prospect-rate estimate or the plan's own reading. */
   asIs?: { reach: number; settledP10: number; settledP50: number; settledP90: number } | null;
 }
 
@@ -835,9 +835,20 @@ export function measuredReplyInterval(rates: { sent: number; replies: number; op
  * per-contact agreement measurement that already contains replying, so it is
  * not a reply rate and is left alone.
  */
-export function withMeasuredReply<T extends ModelledOpportunity>(one: T, rates: Pick<MeasuredRatesReading, 'low' | 'high' | 'sent' | 'replies' | 'opportunities' | 'bounced'>, mode: 'BINDS' | 'FLOOR_OF_RANGE' = 'BINDS'): T {
+export function withMeasuredReply<T extends ModelledOpportunity>(one: T, rates: Pick<MeasuredRatesReading, 'low' | 'high' | 'sent' | 'replies' | 'opportunities' | 'bounced'>, mode: 'BINDS' | 'FLOOR_OF_RANGE' | 'SEND_RATIO_SCENARIO' = 'BINDS'): T {
   if (!one.repeatable || one.agreedValue > 0 || one.channel) return one;
   const own = one.respond;
+  if (mode === 'SEND_RATIO_SCENARIO') {
+    if (own.value === 1 && own.provenance === 'HISTORICAL') return one;
+    return {
+      ...one,
+      respond: {
+        value: null, low: rates.low, high: rates.high, provenance: 'UNKNOWN',
+        source: { kind: 'OTHER', ref: 'instantly:analytics' },
+        note: `illustrative send-event ratios only (${rates.replies} unique replies and ${rates.opportunities} opportunities on ${rates.sent} sends); not a prospect-rate measurement or confidence interval`,
+      },
+    };
+  }
   if (own.value === 1 && own.provenance === 'HISTORICAL') return one;
   const ownLow = own.value ?? own.low ?? own.inferred?.p10 ?? null;
   const ownHigh = own.value ?? own.high ?? own.inferred?.p90 ?? null;
@@ -1407,7 +1418,7 @@ export function evaluateGoalPortfolio(input: {
   committed?: { capital: number; spend: number } | null;
   /** Purchases made only after proof (§99 Q-7), each bought in a world only when proof and its first tranche are there. */
   gates?: GateInput[];
-  /** Internal: apply the measured record as binding regardless of its authority (the as-is floor). */
+  /** Internal: an illustrative send-event ratio scenario, never a buyer-rate estimate. */
   forceMeasured?: boolean;
   /**
    * The project's research and outcomes, from which each opening's market
@@ -1438,13 +1449,15 @@ export function evaluateGoalPortfolio(input: {
   const worlds = input.worlds ?? PORTFOLIO_WORLDS;
   const seed = input.seed ?? 20261103;
   const stated = statedContactsPerDay(input.resources);
-  const workspace = input.measuredRates ? { sent: input.measuredRates.sent, replies: input.measuredRates.replies, opportunities: input.measuredRates.opportunities, bounced: input.measuredRates.bounced ?? 0 } : null;
+  const workspace = input.measuredRates && input.measuredRates.bounced !== undefined
+    ? { sent: input.measuredRates.sent, replies: input.measuredRates.replies, opportunities: input.measuredRates.opportunities, bounced: input.measuredRates.bounced } : null;
   const assessment = workspace ? assessOutreachRecord({ ...workspace, campaigns: input.measuredRates?.campaigns ?? [] }) : null;
-  // The counts the authority was judged on (Brain's subset when it alone cleared the thresholds), never the aggregate
-  // beside a subset's authority: the interval, the floor and the reading all come from one record.
+  // Keep the scenario and descriptive reading tied to the exact assessed counts.
   const record = assessment ? assessment.judged : null;
-  const interval = record ? measuredReplyInterval(record) : null;
-  const applied: MeasuredRatesReading['applied'] = input.forceMeasured || assessment?.authority === 'TRANSFERABLE' ? 'BINDS' : assessment?.authority === 'COMPARABLE' ? 'FLOOR_OF_RANGE' : 'AS_IS_FLOOR_ONLY';
+  const interval = record ? reportedSendRatioScenario(record) : null;
+  // Workspace aggregates cannot supply a cohort-matched buyer rate; a forced evaluation is
+  // an illustrative scenario, not a binding posterior. Never apply it to the main reading.
+  const applied: MeasuredRatesReading['applied'] = 'AS_IS_FLOOR_ONLY';
   const measuredRates: MeasuredRatesReading | null = record && interval && assessment ? { ...record, ...interval, assessment, applied } : null;
   const contactsPerDay: ModelInput = input.contactsPerDay ??
     (stated !== null
@@ -1483,7 +1496,7 @@ export function evaluateGoalPortfolio(input: {
   // Openings whose price nobody established: a plan cannot hold a combination that counts one (`pricedBest`).
   const unpriced = new Set<string>();
   for (const card of input.openings) {
-    const replied = measuredRates && applied !== 'AS_IS_FLOOR_ONLY' ? withMeasuredReply(card, measuredRates, applied) : card;
+    const replied = measuredRates && input.forceMeasured ? withMeasuredReply(card, measuredRates, 'SEND_RATIO_SCENARIO') : card;
     // The market's own historical record, acquired from the research and outcomes the project holds.
     const knowledge = input.causal === false ? null : knowledgeFor(replied.opportunity.projectId);
     const history = knowledge ? acquireMarketHistory(knowledge, replied.opportunity) : null;
@@ -1892,7 +1905,7 @@ export function evaluateGoalPortfolio(input: {
   // An opening held out on a limit its estimate breaks is named: its capital or cost is the blocker, and its research the way in.
   for (const one of demand) if (one.heldOut && !one.refused) missing.push(`${one.title.slice(0, 60)}: ${one.heldOut}`);
   if (measuredRates && measuredRates.applied === 'AS_IS_FLOOR_ONLY' && !input.forceMeasured) {
-    // The record answers one question: what if the new campaign does no better than the old ones?
+    // Illustrative stress only: what if per-contact response inputs were set to these raw send ratios?
     const floor = evaluateGoalPortfolio({ ...input, forceMeasured: true, causal: false, worlds: Math.min(worlds, 600) });
     measuredRates.asIs = floor.best
       ? { reach: floor.best.reach, settledP10: floor.best.settledP10, settledP50: floor.best.settledP50, settledP90: floor.best.settledP90 }

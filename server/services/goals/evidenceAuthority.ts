@@ -13,12 +13,14 @@
  * The rule here is the one `quant/pool.ts` already applies to published
  * evidence: a difference on a dimension that matters excludes the observation
  * from the estimate, and a defect in how it was measured is named rather than
- * averaged in. What is excluded is not discarded: it becomes the plan's
- * *as-is floor* — what happens if the new implementation performs no better
- * than the old — which is exactly the question it does answer.
+ * averaged in. Aggregate counts are retained as context. A send-ratio
+ * stress case is illustrative, not a measured lower bound for a new plan.
  *
- * Nothing here reads prose for authority: the defects are computed from the
- * record's own counts against named, sourced thresholds.
+ * Provider analytics count email events and unique replies, not deduplicated,
+ * delivered, eligible, mature prospects with an exact offer and implementation.
+ * Even a Brain-named campaign or an opening ID does not supply that missing
+ * provenance. These aggregates provide only descriptive historical context
+ * and an explicitly hypothetical send-ratio stress case, not a rate estimate.
  */
 
 /** One campaign's own counts, as the provider reports them. */
@@ -65,7 +67,7 @@ export type EvidenceAuthority =
   | 'NOISE';
 
 export interface EvidenceDefect {
-  kind: 'LIST_QUALITY' | 'DIFFERENT_OFFER' | 'SMALL_SAMPLE' | 'FEW_REPLIES';
+  kind: 'LIST_QUALITY' | 'DIFFERENT_OFFER' | 'SMALL_SAMPLE' | 'FEW_REPLIES' | 'UNSCOPED_SEND_EVENTS' | 'INVALID_COUNTS';
   sentence: string;
 }
 
@@ -79,9 +81,8 @@ export interface EvidenceAssessment {
   bounceRate: number;
   replyRate: number;
   /**
-   * The counts the authority was judged on: Brain's own subset when that is what cleared the thresholds, otherwise the
-   * whole record. A caller that applies the record (a reply interval, a floor) applies these counts — applying the
-   * aggregate under a subset's authority would label the owner's defective workspace as a sound, comparable list.
+   * Exact reported counts assessed. Ownership by campaign name is not cohort
+   * provenance; preserve the aggregate as descriptive context.
    */
   judged: { sent: number; replies: number; opportunities: number; bounced: number };
 }
@@ -93,31 +94,13 @@ const pct = (x: number) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)}%`;
  * `opportunityId` null means "any cold-outreach opening" (the workspace-wide use).
  */
 export function assessOutreachRecord(record: OutreachRecord, opportunityId: string | null = null): EvidenceAssessment {
-  /*
-   * A workspace record mixes Brain's own campaigns with the owner's older
-   * ones. Judged only as the aggregate, the owner's campaigns made Brain's own
-   * measurement DIFFERENT_OFFER and their bounces made it LIST_QUALITY, so it
-   * was CONTEXT_ONLY on every reading (OPERATOR:CAPABILITY_BELOW_TARGET:
-   * c8d28bf24aa7992c). The defect is in other campaigns: judge Brain's subset
-   * on its own counts, under the same thresholds, and use it only when it
-   * clears them; otherwise the aggregate's judgement stands unchanged.
-   */
-  const own = (record.campaigns ?? []).filter((c) => c.brainOwned);
-  if (own.length > 0 && own.length < (record.campaigns ?? []).length) {
-    const sum = (k: 'sent' | 'replies' | 'opportunities' | 'bounced') => own.reduce((n, c) => n + c[k], 0);
-    const subset = assessOutreachRecord({ sent: sum('sent'), replies: sum('replies'), opportunities: sum('opportunities'), bounced: sum('bounced'), campaigns: own }, opportunityId);
-    if (subset.authority === 'TRANSFERABLE' || subset.authority === 'COMPARABLE') {
-      // The subset's counts are Brain's campaigns' alone; say the owner's others were judged apart, not dropped.
-      const others = (record.campaigns ?? []).length - own.length;
-      return {
-        ...subset,
-        answers: `${subset.answers}, judged apart from the owner's ${others} other campaign${others === 1 ? '' : 's'} in the same workspace (${record.sent} sends in all)`,
-      };
-    }
-  }
   const bounceRate = record.sent > 0 ? record.bounced / record.sent : 0;
   const replyRate = record.sent > 0 ? record.replies / record.sent : 0;
-  const defects: EvidenceDefect[] = [];
+  const defects: EvidenceDefect[] = [{
+    kind: 'UNSCOPED_SEND_EVENTS',
+    sentence: 'email sends and unique replies are different units; there is no deduplicated mature eligible buyer denominator or exact offer/implementation receipt',
+  }];
+  if (!consistentSendCounts(record)) defects.push({ kind: 'INVALID_COUNTS', sentence: 'missing or inconsistent provider counts cannot define a send-ratio scenario' });
   if (record.sent < MIN_RECORD_SENDS) {
     defects.push({ kind: 'SMALL_SAMPLE', sentence: `${record.sent} sends is under the ${MIN_RECORD_SENDS} a reply rate needs` });
   }
@@ -145,10 +128,7 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
   if (record.replies < MIN_REPLIES_FOR_INTEREST) {
     defects.push({ kind: 'FEW_REPLIES', sentence: `${record.replies} replies cannot say what share were interested` });
   }
-  let authority: EvidenceAuthority;
-  if (record.sent < MIN_RECORD_SENDS) authority = 'NOISE';
-  else if (defects.some((d) => d.kind === 'LIST_QUALITY' || d.kind === 'DIFFERENT_OFFER')) authority = 'CONTEXT_ONLY';
-  else authority = matched > 0 ? 'TRANSFERABLE' : 'COMPARABLE';
+  const authority: EvidenceAuthority = record.sent < MIN_RECORD_SENDS ? 'NOISE' : 'CONTEXT_ONLY';
   // Name whose campaigns the counts are: the record may be Brain's own subset, the owner's, or both.
   const brainNames = campaigns.filter((c) => c.brainOwned).map((c) => c.name).filter(Boolean);
   const whose = allBrains
@@ -156,14 +136,28 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
     : brainNames.length > 0
       ? `the workspace's campaigns (Brain's own and the owner's earlier ones)`
       : `the owner's earlier campaigns`;
-  const answers = `how ${whose} performed as they were run: ${record.replies} replies and ${record.opportunities} opportunities on ${record.sent} sends (${pct(replyRate)} reply, ${pct(bounceRate)} bounced)`;
-  const sentence =
-    authority === 'TRANSFERABLE'
-      ? `It was measured on this opening's own campaign on a sound list, so it binds the estimate.`
-      : authority === 'COMPARABLE'
-        ? `It was measured on a sound list for a comparable offer, so it informs the estimate as a discounted observation.`
-        : authority === 'NOISE'
-          ? `It is too small to say anything about a reply rate.`
-          : `It does not bind a redesigned implementation: ${defects.filter((d) => d.kind === 'LIST_QUALITY' || d.kind === 'DIFFERENT_OFFER').map((d) => d.sentence).join('; ')}. It is kept as the as-is floor: what the plan reaches if the new campaign performs no better than the old ones.`;
+  const answers = `how ${whose} performed as they were run: ${record.replies} replies and ${record.opportunities} opportunities on ${record.sent} sends (${pct(replyRate)} replies per send, ${pct(bounceRate)} bounced per send)`;
+  const sentence = authority === 'NOISE'
+    ? 'It is too small to say anything about a buyer reply rate.'
+    : `It does not bind a buyer-rate estimate: ${defects.filter((d) => d.kind !== 'FEW_REPLIES').map((d) => d.sentence).join('; ')}. Complete consistent counts can illustrate a send-ratio stress scenario, not a measured probability or lower bound on a new offer.`;
   return { authority, defects, answers, sentence, bounceRate, replyRate, judged: { sent: record.sent, replies: record.replies, opportunities: record.opportunities, bounced: record.bounced } };
+}
+
+type ReportedSendCounts = { sent: number; replies?: number | null; opportunities?: number | null; bounced?: number | null };
+
+function isCount(x: unknown): x is number {
+  return typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
+}
+
+function consistentSendCounts(r: ReportedSendCounts): r is Required<{ [K in keyof ReportedSendCounts]: number }> {
+  return isCount(r.sent) && isCount(r.replies) && isCount(r.opportunities) && isCount(r.bounced)
+    && r.replies <= r.sent && r.opportunities <= r.replies && r.bounced <= r.sent;
+}
+
+/** Two reported ratios for an illustrative stress case, not confidence bounds.
+ * Missing or contradictory counts must not be silently replaced or clamped.
+ */
+export function reportedSendRatioScenario(r: ReportedSendCounts): { low: number; high: number } | null {
+  if (!consistentSendCounts(r) || r.sent < MIN_RECORD_SENDS) return null;
+  return { low: r.opportunities / r.sent, high: r.replies / r.sent };
 }
