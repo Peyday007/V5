@@ -1,0 +1,227 @@
+Controlled actual-source tests and mocked repository IO, not market observations. Parent ac8f7b0524d2984d4dd98417647185b1a80933ad.
+aebdda7e74e1cdafe83ed60dbd1fbbfa47b077de676f0ca75980ecc4ea6e1f18  red-new-money-plan.log
+9404aca036287032cd97e82aaf1524c66196d6e3bb702a1f6795279c6d243331  red-new-money-caller.log
+d0f163f4f09051eee9c813a222dcf5232c6d901c6f65de7ab731c0d319c03980  green-new-money-plan-final.log
+
+=== red-new-money-plan.log ===
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts (4 tests | 2 failed) 66ms
+   × new goal limit checked while provisional commitment is locked > a stale or superseded plan holds fresh discretionary commitment before provisional insertion 43ms
+     → expected { ok: true, …(3) } to match object { ok: false, …(3) }
+(1 matching property omitted from actual)
+   × new goal limit checked while provisional commitment is locked > fresh current approval is checked pre-insert, but mismatched, released and exact replay keys never consult the new-plan gate 8ms
+     → expected "spy" to be called once, but got 0 times
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > new goal limit checked while provisional commitment is locked > a stale or superseded plan holds fresh discretionary commitment before provisional insertion
+AssertionError: expected { ok: true, …(3) } to match object { ok: false, …(3) }
+(1 matching property omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "commitment": null,
+-   "ok": false,
+-   "refusedBy": "PLAN_HOLD",
++   "commitment": Object {
++     "amountCents": 10000,
++     "authorityId": "grant",
++     "createdAt": "2026-12-24T00:00:00Z",
++     "createdBy": "owner",
++     "currency": "USD",
++     "expectedResult": "receipt",
++     "id": "1",
++     "idempotencyKey": "key",
++     "opportunityId": "o",
++     "projectId": "p",
++     "purpose": "test",
++     "releaseReason": undefined,
++     "releasedAt": undefined,
++     "settledAt": undefined,
++     "spentCents": undefined,
++     "state": "HELD",
++     "stopCondition": "stop",
++     "updatedAt": "2026-12-24T00:00:00Z",
++   },
++   "ok": true,
+    "replayed": false,
+  }
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:37:18
+     35|   const hook=vi.fn(async()=>{expect(io.inside).toBe(true);expect(io.ro…
+     36|   const result=await commit({...request(),goalAdmissionBefore:hook} as…
+     37|   expect(result).toMatchObject({ok:false,refusedBy:'PLAN_HOLD',commitm…
+       |                  ^
+     38|   expect(hook).toHaveBeenCalledOnce();expect(io.rows).toHaveLength(0);
+     39|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > new goal limit checked while provisional commitment is locked > fresh current approval is checked pre-insert, but mismatched, released and exact replay keys never consult the new-plan gate
+AssertionError: expected "spy" to be called once, but got 0 times
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:48:16
+     46|   io.rows[0].state='RELEASED';
+     47|   expect(await commit({...request(),goalAdmissionBefore:denied} as any…
+     48|   expect(hook).toHaveBeenCalledOnce();expect(denied).not.toHaveBeenCal…
+       |                ^
+     49|  });
+     50|  it('a successful exact replay does not create a second hold or re-jud…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 2 passed (4)
+   Start at  22:50:45
+   Duration  2.22s (transform 323ms, setup 0ms, collect 379ms, tests 66ms, environment 0ms, prepare 271ms)
+
+
+=== red-new-money-caller.log ===
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts (7 tests | 4 failed) 97ms
+   × new goal limit checked while provisional commitment is locked > a stale or superseded plan holds fresh discretionary commitment before provisional insertion 51ms
+     → expected { ok: true, …(3) } to match object { ok: false, …(3) }
+(1 matching property omitted from actual)
+   × new goal limit checked while provisional commitment is locked > fresh current approval is checked pre-insert, but mismatched, released and exact replay keys never consult the new-plan gate 7ms
+     → expected "spy" to be called once, but got 0 times
+   × actual commitSpend caller: focused source slice, controlled database and permission reads > the actual caller withholds stale, previously published spend without inserting or emitting committed receipt 9ms
+     → expected { ok: true, …(2) } to match object { ok: false, …(1) }
+(20 matching properties omitted from actual)
+   × actual commitSpend caller: focused source slice, controlled database and permission reads > a replaced grant during plan admission cannot mint a new commitment 3ms
+     → expected { ok: true, …(2) } to match object { Object (ok, reason) }
+(20 matching properties omitted from actual)
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > new goal limit checked while provisional commitment is locked > a stale or superseded plan holds fresh discretionary commitment before provisional insertion
+AssertionError: expected { ok: true, …(3) } to match object { ok: false, …(3) }
+(1 matching property omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "commitment": null,
+-   "ok": false,
+-   "refusedBy": "PLAN_HOLD",
++   "commitment": Object {
++     "amountCents": 10000,
++     "authorityId": "grant",
++     "createdAt": "2026-12-24T00:00:00Z",
++     "createdBy": "owner",
++     "currency": "USD",
++     "expectedResult": "receipt",
++     "id": "1",
++     "idempotencyKey": "key",
++     "opportunityId": "o",
++     "projectId": "p",
++     "purpose": "test",
++     "releaseReason": undefined,
++     "releasedAt": undefined,
++     "settledAt": undefined,
++     "spentCents": undefined,
++     "state": "HELD",
++     "stopCondition": "stop",
++     "updatedAt": "2026-12-24T00:00:00Z",
++   },
++   "ok": true,
+    "replayed": false,
+  }
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:39:18
+     37|   const hook=vi.fn(async()=>{expect(io.inside).toBe(true);expect(io.ro…
+     38|   const result=await commit({...request(),goalAdmissionBefore:hook} as…
+     39|   expect(result).toMatchObject({ok:false,refusedBy:'PLAN_HOLD',commitm…
+       |                  ^
+     40|   expect(hook).toHaveBeenCalledOnce();expect(io.rows).toHaveLength(0);
+     41|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > new goal limit checked while provisional commitment is locked > fresh current approval is checked pre-insert, but mismatched, released and exact replay keys never consult the new-plan gate
+AssertionError: expected "spy" to be called once, but got 0 times
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:50:16
+     48|   io.rows[0].state='RELEASED';
+     49|   expect(await commit({...request(),goalAdmissionBefore:denied} as any…
+     50|   expect(hook).toHaveBeenCalledOnce();expect(denied).not.toHaveBeenCal…
+       |                ^
+     51|  });
+     52|  it('a successful exact replay does not create a second hold or re-jud…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > actual commitSpend caller: focused source slice, controlled database and permission reads > the actual caller withholds stale, previously published spend without inserting or emitting committed receipt
+AssertionError: expected { ok: true, …(2) } to match object { ok: false, …(1) }
+(20 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "ok": false,
+-   "reason": "stale financial basis",
++   "ok": true,
+  }
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:75:26
+     73|  it('the actual caller withholds stale, previously published spend wit…
+     74|    const hold=vi.fn(async()=> 'stale financial basis');const {fn,notif…
+     75|    expect(await fn(req)).toMatchObject({ok:false,reason:'stale financi…
+       |                          ^
+     76|    expect(io.rows).toHaveLength(0);expect(notify).not.toHaveBeenCalled…
+     77|    expect(hold).toHaveBeenCalledWith({projectId:'p',opportunityId:'o'}…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > actual commitSpend caller: focused source slice, controlled database and permission reads > a replaced grant during plan admission cannot mint a new commitment
+AssertionError: expected { ok: true, …(2) } to match object { Object (ok, reason) }
+(20 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "ok": false,
+-   "reason": StringMatching /grant|authority/i,
++   "ok": true,
+  }
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:88:26
+     86|    const grantRead=vi.fn().mockResolvedValueOnce({ok:true,authority:{i…
+     87|    const {fn,notify}=caller(async()=>null,grantRead);
+     88|    expect(await fn(req)).toMatchObject({ok:false,reason:expect.stringM…
+       |                          ^
+     89|    expect(io.rows).toHaveLength(0);expect(notify).not.toHaveBeenCalled…
+     90|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+ Test Files  1 failed (1)
+      Tests  4 failed | 3 passed (7)
+   Start at  22:51:08
+   Duration  5.10s (transform 624ms, setup 0ms, collect 3.16s, tests 97ms, environment 0ms, prepare 557ms)
+
+
+=== green-new-money-plan-final.log ===
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ✓ tests/goal3PreProofSpend.test.ts (11 tests) 59ms
+ ✓ tests/goal3CommitmentBudgetBoundary.test.ts (7 tests) 13ms
+ ✓ tests/goal3PublishedContactGate.test.ts (7 tests) 8ms
+ ✓ tests/goal3NewSendBoundary.test.ts (8 tests) 12ms
+ ✓ tests/goal3ScopedFundingBasis.test.ts (1 test) 4ms
+
+ Test Files  5 passed (5)
+      Tests  34 passed (34)
+   Start at  22:52:12
+   Duration  3.47s (transform 1.10s, setup 0ms, collect 2.26s, tests 96ms, environment 0ms, prepare 381ms)
+

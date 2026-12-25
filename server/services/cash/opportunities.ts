@@ -76,6 +76,7 @@ import type { OpeningReadiness } from '../../domain/openingReadiness.ts';
 import { discoveryAllowed } from './lifecycle.ts';
 import { cashPosition, checkMoneyEntry } from './money.ts';
 import { goalSpendingRefusal, goalCommitmentRefusal } from '../goals/spending.ts';
+import { publishedPlanSpendHold } from '../planning/contactAdmission.ts';
 import { toJson } from '../../repos/util.ts';
 import { createHash } from 'node:crypto';
 import {
@@ -1376,7 +1377,22 @@ export async function commitSpend(input: {
           currency: decision.authority!.currency,
         })
       ).deployableCents,
-    ...(input.opportunityId ? { goalLimitAfter: async () => {
+    ...(input.opportunityId ? { goalAdmissionBefore: async () => {
+      const scoped = await getOpportunity(input.opportunityId!);
+      if (!scoped || scoped.projectId !== input.projectId) return 'The linked opening could not be rechecked for this commitment.';
+      const held = await publishedPlanSpendHold({ projectId: input.projectId, opportunityId: scoped.id });
+      if (held) return held;
+      // The plan is negative permission only. Re-read the original grant
+      // after the evidence read; never substitute a replacement grant.
+      const current = await checkCommercialAuthority({
+        projectId: input.projectId, action: input.action,
+        ...actionContext({ principal: input.actorRef }),
+      }, { record: false });
+      if (!current.ok || current.authority?.id !== decision.authority!.id) {
+        return 'The original commercial grant is no longer current for this commitment; make a new authorized decision.';
+      }
+      return null;
+    }, goalLimitAfter: async () => {
       const scoped = await getOpportunity(input.opportunityId!);
       if (!scoped || scoped.projectId !== input.projectId) return 'The linked opening could not be rechecked for this commitment.';
       return goalCommitmentRefusal({ opportunity: scoped, currency: decision.authority!.currency });

@@ -38,11 +38,22 @@ export async function publishedGoalOpeningScope(goalId: string): Promise<{ lates
  * reconciliation, collections or already-incurred customer obligations.
  */
 export async function publishedPlanContactHold(input: { projectId: string; opportunityId: string }): Promise<string | null> {
+  return publishedPlanNewActionHold(input, 'buyer contact');
+}
+
+/** A fresh discretionary reservation for a named obstacle is not a bill
+ * settlement or a replay. Use the same publication identity and evidence
+ * gate as contact; never turn a checked plan into monetary authority. */
+export async function publishedPlanSpendHold(input: { projectId: string; opportunityId: string }): Promise<string | null> {
+  return publishedPlanNewActionHold(input, 'discretionary commitment');
+}
+
+async function publishedPlanNewActionHold(input: { projectId: string; opportunityId: string }, action: 'buyer contact' | 'discretionary commitment'): Promise<string | null> {
   try {
     for (const goalId of await publishedOpeningGoalIds(input.opportunityId)) {
       const goal = await getWorkstream(goalId);
       if (!goal || goal.archivedAt || goal.cancelledAt || goal.pausedAt || (goal.target?.projectId ?? goal.projectId) !== input.projectId) {
-        return 'The published plan that carried this opening no longer has a live matching goal; hold new buyer contact.';
+        return `The published plan that carried this opening no longer has a live matching goal; hold new ${action}.`;
       }
       // An execution permission read must not resume the expensive asynchronous
       // planner; the existing continuation owns reconstruction.
@@ -52,12 +63,12 @@ export async function publishedPlanContactHold(input: { projectId: string; oppor
           state.currentCheck.digest !== state.final.digest ||
           state.currentCheck.contractDigest !== state.final.contractDigest || state.currentCheck.problems.length ||
           !weighedBy(state.final.plan).includes(input.opportunityId)) {
-        return `New buyer contact held for a superseded, unchecked or excluded published opening: ${state.staleBecause.join('; ') || 'the current checked publication does not carry this opening'}. Re-plan and recheck first.`;
+        return `New ${action} held for a superseded, unchecked or excluded published opening: ${state.staleBecause.join('; ') || 'the current checked publication does not carry this opening'}. Re-plan and recheck first.`;
       }
     }
     return null;
   } catch {
-    return 'The published plan dependency could not be read; hold new buyer contact until it can be rechecked.';
+    return `The published plan dependency could not be read; hold new ${action} until it can be rechecked.`;
   }
 }
 

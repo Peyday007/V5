@@ -201,7 +201,7 @@ export interface CommitOutcome {
   reason: string;
   /** True when this call collided with an equivalent one that already held it. */
   replayed: boolean;
-  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL' | 'GOAL_LIMIT';
+  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL' | 'GOAL_LIMIT' | 'PLAN_HOLD';
 }
 
 /**
@@ -277,7 +277,8 @@ export function commitmentFingerprint(input: {
  * must be compared against is **what this project is holding**, not what this
  * grant issued.
  *
- * So the whole of it runs in one transaction, and the insert stays first:
+ * So the whole of it runs in one transaction; if a plan admission check
+ * is needed, inspect an existing key and check new admission before the insert:
  *
  *   1. insert on `(project_id, idempotency_key)`, ignoring a conflict;
  *   2. read back; if this call did not insert it, replay a **finished** row —
@@ -313,6 +314,10 @@ export async function commit(input: {
    * figure that is true at the moment of the insert.
    */
   deployableAfter?: () => Promise<number>;
+  /** Reject new discretionary money under a stale plan before it changes
+   * the plan's own financial basis. Equivalent/invalid replay keys do not
+   * consult this current-plan gate. Runs under the same cash lock. */
+  goalAdmissionBefore?: () => Promise<string | null>;
   /** Additional goal-specific refusal, evaluated after new insert with the
    * same lock and rollback semantics, never on an equivalent replay. */
   goalLimitAfter?: () => Promise<string | null>;
@@ -370,7 +375,20 @@ export async function commit(input: {
      * is read, so the second caller does its sum after the first is visible.
      */
     return await serializeCash(input.projectId, input.currency, async (): Promise<CommitOutcome> => {
-      await getDb().run(
+      // Check an existing key under the cash lock first: a historical receipt
+      // is not a second commitment. The insert's conflict path still protects
+      // against another currency's concurrent use of the project-wide key.
+      const replayBefore = input.goalAdmissionBefore ? (
+        await getDb().all<CashCommitmentRow>(
+          'SELECT * FROM cash_commitments WHERE project_id = ? AND idempotency_key = ?',
+          [input.projectId, input.idempotencyKey],
+        )
+      )[0] : undefined;
+      if (!replayBefore && input.goalAdmissionBefore) {
+        const refusal = await input.goalAdmissionBefore();
+        if (refusal !== null) throw new CommitRefused(refusal, 'PLAN_HOLD');
+      }
+      if (!replayBefore) await getDb().run(
         `INSERT INTO cash_commitments
            (id, authority_id, project_id, opportunity_id, amount_cents, currency,
             purpose, expected_result, stop_condition, idempotency_key, payload_fingerprint,
@@ -396,7 +414,7 @@ export async function commit(input: {
         ],
       );
 
-      const existing = (
+      const existing = replayBefore ?? (
         await getDb().all<CashCommitmentRow>(
           'SELECT * FROM cash_commitments WHERE project_id = ? AND idempotency_key = ?',
           [input.projectId, input.idempotencyKey],

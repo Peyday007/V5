@@ -1,6 +1,6 @@
 /** Controlled publication/feedback receipts; no genuine market observation is asserted. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { publishedPlanContactHold } from '../server/services/planning/contactAdmission.ts';
+import { publishedPlanContactHold, publishedPlanSpendHold } from '../server/services/planning/contactAdmission.ts';
 import { sendCommercialEffect } from '../server/services/cash/effects.ts';
 const io=vi.hoisted(()=>{
  const oldPlan={strategy:{opportunityIds:['o']},chain:[]};
@@ -71,6 +71,19 @@ describe('exact published dependency holds new contact',()=>{
   io.state={...io.current(),currentCheck:{...io.check,brain:{financial:{status:'EVALUATION_PENDING'}}}};
   expect(await publishedPlanContactHold(request())).toMatch(/unchecked/);
   io.failRead=true;expect(await publishedPlanContactHold(request())).toMatch(/could not be read/);
+ });
+ it('discretionary spend uses the same current-publication gate but never grants authority',async()=>{
+  expect(await publishedPlanSpendHold(request())).toBeNull();
+  io.state={final:null,currentCheck:io.check,staleBecause:['the actual project cash changed']};
+  expect(await publishedPlanSpendHold(request())).toMatch(/discretionary commitment held.*actual project cash changed/);
+  io.state=io.current();io.goal={projectId:'p',cancelledAt:'now'};
+  expect(await publishedPlanSpendHold(request())).toMatch(/live matching goal/);
+  io.goal={projectId:'p'};io.state={...io.current(),final:{...io.final,plan:{strategy:{opportunityIds:['other']},chain:[]}}};
+  expect(await publishedPlanSpendHold(request())).toMatch(/excluded/);
+  io.publications=[{workstreamId:'g',detail:{note:'o',plan:{strategy:{opportunityIds:['other']},chain:[]}}}];
+  const reads=io.states.mock.calls.length;
+  expect(await publishedPlanSpendHold(request())).toBeNull();expect(io.states.mock.calls).toHaveLength(reads);
+  expect(io.record).not.toHaveBeenCalled();expect(io.send).not.toHaveBeenCalled();
  });
  it('an earlier intent under another grant must not be relabelled as a fresh effect',async()=>{
   await sendCommercialEffect(request());io.authority={...io.authority,id:'new-grant'};
