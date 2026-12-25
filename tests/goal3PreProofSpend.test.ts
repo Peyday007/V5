@@ -15,6 +15,8 @@ vi.mock('../server/repos/register.ts',()=>({
 }));
 vi.mock('../server/repos/cashPortfolio.ts',()=>({getOpportunity:async(id:string)=>io.opps.get(id)??null,getOpportunitiesByIds:async(ids:string[])=>new Map(ids.filter(id=>io.opps.has(id)).map(id=>[id,io.opps.get(id)]))}));
 vi.mock('../server/repos/cashActions.ts',()=>({actionsFor:async()=>[]}));
+// The existing scenario owner reserves arr_ for modeled arrangements, never persisted opening rows.
+vi.mock('../server/services/cash/goalScenario.ts',()=>({isArrangementId:(id:string)=>id.startsWith('arr_')}));
 vi.mock('../server/services/goals/target.ts',()=>({readTarget:async()=>io.target}));
 vi.mock('../server/repos/cashLedger.ts',()=>({scopedGoalMoneyTotals:io.reads}));
 vi.mock('../server/repos/cashAuthority.ts',()=>({listCommitments:async()=>io.holds}));
@@ -93,6 +95,14 @@ describe('goal pre-proof exposure',()=>{
   io.publications=[fresh,old];
   expect(await spending.goalFundingBasis(io.goal as any,io.target,new Date(at),['new'])).toEqual(proposed);
   expect(await spending.goalSpendingRefusal({opportunity:io.candidate as any,neededCents:10000,now:new Date(at)})).toMatch(/tie up/i);
+ });
+ it('a virtual arrangement in a proposed or historical plan is not an unreadable persisted opening or fabricated cash receipt',async()=>{
+  io.publications=[{workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['new','arr_market:cohort']},chain:[]}}}];
+  io.ledger.set('new',{COST:1000});
+  const basis=await spending.goalFundingBasis(io.goal as any,io.target,new Date(at),['new','arr_model']);
+  expect(basis?.rows).toEqual([{id:'new',spent:1000,held:0,unpaid:0,payments:0,refunds:0,peak:0}]);
+  expect(await spending.goalSpendingRefusal({opportunity:io.candidate as any,neededCents:10000,now:new Date(at)})).toBeNull();
+  expect(await spending.goalCommitmentRefusal({opportunity:io.candidate as any,currency:'USD',now:new Date(at)})).toBeNull();
  });
  it('unreadable target or a missing published dependency cannot silently approve new spending',async()=>{
   io.liveGoalIds=[];io.links=[];io.publications=[{workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['new','missing']},chain:[]}}}];

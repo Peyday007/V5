@@ -67,7 +67,13 @@ async function goalFundingReading(goal: GoalRow, target: TargetReading, opportun
   const scoped: CashOpportunity[] = [];
   for (const id of historical) {
     const opening = openings.get(id);
-    if (!opening) throw new Error('missing linked opening');
+    if (!opening) {
+      // The scenario owner's constructed arrangement IDs are never persisted
+      // opening rows. They belong to prospective plan economics, not actual
+      // cost/hold/payment attribution. A real missing dependency still holds.
+      if ((await import('../cash/goalScenario.ts')).isArrangementId(id)) continue;
+      throw new Error('missing linked opening');
+    }
     if (opening.projectId !== target.projectId) continue;
     if (opening.currency !== target.currency) throw new Error('goal and opening currencies disagree');
     scoped.push(opening);
@@ -188,7 +194,10 @@ export async function goalSpendingRefusal(input: {
       for (const id of scope.historical) {
         if (id === input.opportunity.id) continue;
         const other = await getOpportunity(id);
-        if (!other) throw new Error('missing linked opening');
+        if (!other) {
+          if ((await import('../cash/goalScenario.ts')).isArrangementId(id)) continue;
+          throw new Error('missing linked opening');
+        }
         if (other.projectId !== target.projectId || !IN_FLIGHT.has(other.state)) continue;
         if (other.currency !== currency) return 'A linked funding estimate has a different currency; recheck it before new execution.';
         const cents = other.peakFundingCents ?? 0;
