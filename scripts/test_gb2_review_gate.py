@@ -1,14 +1,11 @@
 """Focused local negative controls for the canonical protected rental gate.
-No model, credential or network call; live subscription proof is a separate run.
+No model, credential or network call; live authenticated independent proof is a separate run.
 """
-import contextlib
 import importlib.util
-import io
 from pathlib import Path
 import copy
 import json
 import os
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -102,24 +99,59 @@ class GateTests(unittest.TestCase):
         b['question_screen_receipts'].extend(copy.deepcopy(b['question_screen_receipts']))
         with self.assertRaisesRegex(ValueError,'insufficient'):gate.validate_receipt(b,receipt(b),CTX)
 
-    def test_claude_success_requires_actual_structured_output(self):
-        valid={'is_error':False,'subtype':'success','structured_output':{'decisions':[]},'modelUsage':{'fixture':{}}}
-        self.assertEqual(gate.parse_claude_result(json.dumps(valid))[1],['fixture'])
-        for mutated in [dict(valid,is_error=True),dict(valid,subtype='error'),dict(valid,structured_output=None)]:
-            with self.assertRaises(ValueError):gate.parse_claude_result(json.dumps(mutated))
+    def actual_comment(self,b):
+        req=gate.review_request(b,CTX,'2026-12-25T00:00:00Z')
+        body={'protocol':gate.REVIEW_PROTOCOL,'context':CTX,'bundle_fingerprint':gate.fingerprint(b),
+              'request_fingerprint':gate.fingerprint(req),'responses':[response(items) for items in gate.build_batches(b)]}
+        record={'id':42,'user':{'id':gate.APPROVED_CODEX_ID},'body':json.dumps(body),
+                'issue_url':f'https://api.github.com/repos/{gate.REVIEW_REPO}/issues/{gate.REVIEW_ISSUE}',
+                'created_at':'2026-12-25T00:00:01Z','updated_at':'2026-12-25T00:00:01Z'}
+        return req, record
 
-    def test_a_token_stored_with_a_line_break_is_used_whole_and_a_failure_names_its_kind_only(self):
-        seen={}
-        def run(command,**kw):
-            seen.update(kw['env']);return type('R',(),{'returncode':1,'stdout':'{"result":"Failed to authenticate. secret detail"}','stderr':''})()
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);(root/'cli').write_text('');(root/'b.json').write_text(json.dumps(bundle()))
-            argv=['gate','review','--bundle',str(root/'b.json'),'--receipt',str(root/'r.json'),'--cli',str(root/'cli')]
-            out=io.StringIO()
-            with patch.dict(os.environ,dict(CTX,GITHUB_REF='refs/heads/production',CLAUDE_CODE_OAUTH_TOKEN='abc\n def\n')),patch.object(gate.subprocess,'run',run),patch('sys.argv',argv),contextlib.redirect_stdout(out):
-                with self.assertRaises(SystemExit):gate.main()
-        self.assertEqual(seen['CLAUDE_CODE_OAUTH_TOKEN'],'abcdef')
-        self.assertIn('credential refused',out.getvalue());self.assertNotIn('secret detail',out.getvalue())
+    def test_external_packet_never_exports_actual_page_bodies(self):
+        b=bundle();req,_=self.actual_comment(b)
+        raw=json.dumps(req)
+        self.assertNotIn(b['pages'][0]['text'],raw)
+        self.assertIn(b['pages'][0]['text_sha256'],raw)
+        self.assertIn(b['pages'][0]['url'],raw)
+        gate.validate_request(b,req,CTX)
+        req['batches'][0][0]['question']='different question'
+        with self.assertRaisesRegex(ValueError,'exact prepared bundle'):gate.validate_request(b,req,CTX)
+
+    def test_actual_independent_identity_and_unchanged_run_receipt(self):
+        b=bundle();req,record=self.actual_comment(b)
+        body,identity=gate.comment_response(record,req)
+        receipt=gate.external_receipt(b,req,body,identity,CTX)
+        self.assertEqual(gate.assert_authenticated(b,req,receipt,CTX,'read-token',fetch=lambda *a:record)[1],6)
+        for changed in [dict(record,user={'id':41898282}),dict(record,user={'id':1}),
+                        dict(record,updated_at='2026-12-25T00:01:00Z'),
+                        dict(record,created_at='2026-12-24T23:59:59Z',updated_at='2026-12-24T23:59:59Z'),
+                        dict(record,issue_url='https://api.github.com/repos/Peyday007/V5/issues/1')]:
+            self.assertIsNone(gate.comment_response(changed,req))
+            with self.assertRaisesRegex(ValueError,'unauthenticated'):
+                gate.assert_authenticated(b,req,receipt,CTX,'read-token',fetch=lambda *a:changed)
+        bad=copy.deepcopy(receipt);bad['reviewer_identity']['id']=123
+        with self.assertRaisesRegex(ValueError,'differs'):
+            gate.assert_authenticated(b,req,bad,CTX,'read-token',fetch=lambda *a:record)
+
+    def test_no_auth_on_self_reported_identity_or_stale_request(self):
+        b=bundle();req,record=self.actual_comment(b)
+        for key,value in [('bundle_fingerprint','0'*64),('request_fingerprint','1'*64),('context',dict(CTX,GITHUB_RUN_ATTEMPT='2'))]:
+            body=json.loads(record['body']);body[key]=value
+            self.assertIsNone(gate.comment_response(dict(record,body=json.dumps(body)),req))
+        with self.assertRaisesRegex(ValueError,'no independently authenticated'):
+            gate.wait_review(req,'fake',wait_seconds=0,fetch=lambda *a:[])
+        with self.assertRaisesRegex(ValueError,'ambiguous'):
+            gate.wait_review(req,'fake',wait_seconds=0,fetch=lambda *a:[record,dict(record,id=43)])
+
+    def test_independent_approval_cannot_replace_exact_source_or_calibration(self):
+        b=bundle();req,record=self.actual_comment(b)
+        body,identity=gate.comment_response(record,req)
+        bad=copy.deepcopy(body);bad['responses'][0]['decisions'][0]['quote']='The buyer paid a made up price.'
+        with self.assertRaisesRegex(ValueError,'exact bounded'):gate.external_receipt(b,req,bad,identity,CTX)
+        bad=copy.deepcopy(body);row=next(r for r in bad['responses'][0]['decisions'] if r['id']=='control-wrong-buyer')
+        row.update(decision='ANSWERS_QUESTION',quote=gate.CONTROLS[0][-2])
+        with self.assertRaisesRegex(ValueError,'calibration'):gate.external_receipt(b,req,bad,identity,CTX)
 
     def test_protected_context_only(self):
         with patch.dict(os.environ,dict(CTX,GITHUB_REF='refs/heads/production'),clear=True):
@@ -134,10 +166,24 @@ class GateTests(unittest.TestCase):
         self.assertIn("inputs.mode != 'prepare'",text)
         self.assertIn('--transport-only',text)
         start=text.index('      - name: Independently review')
-        stop=text.index('      - name: Rent the card')
-        self.assertIn('CLAUDE_CODE_OAUTH_TOKEN',text[start:stop])
+        stop=text.index('      - name: Check exact reviewed-source routing before rental')
+        rent=text.index('      - name: Rent the card')
+        routing=text[stop:rent]
+        self.assertIn('docker run --rm --network none',routing)
+        self.assertIn('/review-request.json:ro',routing)
+        self.assertIn('/review-summary.json:ro',routing)
+        for forbidden in ('GITHUB_TOKEN','RUNPOD_API_KEY','gb2-private-review','secrets.','--env-file','-e '):
+            self.assertNotIn(forbidden,routing)
+        self.assertIn('reviewed_source_priority',routing)
+        self.assertIn('GITHUB_TOKEN',text[start:stop])
+        self.assertNotIn('CLAUDE_CODE_OAUTH_TOKEN',text)
+        self.assertIn('gb2-codex-review-request',text)
+        self.assertIn('issues: read',text)
+        self.assertIn('gb2-pod.ts budget',text)
+        self.assertIn('focus_args',text)
         self.assertNotIn('docker run',text[start:stop])
         self.assertNotIn('RUNPOD_API_KEY',text[start:stop])
         self.assertNotIn('gb2-private-review',text[text.index('      - name: Every receipt'):])
 
 if __name__=='__main__':unittest.main()
+

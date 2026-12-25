@@ -7,7 +7,6 @@ import {
   GB2_RECIPES,
   GB2_SPENT_ELSEWHERE_USD,
   chosenRecipe,
-  endsQuietly,
   refusal,
   spentCeilingUsd,
   type RunRecord,
@@ -45,16 +44,6 @@ describe("GB2's GPU money", () => {
     expect(refusal({ spentUsd: 0, plannedMinutes: 60, balanceUsd: 41 })).toMatch(/Brain's own pod/);
     expect(refusal({ spentUsd: 0, plannedMinutes: 60, balanceUsd: null })).toMatch(/could not be read/);
     expect(refusal({ spentUsd: 0, plannedMinutes: Number.NaN, balanceUsd: 130 })).toMatch(/no planned length/);
-  });
-});
-
-describe('unattended research', () => {
-  it('ends quietly when the money does, and only then', () => {
-    const spent = refusal({ spentUsd: GB2_BUDGET_USD, plannedMinutes: 60, balanceUsd: 130 }) ?? '';
-    const floor = refusal({ spentUsd: 0, plannedMinutes: 60, balanceUsd: 41 }) ?? '';
-    const unread = refusal({ spentUsd: 0, plannedMinutes: 60, balanceUsd: null }) ?? '';
-    expect([spent, floor, unread].map((w) => endsQuietly(w, true))).toEqual([true, true, false]);
-    expect(endsQuietly(spent, false)).toBe(false);
   });
 });
 
@@ -102,12 +91,9 @@ describe('the workflow', () => {
     expect(backup).toContain(cleanupGuard);
     expect(backup).toContain('gb2-pod.ts down');
   });
-  it('continues by itself on the kept ledger, and uses a card only when one was rented', () => {
-    expect(text).toMatch(/schedule:\n {4}- cron:/);
-    expect(step('GB2 uses it')).toContain("if: ${{ success() && steps.rent.outputs.rented == 'true' }}");
-    expect(step('GB2 uses it')).toContain("inputs.mode || 'research'");
-    expect(step('The ledger the next run starts from')).toContain("inputs.mode != 'evaluate'");
-    expect(text).not.toMatch(/\$\{\{ inputs\.(?:v4_ref|recipe|minutes|mode) \}\}/);
+  it('takes its model from the request, else from V4, and rents by hand or by reviewed request only', () => {
+    expect(step('Rent the card')).toContain('GB2_RECIPE_FILE: v4/experiments/glass_ball/recipe.txt');
+    expect(text).not.toMatch(/^ {2}schedule:/m);
   });
   it('runs one at a time and asks for no write permission', () => {
     expect(text).toMatch(/group: gb2-research\n {2}cancel-in-progress: false/);

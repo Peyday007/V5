@@ -1,1 +1,6 @@
-{"request_id":"goal1-session-next-20261224","v4_ref":"0830a5d70d3b5f52c173fae8c4ad6d54a37332c9"}
+{
+  "request_id": "goal1-codex-focus-20261225-pass2",
+  "v4_ref": "2eaf5f6778bcfe1e4f764913baaa213a40403385",
+  "focus_file": "commercial-focus-2026-12-25-02.json",
+  "minutes": 90
+}

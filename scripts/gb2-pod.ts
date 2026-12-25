@@ -15,7 +15,7 @@
  * below what RunPod billed, and a run starts only when its longest possible life still fits.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { accountReading } from '../server/services/cheap/runpodAccount.ts';
 import { createPod, deletePod, listPods, recipeFor } from '../server/services/cheap/runpodRestore.ts';
@@ -89,21 +89,11 @@ export function refusal(input: {
   return null;
 }
 
-/** Pure: money running out ends unattended research quietly. Anything else that refuses is a fault, and stays one. */
-export function endsQuietly(why: string, scheduled: boolean): boolean {
-  return scheduled && (why.includes("past the owner's") || why.includes("kept for Brain's own pod"));
-}
-
 /** Pure: the dispatch's recipe, else V4's, else the first; never one outside GB2_RECIPES. */
 export function chosenRecipe(dispatched: string | undefined, v4s: string | null): string {
   const key = dispatched?.trim() || v4s?.trim() || GB2_RECIPES[0];
   if (!(GB2_RECIPES as readonly string[]).includes(key)) throw new Error(`"${key.slice(0, 60)}" is not a GB2 model; allowed: ${GB2_RECIPES.join(', ')}`);
   return key;
-}
-
-function rented(yes: boolean): void {
-  const file = process.env['GITHUB_OUTPUT'];
-  if (file) appendFileSync(file, `rented=${yes}\n`);
 }
 
 async function workflowRuns(): Promise<RunRecord[]> {
@@ -168,10 +158,8 @@ async function down(apiKey: string): Promise<void> {
   throw new Error(`a GB2 pod may still be billing: ${left}`);
 }
 
-async function up(apiKey: string): Promise<void> {
-  const file = process.env['GB2_POD_FILE'];
-  if (!file) throw new Error('GB2_POD_FILE is required');
-  await down(apiKey);
+// Read-only protected budget check; no pod creation, deletion or changes.
+async function budget(apiKey: string): Promise<void> {
   const spentUsd = spentCeilingUsd(await workflowRuns(), Number(process.env['GITHUB_RUN_ID']), Date.now());
   const account = await accountReading(apiKey);
   console.log(
@@ -183,12 +171,14 @@ async function up(apiKey: string): Promise<void> {
     balanceUsd: account.balance,
     runAttempt: Number(process.env['GITHUB_RUN_ATTEMPT'] ?? 1),
   });
-  if (why && endsQuietly(why, process.env['GB2_SCHEDULED'] === 'true')) {
-    console.log(`::notice::GB2 rented nothing: ${why}`);
-    rented(false);
-    return;
-  }
   if (why) throw new Error(why);
+}
+
+async function up(apiKey: string): Promise<void> {
+  const file = process.env['GB2_POD_FILE'];
+  if (!file) throw new Error('GB2_POD_FILE is required');
+  await down(apiKey);
+  await budget(apiKey); // Recheck immediately before renting.
   const named = process.env['GB2_RECIPE_FILE'];
   const recipe = recipeFor(chosenRecipe(process.env['GB2_RECIPE'], named && existsSync(named) ? readFileSync(named, 'utf8') : null));
   const key = randomBytes(24).toString('hex');
@@ -216,7 +206,6 @@ async function up(apiKey: string): Promise<void> {
     throw new Error(`pod ${pod.podId} did not serve within 45 minutes; deleted`);
   }
   writeFileSync(file, `GB2_LLM_URL=${pod.url}\nGB2_LLM_KEY=${key}\nGB2_LLM_MODEL=${recipe.served}\n`, { mode: 0o600 });
-  rented(true);
   console.log(
     `READY ${pod.podId} serving ${recipe.served} at $${pod.costPerHr}/h, ${Math.round((Date.now() - asked) / 60_000)} min after it was asked for`,
   );
@@ -225,9 +214,9 @@ async function up(apiKey: string): Promise<void> {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const apiKey = process.env['RUNPOD_API_KEY']?.trim() ?? '';
   const action = process.argv[2];
-  const run = action === 'up' ? up : action === 'down' ? down : null;
+  const run = action === 'up' ? up : action === 'down' ? down : action === 'budget' ? budget : null;
   (async () => {
-    if (!run) throw new Error('usage: gb2-pod.ts up|down');
+    if (!run) throw new Error('usage: gb2-pod.ts up|down|budget');
     if (!apiKey) throw new Error('RUNPOD_API_KEY is required');
     await run(apiKey);
   })().catch((error) => {
@@ -235,3 +224,4 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     process.exit(1);
   });
 }
+
