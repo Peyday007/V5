@@ -210,9 +210,24 @@ jobs:
               -w /v4/experiments/glass_ball python:3.12-slim \
               python3 -m reviewed_source_priority --bundle /prepared/preflight.json --request /review-request.json --summary /review-summary.json
           fi
+      - name: Require enough exact reviewed research work before rental
+        id: workload
+        if: ${{ success() && (steps.request.outputs.mode || inputs.mode) == 'research' }}
+        env:
+          MINUTES_INPUT: ${{ steps.request.outputs.minutes || inputs.minutes }}
+        run: |
+          set -euo pipefail
+          [[ "$MINUTES_INPUT" =~ ^[0-9]+$ ]] || { echo "invalid minutes"; exit 1; }
+          test -f "$PWD/v4/experiments/glass_ball/paid_workload.py"
+          docker run --rm --network none -v "$PWD/v4:/v4:ro" \
+            -v "$RUNNER_TEMP/gb2/prepared:/prepared:ro" \
+            -v "$RUNNER_TEMP/gb2-independent-request/request.json:/review-request.json:ro" \
+            -v "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json:/review-summary.json:ro" \
+            -w /v4/experiments/glass_ball python:3.12-slim \
+            python3 -m reviewed_source_priority --bundle /prepared/preflight.json --request /review-request.json --summary /review-summary.json --require-workload-minutes "$MINUTES_INPUT" | tee "$RUNNER_TEMP/gb2/out/paid-workload.json"
       - name: Rent the card
         id: rent
-        if: ${{ success() && steps.readiness.outcome == 'success' && (github.event_name == 'push' || inputs.mode != 'prepare') }}
+        if: ${{ success() && steps.readiness.outcome == 'success' && ((steps.request.outputs.mode || inputs.mode) != 'research' || steps.workload.outcome == 'success') && (github.event_name == 'push' || inputs.mode != 'prepare') }}
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
