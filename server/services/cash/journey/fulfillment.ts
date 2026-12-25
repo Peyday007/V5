@@ -56,7 +56,7 @@ import {
   releaseFulfillmentWork,
   unresolvedRefundCents,
 } from '../../../repos/cashFulfillment.ts';
-import { agreementsFor, agreementsInProject, getAgreement } from '../../../repos/cashJourney.ts';
+import { agreementsFor, agreementsInProject, getAgreement, getObservation } from '../../../repos/cashJourney.ts';
 import { getDb } from '../../../db/database.ts';
 import { getCashMode, recordCashEvent } from '../../../repos/cashMode.ts';
 import { listMoneyEntries, totalsByKind } from '../../../repos/cashLedger.ts';
@@ -74,7 +74,7 @@ import { REFUND_NAMESPACE, refundAdapter, sendRefund } from '../effects.ts';
 import { recordMoneyEvent, refuse, type Outcome } from '../opportunities.ts';
 import { OperationConflict, OperationInProgress } from '../../effects/engine.ts';
 import type { CashOpportunity } from '../../../domain/types.ts';
-import type { CashAgreement } from '../../../domain/cashJourney.ts';
+import { agreementActionHold, type CashAgreement } from '../../../domain/cashJourney.ts';
 import {
   FULFILLMENT_KINDS,
   RECORDABLE_FULFILLMENT_EVENTS,
@@ -116,6 +116,11 @@ async function agreementInProject(projectId: string, agreementId: string): Promi
   return agreement && agreement.projectId === projectId ? agreement : null;
 }
 
+async function newWorkEvidenceHold(agreement: CashAgreement): Promise<string | null> {
+  const observation = agreement.observationId ? await getObservation(agreement.observationId) : null;
+  return agreementActionHold(agreement, observation ? [observation] : []);
+}
+
 /* --------------------------------------------------------------------------
  * Declaring the obligation
  * ------------------------------------------------------------------------ */
@@ -145,6 +150,9 @@ export async function declare(input: {
   if (agreement.state !== 'AGREED') {
     return refuse('This agreement was released, so there is no obligation to fulfil any more.');
   }
+  const held = await newWorkEvidenceHold(agreement);
+  if (held) return refuse(held + ' Reconcile the agreement before declaring new work.');
+
   const opportunity = await getOpportunity(agreement.opportunityId);
   if (!opportunity || !PERFORMING.has(opportunity.state)) {
     return refuse(
@@ -1300,6 +1308,9 @@ export async function retryWork(input: {
 }): Promise<Outcome<ObligationReading>> {
   const agreement = await agreementInProject(input.projectId, input.agreementId);
   if (!agreement) return refuse('No agreement with that id.');
+  const held = await newWorkEvidenceHold(agreement);
+  if (held) return refuse(held + ' Reconcile the agreement before retrying work.');
+
   const fulfillment = await fulfillmentForAgreement(agreement.id);
   if (!fulfillment) return refuse('Say how this is fulfilled first.');
   const reason = input.reason.trim();
@@ -1386,6 +1397,7 @@ async function raise(input: {
  * the two and two ticks at once all leave one piece of work.
  */
 async function createWork(pass: FulfillmentPass, fulfillment: CashFulfillment, agreement: CashAgreement, opportunity: CashOpportunity): Promise<void> {
+  if (await newWorkEvidenceHold(agreement)) return;
   const attempt = fulfillment.workAttempt;
   if (fulfillment.kind === 'PERSON' || fulfillment.kind === 'SUPPLIER') {
     if (await claimFulfillmentWork(fulfillment.id, null, attempt)) {
@@ -1498,9 +1510,20 @@ export async function advanceFulfillment(projectId: string): Promise<Fulfillment
     if (!opportunity) continue;
     const fulfillment = await fulfillmentForAgreement(agreement.id);
     const performing = agreement.state === 'AGREED' && PERFORMING.has(opportunity.state);
+    const held = performing ? await newWorkEvidenceHold(agreement) : null;
+    if (held) {
+      await raise({
+        projectId, opportunity, key: `agreement-evidence:${agreement.id}`,
+        blockedAction: 'Start new work against an agreement with unresolved evidence',
+        whyItMatters: held + ' Existing payments, work, and obligations remain recorded and must be reconciled.',
+        recommendedPath: 'Verify the actual buyer agreement and reconcile or replace the old commitment without duplicating it.',
+        nextStep: 'Review the original evidence, any payment or incurred work, and the agreed terms.',
+        completionCondition: 'The unsupported agreement is reconciled, with any replacement backed by actual terms.',
+      }, pass);
+    }
 
     if (!fulfillment) {
-      if (performing) {
+      if (performing && !held) {
         await raise({
           projectId,
           opportunity,
@@ -1520,7 +1543,7 @@ export async function advanceFulfillment(projectId: string): Promise<Fulfillment
     }
 
     const reading = await readObligation(agreement);
-    if (performing && !fulfillment.workCreatedAt && !reading.failure) {
+    if (performing && !held && !fulfillment.workCreatedAt && !reading.failure) {
       await createWork(pass, fulfillment, agreement, opportunity);
     }
     for (const refund of reading.refunds) {

@@ -53,7 +53,8 @@ import type { ExternalOutcome } from '../effects/external.ts';
 import type { CashInvoice } from '../../domain/types.ts';
 import { serializeCash } from '../../repos/cashLock.ts';
 import { customerPaymentByReference, getMoneyEntry, moneyEntryByKey } from '../../repos/cashLedger.ts';
-import { agreementsFor } from '../../repos/cashJourney.ts';
+import { agreementsFor, observationsFor } from '../../repos/cashJourney.ts';
+import { agreementActionHold } from '../../domain/cashJourney.ts';
 
 const BRAIN = 'BRAIN';
 const INVOICE_ACTION = 'QUOTE_AND_INVOICE';
@@ -405,9 +406,27 @@ async function settleIssue(
  * (`issueInvoiceKey(invoice.id)`) and a press racing a tick is one operation,
  * never two invoices.
  */
+/** An old draft can outlive the evidence threshold that made it billable.
+ * Hold it, rather than voiding or rewriting commitments already recorded.
+ * UNCERTAIN/issued invoices still reconcile actual provider effects. */
+async function invoiceEvidenceHold(invoice: CashInvoice): Promise<string | null> {
+  const [agreements, observations] = await Promise.all([agreementsFor(invoice.opportunityId), observationsFor(invoice.opportunityId)]);
+  for (const agreement of agreements) {
+    if (agreement.state !== 'AGREED' || agreement.projectId !== invoice.projectId) continue;
+    if ((await moneyEntryByKey(invoice.projectId, agreementLedgerKey(agreement.id)))?.id !== invoice.pipelineEntryId) continue;
+    return agreementActionHold(agreement, observations);
+  }
+  return null; // existing live-agreement coverage gate handles absent backing
+}
+
 export async function issueOne(invoice: CashInvoice, pass: InvoicingPass): Promise<void> {
   const projectId = invoice.projectId;
   if (invoice.state === 'DRAFTED') {
+    const held = await invoiceEvidenceHold(invoice);
+    if (held) {
+      await holdWithReason(invoice, held + ' Reconcile the agreement before sending a new invoice.', pass);
+      return;
+    }
     const decision = await checkCommercialAuthority({
       projectId,
       action: INVOICE_ACTION,
@@ -443,6 +462,8 @@ export async function issueOne(invoice: CashInvoice, pass: InvoicingPass): Promi
      * remainder cannot be drafted beside it, because UNCERTAIN is live.
      */
     const claim = await serializeCash(projectId, invoice.currency, async () => {
+      const held = await invoiceEvidenceHold(invoice);
+      if (held) return { voided: [] as string[], claimed: false, pending: false, evidenceHold: held };
       const voided = await voidUncoveredDrafts({
         projectId,
         opportunityId: invoice.opportunityId,
@@ -490,6 +511,10 @@ export async function issueOne(invoice: CashInvoice, pass: InvoicingPass): Promi
       });
       return { voided, claimed, pending: false };
     });
+    if ('evidenceHold' in claim && claim.evidenceHold) {
+      await holdWithReason(invoice, claim.evidenceHold + ' Reconcile the agreement before sending a new invoice.', pass);
+      return;
+    }
     if (claim.voided.length > 0) pass.voided.push(...claim.voided);
     if (claim.pending) {
       await holdWithReason(

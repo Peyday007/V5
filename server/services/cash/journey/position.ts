@@ -31,7 +31,7 @@ import { agreementsFor, agreementsInProject, observationsFor } from '../../../re
 import { readObligation, type ObligationReading } from './fulfillment.ts';
 import { contributionFrom } from '../money.ts';
 import { commercialOperationsFor } from '../effects.ts';
-import type { CashAgreement, CashObservation } from '../../../domain/cashJourney.ts';
+import { agreementActionHold, type CashAgreement, type CashObservation } from '../../../domain/cashJourney.ts';
 import type {
   CashInvoice,
   CashInvoiceState,
@@ -73,7 +73,9 @@ export async function invoiceableAgreements(input: {
   projectId: string;
   opportunityId: string;
 }): Promise<{ agreement: CashAgreement; entry: CashMoneyEntry }[]> {
-  const agreements = (await agreementsFor(input.opportunityId)).filter((one) => one.state === 'AGREED');
+  const observations = await observationsFor(input.opportunityId);
+  const agreements = (await agreementsFor(input.opportunityId)).filter((one) =>
+    one.projectId === input.projectId && one.state === 'AGREED' && !agreementActionHold(one, observations));
   const entries = await entriesFor(agreements);
   const invoices = await listInvoices({ projectId: input.projectId, opportunityId: input.opportunityId });
   const out: { agreement: CashAgreement; entry: CashMoneyEntry }[] = [];

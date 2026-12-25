@@ -36,6 +36,7 @@ import {
   OBSERVATION_KINDS,
   isOneOf,
   isProviderInterestLabel,
+  isInstantlyStatusReference,
   type AgreementEvidenceKind,
   type CashAgreement,
   type CashObservation,
@@ -214,6 +215,7 @@ export async function recordAgreement(input: {
     const missing = required(value, label);
     if (missing) return refuse(missing);
   }
+  if (isInstantlyStatusReference(input.evidenceRef.trim())) return refuse('A mutable provider status label is not evidence that the buyer accepted the offer. Cite the actual agreement.');
   if (!isOneOf(AGREEMENT_EVIDENCE_KINDS, input.evidenceKind)) {
     return refuse(
       `An agreement is evidenced by one of: ${AGREEMENT_EVIDENCE_KINDS.join(', ')}. Interest is an ` +

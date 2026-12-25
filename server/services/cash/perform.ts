@@ -92,6 +92,7 @@ import { listInvoices } from '../../repos/cashInvoices.ts';
 import { usableAdapter } from './effects.ts';
 import { decideCommitmentContinuation } from '../effects/posture.ts';
 import { continuationAlternativesFor, primaryChannel } from './alternatives.ts';
+import { agreementActionHold } from '../../domain/cashJourney.ts';
 import { agreementsFor, recordAgreement } from './journey/deal.ts';
 
 const BRAIN = 'BRAIN';
@@ -918,6 +919,12 @@ export async function prepare(
   }
 
   const position = await dealPosition({ opportunity, currency: mode.currency });
+  // The charge payload aggregates live amounts. Do not charge the total (or
+  // fall back to card price) when any included agreement has invalid evidence.
+  for (const agreement of position.agreements.filter((one) => one.state === 'AGREED' && one.currency === mode.currency)) {
+    const held = agreementActionHold(agreement, position.observations);
+    if (held) return refuse(held + ' Reconcile the agreement before a new charge.');
+  }
   const p = position.pnl;
   if (p.agreedRevenueCents <= 0) {
     if (p.unbackedAgreedCents > 0) {

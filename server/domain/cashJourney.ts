@@ -170,6 +170,31 @@ export function isProviderInterestLabel(observation: CashObservation): boolean {
       || observation.requestKey.startsWith('observation:instantly:'));
 }
 
+/** A status reference is not a source of agreed terms even when no linked
+ * observation is supplied. Historical agreement rows remain in the ledger. */
+export function isInstantlyStatusReference(ref: string): boolean {
+  return ref.startsWith('instantly:email:') && ref.includes(':i_status:');
+}
+
+/** Admission for a NEW charge, invoice, or work attempt against a previously
+ * recorded agreement. Does not release the agreement, reverse payment,
+ * cancel incurred work, or prevent reconciliation/refund of actual effects.
+ */
+export function agreementActionHold(agreement: CashAgreement, observations: readonly CashObservation[]): string | null {
+  if (isInstantlyStatusReference(agreement.evidenceRef)) return 'Agreement evidence is a mutable Instantly status label, not written acceptance of its terms.';
+  if (!agreement.observationId) return null; // independent agreement evidence
+  const linked = observations.find((one) => one.id === agreement.observationId);
+  if (!linked || linked.projectId !== agreement.projectId || linked.opportunityId !== agreement.opportunityId) {
+    return 'The agreement’s linked evidence is missing or belongs to another project or opportunity.';
+  }
+  if (isProviderInterestLabel(linked)) return 'The agreement’s linked evidence is a mutable provider status label, not written acceptance.';
+  if (linked.kind !== 'BUYER_ACCEPTED' && linked.kind !== 'BUYER_COUNTERED') return 'The agreement’s linked observation does not establish buyer acceptance or a counter-offer.';
+  if (linked.kind === 'BUYER_COUNTERED' && (linked.amountCents !== agreement.amountCents || linked.currency !== agreement.currency)) {
+    return 'The agreement’s amount or currency disagrees with its counter-offer evidence.';
+  }
+  return null;
+}
+
 function possibleContacts<C extends ContactMoment>(observation: CashObservation, contacts: readonly C[]): C[] {
   const at = Date.parse(observation.observedAt);
   if (!Number.isFinite(at)) return [];
