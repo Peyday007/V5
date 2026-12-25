@@ -90,8 +90,8 @@ export function evidenceDigest(items: readonly EvidenceItem[]): string {
 
 /**
  * The next way to research one link of one opening, from the attempts already made on it and the evidence it rests on
- * (pure). An attempt counts as tried on the current evidence when the evidence that existed when it ended (its own
- * output included) is the evidence there is now: a reworded question on the same evidence is the same attempt, and a
+ * (pure). An attempt counts as tried on the current evidence when the evidence that existed when it ended is the
+ * evidence there is now (what the attempts themselves found is not evidence here, `attemptHistory`): a reworded question on the same evidence is the same attempt, and a
  * method that ended without an answer on unchanged evidence is never dispatched again. New evidence since the last
  * attempt ended is a different state, and the methods start again. Null method: every method is exhausted on this state.
  */
@@ -123,8 +123,13 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 
 /**
  * Every attempt on one link of one opening — this pass's own question key and any other path's question that names
- * the same field (`blocker_key` FIELD:<field>) — and the evidence that link rests on: accepted, live claims from those
- * attempts' research and from the opening's own discovery and deep dive, and the card's evidence for the field.
+ * the same field (`blocker_key` FIELD:<field>) — and the evidence that link rests on: accepted, live claims from the
+ * opening's own discovery and deep dive, and the card's evidence for the field.
+ *
+ * What these attempts themselves found is not in it. The application pass read it and it did not settle the question
+ * (a RESOLVED need is not an attempt here), so it is what an attempt ended with, never a reason to repeat one. Counted,
+ * every finished attempt that filed an accepted claim — a sourced "no cost is published" — changed the evidence state,
+ * the methods started again, and the question was asked DIRECT, OTHER_SOURCES, DIRECT… without end.
  */
 export async function attemptHistory(opportunityId: string, field: string, key: string) {
   const { getDb } = await import('../../db/database.ts');
@@ -143,13 +148,8 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
     const ending = await attemptEnding(n.candidate_id);
     attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
   }
-  const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
   const orchestrations = [opp?.orchestration_id, opp?.validation_orchestration_id].filter((o): o is string => !!o);
-  if (candidates.length) {
-    const rows = await db.all<{ orchestration_id: string | null }>(`SELECT orchestration_id FROM russell_missions WHERE candidate_id IN (${candidates.map(() => '?').join(', ')})`, candidates);
-    for (const r of rows) if (r.orchestration_id) orchestrations.push(r.orchestration_id);
-  }
   const evidence: EvidenceItem[] = orchestrations.length
     ? (
         await db.all<{ id: string; created_at: string }>(

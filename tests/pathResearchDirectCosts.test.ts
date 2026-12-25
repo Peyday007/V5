@@ -12,6 +12,8 @@ import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { createOrchestration } from '../server/repos/research.ts';
+import { createRun } from '../server/repos/runs.ts';
 import { applyResearchAnswers } from '../server/services/cash/answers.ts';
 import { REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, differentMethod, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
@@ -20,6 +22,7 @@ let projectId = '';
 let userId = '';
 let cashModeId = '';
 let missions = 0;
+let claims = 0;
 const HOUR = 60 * 60 * 1000;
 const t0 = Date.parse('2026-12-01T00:00:00.000Z');
 
@@ -44,16 +47,35 @@ const pass = (at: number, ids: string[]) => researchGoalPaths({ reading: reading
 const costNeeds = async (id: string) => (await listNeeds({ projectId })).filter((n) => n.opportunityId === id && n.blockerKey === 'FIELD:directCosts');
 const openCost = async (id: string) => (await costNeeds(id)).filter((n) => n.state === 'OPEN');
 
-/** The need's research as a mission in `state`, last moved at `at`, with no claim the gate accepted. */
-async function researched(needId: string, state: 'DONE' | 'RUNNING', at: number): Promise<void> {
+/** A packet holding one accepted, sourced claim of `claimType`, filed just before `at`. */
+async function packetWith(claimType: string, claim: string, at: number): Promise<string> {
+  const layerId = (await getDb().get<{ id: string }>('SELECT id FROM layers WHERE project_id = ? LIMIT 1', [projectId]))!.id;
+  const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'costs' });
+  const packet = await createOrchestration({ projectId, layerId, runId: run.id, title: 'costs', assignment: 'costs', provider: 'WORKER', autoApprove: false });
+  const id = `clm_cost_${++claims}`;
+  await getDb().run(
+    `INSERT INTO research_claims (id, orchestration_id, pass_key, claim, claim_type, source_url, confidence, contradiction_state, validation_state, sourced, derived, derived_from, accepted, content_hash, created_at)
+     VALUES (?, ?, 'RESEARCH', ?, ?, 'https://example.test/fees', 0.9, 'UNCHALLENGED', 'VALID', 1, 0, '[]', 1, ?, ?)`,
+    [id, packet.id, claim, claimType, `h_${id}`, new Date(at - 1000).toISOString()],
+  );
+  return packet.id;
+}
+
+/** Research that finished with an accepted claim that answers nothing: a sourced statement that no cost is published. */
+async function finishedWithAbsence(needId: string, at: number): Promise<void> {
+  await researched(needId, 'DONE', at, await packetWith('NEGATIVE_EXISTENCE', 'No price for this cost line is published.', at));
+}
+
+/** The need's research as a mission in `state`, last moved at `at`; without a packet, no claim the gate accepted. */
+async function researched(needId: string, state: 'DONE' | 'RUNNING', at: number, packetId: string | null = null): Promise<void> {
   const idea = await createCandidate({ projectId, title: 't', statement: 's' });
   await setNeedCandidate(needId, idea.id);
   const id = `rms_cost_${++missions}`;
   const when = new Date(at).toISOString();
   await getDb().run(
-    `INSERT INTO russell_missions (id, project_id, candidate_id, objective, why_now, state, idempotency_key, created_at, updated_at, completed_at)
-     VALUES (?, ?, ?, 'direct costs', 'the plan needs it', ?, ?, ?, ?, ?)`,
-    [id, projectId, idea.id, state, `key_${id}`, when, when, state === 'DONE' ? when : null],
+    `INSERT INTO russell_missions (id, project_id, candidate_id, orchestration_id, objective, why_now, state, idempotency_key, created_at, updated_at, completed_at)
+     VALUES (?, ?, ?, ?, 'direct costs', 'the plan needs it', ?, ?, ?, ?, ?)`,
+    [id, projectId, idea.id, packetId, state, `key_${id}`, when, when, state === 'DONE' ? when : null],
   );
 }
 
@@ -70,7 +92,9 @@ describe('direct costs whose research finished without settling them (ORIGINATED
       const [need] = await openCost(id);
       expect(need).toBeTruthy();
       first.set(id, need!.id);
-      await researched(need!.id, 'DONE', t0);
+      // One finished with nothing accepted, the other with an accepted claim that answers nothing.
+      if (id === ids[0]) await researched(need!.id, 'DONE', t0);
+      else await finishedWithAbsence(need!.id, t0);
     }
     // The application pass has its turn and nothing supports an answer, so the needs stay open.
     await applyResearchAnswers(projectId);
@@ -121,6 +145,30 @@ describe('direct costs whose research finished without settling them (ORIGINATED
     expect(await methods(id)).toEqual(['DIRECT', 'OTHER_SOURCES', 'COMPARABLES']);
     expect(await pass(at + REASK_AFTER_MS, [id])).toEqual([]);
     expect(await costNeeds(id)).toHaveLength(3);
+  }, 60_000);
+
+  it('is bounded the same way when every finished round files an accepted claim that settles nothing, until new evidence arrives', async () => {
+    const id = await opening('Costs research says nobody publishes');
+    let at = t0;
+    await pass(at, [id]);
+    for (let round = 0; round < 3; round += 1) {
+      const open = await openCost(id);
+      expect(open).toHaveLength(1);
+      await finishedWithAbsence(open[0]!.id, at + HOUR);
+      expect((await applyResearchAnswers(projectId)).applied).toEqual([]);
+      at += REASK_AFTER_MS + 2 * HOUR;
+      await pass(at, [id]);
+    }
+    expect(await methods(id)).toEqual(['DIRECT', 'OTHER_SOURCES', 'COMPARABLES']);
+    // Exhausted, and it stays so on later passes: its own findings are not new evidence.
+    for (let day = 1; day <= 2; day += 1) expect(await pass(at + day * REASK_AFTER_MS, [id])).toEqual([]);
+    expect(await costNeeds(id)).toHaveLength(3);
+
+    // Evidence from elsewhere (the opening's own deep dive) is a new state, and the question is asked again.
+    const dive = await packetWith('SOURCED_FACT', 'The puzzle tool is sold at $5 a month.', at + HOUR);
+    await getDb().run('UPDATE cash_opportunities SET validation_orchestration_id = ? WHERE id = ?', [dive, id]);
+    expect(await pass(at + 3 * REASK_AFTER_MS, [id])).toHaveLength(1);
+    expect((await methods(id)).at(-1)).toBe('DIRECT');
   }, 60_000);
 
   it("asks for the seller's own cost lines, each from whoever charges it, and never reads an unpublished one as zero", async () => {
