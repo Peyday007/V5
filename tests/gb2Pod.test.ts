@@ -66,9 +66,15 @@ describe('the workflow', () => {
     expect(session).not.toMatch(/secrets\.|github\.token/);
     expect(step('V4 passes its own tests before anything is rented')).toContain('--network none');
   });
-  it('deletes the pod whatever happened, and again from a second runner', () => {
-    expect(step('Give the card back')).toMatch(/if: always\(\)[\s\S]*gb2-pod\.ts down/);
-    expect(text).toMatch(/\n {2}handback:[\s\S]*needs: session\n {4}if: always\(\)[\s\S]*gb2-pod\.ts down/);
+  it('always deletes the pod on every rental-capable mode, again from a second runner, without credentials in prepare', () => {
+    const cleanupGuard = "if: ${{ always() && (github.event_name == 'push' || inputs.mode != 'prepare') }}";
+    const primary = step('Give the card back');
+    expect(primary).toContain(cleanupGuard);
+    expect(primary).toContain('gb2-pod.ts down');
+    const backup = text.slice(text.indexOf('\n  handback:'));
+    expect(backup).toContain('needs: session');
+    expect(backup).toContain(cleanupGuard);
+    expect(backup).toContain('gb2-pod.ts down');
   });
   it('runs one at a time and asks for no write permission', () => {
     expect(text).toMatch(/group: gb2-research\n {2}cancel-in-progress: false/);
