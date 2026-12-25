@@ -24,15 +24,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'evaluate (held-out reasoning and real GB2 inputs, ledger untouched) | research (live cycles)'
+        description: 'prepare (CPU + independent evidence review, no GPU) | evaluate (isolated) | research (live cycles)'
         required: true
-        default: evaluate
+        default: prepare
         type: choice
-        options: [evaluate, research]
+        options: [prepare, evaluate, research]
       v4_ref:
         description: 'The V4 branch or commit to run.'
         required: false
-        default: codex/isolated-glass-ball-baseline
+        default: 9778f7634ce583e14699966430c6f154fcb3add6
       recipe:
         description: 'The self-hosted model (server/services/cheap/runpodRestore.ts RECIPES).'
         required: false
@@ -56,7 +56,7 @@ jobs:
     environment: production
     runs-on: ubuntu-latest
     # Add a bounded 15-minute CPU preparation before the existing card lifetime envelope.
-    timeout-minutes: 285
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,6 +88,7 @@ jobs:
       - name: V4 passes its own tests before anything is rented
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s scripts -p test_gb2_review_gate.py -q
           test -f v4/experiments/glass_ball/gpu_session.py || { echo "::error::this V4 revision has no gpu_session.py"; exit 1; }
           mkdir -p "$RUNNER_TEMP/gb2/out" "$RUNNER_TEMP/gb2/prior" "$RUNNER_TEMP/gb2/prepared"
           docker run --rm --network none -v "$PWD/v4:/v4" -w /v4/experiments/glass_ball python:3.12-slim \
@@ -109,7 +110,6 @@ jobs:
           unzip -qo "$RUNNER_TEMP/gb2/prior.zip" -d "$RUNNER_TEMP/gb2/prior"
           ls -l "$RUNNER_TEMP/gb2/prior"
       - name: CPU evidence preparation before any GPU is rented
-        if: steps.request.outputs.mode == 'research' || inputs.mode == 'research'
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -118,13 +118,13 @@ jobs:
           rc=0
           docker run --rm -v "$PWD/v4:/v4:ro" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
             -v "$RUNNER_TEMP/gb2/prepared:/prepared" -w /v4/experiments/glass_ball python:3.12-slim \
-            python3 research_preflight.py --prior /prior --fetch --max-queries 36 --min-prepared 6 --output /prepared/preflight.json || rc=$?
+            python3 research_preflight.py --prior /prior --fetch --max-queries 36 --min-prepared 6 --transport-only --output /prepared/preflight.json || rc=$?
           if [ -s "$RUNNER_TEMP/gb2/prepared/preflight.json" ]; then
           python3 - "$RUNNER_TEMP/gb2/prepared/preflight.json" "$RUNNER_TEMP/gb2/out/preflight-summary.json" <<'PYSUMMARY'
           import json, sys
           with open(sys.argv[1]) as f:
               p=json.load(f)
-          summary={k:p[k] for k in ('protocol','ledger_fingerprint','query_count','attempted_queries','prepared_candidate_count','authority')}
+          summary={k:p[k] for k in ('protocol','ledger_fingerprint','query_count','attempted_queries','prepared_candidate_count','question_screened_candidate_count','decision_evidence_readiness','authority')}
           summary['freshly_retrieved_page_count']=len(p['pages'])
           summary['retrieval_error_count']=len(p['retrieval_errors'])
           with open(sys.argv[2],'w') as f:
@@ -132,7 +132,38 @@ jobs:
           PYSUMMARY
           fi
           exit "$rc"
+      - name: Install the existing independent Claude subscription CLI
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gb2-review-cli"
+          npm install --prefix "$RUNNER_TEMP/gb2-review-cli" @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
+          "$RUNNER_TEMP/gb2-review-cli/node_modules/.bin/claude" --version
+      - name: Independently review the exact GB2 evidence before any rental
+        id: independent
+        timeout-minutes: 15
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Canonical V5 code only. The V4 checkout never receives reviewer
+          # credentials; full source text and raw reviewer output stay private
+          # to this runner, not in this public repository's artifacts.
+          python3 scripts/gb2-review-gate.py review \
+            --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
+            --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json" \
+            --summary "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json" \
+            --cli "$RUNNER_TEMP/gb2-review-cli/node_modules/.bin/claude"
+      - name: Confirm exact authenticated review receipt and prepared bundle
+        id: readiness
+        run: |
+          set -euo pipefail
+          python3 scripts/gb2-review-gate.py assert \
+            --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
+            --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json"
       - name: Rent the card
+        id: rent
+        if: ${{ success() && steps.readiness.outcome == 'success' && (github.event_name == 'push' || inputs.mode != 'prepare') }}
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -147,16 +178,15 @@ jobs:
           # The budget is asked for the longest this run can hold a card: wait, load, use and hand back.
           GB2_MINUTES=$((use + 85)) npx tsx scripts/gb2-pod.ts up
       - name: GB2 uses it
+        if: ${{ success() && steps.rent.outcome == 'success' }}
         env:
           MODE: ${{ steps.request.outputs.mode || inputs.mode }}
         run: |
           set -euo pipefail
           deadline=$(($(date +%s) + GB2_USE_MINUTES * 60))
           args=(--mode "$MODE" --prior /prior --output /out)
-          if [ "$MODE" = research ]; then
-            test -s "$RUNNER_TEMP/gb2/prepared/preflight.json"
-            args+=(--prepared /prepared/preflight.json)
-          fi
+          test -s "$RUNNER_TEMP/gb2/prepared/preflight.json"
+          args+=(--prepared /prepared/preflight.json)
           timeout --signal=TERM --kill-after=60 "$((GB2_USE_MINUTES * 60 + 120))" \
             docker run --rm --name gb2 --env-file "$RUNNER_TEMP/gb2/pod.env" \
               -e GB2_DEADLINE_EPOCH="$deadline" -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
@@ -165,7 +195,7 @@ jobs:
               -w /v4/experiments/glass_ball python:3.12-slim \
               python3 gpu_session.py "${args[@]}"
       - name: Give the card back
-        if: always()
+        if: ${{ always() && (github.event_name == 'push' || inputs.mode != 'prepare') }}
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
         run: |
@@ -190,7 +220,7 @@ jobs:
   handback:
     name: No GB2 card is left billing
     needs: session
-    if: always()
+    if: ${{ always() && (github.event_name == 'push' || inputs.mode != 'prepare') }}
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -206,4 +236,3 @@ jobs:
       - env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
         run: npx tsx scripts/gb2-pod.ts down
-
