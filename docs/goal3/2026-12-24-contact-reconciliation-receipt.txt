@@ -1,0 +1,263 @@
+Exact V5 parent 1fd9cd8707041a79155c2c6c74545be468fc7fc7; controlled tests only, no actual provider calls or DB writes.
+Red:
+The CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.
+
+ RUN  v2.1.9 /workspace/scratch/324b2548410c
+
+ ❯ tests/goal3ProviderReceipt.test.ts (5 tests | 3 failed) 80ms
+   × provider receipt integrity before attribution > does not attach missing-time, missing-scope, or foreign-campaign email receipts to a deal, but retains a diagnostic 24ms
+     → expected "spy" to be called 1 times, but got 2 times
+   × provider receipt integrity before attribution > deduplicates an identical receipt and holds conflicting email identity and unknown auto-reply status 8ms
+     → expected "spy" to be called 1 times, but got 2 times
+   × retains late status readings separately and never turns won or lost labels into acceptance or rejection 18ms
+     → expected [ 'BUYER_REPLIED', …(4) ] to deeply equal [ 'BUYER_REPLIED', …(2) ]
+ ❯ tests/goal3ContactReconciliation.test.ts (5 tests | 5 failed) 78ms
+   × contact feedback reconciliation (controlled local fixtures) > never creates a no-response observation just because a lead-add action is old 27ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      Object {
+        "channel": "email",
+        "evidenceRef": "contact c (lead-added) unanswered after 7 days",
+        "kind": "BUYER_SILENT",
+        "observedAt": "2026-12-24T00:00:00.000Z",
+        "opportunityId": "o",
+        "projectId": "p",
+        "recordedBy": "BRAIN",
+        "requestKey": "silent:c",
+        "source": "BRAIN",
+      },
+    ]
+
+
+Number of calls: 1
+
+   × contact feedback reconciliation (controlled local fixtures) > never learns an old derived silence as verified no-response on a terminated deal 7ms
+     → expected true to be false // Object.is equality
+   × contact feedback reconciliation (controlled local fixtures) > retains legacy silence but a late real reply corrects the current lesson without double-counting 23ms
+     → expected { mechanism: 'OTHER', …(10) } to match object { contacts: 1, answered: 1 }
+(9 matching properties omitted from actual)
+   × contact feedback reconciliation (controlled local fixtures) > holds legacy Instantly won label even when the current card matches the exact outbound offer 9ms
+     → expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      Object {
+        "acceptanceCondition": "accept",
+        "actorRef": "BRAIN",
+        "amountCents": 100,
+        "currency": "USD",
+        "deliverable": "scope",
+        "evidenceKind": "WRITTEN_ACCEPTANCE",
+        "evidenceRef": "instantly:email:em:i_status:4;contact=c (observation won; offer offer)",
+        "observationId": "won",
+        "opportunityId": "o",
+      },
+    ]
+
+
+Number of calls: 1
+
+   × contact feedback reconciliation (controlled local fixtures) > does not treat pooled historical action counts as an eligible economic sample 8ms
+     → expected { OTHER: 1000 } to deeply equal {}
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 8 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3ContactReconciliation.test.ts > contact feedback reconciliation (controlled local fixtures) > never creates a no-response observation just because a lead-add action is old
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      Object {
+        "channel": "email",
+        "evidenceRef": "contact c (lead-added) unanswered after 7 days",
+        "kind": "BUYER_SILENT",
+        "observedAt": "2026-12-24T00:00:00.000Z",
+        "opportunityId": "o",
+        "projectId": "p",
+        "recordedBy": "BRAIN",
+        "requestKey": "silent:c",
+        "source": "BRAIN",
+      },
+    ]
+
+
+Number of calls: 1
+
+ ❯ tests/goal3ContactReconciliation.test.ts:46:38
+     44|     io.opp.state = 'EXECUTING';
+     45|     await advanceJourney('p', new Date('2026-12-24T00:00:00Z'));
+     46|     expect(io.insertObservation).not.toHaveBeenCalled();
+       |                                      ^
+     47|   });
+     48|   it('never learns an old derived silence as verified no-response on a…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/8]⎯
+
+ FAIL  tests/goal3ContactReconciliation.test.ts > contact feedback reconciliation (controlled local fixtures) > never learns an old derived silence as verified no-response on a terminated deal
+AssertionError: expected true to be false // Object.is equality
+
+- Expected
++ Received
+
+- false
++ true
+
+ ❯ tests/goal3ContactReconciliation.test.ts:51:92
+     49|     io.obs.push(observation());
+     50|     await recordOutcomes(io.opp as never, 'USD');
+     51|     expect(io.rows.some(r=>r.kind === 'CONTACT_RESULT' && r.valueText …
+       |                                                                                            ^
+     52|   });
+     53|   it('retains legacy silence but a late real reply corrects the curren…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/8]⎯
+
+ FAIL  tests/goal3ContactReconciliation.test.ts > contact feedback reconciliation (controlled local fixtures) > retains legacy silence but a late real reply corrects the current lesson without double-counting
+AssertionError: expected { mechanism: 'OTHER', …(10) } to match object { contacts: 1, answered: 1 }
+(9 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "answered": 1,
++   "answered": 0,
+    "contacts": 1,
+  }
+
+ ❯ tests/goal3ContactReconciliation.test.ts:60:48
+     58|     expect(io.rows.length).toBe(rowsBefore);
+     59|     expect(io.rows.some(r=>r.id==='old-outcome' && r.valueText==='BUYE…
+     60|     expect((await cashOutcomeLessons('p'))[0]).toMatchObject({contacts…
+       |                                                ^
+     61|     expect(io.rows.some(r=>r.kind==='CONTACT_RESULT' && r.valueText===…
+     62|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/8]⎯
+
+ FAIL  tests/goal3ContactReconciliation.test.ts > contact feedback reconciliation (controlled local fixtures) > holds legacy Instantly won label even when the current card matches the exact outbound offer
+AssertionError: expected "spy" to not be called at all, but actually been called 1 times
+
+Received: 
+
+  1st spy call:
+
+    Array [
+      Object {
+        "acceptanceCondition": "accept",
+        "actorRef": "BRAIN",
+        "amountCents": 100,
+        "currency": "USD",
+        "deliverable": "scope",
+        "evidenceKind": "WRITTEN_ACCEPTANCE",
+        "evidenceRef": "instantly:email:em:i_status:4;contact=c (observation won; offer offer)",
+        "observationId": "won",
+        "opportunityId": "o",
+      },
+    ]
+
+
+Number of calls: 1
+
+ ❯ tests/goal3ContactReconciliation.test.ts:67:73
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/8]⎯
+
+ FAIL  tests/goal3ContactReconciliation.test.ts > contact feedback reconciliation (controlled local fixtures) > does not treat pooled historical action counts as an eligible economic sample
+AssertionError: expected { OTHER: 1000 } to deeply equal {}
+
+- Expected
++ Received
+
+- Object {}
++ Object {
++   "OTHER": 1000,
++ }
+
+ ❯ tests/goal3ContactReconciliation.test.ts:72:43
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/8]⎯
+
+ FAIL  tests/goal3ProviderReceipt.test.ts > provider receipt integrity before attribution > does not attach missing-time, missing-scope, or foreign-campaign email receipts to a deal, but retains a diagnostic
+AssertionError: expected "spy" to be called 1 times, but got 2 times
+ ❯ tests/goal3ProviderReceipt.test.ts:54:23
+     52|     ]) });
+     53|     expect(io.contact).toHaveBeenCalledTimes(1);
+     54|     expect(io.record).toHaveBeenCalledTimes(1);
+       |                       ^
+     55|     expect(io.record.mock.calls.every(([input]) => (input as { observe…
+     56|     expect(io.receipt).toHaveBeenCalledTimes(4);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/8]⎯
+
+ FAIL  tests/goal3ProviderReceipt.test.ts > provider receipt integrity before attribution > deduplicates an identical receipt and holds conflicting email identity and unknown auto-reply status
+AssertionError: expected "spy" to be called 1 times, but got 2 times
+ ❯ tests/goal3ProviderReceipt.test.ts:75:23
+     73|     ]) });
+     74|     expect(io.contact).toHaveBeenCalledTimes(1);
+     75|     expect(io.record).toHaveBeenCalledTimes(1);
+       |                       ^
+     76|     expect(report).toMatchObject({ read: 5, recorded: 1, answers: 0, u…
+     77|       { emailId: 'conflict', reason: 'CONFLICTING_EMAIL_ID' },
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/8]⎯
+
+ FAIL  tests/goal3ProviderReceipt.test.ts > retains late status readings separately and never turns won or lost labels into acceptance or rejection
+AssertionError: expected [ 'BUYER_REPLIED', …(4) ] to deeply equal [ 'BUYER_REPLIED', …(2) ]
+
+- Expected
++ Received
+
+  Array [
+    "BUYER_REPLIED",
+    "BUYER_REPLIED",
++   "BUYER_ACCEPTED",
+    "BUYER_REPLIED",
++   "BUYER_DECLINED",
+  ]
+
+ ❯ tests/goal3ProviderReceipt.test.ts:100:57
+     98|   await syncInstantlyReplies('project-a', { env, fetch: fake([{ ...goo…
+     99|   await syncInstantlyReplies('project-a', { env, fetch: fake([{ ...goo…
+    100|   expect(io.record.mock.calls.map(([row]) => row.kind)).toEqual(['BUYE…
+       |                                                         ^
+    101|   expect(io.receipt.mock.calls.map(([row]) => (row.detail as Record<st…
+    102|   expect(new Set(io.receipt.mock.calls.map(([row]) => row.receiptKey))…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/8]⎯
+
+ Test Files  2 failed (2)
+      Tests  8 failed | 2 passed (10)
+   Start at  21:32:10
+   Duration  2.75s (transform 957ms, setup 0ms, collect 1.30s, tests 158ms, environment 0ms, prepare 261ms)
+
+Green:
+The CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.
+
+ RUN  v2.1.9 /workspace/scratch/324b2548410c
+
+ ✓ tests/goal3ProviderReceipt.test.ts (7 tests) 85ms
+ ✓ tests/goal3ContactReconciliation.test.ts (6 tests) 15ms
+ ✓ tests/goal3ObservationBinding.test.ts (8 tests) 33ms
+ ✓ tests/goal3ReceiptRepository.test.ts (1 test) 2ms
+
+ Test Files  4 passed (4)
+      Tests  22 passed (22)
+   Start at  21:34:46
+   Duration  3.33s (transform 1.69s, setup 0ms, collect 2.05s, tests 135ms, environment 0ms, prepare 394ms)
+
+Strict pure module tsc stdout:
+SQLite statement control: 3 writes: insert=1, identical retry=0, changed reading=1; two retained unassigned rows

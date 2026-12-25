@@ -6,12 +6,13 @@ import { syncInstantlyReplies } from '../server/services/cash/providers/instantl
 import type { FetchLike } from '../server/services/cash/providers/http.ts';
 const io = vi.hoisted(() => ({
   record: vi.fn(async (input: Record<string, unknown>): Promise<{ ok: boolean; message: string; value: Record<string, unknown> }> => ({ ok: true, message: 'Recorded.', value: { ...input, projectId: 'project-a', recordedBy: input.actorRef } })),
+  receipt: vi.fn(async (_input: Record<string, unknown>) => true),
   contact: vi.fn(async () => ({ id: 'contact-a', opportunityId: 'deal-a' })),
 }));
 vi.mock('../server/repos/cashActions.ts', () => ({ contactByReference: io.contact }));
 vi.mock('../server/services/cash/journey/deal.ts', () => ({ recordObservation: io.record }));
 vi.mock('../server/services/cash/authority.ts', () => ({ BRAIN_PRINCIPAL: 'BRAIN', AUTHORITY_DECISION_KIND: 'test', decideAction: () => { throw Error('effect not permitted'); }, recordEffectReceipt: () => { throw Error('effect not permitted'); } }));
-vi.mock('../server/repos/cashMode.ts', () => ({ cashEventsOfKind: () => { throw Error('database not available'); }, cashEventsOfKindInProject: () => { throw Error('database not available'); } }));
+vi.mock('../server/repos/cashMode.ts', () => ({ recordCashEvidenceEventOnce: io.receipt, cashEventsOfKind: () => { throw Error('database not available'); }, cashEventsOfKindInProject: () => { throw Error('database not available'); } }));
 const campaign = '22222222-3333-4444-5555-666666666666';
 const env = { BRAIN_MESSAGING_PROVIDER: 'instantly', INSTANTLY_API_KEY: 'instantly_test_key_goal3_receipt' } as NodeJS.ProcessEnv;
 const good = { id: 'em-good', campaign_id: campaign, lead_id: 'lead-a', ue_type: 2, is_auto_reply: 0, timestamp_email: '2026-11-12T10:00:00.000Z', i_status: 4 };
@@ -42,6 +43,7 @@ describe('provider receipt integrity before attribution', () => {
   });
   it('does not attach missing-time, missing-scope, or foreign-campaign email receipts to a deal, but retains a diagnostic', async () => {
     io.record.mockClear(); io.contact.mockClear();
+    io.receipt.mockClear();
     const report = await syncInstantlyReplies('project-a', { env, fetch: fake([
       { ...good, id: 'em-no-time', timestamp_email: undefined },
       { ...good, id: 'em-no-campaign', campaign_id: undefined },
@@ -49,9 +51,11 @@ describe('provider receipt integrity before attribution', () => {
       good,
     ]) });
     expect(io.contact).toHaveBeenCalledTimes(1);
-    expect(io.record).toHaveBeenCalledTimes(2);
+    expect(io.record).toHaveBeenCalledTimes(1);
     expect(io.record.mock.calls.every(([input]) => (input as { observedAt?: string }).observedAt === good.timestamp_email)).toBe(true);
-    expect(report).toMatchObject({ read: 4, recorded: 1, answers: 1, unmatched: 3, unattributed: [
+    expect(io.receipt).toHaveBeenCalledTimes(4);
+    expect(io.receipt.mock.calls.map(([row]) => (row.detail as Record<string, unknown>).interestStatus)).toEqual([4,4,4,4]);
+    expect(report).toMatchObject({ read: 4, recorded: 1, answers: 0, unmatched: 3, unattributed: [
       { emailId: 'em-no-time', reason: 'MISSING_OR_INVALID_EVENT_TIME' },
       { emailId: 'em-no-campaign', reason: 'UNVERIFIED_CAMPAIGN' },
       { emailId: 'em-other', reason: 'UNVERIFIED_CAMPAIGN' },
@@ -68,8 +72,8 @@ describe('provider receipt integrity before attribution', () => {
       { ...good, id: 'invalid-hour', timestamp_email: '2026-11-12T24:00:00.000Z' },
     ]) });
     expect(io.contact).toHaveBeenCalledTimes(1);
-    expect(io.record).toHaveBeenCalledTimes(2);
-    expect(report).toMatchObject({ read: 5, recorded: 1, answers: 1, unmatched: 4, unattributed: [
+    expect(io.record).toHaveBeenCalledTimes(1);
+    expect(report).toMatchObject({ read: 5, recorded: 1, answers: 0, unmatched: 4, unattributed: [
       { emailId: 'conflict', reason: 'CONFLICTING_EMAIL_ID' },
       { emailId: 'unknown-auto', reason: 'UNVERIFIED_REPLY_TYPE' },
       { emailId: 'invalid-calendar', reason: 'MISSING_OR_INVALID_EVENT_TIME' },
@@ -86,4 +90,33 @@ describe('provider receipt integrity before attribution', () => {
     expect(io.record).toHaveBeenCalledTimes(1);
     expect(report).toMatchObject({ recorded: 0, answers: 0, unmatched: 1, unattributed: [{ emailId: 'em-good', reason: 'OBSERVATION_BINDING_CONFLICT' }] });
   });
+});
+
+it('retains late status readings separately and never turns won or lost labels into acceptance or rejection', async () => {
+  io.record.mockClear(); io.receipt.mockClear();
+  await syncInstantlyReplies('project-a', { env, fetch: fake([{ ...good, i_status: 1 }]) });
+  await syncInstantlyReplies('project-a', { env, fetch: fake([{ ...good, i_status: 4 }]) });
+  await syncInstantlyReplies('project-a', { env, fetch: fake([{ ...good, i_status: -3 }]) });
+  expect(io.record.mock.calls.map(([row]) => row.kind)).toEqual(['BUYER_REPLIED','BUYER_REPLIED','BUYER_REPLIED']);
+  expect(io.receipt.mock.calls.map(([row]) => (row.detail as Record<string, unknown>).interestStatus)).toEqual([1,4,-3]);
+  expect(new Set(io.receipt.mock.calls.map(([row]) => row.receiptKey)).size).toBe(3);
+});
+it('retains both conflicting identity variants and their canonical replay identity', async () => {
+  const a = { ...good, id:'conflicted', lead_id:'lead-a' };
+  const b = { ...good, id:'conflicted', lead_id:'lead-b' };
+  io.receipt.mockClear(); io.record.mockClear();
+  await syncInstantlyReplies('project-a',{env,fetch:fake([a,b])});
+  await syncInstantlyReplies('project-a',{env,fetch:fake([b,a])});
+  expect(io.record).not.toHaveBeenCalled();
+  const [first,second] = io.receipt.mock.calls.map(([r]) => r);
+  expect(first!.receiptKey).toBe(second!.receiptKey);
+  expect((first!.detail as any).receiptVariants.map((v: any)=> v.leadId)).toEqual(['lead-a','lead-b']);
+});
+it('records unresolved attribution separately without guessing a buyer or creating an observation', async () => {
+  io.receipt.mockClear(); io.record.mockClear();
+  io.contact.mockResolvedValueOnce(null as never);
+  const report = await syncInstantlyReplies('project-a',{env,fetch:fake([good])});
+  expect(io.record).not.toHaveBeenCalled();
+  expect(report.unattributed).toEqual([{emailId:good.id,campaignId:campaign,reason:'NO_MATCHED_CONTACT'}]);
+  expect(io.receipt.mock.calls.map(([r])=>r.kind)).toEqual(['CASH_PROVIDER_REPLY_RECEIPT','CASH_PROVIDER_REPLY_ATTRIBUTION']);
 });

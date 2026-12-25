@@ -1,9 +1,5 @@
-/**
- * LIFE-29-1 repair: a buyer's answer that Instantly itself states becomes the
- * observation that can stand behind an agreement. Won is BUYER_ACCEPTED, not
- * interested / lost is BUYER_DECLINED, anything else stays a plain reply, and
- * nothing is read from the words of the reply.
- */
+/** A provider's mutable unibox label remains source evidence, never a
+ * written acceptance or rejection of a particular offer. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -12,6 +8,7 @@ import { capture } from '../server/services/cash/opportunities.ts';
 import { actionsFor, recordAction } from '../server/repos/cashActions.ts';
 import { createAuthority } from '../server/repos/cashAuthority.ts';
 import { ALWAYS_PROHIBITED_COMMERCIAL, COMMERCIAL_ACTIONS } from '../server/services/cash/authority.ts';
+import { cashEventsOfKindInProject } from '../server/repos/cashMode.ts';
 import { observationsFor } from '../server/repos/cashJourney.ts';
 import { BRAIN_CAMPAIGN_NAME, answerFromInterestStatus } from '../server/services/cash/providers/instantly.ts';
 import { syncInstantlyReplies } from '../server/services/cash/providers/instantlySync.ts';
@@ -51,28 +48,23 @@ beforeEach(async () => {
 
 const reply = (id: string, extra: Record<string, unknown> = {}) => ({ id, lead_id: 'lead_7', campaign_id: CAMPAIGN, ue_type: 2, is_auto_reply: 0, timestamp_email: '2026-11-12T10:00:00.000Z', ...extra });
 
-describe('the provider-stated answer', () => {
-  it('reads only won as accepted and only not-interested or lost as declined', () => {
-    expect(answerFromInterestStatus(4)).toBe('BUYER_ACCEPTED');
-    expect(answerFromInterestStatus(-1)).toBe('BUYER_DECLINED');
-    expect(answerFromInterestStatus(-3)).toBe('BUYER_DECLINED');
-    for (const status of [null, 0, 1, 2, 3, -2]) expect(answerFromInterestStatus(status)).toBeNull();
+describe('provider interest is not contractual acceptance', () => {
+  it('never maps mailbox labels to buyer acceptance or rejection', () => {
+    for (const status of [4, -1, -3, null, 0, 1, 2, 3, -2]) expect(answerFromInterestStatus(status)).toBeNull();
   });
-});
 
-describe('syncInstantlyReplies records the answer Instantly states', () => {
-  it('a won reply is BUYER_ACCEPTED from the provider, once, keyed by its email id; a later pass adds nothing', async () => {
+  it('retains a won receipt once without minting an acceptance; a second pass adds nothing', async () => {
     const f = fake([reply('em_won', { i_status: 4 })]);
     const first = await syncInstantlyReplies(projectId, { fetch: f.fetchImpl, env: ENV });
-    expect(first).toMatchObject({ read: 1, recorded: 1, answers: 1, skipped: null });
+    expect(first).toMatchObject({ read: 1, recorded: 1, answers: 0, skipped: null });
     const observed = await observationsFor(opportunityId);
-    const accepted = observed.filter((o) => o.kind === 'BUYER_ACCEPTED');
-    expect(accepted).toHaveLength(1);
-    expect(accepted[0]).toMatchObject({ source: 'PROVIDER', evidenceRef: expect.stringMatching(/^instantly:email:em_won:i_status:4;contact=cac_/), amountCents: null });
-    expect(observed.filter((o) => o.kind === 'BUYER_REPLIED')).toHaveLength(1);
+    expect(observed.map((o) => o.kind)).toEqual(['BUYER_REPLIED']);
     const second = await syncInstantlyReplies(projectId, { fetch: f.fetchImpl, env: ENV });
     expect(second).toMatchObject({ recorded: 0, answers: 0 });
-    expect((await observationsFor(opportunityId)).filter((o) => o.kind === 'BUYER_ACCEPTED')).toHaveLength(1);
+    expect(await observationsFor(opportunityId)).toHaveLength(1);
+    const receipts = await cashEventsOfKindInProject(projectId, 'CASH_PROVIDER_REPLY_RECEIPT');
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]!.detail).toMatchObject({ emailId: 'em_won', interestStatus: 4 });
     expect(f.methods.every((m) => m === 'GET')).toBe(true);
   });
 
@@ -84,9 +76,9 @@ describe('syncInstantlyReplies records the answer Instantly states', () => {
       confirmedBy: 'BRAIN', requestKey: `another:${opportunityId}`,
     });
     const synced = await syncInstantlyReplies(projectId, { fetch: fake([reply('em_ambiguous', { i_status: 4 })]).fetchImpl, env: ENV });
-    expect(synced).toMatchObject({ read: 1, recorded: 1, answers: 1, unmatched: 1 });
+    expect(synced).toMatchObject({ read: 1, recorded: 1, answers: 0, unmatched: 1 });
     const retained = await observationsFor(opportunityId);
-    expect(retained).toHaveLength(2);
+    expect(retained).toHaveLength(1);
     expect(retained.every((one) => one.evidenceRef.endsWith(';contact=ambiguous'))).toBe(true);
   });
 
@@ -94,8 +86,11 @@ describe('syncInstantlyReplies records the answer Instantly states', () => {
     await syncInstantlyReplies(projectId, { fetch: fake([reply('em_late')]).fetchImpl, env: ENV });
     expect((await observationsFor(opportunityId)).map((o) => o.kind)).toEqual(['BUYER_REPLIED']);
     const later = await syncInstantlyReplies(projectId, { fetch: fake([reply('em_late', { i_status: -1 })]).fetchImpl, env: ENV });
-    expect(later).toMatchObject({ recorded: 0, answers: 1 });
-    expect((await observationsFor(opportunityId)).map((o) => o.kind).sort()).toEqual(['BUYER_DECLINED', 'BUYER_REPLIED']);
+    expect(later).toMatchObject({ recorded: 0, answers: 0 });
+    expect((await observationsFor(opportunityId)).map((o) => o.kind)).toEqual(['BUYER_REPLIED']);
+    const receipts = await cashEventsOfKindInProject(projectId, 'CASH_PROVIDER_REPLY_RECEIPT');
+    expect(receipts).toHaveLength(2);
+    expect(receipts.map((r) => r.detail.interestStatus)).toEqual(expect.arrayContaining([null, -1]));
   });
 
   it('a reply with no answer stated stays BUYER_REPLIED, interest is not acceptance, and auto-replies are still skipped', async () => {

@@ -12,18 +12,19 @@
  *   - `cashOutcomeLessons` groups them on the read path by mechanism and
  *     channel with the sample size beside every figure. One result is reported
  *     as one result — `anecdote: true` below `LESSON_MIN_SAMPLE` — and a lesson
- *     informs the ranking as a late tie-break only, never a gate, because one
- *     buyer who did not answer is not a market that does not buy.
+ *     remains descriptive context. Until there is a mature, eligible unique
+ *     cohort, action counts do not supply an economic sample or a rate.
  */
+import { createHash } from 'node:crypto';
 import { actionsFor } from '../../../repos/cashActions.ts';
-import { insertOutcome, outcomesFor } from '../../../repos/cashJourney.ts';
+import { insertOutcome, observationsFor, outcomesFor } from '../../../repos/cashJourney.ts';
 import { listMoneyEntries } from '../../../repos/cashLedger.ts';
 import { dealPosition } from './position.ts';
 import { contactOfferVersions } from '../effects.ts';
 import { composeBuyerMessage } from '../outreach.ts';
 import { offerVersion } from '../perform.ts';
 import type { CashOpportunity } from '../../../domain/types.ts';
-import { agreementAnswering, observationContact, observationMayAnswer, type CashOutcome, type OutcomeKind } from '../../../domain/cashJourney.ts';
+import { isProviderInterestLabel, observationContact, type CashObservation, type CashOutcome, type OutcomeKind } from '../../../domain/cashJourney.ts';
 import { asReason, reasonBinds, reasonClass, type GoalConditions, type OutcomeReason } from '../../../domain/cashOutcomeReasons.ts';
 
 /** Below this many observations a figure is an anecdote, and says so. */
@@ -45,6 +46,27 @@ const TERMINAL = new Set(['COLLECTED', 'DECLINED', 'ARCHIVED']);
 
 function ms(from: string, to: string): number {
   return Math.max(0, new Date(to).getTime() - new Date(from).getTime());
+}
+
+type ContactResult = { kind: 'BUYER_REPLIED' | 'CONTACT_UNDELIVERABLE'; evidence: string[] };
+
+/** The current contact reading from immutable observations, not the first
+ * outcome the journey happened to write. A reply/decline/counter/acceptance is
+ * a response signal only, not agreement or payment. Legacy silence and
+ * mutable mailbox labels do not establish either exposure or response. A
+ * delivery failure conflicting with a response on the same action remains
+ * unresolved. This is still an ACTION-level diagnostic, not a buyer cohort.
+ */
+function contactResult<C extends { id: string; createdAt: string }>(
+  contact: C, contacts: readonly C[], observations: readonly CashObservation[],
+): ContactResult | null {
+  const bound = observations.filter((one) =>
+    one.kind !== 'BUYER_SILENT' && !isProviderInterestLabel(one)
+    && observationContact(one, contacts)?.id === contact.id);
+  const failure = bound.some((one) => one.kind === 'CONTACT_UNDELIVERABLE');
+  const reply = bound.some((one) => ['BUYER_REPLIED','BUYER_ACCEPTED','BUYER_COUNTERED','BUYER_DECLINED'].includes(one.kind));
+  if (failure === reply) return null; // neither, or contradictory
+  return { kind: failure ? 'CONTACT_UNDELIVERABLE' : 'BUYER_REPLIED', evidence: [...new Set(bound.map((o) => o.id))].sort() };
 }
 
 export async function recordOutcomes(opportunity: CashOpportunity, currency: string): Promise<number> {
@@ -80,39 +102,16 @@ export async function recordOutcomes(opportunity: CashOpportunity, currency: str
   };
   const ended = TERMINAL.has(opportunity.state);
 
-  /*
-   * What each contact produced, written once and only from terminal evidence:
-   * a reply (or the channel refusing) is final for that contact; silence is
-   * not, because a buyer can answer late — so silence is learned only once the
-   * deal moved on without a reply (it ended, or an agreement came from
-   * elsewhere). A late reply therefore never contradicts a silence already
-   * learned.
-   */
+  // A late reply can correct an old inferred silence. Append a versioned,
+  // deterministic receipt-based reading; never replace old rows or insert an
+  // inferred response from contact age. Consumers reconcile against the
+  // underlying observations, so stale historical results are never authoritative.
   for (const contact of contacts) {
-    const answered = position.observations.find(
-      (one) =>
-        one.kind !== 'BUYER_SILENT' && observationContact(one, contacts)?.id === contact.id,
-    );
-    const silence = position.observations.find(
-      (one) => one.kind === 'BUYER_SILENT' && observationContact(one, contacts)?.id === contact.id,
-    );
-    // An agreement recorded after the contact is the buyer's answer whether or
-    // not anybody also recorded their reply as an observation: a buyer who
-    // signed is never learned as silent.
-    const agreedAfter = agreementAnswering(contact, contacts, position.agreements, silence?.observedAt ?? null, position.observations);
-    if (answered) {
-      await write('CONTACT_RESULT', contact.id, { text: answered.kind }, `action ${contact.id}; observation ${answered.id}`);
-    } else if (agreedAfter) {
-      await write('CONTACT_RESULT', contact.id, { text: 'BUYER_ACCEPTED' }, `action ${contact.id}; agreement ${agreedAfter.id}`);
-    } else if (silence && (ended || position.agreements.length > 0) && !position.observations.some(
-      (one) => one.kind !== 'BUYER_SILENT' && observationMayAnswer(one, contact, contacts),
-    )) {
-      await write(
-        'CONTACT_RESULT',
-        contact.id,
-        { text: 'BUYER_SILENT' },
-        `action ${contact.id}; observation ${silence.id}; no reply before the deal moved on`,
-      );
+    const reading = contactResult(contact, contacts, position.observations);
+    if (reading) {
+      const digest = createHash('sha256').update(JSON.stringify([reading.kind, reading.evidence])).digest('hex');
+      await write('CONTACT_RESULT', `reconciled-v1:${digest}:${contact.id}`, { text: reading.kind },
+        `action ${contact.id}; observations ${reading.evidence.join(', ')}; scoped contact signal, not conversion`);
     }
     // What was offered is the price in the words that reached the buyer, not
     // the card's price today. It is learned only when the card still composes
@@ -251,6 +250,15 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     const key = `${row.mechanism ?? ''}\u0000${row.channel ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
+  const observedContacts = new Map<string, { actionIds: Set<string>; answers: Set<string> }>();
+  for (const opportunityId of new Set(rows.filter((row) => row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE').map((row) => row.opportunityId))) {
+    const contacts = (await actionsFor(opportunityId)).filter((a) => a.projectId === projectId && a.opportunityId === opportunityId && a.action === 'CONTACT_BUYER');
+    const observations = (await observationsFor(opportunityId)).filter((o) => o.projectId === projectId && o.opportunityId === opportunityId);
+    observedContacts.set(opportunityId, {
+      actionIds: new Set(contacts.map((c) => c.id)),
+      answers: new Set(contacts.filter((c) => contactResult(c, contacts, observations)?.kind === 'BUYER_REPLIED').map((c) => c.id)),
+    });
+  }
   const out: CashLesson[] = [];
   for (const items of groups.values()) {
     // Money figures can be re-read after a deal ends; the latest row per deal
@@ -281,15 +289,25 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       failures.set(reason, (failures.get(reason) ?? 0) + 1);
     }
     const completed = of('REALIZED_CONTRIBUTION');
-    // One contact is one action, whichever of its two readings exists.
-    const contacts = new Set(
-      [...contactRows, ...of('OFFERED_PRICE')].map((one) => one.requestKey.split(':').at(-1)),
-    ).size;
+    // Historic result/price rows identify activity, not exposed unique buyers.
+    // Deduplicate by deal + contact and recompute actual response diagnostics
+    // from current observations so late receipts supersede stale silence.
+    const contactKeys = new Set<string>();
+    const answerKeys = new Set<string>();
+    for (const row of [...contactRows, ...of('OFFERED_PRICE')]) {
+      const id = row.requestKey.split(':').at(-1) ?? '';
+      const current = observedContacts.get(row.opportunityId);
+      if (!current?.actionIds.has(id)) continue;
+      const key = JSON.stringify([row.opportunityId, id]);
+      contactKeys.add(key);
+      if (current.answers.has(id)) answerKeys.add(key);
+    }
+    const contacts = contactKeys.size;
     out.push({
       mechanism: items[0]!.mechanism,
       channel: items[0]!.channel,
       contacts,
-      answered: contactRows.filter((one) => one.valueText !== 'BUYER_SILENT' && one.valueText !== 'CONTACT_UNDELIVERABLE').length,
+      answered: answerKeys.size,
       agreements: of('ACCEPTED_PRICE').length,
       medianTimeToAgreementMs: median(of('TIME_TO_AGREEMENT').map((one) => one.valueMs ?? 0)),
       medianAcceptedOverOfferedBp: median(ratios),
@@ -302,30 +320,14 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
   return out.sort((a, b) => b.contacts - a.contacts || String(a.mechanism).localeCompare(String(b.mechanism)));
 }
 
-/**
- * The measured reading the ranking may use: realized contribution per contact
- * for a mechanism, only where enough contacts stand behind it. Absent otherwise
- * — an unmeasured mechanism is unknown, and an unknown never helps (§30).
+/** Legacy pooled action counts are not an eligible, mature buyer denominator.
+ * Preserve the descriptive lessons and their money rows, but withhold
+ * contribution per contact from ranking until a scope-bound cohort exists.
+ * Having three ended deals and three separate contact actions is not proof
+ * they are comparable draws (or even the same contacts).
  */
-export function measuredByMechanism(lessons: CashLesson[]): Record<string, number> {
-  const totals = new Map<string, { contacts: number; ended: number; contribution: number }>();
-  for (const lesson of lessons) {
-    if (!lesson.mechanism) continue;
-    const seen = totals.get(lesson.mechanism) ?? { contacts: 0, ended: 0, contribution: 0 };
-    seen.contacts += lesson.contacts;
-    seen.ended += lesson.completed;
-    seen.contribution += lesson.realizedContributionCents;
-    totals.set(lesson.mechanism, seen);
-  }
-  const out: Record<string, number> = {};
-  for (const [mechanism, seen] of totals) {
-    // Both halves of the ratio need a sample: three contacts over one finished
-    // deal is one deal's money spread thin, and reads like a rate it is not.
-    if (seen.contacts >= LESSON_MIN_SAMPLE && seen.ended >= LESSON_MIN_SAMPLE) {
-      out[mechanism] = Math.round(seen.contribution / seen.contacts);
-    }
-  }
-  return out;
+export function measuredByMechanism(_lessons: CashLesson[]): Record<string, number> {
+  return {};
 }
 
 

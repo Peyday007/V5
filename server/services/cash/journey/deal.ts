@@ -35,6 +35,7 @@ import {
   AGREEMENT_EVIDENCE_KINDS,
   OBSERVATION_KINDS,
   isOneOf,
+  isProviderInterestLabel,
   type AgreementEvidenceKind,
   type CashAgreement,
   type CashObservation,
@@ -65,8 +66,8 @@ function required(value: unknown, label: string): string | null {
 /**
  * Something the buyer or the world said about this deal, kept as evidence.
  *
- * `BUYER_SILENT` is refused here: silence is derived by the tick from a
- * contact and the absence of a reply, never asserted.
+ * `BUYER_SILENT` is retained as historical vocabulary only; absent verified
+ * exposure and a completed measurement window it is not an observed result.
  */
 export async function recordObservation(input: {
   opportunityId: string;
@@ -85,8 +86,8 @@ export async function recordObservation(input: {
   if (!isOneOf(OBSERVATION_KINDS, input.kind)) {
     return refuse(`"${input.kind}" is not an observation Brain records. It records one of: ${OBSERVATION_KINDS.join(', ')}.`);
   }
-  if (input.kind === 'BUYER_SILENT' && input.source !== 'BRAIN') {
-    return refuse('Silence is derived by Brain from a contact with no reply; it is not recorded by hand.');
+  if (input.kind === 'BUYER_SILENT') {
+    return refuse('Silence requires a verified delivery and a completed measurement window; a contact action or absence of a reply is not evidence of either.');
   }
   const missing = required(input.evidenceRef, 'A reference somebody can check (a message id, a document, a provider record)');
   if (missing) return refuse(missing);
@@ -230,6 +231,7 @@ export async function recordAgreement(input: {
   if (input.observationId) {
     const seen = await getObservation(input.observationId);
     if (!seen || seen.opportunityId !== opportunity.id) return refuse('No observation with that id on this piece.');
+    if (isProviderInterestLabel(seen)) return refuse('A mutable provider status label is not evidence that the buyer accepted this offer. Cite the actual agreement.');
     if (seen.kind !== 'BUYER_ACCEPTED' && seen.kind !== 'BUYER_COUNTERED') {
       return refuse('Only an acceptance or a counter-offer can stand behind an agreement; a reply is not one.');
     }

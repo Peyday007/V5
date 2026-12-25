@@ -10,40 +10,34 @@
  * Each becomes one
  * `BUYER_REPLIED` observation from the PROVIDER, keyed by the email id, so a
  * second pass records nothing twice. Auto-replies (out-of-office) are not a
- * buyer's answer and are skipped. `journey/learning.ts` turns these into the
- * measured reply rates the plan's quant engine uses in place of a sweep.
- *
- * A reply is also an answer when — and only when — Instantly states one: its
- * interest status on the email (`answerFromInterestStatus`) reads won, which
- * is a `BUYER_ACCEPTED`, or not interested / lost, which is a `BUYER_DECLINED`.
- * That is the provider's record, set in the unibox, never a reading of the
- * reply's words (§8). Each answer is one more PROVIDER observation keyed by the
- * email id and the kind, so a status set after the reply was first read is
- * still recorded on a later pass, and none is recorded twice. Instantly has no
- * counter-offer status, so a counter (which must carry the buyer's amount) is
- * never recorded from here.
+ * buyer's answer and are skipped. A provider's mutable mailbox label (even
+ * won/lost) is NOT a written acceptance or rejection of this offer. Keep
+ * status readings and unattributed receipts in the existing cash event
+ * history, separate from the contact-bound reply and any actual agreement.
+ * Never infer delivery/exposure or paid conversion from campaign activity.
  *
  * Read-only toward Instantly: nothing is sent, marked or moved there.
  */
 import { contactEvidenceRef } from '../../../domain/cashJourney.ts';
+import { recordCashEvidenceEventOnce } from '../../../repos/cashMode.ts';
 import { contactByReference } from '../../../repos/cashActions.ts';
 import { recordObservation } from '../journey/deal.ts';
 import { messagingConfig } from './config.ts';
-import { answerFromInterestStatus, ensureBrainCampaign, readInstantlyReplies } from './instantly.ts';
+import { ensureBrainCampaign, readInstantlyReplies } from './instantly.ts';
 import type { FetchLike } from './http.ts';
 
 export interface ReplySyncReport {
   /** Distinct provider email IDs read on this pass, not raw page rows. */
   read: number;
   recorded: number;
-  /** Buyer answers the provider stated (accepted or declined), newly recorded on this pass. */
+  /** No accepted/declined buyer observations are minted from provider labels. Kept for report compatibility. */
   answers: number;
   /** No exact matched contact (possibly a known deal with multiple contacts). */
   unmatched: number;
   autoReplies: number;
   /** Observed email IDs whose source scope or occurrence time cannot bind an
    * observation. Return diagnostics without assigning a guessed buyer/deal. */
-  unattributed: { emailId: string; campaignId: string | null; reason: 'UNVERIFIED_CAMPAIGN' | 'MISSING_OR_INVALID_EVENT_TIME' | 'CONFLICTING_EMAIL_ID' | 'UNVERIFIED_REPLY_TYPE' | 'OBSERVATION_BINDING_CONFLICT' | 'OBSERVATION_REFUSED' }[];
+  unattributed: { emailId: string; campaignId: string | null; reason: 'UNVERIFIED_CAMPAIGN' | 'MISSING_OR_INVALID_EVENT_TIME' | 'CONFLICTING_EMAIL_ID' | 'UNVERIFIED_REPLY_TYPE' | 'NO_MATCHED_CONTACT' | 'AMBIGUOUS_CONTACT' | 'OBSERVATION_BINDING_CONFLICT' | 'OBSERVATION_REFUSED' }[];
   skipped: string | null;
 }
 
@@ -71,6 +65,21 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
       : reply.campaignId !== campaign.id ? 'UNVERIFIED_CAMPAIGN'
       : reply.at === null ? 'MISSING_OR_INVALID_EVENT_TIME'
       : reply.autoReply === null ? 'UNVERIFIED_REPLY_TYPE' : null;
+    // Persist a scoped *reading*, before attribution. Even a defect, an auto
+    // reply or an unmatched lead remains auditable. Do not store addresses,
+    // contents or provider credentials. Status changes are separate readings,
+    // not backdated buyer answers; identical replays are one event.
+    const detail = {
+      provider: 'instantly', emailId: reply.emailId, requestedCampaignId: campaign.id,
+      campaignId: reply.campaignId, leadId: reply.leadId, eventAt: reply.at,
+      autoReply: reply.autoReply, interestStatus: reply.interestStatus,
+      receiptConflict: reply.receiptConflict === true, receiptVariants: reply.receiptVariants ?? [], defect,
+    };
+    await recordCashEvidenceEventOnce({
+      projectId, kind: 'CASH_PROVIDER_REPLY_RECEIPT', actorRef: 'BRAIN',
+      summary: 'Instantly reply metadata reading; not an agreement, delivery or cohort observation.',
+      receiptKey: JSON.stringify(detail), detail,
+    });
     if (defect) {
       report.unmatched += 1;
       report.unattributed.push({ emailId: reply.emailId, campaignId: reply.campaignId, reason: defect });
@@ -85,11 +94,24 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
       continue;
     }
     const contact = reply.leadId ? await contactByReference(projectId, reply.leadId) : null;
+    const retainAttribution = async (reason: 'NO_MATCHED_CONTACT' | 'AMBIGUOUS_CONTACT' | 'OBSERVATION_BINDING_CONFLICT' | 'OBSERVATION_REFUSED') => {
+      report.unattributed.push({ emailId: reply.emailId, campaignId: reply.campaignId, reason });
+      const attribution = { ...detail, reason, candidateOpportunityId: contact?.opportunityId ?? null, candidateContactId: contact?.id ?? null };
+      await recordCashEvidenceEventOnce({
+        projectId, kind: 'CASH_PROVIDER_REPLY_ATTRIBUTION', actorRef: 'BRAIN',
+        summary: 'Reply attribution unresolved; preserve source history without guessing offer or buyer.',
+        receiptKey: JSON.stringify(attribution), detail: attribution,
+      });
+    };
     if (!contact) {
       report.unmatched += 1;
+      await retainAttribution('NO_MATCHED_CONTACT');
       continue;
     }
-    if (!contact.id) report.unmatched += 1; // Deal known, exact contact still unresolved.
+    if (!contact.id) {
+      report.unmatched += 1;
+      await retainAttribution('AMBIGUOUS_CONTACT');
+    } // Deal known, exact contact still unresolved.
     const contactId = contact.id ?? 'ambiguous';
     const evidenceRef = contactEvidenceRef(`instantly:email:${reply.emailId}`, contactId);
     const requestKey = `observation:instantly:${reply.emailId}`;
@@ -105,33 +127,19 @@ export async function syncInstantlyReplies(projectId: string, options: { fetch?:
       requestKey,
     });
     // Idempotent insertion can return an earlier row under the same project
-    // key. A later changed lead/contact must not create a fresh ACCEPTED row
-    // against a different deal when the generic reply was not bound to it.
+    // key. A later changed lead/contact must not be silently reattributed
+    // to a different deal when the generic reply was not bound to it.
     const held = written.ok ? written.value : null;
     if (!held || held.projectId !== projectId || held.opportunityId !== contact.opportunityId
       || held.kind !== 'BUYER_REPLIED' || held.source !== 'PROVIDER' || held.recordedBy !== 'BRAIN'
       || held.requestKey !== requestKey || held.evidenceRef !== evidenceRef
       || Date.parse(held.observedAt) !== Date.parse(observedAt)) {
       if (contact.id) report.unmatched += 1;
-      report.unattributed.push({ emailId: reply.emailId, campaignId: reply.campaignId, reason: written.ok ? 'OBSERVATION_BINDING_CONFLICT' : 'OBSERVATION_REFUSED' });
+      await retainAttribution(written.ok ? 'OBSERVATION_BINDING_CONFLICT' : 'OBSERVATION_REFUSED');
       continue;
     }
     if (written.ok && written.message === 'Recorded.') report.recorded += 1;
-    const answer = answerFromInterestStatus(reply.interestStatus);
-    if (answer) {
-      const answered = await recordObservation({
-        opportunityId: contact.opportunityId,
-        kind: answer,
-        source: 'PROVIDER',
-        evidenceRef: contactEvidenceRef(`instantly:email:${reply.emailId}:i_status:${reply.interestStatus}`, contactId),
-        channel: 'email (Instantly)',
-        observedAt,
-        note: `Instantly's interest status on this reply (${reply.interestStatus}) states the buyer ${answer === 'BUYER_ACCEPTED' ? 'accepted' : 'declined'}.`,
-        actorRef: 'BRAIN',
-        requestKey: `observation:instantly:${reply.emailId}:${answer}`,
-      });
-      if (answered.ok && answered.message === 'Recorded.') report.answers += 1;
-    }
+
   }
   return report;
 }

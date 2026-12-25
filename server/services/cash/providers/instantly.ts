@@ -598,6 +598,9 @@ export interface InstantlyReply {
   autoReply: boolean | null;
   /** Contradictory readings of the same provider email ID cannot be attributed. */
   receiptConflict?: true;
+  /** Distinct sanitized identity/time/status readings retained for a conflicted ID. */
+  receiptVariants?: { campaignId: string | null; leadId: string | null; at: string | null; autoReply: boolean | null; interestStatus: number | null }[];
+
   /**
    * Instantly's own interest status on the email (`i_status`), as the provider
    * reports it — set by the owner in the unibox or by Instantly — never read
@@ -607,19 +610,16 @@ export interface InstantlyReply {
 }
 
 /**
- * Instantly v2 interest statuses that state the buyer's answer. Only these
- * two kinds are an answer: "interested", a meeting booked or held, out of
- * office and wrong person are not, and stay a plain reply. Interest is an
- * observation, never an agreement (`journey/deal.ts`).
+ * The numeric interest status is a mutable mailbox classification, not the
+ * buyer's acceptance of this particular offer. Legacy callers must not turn
+ * won/lost into BUYER_ACCEPTED/BUYER_DECLINED. Raw values are retained in the
+ * source-receipt event history by instantlySync.
  */
 export const INSTANTLY_WON_STATUS = 4;
 export const INSTANTLY_DECLINED_STATUSES: ReadonlySet<number> = new Set([-1, -3]);
 
-/** The buyer's answer the provider states for a reply, or null when it states none. Instantly has no counter-offer status, so a counter is never read from it. */
-export function answerFromInterestStatus(status: number | null): 'BUYER_ACCEPTED' | 'BUYER_DECLINED' | null {
-  if (status === null || !Number.isInteger(status)) return null;
-  if (status === INSTANTLY_WON_STATUS) return 'BUYER_ACCEPTED';
-  if (INSTANTLY_DECLINED_STATUSES.has(status)) return 'BUYER_DECLINED';
+/** @deprecated Status labels cannot establish a buyer's contractual answer. */
+export function answerFromInterestStatus(_status: number | null): null {
   return null;
 }
 
@@ -646,6 +646,7 @@ function providerInterestStatus(value: unknown): number | null {
 export async function readInstantlyReplies(input: { campaignId: string; fetch?: FetchLike; env?: NodeJS.ProcessEnv; pages?: number }): Promise<{ ok: true; replies: InstantlyReply[] } | { ok: false; reason: string }> {
   const ctx = ctxOf(input);
   const byEmail = new Map<string, InstantlyReply>();
+  const variants = new Map<string, Map<string, NonNullable<InstantlyReply['receiptVariants']>[number]>>();
   let after: string | null = null;
   for (let page = 0; page < (input.pages ?? 3); page += 1) {
     const answer = await call(ctx, 'GET', `/emails?campaign_id=${encodeURIComponent(input.campaignId)}&email_type=received&limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ''}`);
@@ -664,19 +665,31 @@ export async function readInstantlyReplies(input: { campaignId: string; fetch?: 
           : one.is_auto_reply === false || one.is_auto_reply === 0 || one.is_auto_reply === '0' ? false : null,
         interestStatus: providerInterestStatus(one.i_status),
       };
+      // Keep every distinct sanitized variant so the conflict does not discard
+      // the contrary identity. The address itself is never persisted.
+      const metadata = { campaignId: reply.campaignId, leadId: reply.leadId, at: reply.at, autoReply: reply.autoReply, interestStatus: reply.interestStatus };
+      const known = variants.get(reply.emailId) ?? new Map();
+      known.set(JSON.stringify(metadata), metadata);
+      variants.set(reply.emailId, known);
       const prior = byEmail.get(reply.emailId);
       if (!prior) byEmail.set(reply.emailId, reply);
       else if (!prior.receiptConflict && JSON.stringify(prior) !== JSON.stringify(reply)) {
-        // Neither reply can choose the contact/offer or an interest status
-        // when the same provider ID has conflicting readings on one pass.
         byEmail.set(reply.emailId, { ...prior, receiptConflict: true });
       }
+
     }
     const next = answer.body.next_starting_after;
     if (typeof next !== 'string' || next === '' || items(answer).length < 100) break;
     after = next;
   }
-  return { ok: true, replies: [...byEmail.values()] };
+  const replies = [...byEmail.values()].map((reply) => {
+    if (!reply.receiptConflict) return reply;
+    const receiptVariants = [...variants.get(reply.emailId)!.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
+    // Canonical first variant so reverse page order produces the same receipt key.
+    const first = receiptVariants[0]!;
+    return { ...reply, ...first, receiptVariants };
+  });
+  return { ok: true, replies };
 }
 
 /**

@@ -18,7 +18,7 @@
  *      the needs it raises are settled from rows;
  *   4. (delivery and acceptance are recorded against the obligation, never
  *      inferred here);
- *   5. a contact with no reply inside the window is recorded as BUYER_SILENT;
+ *   5. old contact age is not delivery evidence; no silence is inferred;
  *   6. (an unpaid invoice past its due date is reported, never rewritten);
  *   7. EXECUTING → DELIVERING once something agreed was delivered,
  *      DELIVERING → COLLECTED once `collectable` holds;
@@ -43,7 +43,6 @@ import { actionsFor } from '../../../repos/cashActions.ts';
 import {
   agreementsFor,
   agreementsInProject,
-  insertObservation,
   observationsFor,
   opportunitiesInJourney,
 } from '../../../repos/cashJourney.ts';
@@ -53,7 +52,7 @@ import { contactOfferVersions } from '../effects.ts';
 import { composeBuyerMessage } from '../outreach.ts';
 import { offerVersion } from '../perform.ts';
 import type { CashAction, CashOpportunity } from '../../../domain/types.ts';
-import { acceptanceContested, agreementAnswering, observationContact, observationMayAnswer } from '../../../domain/cashJourney.ts';
+import { acceptanceContested, agreementAnswering, isProviderInterestLabel, observationContact, observationMayAnswer } from '../../../domain/cashJourney.ts';
 import { advanceFulfillment, moveToDelivering, type FulfillmentPass } from './fulfillment.ts';
 import { collectable, dealPosition } from './position.ts';
 import { recordOutcomes } from './learning.ts';
@@ -63,7 +62,7 @@ import { recordRowDependencies } from '../deliverables/commitments.ts';
 
 const BRAIN = 'BRAIN';
 
-/** How long a contact may go unanswered before its silence is recorded. */
+/** Historical response window, not authority to infer exposure or silence. */
 export const RESPONSE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface JourneyTickReport {
@@ -127,35 +126,11 @@ export async function advanceJourney(
   const ended = (await listOpportunities({ projectId, states: ['COLLECTED', 'DECLINED', 'ARCHIVED'] })).filter(
     (one) => inJourney.has(one.id),
   );
-  for (const listed of live) {
-    // 5. Silence, derived once per contact, never inferred at read time.
-    {
-      const contacts = (await actionsFor(listed.id)).filter((one) => one.action === 'CONTACT_BUYER');
-      const observed = await observationsFor(listed.id);
-      const agreements = await agreementsFor(listed.id);
-      for (const contact of contacts) {
-        // The agreement that answers this contact answers it, observation or not.
-        const answered = agreementAnswering(contact, contacts, agreements, null, observed) !== null || observed.some(
-          (one) => one.kind !== 'BUYER_SILENT' && observationMayAnswer(one, contact, contacts),
-        );
-        const age = now.getTime() - new Date(contact.createdAt).getTime();
-        if (!answered && age >= RESPONSE_WINDOW_MS) {
-          const written = await insertObservation({
-            projectId,
-            opportunityId: listed.id,
-            kind: 'BUYER_SILENT',
-            source: 'BRAIN',
-            channel: listed.reachableChannel,
-            evidenceRef: `contact ${contact.id} (${contact.reference ?? 'no reference'}) unanswered after ${Math.round(RESPONSE_WINDOW_MS / 86_400_000)} days`,
-            observedAt: now.toISOString(),
-            recordedBy: BRAIN,
-            requestKey: `silent:${contact.id}`,
-          });
-          if (written.created) report.silences += 1;
-        }
-      }
-    }
-  }
+  // 5. A CONTACT_BUYER action can be only a lead added or an attempted
+  // contact. Neither its age nor absence of a reply proves delivery or a
+  // completed response window. Preserve earlier markers as history; do not
+  // mint new BUYER_SILENT rows until there is an authenticated mature exposure.
+  // The existing report field remains zero for compatibility.
 
   // 7 and 8. The state follows the rows, and what happened is learned.
   for (const listed of [...live, ...ended]) {
@@ -269,6 +244,10 @@ async function agreeFromAcceptances(projectId: string): Promise<JourneyTickRepor
     let agreements = await agreementsFor(opportunity.id);
     for (const observation of answers) {
       if (agreements.some((one) => one.observationId === observation.id)) continue;
+      if (isProviderInterestLabel(observation)) {
+        out.refused.push({ observationId: observation.id, reason: 'A mutable Instantly status label is not buyer acceptance of the offer; obtain actual agreement evidence.' });
+        continue;
+      }
       const contact = observationContact(observation, contacts);
       if (!contact) {
         out.refused.push({ observationId: observation.id, reason: 'The acceptance cannot be attributed to one recorded contact and offer; do not infer the agreed terms from a later send.' });

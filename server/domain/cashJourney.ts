@@ -18,7 +18,7 @@ export const OBSERVATION_KINDS = [
   /** The buyer proposed different terms; the amount is theirs. */
   'BUYER_COUNTERED',
   'BUYER_DECLINED',
-  /** Derived by Brain: a contact with no reply inside the response window. */
+  /** Historical derived no-reply marker; not verified delivery or mature silence. */
   'BUYER_SILENT',
   /** The channel itself refused: a bounce, a closed inbox, a wrong number. */
   'CONTACT_UNDELIVERABLE',
@@ -159,6 +159,17 @@ function providerContactId(observation: CashObservation): string | null {
   try { return decodeURIComponent(match[1]!); } catch { return ''; }
 }
 
+/** Legacy classifier readings were stored as accepted/declined observations
+ * using the provider email id. They are retained as history but never prove
+ * the buyer's terms or refute a genuine written acceptance. A status label can
+ * change independently of the email's occurrence time. */
+export function isProviderInterestLabel(observation: CashObservation): boolean {
+  return observation.source === 'PROVIDER'
+    && (observation.kind === 'BUYER_ACCEPTED' || observation.kind === 'BUYER_DECLINED')
+    && (observation.evidenceRef.startsWith('instantly:email:')
+      || observation.requestKey.startsWith('observation:instantly:'));
+}
+
 function possibleContacts<C extends ContactMoment>(observation: CashObservation, contacts: readonly C[]): C[] {
   const at = Date.parse(observation.observedAt);
   if (!Number.isFinite(at)) return [];
@@ -210,7 +221,7 @@ export function acceptanceContested<C extends ContactMoment>(
   observation: CashObservation, contact: C, contacts: readonly C[], observations: readonly CashObservation[],
 ): boolean {
   return observations.some((other) => {
-    if (other.id === observation.id || !observationMayAnswer(other, contact, contacts)) return false;
+    if (other.id === observation.id || isProviderInterestLabel(other) || !observationMayAnswer(other, contact, contacts)) return false;
     if (other.kind === 'BUYER_DECLINED') return true;
     if (other.kind === 'BUYER_COUNTERED') {
       return observation.kind !== 'BUYER_COUNTERED' || other.amountCents !== observation.amountCents || other.currency !== observation.currency;

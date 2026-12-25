@@ -16,7 +16,9 @@ import { activate } from '../server/services/cash/lifecycle.ts';
 import { ALWAYS_PROHIBITED_COMMERCIAL, COMMERCIAL_ACTIONS } from '../server/services/cash/authority.ts';
 import { actionKey, beginExecution, capture, fillCard, markReady } from '../server/services/cash/opportunities.ts';
 import { CAPTURE_KEY, qualificationKeys } from '../server/services/cash/tier.ts';
-import { agreementsFor, recordObservation } from '../server/services/cash/journey/deal.ts';
+import { actionsFor } from '../server/repos/cashActions.ts';
+import { insertObservation } from '../server/repos/cashJourney.ts';
+import { agreementsFor, recordAgreement, recordObservation } from '../server/services/cash/journey/deal.ts';
 import { advanceJourney } from '../server/services/cash/journey/tick.ts';
 import { EFFECT_INTENT_KIND } from '../server/services/cash/effects.ts';
 import { composeBuyerMessage } from '../server/services/cash/outreach.ts';
@@ -126,6 +128,26 @@ describe('an acceptance of a sent offer becomes an agreement on the next tick', 
     expect(second.acceptances.agreed).toBe(0);
     expect(await agreementsFor(id)).toHaveLength(1);
     expect(await agreedEntries(id)).toHaveLength(1);
+  });
+
+  it('holds an old Instantly won status even with matching sent terms, including the direct writer', async () => {
+    const id = await contacted(true);
+    const [contact] = await actionsFor(id);
+    const { row } = await insertObservation({
+      projectId, opportunityId: id, kind: 'BUYER_ACCEPTED', source: 'PROVIDER',
+      evidenceRef: `instantly:email:em_old:i_status:4;contact=${contact!.id}`,
+      observedAt: new Date(Date.now() + 60_000).toISOString(), recordedBy: 'BRAIN',
+      requestKey: 'observation:instantly:em_old:BUYER_ACCEPTED',
+    });
+    const direct = await recordAgreement({ opportunityId: id, amountCents: 75_000, currency: 'USD',
+      deliverable: SCOPE, acceptanceCondition: ACCEPTANCE, evidenceKind: 'WRITTEN_ACCEPTANCE',
+      evidenceRef: row.evidenceRef, observationId: row.id, actorRef: 'BRAIN' });
+    expect(direct.ok).toBe(false);
+    const advanced = await advanceJourney(projectId);
+    expect(advanced.acceptances.agreed).toBe(0);
+    expect(advanced.acceptances.refused.some((r) => r.observationId === row.id)).toBe(true);
+    expect(await agreementsFor(id)).toHaveLength(0);
+    expect(await agreedEntries(id)).toHaveLength(0);
   });
 
   it('agrees a counter-offer at the countered amount only', async () => {

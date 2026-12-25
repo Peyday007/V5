@@ -14,6 +14,7 @@
  * about one project, and it is read by the one producer that creates new cash
  * discovery.
  */
+import { createHash } from 'node:crypto';
 import { getDb } from '../db/database.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso, parseJson, toJson } from './util.ts';
@@ -217,6 +218,33 @@ export async function recordCashEvent(input: {
     detail: input.detail ?? {},
     createdAt: at,
   };
+}
+
+/** One immutable reading of a source receipt, even when no deal owns it.
+ * Callers key the complete normalized receipt (including changed status and
+ * scope), rather than the mutable provider object ID alone. No PII or body is
+ * needed in this event. A later reading with different evidence is a new row.
+ * This is a diagnostic history, not an observation, buyer trial or approval.
+ */
+export async function recordCashEvidenceEventOnce(input: {
+  projectId: string;
+  kind: string;
+  actorRef: string;
+  summary: string;
+  receiptKey: string;
+  detail: Record<string, unknown>;
+}): Promise<boolean> {
+  const id = 'cse_receipt_' + createHash('sha256')
+    .update(JSON.stringify([input.projectId, input.kind, input.receiptKey]))
+    .digest('hex');
+  const result = await getDb().run(
+    `INSERT INTO cash_events
+       (id, project_id, opportunity_id, kind, actor_ref, summary, detail, created_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO NOTHING`,
+    [id, input.projectId, input.kind, input.actorRef, input.summary, toJson(input.detail), cashNow()],
+  );
+  return result.changes === 1;
 }
 
 function mapEvent(row: CashEventRow): CashEvent {
