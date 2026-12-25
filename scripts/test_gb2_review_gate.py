@@ -175,6 +175,12 @@ class GateTests(unittest.TestCase):
         for forbidden in ('GITHUB_TOKEN','RUNPOD_API_KEY','gb2-private-review','secrets.','--env-file','-e '):
             self.assertNotIn(forbidden,routing)
         self.assertIn('reviewed_source_priority',routing)
+        # Paid research must pass a distinct workload gate before provisioning.
+        self.assertIn('id: workload',routing)
+        self.assertIn('--require-workload-minutes "$MINUTES_INPUT"',routing)
+        self.assertIn('test -f "$PWD/v4/experiments/glass_ball/paid_workload.py"',routing)
+        self.assertIn("steps.workload.outcome == 'success'",text[rent:])
+        self.assertIn('set -euo pipefail',routing)
         self.assertIn('GITHUB_TOKEN',text[start:stop])
         self.assertNotIn('CLAUDE_CODE_OAUTH_TOKEN',text)
         self.assertIn('gb2-codex-review-request',text)
