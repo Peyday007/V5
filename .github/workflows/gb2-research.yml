@@ -33,12 +33,16 @@ on:
         description: 'The V4 branch or commit to run.'
         required: false
         default: 9778f7634ce583e14699966430c6f154fcb3add6
+      focus_file:
+        description: 'Optional exact V4 ledger-bound commercial-focus-YYYY-MM-DD.json'
+        required: false
+        default: ''
       recipe:
         description: 'The self-hosted model (server/services/cheap/runpodRestore.ts RECIPES).'
         required: false
         default: gpt-oss-120b-a100
       minutes:
-        description: 'The longest GB2 may use the model, 10-180. Loading it is extra.'
+        description: 'The longest GB2 may use the model, 10-180. A one-shot focus run is capped to 155 for a 240-minute rental envelope.'
         required: false
         default: '60'
 
@@ -49,6 +53,7 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  issues: read
 
 jobs:
   session:
@@ -69,14 +74,20 @@ jobs:
           import json, os, re
           with open('.github/gb2-live-request.json') as f:
               request = json.load(f)
-          if set(request) != {'request_id', 'v4_ref'}:
+          if set(request) not in ({'request_id', 'v4_ref'}, {'request_id','v4_ref','focus_file','minutes'}):
               raise SystemExit('invalid reviewed run request')
           if not isinstance(request['request_id'], str) or not re.fullmatch(r'goal1-[a-z0-9-]{1,80}', request['request_id']):
               raise SystemExit('invalid reviewed request identity')
           if not isinstance(request['v4_ref'], str) or not re.fullmatch(r'[0-9a-f]{40}', request['v4_ref']):
               raise SystemExit('the reviewed request must name an exact V4 commit')
+          focus = request.get('focus_file','')
+          minutes = request.get('minutes',45)
+          if 'focus_file' in request and (not isinstance(focus,str) or not re.fullmatch(r'commercial-focus-\d{4}-\d{2}-\d{2}\.json',focus)):
+              raise SystemExit('invalid exact focus filename')
+          if type(minutes) is not int or not 10 <= minutes <= 155:
+              raise SystemExit('reviewed one-shot duration must fit the four-hour rental envelope')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write('v4_ref=' + request['v4_ref'] + '\nmode=research\nrecipe=gpt-oss-120b-a100\nminutes=45\n')
+              out.write('v4_ref=' + request['v4_ref'] + '\nmode=research\nrecipe=gpt-oss-120b-a100\nminutes='+str(minutes)+'\nfocus_file='+focus+'\n')
           print('Reviewed GB2 request:', request['request_id'], request['v4_ref'])
           PYREQUEST
       - uses: actions/checkout@v4
@@ -111,14 +122,21 @@ jobs:
           ls -l "$RUNNER_TEMP/gb2/prior"
       - name: CPU evidence preparation before any GPU is rented
         timeout-minutes: 15
+        env:
+          FOCUS_FILE: ${{ steps.request.outputs.focus_file || inputs.focus_file }}
         run: |
           set -euo pipefail
           # Search/fetch public sources only. The full untrusted page bodies stay
           # in the temporary job directory, not in public workflow artifacts.
           rc=0
+          focus_args=()
+          if [ -n "${FOCUS_FILE:-}" ]; then
+            [[ "$FOCUS_FILE" =~ ^commercial-focus-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$ ]] || { echo "invalid focus filename"; exit 1; }
+            focus_args=(--focus "/v4/experiments/glass_ball/$FOCUS_FILE")
+          fi
           docker run --rm -v "$PWD/v4:/v4:ro" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
             -v "$RUNNER_TEMP/gb2/prepared:/prepared" -w /v4/experiments/glass_ball python:3.12-slim \
-            python3 research_preflight.py --prior /prior --fetch --max-queries 36 --min-prepared 6 --transport-only --output /prepared/preflight.json || rc=$?
+            python3 research_preflight.py --prior /prior --fetch --max-queries 36 --min-prepared 6 --transport-only --output /prepared/preflight.json "${focus_args[@]}" || rc=$?
           if [ -s "$RUNNER_TEMP/gb2/prepared/preflight.json" ]; then
           python3 - "$RUNNER_TEMP/gb2/prepared/preflight.json" "$RUNNER_TEMP/gb2/out/preflight-summary.json" <<'PYSUMMARY'
           import json, sys
@@ -132,34 +150,54 @@ jobs:
           PYSUMMARY
           fi
           exit "$rc"
-      - name: Install the existing independent Claude subscription CLI
-        timeout-minutes: 5
+      - name: Check remaining authorized rental budget without touching pods
+        if: ${{ success() && (github.event_name == 'push' || inputs.mode != 'prepare') }}
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          MINUTES_INPUT: ${{ steps.request.outputs.minutes || inputs.minutes }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/gb2-review-cli"
-          npm install --prefix "$RUNNER_TEMP/gb2-review-cli" @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
-          "$RUNNER_TEMP/gb2-review-cli/node_modules/.bin/claude" --version
+          [[ "$MINUTES_INPUT" =~ ^[0-9]+$ ]] || { echo "invalid minutes"; exit 1; }
+          use=$((10#$MINUTES_INPUT))
+          [ "$use" -ge 10 ] && [ "$use" -le 180 ] || { echo "minutes must be 10-180"; exit 1; }
+          GB2_MINUTES=$((use + 85)) npx tsx scripts/gb2-pod.ts budget
+      - name: Export public-safe exact decision packet for independent Codex
+        run: |
+          set -euo pipefail
+          # No raw page body is exported from the protected runner.
+          python3 scripts/gb2-review-gate.py export \
+            --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
+            --request "$RUNNER_TEMP/gb2-independent-request/request.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gb2-codex-review-request
+          path: ${{ runner.temp }}/gb2-independent-request/request.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Independently review the exact GB2 evidence before any rental
         id: independent
-        timeout-minutes: 15
+        timeout-minutes: 27
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Canonical V5 code only. The V4 checkout never receives reviewer
-          # credentials; full source text and raw reviewer output stay private
-          # to this runner, not in this public repository's artifacts.
+          # Only the protected coordinator polls the independent account's
+          # unedited exact-run comment. Read-only token; V4 never receives it.
           python3 scripts/gb2-review-gate.py review \
             --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
+            --request "$RUNNER_TEMP/gb2-independent-request/request.json" \
             --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json" \
-            --summary "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json" \
-            --cli "$RUNNER_TEMP/gb2-review-cli/node_modules/.bin/claude"
+            --summary "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json"
       - name: Confirm exact authenticated review receipt and prepared bundle
         id: readiness
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 scripts/gb2-review-gate.py assert \
             --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
+            --request "$RUNNER_TEMP/gb2-independent-request/request.json" \
             --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json"
       - name: Rent the card
         id: rent
@@ -236,3 +274,4 @@ jobs:
       - env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
         run: npx tsx scripts/gb2-pod.ts down
+
