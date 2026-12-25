@@ -25,6 +25,7 @@
 
 /** One campaign's own counts, as the provider reports them. */
 export interface OutreachCampaignRecord {
+  campaignId?: string;
   name: string;
   sent: number;
   replies: number;
@@ -55,6 +56,9 @@ export const LIST_DEFECT_BOUNCE = 0.05;
 export const MIN_RECORD_SENDS = 500;
 /** A record with fewer replies than this cannot say how many of them were interested. */
 export const MIN_REPLIES_FOR_INTEREST = 20;
+
+/** Invalidate legacy quantitative forecasts whose inference policy allowed send-event buyer rates. */
+export const OUTREACH_EVIDENCE_POLICY = 'unique-mature-buyer-required-v1' as const;
 
 export type EvidenceAuthority =
   /** Measured on this plan's own implementation: it binds the estimate. */

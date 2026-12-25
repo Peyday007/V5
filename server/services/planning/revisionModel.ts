@@ -2,6 +2,7 @@ import { digestOf, grounded, type PlanRevisionInput, type GoalContract, type Gro
 import type { RevisionModel, RevisionModelLeg, ExecutionCapacity, PaymentFees } from './revisionForecast.ts';
 import { inferCashQuantity, nodeFor, type CashKnowledge, type InferenceTarget } from '../quant/knowledge.ts';
 import { reconstruct } from '../quant/reconstruct.ts';
+import { OUTREACH_EVIDENCE_POLICY } from '../goals/evidenceAuthority.ts';
 const integer = (n: number, low = 0) => Number.isSafeInteger(n) && n >= low;
 
 /** The execution evidence fields the revision forecast reads as structured JSON card facts (and raises questions for). */
@@ -119,7 +120,7 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
   const stated = statedContactsPerDay(target.resources);
   const { missingPermissions } = await import('../goals/plan.ts');
   const permissionsMissing = await missingPermissions(target.projectId);
-  return { legs, permissionsMissing, daysAvailable: target.daysLeft, contactsPerDay: stated ?? measured?.perDay ?? null, gaps: grounds.map((g) => g.detail), grounds, identity: digestOf({ goal: goal.intent, contract: contract.digest, facts: knowledge.watermark, sources: [...knowledge.sources].sort(([a], [b]) => a.localeCompare(b)), claimStates: [...profileClaims].sort((a, b) => a.id.localeCompare(b.id)), models: legs.map((l) => ({ model: l.model, capacity: l.capacity, fees: l.fees, success: l.executionSuccess?.used })) }) };
+  return { legs, permissionsMissing, daysAvailable: target.daysLeft, contactsPerDay: stated ?? measured?.perDay ?? null, gaps: grounds.map((g) => g.detail), grounds, identity: digestOf({ outreachPolicy: OUTREACH_EVIDENCE_POLICY, goal: goal.intent, contract: contract.digest, facts: knowledge.watermark, sources: [...knowledge.sources].sort(([a], [b]) => a.localeCompare(b)), claimStates: [...profileClaims].sort((a, b) => a.id.localeCompare(b.id)), models: legs.map((l) => ({ model: l.model, capacity: l.capacity, fees: l.fees, success: l.executionSuccess?.used })) }) };
 }
 
 /** Snapshot dependencies in batches, including comparables and claim validity, not just selected cards. */
@@ -129,7 +130,7 @@ export async function revisionEvidenceFingerprint(projectId: string): Promise<st
   const facts = (await cardFactsForProject(projectId)).filter((f) => f.kind === 'EVIDENCE').sort((a, b) => a.id.localeCompare(b.id));
   const sources = await claimSources(facts.flatMap((f) => f.claimId ? [f.claimId] : []));
   const claims = await claimStates([...sources.keys()]);
-  return digestOf({ facts, sources: [...sources].sort(([a], [b]) => a.localeCompare(b)), validity: [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([id, s]) => [id, !!(s.sourceDate && Number.isFinite(Date.parse(s.sourceDate)) && Date.parse(s.sourceDate) <= Date.now() && Date.now() - Date.parse(s.sourceDate) <= 365 * 86_400_000 && !s.invalidationMetAt && (!s.validUntil || Date.parse(s.validUntil) >= Date.now()))]), claims: claims.sort((a, b) => a.id.localeCompare(b.id)) });
+  return digestOf({ outreachPolicy: OUTREACH_EVIDENCE_POLICY, facts, sources: [...sources].sort(([a], [b]) => a.localeCompare(b)), validity: [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([id, s]) => [id, !!(s.sourceDate && Number.isFinite(Date.parse(s.sourceDate)) && Date.parse(s.sourceDate) <= Date.now() && Date.now() - Date.parse(s.sourceDate) <= 365 * 86_400_000 && !s.invalidationMetAt && (!s.validUntil || Date.parse(s.validUntil) >= Date.now()))]), claims: claims.sort((a, b) => a.id.localeCompare(b.id)) });
 }
 
 async function claimStates(ids: string[]): Promise<{ id: string; accepted: number; sourced: number }[]> {

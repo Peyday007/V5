@@ -120,9 +120,10 @@ describe('Q-6: clones of an opening sell into one market', () => {
 const r = await reconstructPlan({ openings: GOAL_10K_OPENINGS, portfolio: limits, baseline, required: 0.9, explore: null });
 
 describe('Q-5, C-4, C-14: the floor, the critic and the interval', () => {
-  it('reads the as-is floor on the plan with every assumed move taken away', () => {
-    expect(r.floor).not.toBeNull();
-    expect(r.floor!.changes.some((c) => c.basis === 'ASSUMPTION')).toBe(false);
+  it('does not compute an as-is floor from unscoped provider email counters', () => {
+    expect(r.floor).toBeNull();
+    expect(r.established).not.toBeNull();
+    expect(r.established!.changes.some(c => c.basis === 'ASSUMPTION')).toBe(false);
   });
 
   it('the plan concluded with is plausible, and its p50 stays within the bound on the money behind it', () => {

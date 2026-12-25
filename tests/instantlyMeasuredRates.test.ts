@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { forgetInstantlyCapacity, instantlyMeasuredRates } from '../server/services/cash/providers/instantly.ts';
-import { evaluateGoalPortfolio, measuredReplyInterval } from '../server/services/goals/portfolio.ts';
+import { evaluateGoalPortfolio, measuredReplyInterval, withMeasuredReply } from '../server/services/goals/portfolio.ts';
 import { reportedSendRatioScenario } from '../server/services/goals/evidenceAuthority.ts';
 import type { FetchLike } from '../server/services/cash/providers/http.ts';
 import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
@@ -65,6 +65,16 @@ describe('instantlyMeasuredRates', () => {
     expect(f.calls).toEqual(['GET /api/v2/campaigns/analytics']);
   });
 
+  it('deduplicates identical provider campaign rows and refuses conflicting or unidentifiable rows', async () => {
+    const same = fake([CAMPAIGNS[0], CAMPAIGNS[0]]);
+    expect(await instantlyMeasuredRates({ fetch: same.fetchImpl, env: ENV })).toMatchObject({ sent: 2000, replies: 8, opportunities: 1, bounced: 190 });
+    forgetInstantlyCapacity();
+    const conflicting = fake([CAMPAIGNS[0], { ...CAMPAIGNS[0], reply_count_unique: 9 }]);
+    expect(await instantlyMeasuredRates({ fetch: conflicting.fetchImpl, env: ENV })).toBeNull();
+    forgetInstantlyCapacity();
+    expect(await instantlyMeasuredRates({ fetch: fake([{ ...CAMPAIGNS[0], campaign_id: undefined }]).fetchImpl, env: ENV })).toBeNull();
+  });
+
   it('is fresh for ten minutes, then asked again', async () => {
     const f = fake(CAMPAIGNS);
     await instantlyMeasuredRates({ fetch: f.fetchImpl, env: ENV, now: 1_000 });
@@ -96,13 +106,15 @@ describe('instantlyMeasuredRates', () => {
 
 describe('cold-outreach reply rates from the owner\'s own sends', () => {
   const rates = { sent: 4096, replies: 15, opportunities: 2, bounced: 396 };
-  const interval = measuredReplyInterval(rates)!;
-
-  it('puts the interval between the Wilson 90% lower of opportunities and upper of replies', () => {
-    expect(interval.low).toBeGreaterThan(0);
-    expect(interval.low).toBeLessThan(2 / 4096);
-    expect(interval.high).toBeGreaterThan(15 / 4096);
-    expect(interval.high).toBeLessThan(0.01);
+  const interval = reportedSendRatioScenario(rates)!;
+  it('legacy raw interval/binding interfaces cannot promote activity counts', () => {
+    expect(measuredReplyInterval(rates)).toBeNull();
+    const own = opening('own', fixed(0.03));
+    for (const mode of ['BINDS', 'FLOOR_OF_RANGE'] as const) {
+      expect(withMeasuredReply(own, { ...rates, ...interval }, mode)).toEqual(own);
+    }
+    const illustrative = withMeasuredReply(own, { ...rates, low: 0.5, high: 0.9 }, 'SEND_RATIO_SCENARIO');
+    expect(illustrative.respond).toMatchObject({ ...interval, provenance: 'UNKNOWN' });
   });
 
   it('does not let a defective record from other campaigns bind a redesigned plan: it is read as the as-is floor (§99)', () => {
@@ -113,6 +125,9 @@ describe('cold-outreach reply rates from the owner\'s own sends', () => {
     expect(result.measuredRates!.assessment.defects.map((d) => d.kind)).toEqual(expect.arrayContaining(['LIST_QUALITY', 'DIFFERENT_OFFER']));
     // The redesigned plan keeps its own evidence…
     expect(result.demand.find((d) => d.opportunityId === 'card')!.respond.p50).toBeCloseTo(0.03, 9);
+    const plain = evaluateGoalPortfolio({ ...limits, openings });
+    expect(result.demand).toEqual(plain.demand);
+    expect(result.best).toEqual(plain.best);
     // …and the record still answers what it can: the same plan if nothing improves.
     expect(result.measuredRates!.asIs).not.toBeNull();
     expect(result.measuredRates!.asIs!.settledP50).toBeLessThan(result.best!.settledP50);

@@ -207,7 +207,7 @@ export interface InstantlyMeasuredRates {
   opportunities: number;
   bounced: number;
   /** Each campaign's own counts: what produced the record matters as much as the totals (§99). */
-  campaigns: Array<{ name: string; sent: number; replies: number; opportunities: number; bounced: number; brainOwned: boolean }>;
+  campaigns: Array<{ campaignId?: string; name: string; sent: number; replies: number; opportunities: number; bounced: number; brainOwned: boolean }>;
 }
 
 /** Below this many sends a reply rate is noise, and the published range answers instead. */
@@ -243,21 +243,30 @@ export async function instantlyMeasuredRates(options: { fetch?: FetchLike; env?:
     const rows = (Array.isArray(body) ? body : items(answer)) as unknown[];
     const total: InstantlyMeasuredRates = { sent: 0, replies: 0, opportunities: 0, bounced: 0, campaigns: [] };
     let complete = true;
+    const byCampaign = new Map<string, InstantlyMeasuredRates['campaigns'][number]>();
     for (const row of rows) {
-      if (typeof row !== 'object' || row === null) { complete = false; break; }
+      if (typeof row !== 'object' || row === null || Array.isArray(row)) { complete = false; break; }
       const one = row as Record<string, unknown>;
-      const name = String(one['campaign_name'] ?? '');
+      const campaignId = typeof one['campaign_id'] === 'string' ? one['campaign_id'].trim() : '';
+      const name = typeof one['campaign_name'] === 'string' ? one['campaign_name'] : '';
       const sent = count(one, 'emails_sent_count');
       const replies = count(one, 'reply_count_unique');
       const opportunities = count(one, 'total_opportunities');
       const bounced = count(one, 'bounced_count');
-      if (sent === null || replies === null || opportunities === null || bounced === null
+      if (!campaignId || sent === null || replies === null || opportunities === null || bounced === null
         || replies > sent || opportunities > replies || bounced > sent) { complete = false; break; }
-      const c = { name, sent, replies, opportunities, bounced, brainOwned: name.startsWith(BRAIN_CAMPAIGN_PREFIX) };
+      const c = { campaignId, name, sent, replies, opportunities, bounced, brainOwned: name.startsWith(BRAIN_CAMPAIGN_PREFIX) };
+      const previous = byCampaign.get(campaignId);
+      if (previous) {
+        if (JSON.stringify(previous) !== JSON.stringify(c)) { complete = false; break; }
+        continue; // a repeated snapshot row is not another set of events
+      }
+      byCampaign.set(campaignId, c);
       total.sent += c.sent;
       total.replies += c.replies;
       total.opportunities += c.opportunities;
       total.bounced += c.bounced;
+      if (![total.sent, total.replies, total.opportunities, total.bounced].every(Number.isSafeInteger)) { complete = false; break; }
       total.campaigns.push(c);
     }
     value = complete && total.sent >= MEASURED_RATES_MIN_SENT ? total : null;

@@ -17,18 +17,18 @@ import { GOAL_10K_LIMITS, GOAL_10K_OPENINGS, GOAL_10K_RECORD } from './fixtures/
 const portfolioInput = { ...GOAL_10K_LIMITS, measuredRates: GOAL_10K_RECORD, worlds: 1000, seed: 11 };
 const baseline = evaluateGoalPortfolio({ ...portfolioInput, openings: GOAL_10K_OPENINGS });
 const r = await reconstructPlan({ openings: GOAL_10K_OPENINGS, portfolio: portfolioInput, baseline, required: 0.9 });
-/** What Brain did before §99: the workspace record bound every opening, and nothing was reconstructed. */
-const before = evaluateGoalPortfolio({ ...portfolioInput, openings: GOAL_10K_OPENINGS, forceMeasured: true });
+/** Without unscoped analytics the main plan must produce the same reading. */
+const before = evaluateGoalPortfolio({ ...portfolioInput, openings: GOAL_10K_OPENINGS, measuredRates: null });
 const tried = r.rounds.flatMap((x) => x.tried);
 const dims = new Set(tried.flatMap((t) => t.changes.map((c) => c.dimension)));
 
 describe('§99 regression: the $10K plan', () => {
-  it('recognises that the old Instantly record measured a defective implementation, keeps it as the as-is floor, and does not let it bind', () => {
+  it('recognises that the old Instantly record measured a defective implementation, retains it as activity context, without a manufactured as-is floor', () => {
     const a = assessOutreachRecord(GOAL_10K_RECORD);
     expect(a.authority).toBe('CONTEXT_ONLY');
     expect(a.defects.map((d) => d.kind)).toEqual(expect.arrayContaining(['LIST_QUALITY', 'DIFFERENT_OFFER', 'FEW_REPLIES']));
-    expect(baseline.measuredRates!.applied).toBe('AS_IS_FLOOR_ONLY');
-    expect(baseline.measuredRates!.asIs!.reach).toBeLessThan(baseline.best!.reach);
+    expect(baseline.measuredRates?.assessment.authority).toBe('CONTEXT_ONLY');
+    expect(before.best).toEqual(baseline.best);
     expect(r.challenges[0]!.finding).toMatch(/CONTEXT_ONLY/);
   });
 
@@ -91,10 +91,9 @@ describe('§99 regression: the $10K plan', () => {
     expect(r.best.basis).toBe('COVERAGE');
     expect(r.confidence.statement).toMatch(/not a probability/);
     expect(r.confidence.assumed.length).toBeGreaterThan(0);
-    expect(r.floor).not.toBeNull();
-    expect(r.floor!.reach).toBeLessThanOrEqual(r.best.reach + 0.02);
+    expect(r.floor).toBeNull();
     expect(r.requiredReply === null || r.requiredReply > 0).toBe(true);
-    expect(renderReconstruction(r).join('\n')).toMatch(/as-is/);
+    expect(renderReconstruction(r).join('\n')).toMatch(/as-is forecast/);
   });
 
   it('concludes on a plausible plan: its median is within the bound on the money behind it, or the reading is flagged and not concluded with (C-4)', () => {
@@ -106,8 +105,8 @@ describe('§99 regression: the $10K plan', () => {
     expect(r.best.reach).toBeLessThanOrEqual(r.headroom.reach + 0.02);
   });
 
-  it('improves on what Brain produced before §99, and evaluates each strategy once', () => {
-    expect(r.best.reach).toBeGreaterThan(before.best!.reach + 0.2);
+  it('does not use unscoped analytics in the main reading, and evaluates each strategy once', () => {
+    expect(before.best).toEqual(baseline.best);
     const keys = tried.map((t) => t.key);
     expect(new Set(keys).size).toBe(keys.length);
     expect(r.evaluations).toBeLessThan(100);

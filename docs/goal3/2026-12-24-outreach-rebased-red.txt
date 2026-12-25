@@ -1,0 +1,82 @@
+
+ RUN  v2.1.9 /workspace/scratch/9463cdaa2e87/goal3
+
+ ❯ tests/instantlyMeasuredRates.test.ts (13 tests | 2 failed | 11 skipped) 57ms
+   × instantlyMeasuredRates > deduplicates identical provider campaign rows and refuses conflicting or unidentifiable rows 52ms
+     → expected { sent: 4000, replies: 16, …(3) } to match object { sent: 2000, replies: 8, …(2) }
+(1 matching property omitted from actual)
+   × cold-outreach reply rates from the owner's own sends > legacy raw interval/binding interfaces cannot promote activity counts 4ms
+     → expected { low: 0.00016159218004294584, …(1) } to be null
+ ❯ tests/goal3RevisionPolicy.test.ts (1 test | 1 failed) 6ms
+   × outreach denominator policy changes the existing revision evidence identity > invalidates a legacy fingerprint even if the underlying card facts have not changed 6ms
+     → expected 'e738e61b515c593f8c80dae0' to not deeply equal 'e738e61b515c593f8c80dae0'
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3RevisionPolicy.test.ts > outreach denominator policy changes the existing revision evidence identity > invalidates a legacy fingerprint even if the underlying card facts have not changed
+AssertionError: expected 'e738e61b515c593f8c80dae0' to not deeply equal 'e738e61b515c593f8c80dae0'
+ ❯ tests/goal3RevisionPolicy.test.ts:17:25
+     15|     const old = digestOf(historicalBasis);
+     16|     const revised = await revisionEvidenceFingerprint('fixture-project…
+     17|     expect(revised).not.toEqual(old);
+       |                         ^
+     18|     expect(revised).toEqual(digestOf({ outreachPolicy: OUTREACH_EVIDEN…
+     19|     expect(await revisionEvidenceFingerprint('fixture-project')).toBe(…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  tests/instantlyMeasuredRates.test.ts > instantlyMeasuredRates > deduplicates identical provider campaign rows and refuses conflicting or unidentifiable rows
+AssertionError: expected { sent: 4000, replies: 16, …(3) } to match object { sent: 2000, replies: 8, …(2) }
+(1 matching property omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "bounced": 190,
+-   "opportunities": 1,
+-   "replies": 8,
+-   "sent": 2000,
++   "bounced": 380,
++   "opportunities": 2,
++   "replies": 16,
++   "sent": 4000,
+  }
+
+ ❯ tests/instantlyMeasuredRates.test.ts:70:79
+     68|   it('deduplicates identical provider campaign rows and refuses confli…
+     69|     const same = fake([CAMPAIGNS[0], CAMPAIGNS[0]]);
+     70|     expect(await instantlyMeasuredRates({ fetch: same.fetchImpl, env: …
+       |                                                                               ^
+     71|     forgetInstantlyCapacity();
+     72|     const conflicting = fake([CAMPAIGNS[0], { ...CAMPAIGNS[0], reply_c…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  tests/instantlyMeasuredRates.test.ts > cold-outreach reply rates from the owner's own sends > legacy raw interval/binding interfaces cannot promote activity counts
+AssertionError: expected { low: 0.00016159218004294584, …(1) } to be null
+
+- Expected: 
+null
+
++ Received: 
+Object {
+  "high": 0.005575944699517397,
+  "low": 0.00016159218004294584,
+}
+
+ ❯ tests/instantlyMeasuredRates.test.ts:111:42
+    109|   const interval = reportedSendRatioScenario(rates)!;
+    110|   it('legacy raw interval/binding interfaces cannot promote activity c…
+    111|     expect(measuredReplyInterval(rates)).toBeNull();
+       |                                          ^
+    112|     const own = opening('own', fixed(0.03));
+    113|     for (const mode of ['BINDS', 'FLOOR_OF_RANGE'] as const) {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+ Test Files  2 failed (2)
+      Tests  3 failed | 11 skipped (14)
+   Start at  19:43:44
+   Duration  3.76s (transform 2.39s, setup 81ms, collect 3.00s, tests 63ms, environment 3ms, prepare 163ms)
+

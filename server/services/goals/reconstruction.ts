@@ -70,7 +70,7 @@ export const SCREEN_MIN_WORLDS = 150;
  *     behind it (what it commits plus the goal's capital ceiling). No record
  *     Brain holds turns a month's money twentyfold, and the production reading
  *     of 2026-11-14 read $34.5M on $3K.
- *   DEALS: its median deals exceed DEAL_CAPACITY_MULTIPLE times the
+ *   DEALS (legacy): once compared median deals to the
  *     opportunities Brain's whole measured outreach record produced (at least
  *     one): the record measured 2 opportunities from 4,096 sends.
  *   MARKET: its median deals exceed every market it sells into, at the top of
@@ -86,6 +86,7 @@ export const SCREEN_MIN_WORLDS = 150;
  *     while its median read $15,000.
  */
 export const RETURN_BOUND = 20;
+/** Legacy only: provider opportunities cannot cap actual modeled deals. */
 export const DEAL_CAPACITY_MULTIPLE = 25;
 export const HEADROOM_SLACK = 0.02;
 /** Change dimensions that create reach the headroom reading never measured. */
@@ -417,7 +418,7 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
 
   /** Set once the headroom is read: a reading above it is a contradiction (Q-9). */
   let headroomReach: number | null = null;
-  const measuredDeals = limits.measuredRates ? Math.max(1, limits.measuredRates.opportunities) : null;
+  // Provider opportunities are neither sales nor a scoped, mature buyer cohort.
   const flagsOf = (state: StrategyState, p: GoalPortfolio): PlausibilityFlag[] => {
     const b = p.best;
     if (!b) return [];
@@ -429,7 +430,6 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
     const kept = b.keptP50 ?? b.settledP50;
     if (kept / behind > RETURN_BOUND) out.push({ kind: 'RETURN', detail: `median kept ${money(kept)} is ${(kept / behind).toFixed(0)}× the ${money(behind)} behind it (bound ×${RETURN_BOUND})` });
     const deals = b.dealsP50 ?? 0;
-    if (measuredDeals !== null && deals > measuredDeals * DEAL_CAPACITY_MULTIPLE) out.push({ kind: 'DEALS', detail: `median ${Math.round(deals)} deals, over ${DEAL_CAPACITY_MULTIPLE}× the ${measuredDeals} opportunit${measuredDeals === 1 ? 'y' : 'ies'} Brain's measured record produced` });
     const ids = new Set(b.members.map((m) => m.opportunityId));
     const markets = new Map<string, number>();
     for (const o of state.openings) if (ids.has(o.opportunity.id) && o.repeatable && o.agreedValue === 0) markets.set(o.marketKey ?? o.opportunity.id, Math.max(markets.get(o.marketKey ?? o.opportunity.id) ?? 0, o.volume.high ?? o.volume.value ?? Infinity));
@@ -698,10 +698,11 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
     current = base;
     best = baseline;
   }
-  // Robustness: the strongest plan if the new campaign does no better than the old record — rebuilt with every
-  // assumed move taken away, then read on the measured record (Q-5).
+  // Rebuild without assumed moves. The raw send-event sensitivity is not a
+  // buyer-cohort-derived floor and does not govern reconstruction.
   const bare = applyProgram(base, programOf(current, operators), { operators, operatorsFor, remaining: limits.remaining, reserve }, true).state;
-  const floor = limits.measuredRates ? await evaluate(bare, worlds, true, ' @as-is-record') : null;
+  // No statistical as-is floor exists for unscoped provider counters.
+  const floor: VariantReading | null = null;
   // What the strongest plan holds on no assumed move (invariant 39): the reach it is adopted and reported on.
   const established = assumedMovesOf(best.changes).length === 0 ? best : await evaluate(bare, fullWorlds, false, ' @no-assumptions');
   // The conversion it needs: the lowest reply rate (shared by every outreach opening) at which it reaches the requirement.
@@ -726,14 +727,14 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
   const lift = (f: Factor) => diagnosis.find((d) => d.factor === f);
   const triedDim = (d: Dimension) => firstTried.filter((r) => r.changes.some((c) => c.dimension === d));
   const bestOf = (d: Dimension) => triedDim(d).sort((a, b) => b.reach - a.reach)[0];
-  const measuredRecord = input.baseline.measuredRates;
+  const observed = input.baseline.measuredRates?.assessment;
   const challenges: AssumptionChallenge[] = [
     {
       assumption: 'Historical outreach results describe the campaign this plan would run',
-      status: measuredRecord ? (measuredRecord.applied === 'BINDS' ? 'MEASURED' : 'ASSUMPTION') : 'UNTESTED',
+      status: observed ? 'ASSUMPTION' : 'UNTESTED',
       testedBy: 'EVIDENCE',
-      finding: measuredRecord
-        ? `${measuredRecord.assessment.authority}: ${measuredRecord.assessment.sentence}${measuredRecord.asIs ? ` As-is floor: ${pct(measuredRecord.asIs.reach)} reach, p50 ${money(measuredRecord.asIs.settledP50)}.` : ''}`
+      finding: observed
+        ? `${observed.authority}: ${observed.answers}. ${observed.sentence}`
         : 'no measured outreach record was read',
     },
     {
@@ -781,7 +782,6 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
   const assumed = [...new Set(best.changes.filter((c) => c.basis !== 'MEASURED').map((c) => `${c.label}: ${c.detail}`))];
   const unestablished = [...new Set((input.baseline.missing ?? []).filter((m) => /not established/.test(m)).map((m) => m.split(':').slice(1).join(':').trim()))];
   const measured: string[] = [];
-  if (measuredRecord) measured.push(measuredRecord.assessment.answers);
   if (limits.measuredCapacity) measured.push(`sending capacity up to ${limits.measuredCapacity.perDay} a day on ${limits.measuredCapacity.accounts} healthy accounts`);
   // The interval is read over the worlds the reading actually used (C-14).
   const usedWorlds = best.worlds ?? worlds;
@@ -796,8 +796,8 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
   const withoutAssumptions = established !== best ? ` Without its ${assumedMoves.length} assumed move(s) it reaches ${pct(established.reach)} (p50 ${money(established.settledP50)}); the rest holds only if those assumptions do, and each is a test to run, not evidence.` : '';
   confidenceStatement.value += withoutAssumptions;
   const robustness =
-    (floor ? ` If the new campaign does no better than the measured record, it reaches ${pct(floor.reach)} (p50 ${money(floor.settledP50)}).` : '') +
-    (requiredReply !== null ? ` It needs a reply rate of about ${pct(requiredReply)} to reach ${pct(input.required)}; the first sends measure that.` : ' No reply rate up to 15% reaches the requirement on its own.');
+    (observed ? ' No buyer-level as-is forecast can be derived from the provider activity counters.' : '') +
+    (requiredReply !== null ? ` It needs a reply rate of about ${pct(requiredReply)} to reach ${pct(input.required)}; measure that on a matched cohort of unique eligible buyers after the response window; isolate delivery failures.` : ' No reply rate up to 15% reaches the requirement on its own.');
   confidenceStatement.value += robustness;
   const changedDims = [...new Set(best.changes.map((c) => c.dimension.toLowerCase().replace('_', ' ')))];
   const parts: string[] = [];

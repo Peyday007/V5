@@ -804,76 +804,26 @@ export interface Worlds {
   close: number[];
 }
 
-/** Two-sided 90% Wilson score interval. */
-const Z90 = 1.6449;
-function wilson90(successes: number, trials: number): { low: number; high: number } {
-  if (trials <= 0) return { low: 0, high: 1 };
-  const p = successes / trials;
-  const denom = 1 + (Z90 * Z90) / trials;
-  const centre = p + (Z90 * Z90) / (2 * trials);
-  const margin = Z90 * Math.sqrt((p * (1 - p)) / trials + (Z90 * Z90) / (4 * trials * trials));
-  return { low: Math.max(0, (centre - margin) / denom), high: Math.min(1, (centre + margin) / denom) };
+/** @deprecated Email-event counts cannot form a buyer-level confidence interval. */
+export function measuredReplyInterval(_rates: { sent: number; replies: number; opportunities: number }): { low: number; high: number } | null {
+  return null;
 }
 
-/**
- * The interval the owner's own sends put on a cold-outreach reply rate: from
- * the lower bound of opportunities per send to the upper bound of unique
- * replies per send, each at 90%. Null when nothing was sent.
- */
-export function measuredReplyInterval(rates: { sent: number; replies: number; opportunities: number }): { low: number; high: number } | null {
-  if (!(rates.sent > 0)) return null;
-  const low = wilson90(Math.min(rates.opportunities, rates.sent), rates.sent).low;
-  const high = wilson90(Math.min(rates.replies, rates.sent), rates.sent).high;
-  return low <= high ? { low, high } : { low: high, high: low };
-}
-
-/**
- * An opening that sells through the shared cold outreach has its reply rate
- * sampled inside the measured interval. A card's own rate (published or
- * measured) survives only where it lies inside that interval; otherwise the
- * observed figure wins over the estimate (§92). A rate of exactly one is a
- * per-contact agreement measurement that already contains replying, so it is
- * not a reply rate and is left alone.
+/** Analytics can illustrate a send-ratio sensitivity only, never replace a
+ * buyer's evidence or mint a historical posterior under a legacy mode.
  */
 export function withMeasuredReply<T extends ModelledOpportunity>(one: T, rates: Pick<MeasuredRatesReading, 'low' | 'high' | 'sent' | 'replies' | 'opportunities' | 'bounced'>, mode: 'BINDS' | 'FLOOR_OF_RANGE' | 'SEND_RATIO_SCENARIO' = 'BINDS'): T {
-  if (!one.repeatable || one.agreedValue > 0 || one.channel) return one;
+  if (mode !== 'SEND_RATIO_SCENARIO' || !one.repeatable || one.agreedValue > 0 || one.channel) return one;
   const own = one.respond;
-  if (mode === 'SEND_RATIO_SCENARIO') {
-    if (own.value === 1 && own.provenance === 'HISTORICAL') return one;
-    return {
-      ...one,
-      respond: {
-        value: null, low: rates.low, high: rates.high, provenance: 'UNKNOWN',
-        source: { kind: 'OTHER', ref: 'instantly:analytics' },
-        note: `illustrative send-event ratios only (${rates.replies} unique replies and ${rates.opportunities} opportunities on ${rates.sent} sends); not a prospect-rate measurement or confidence interval`,
-      },
-    };
-  }
   if (own.value === 1 && own.provenance === 'HISTORICAL') return one;
-  const ownLow = own.value ?? own.low ?? own.inferred?.p10 ?? null;
-  const ownHigh = own.value ?? own.high ?? own.inferred?.p90 ?? null;
-  if (ownLow !== null && ownHigh !== null && ownLow >= rates.low - 1e-12 && ownHigh <= rates.high + 1e-12) return one;
-  const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
-  if (mode === 'FLOOR_OF_RANGE') {
-    // A comparable record on a sound list moves an unknown's floor; a card's own rate stands.
-    if (own.value !== null || own.provenance === 'EVIDENCE' || own.provenance === 'HISTORICAL') return one;
-    const high = Math.max(ownHigh ?? rates.high, rates.high);
-    return { ...one, respond: { ...own, low: Math.min(rates.low, high), high, note: `${own.note}${own.note ? '; ' : ''}floor from a comparable measured record (${rates.replies} replies on ${rates.sent} sends)` } };
-  }
-  /*
-   * A record whose authority is TRANSFERABLE (§99) is this Brain's own
-   * measurement of this outreach (Q2-4, 2026-11-14): HISTORICAL, drawn from
-   * its posterior. Before, it was relabelled UNKNOWN and swept, so the best
-   * evidence a plan can have read as no evidence at all.
-   */
+  const scenario = reportedSendRatioScenario(rates);
+  if (!scenario) return one;
   return {
     ...one,
     respond: {
-      ...measuredRateInput({ trials: rates.sent, low: Math.min(rates.opportunities, rates.sent), high: Math.min(rates.replies, rates.sent) }),
-      low: rates.low,
-      high: rates.high,
+      value: null, ...scenario, provenance: 'UNKNOWN',
       source: { kind: 'OTHER', ref: 'instantly:analytics' },
-      note: `measured on the owner's own sends: ${rates.replies} unique replies and ${rates.opportunities} opportunities from ${rates.sent} emails (${rates.bounced} bounced); drawn from the posterior between ${pct(rates.low)} and ${pct(rates.high)}`,
+      note: `illustrative send-event ratios only (${rates.replies} unique replies and ${rates.opportunities} opportunities on ${rates.sent} sends); not a prospect-rate measurement or confidence interval`,
     },
   };
 }

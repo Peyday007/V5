@@ -5104,17 +5104,14 @@ const replyPctOf = (x: number) => `${x < 0.01 ? Math.round(x * 10_000) / 100 : M
  * compares replies with replies: the plan's required reply rate, else the
  * measured record's low end, else it says it is an assumption.
  */
-export function replyKill(r: Reconstruction | null, measured: MeasuredReply | null = null): string {
-  const record = measured ? `the measured record is ${replyPctOf(measured.low)}–${replyPctOf(measured.high)} over ${measured.sent.toLocaleString('en-US')} sends` : 'no reply rate has been measured for this outreach';
+export function replyKill(r: Reconstruction | null, _measured: MeasuredReply | null = null): string {
+  // The calculated threshold is an objective requirement, not a measured buyer rate.
+  // Unscoped analytics or sends (including follow-ups and bounces) do not count as trials.
   if (r?.requiredReply) {
-    const sends = Math.min(5_000, Math.max(50, Math.ceil(10 / r.requiredReply)));
-    return `reply rate under ${replyPctOf(r.requiredReply)} after ${sends.toLocaleString('en-US')} sends → stop and re-plan (the plan needs ${replyPctOf(r.requiredReply)} to reach ${pctOf(r.required)}; ${record})`;
+    const buyers = Math.min(5_000, Math.max(50, Math.ceil(10 / r.requiredReply)));
+    return `review the reply assumption after ${buyers.toLocaleString('en-US')} unique eligible buyers with a completed response window (plan needs ${replyPctOf(r.requiredReply)} to reach ${pctOf(r.required)}); separate delivery failures and revisit the plan if the matched cohort supports a material shortfall`;
   }
-  if (measured && measured.low > 0) {
-    const sends = Math.min(5_000, Math.max(500, Math.ceil(10 / measured.low)));
-    return `reply rate under ${replyPctOf(measured.low)} after ${sends.toLocaleString('en-US')} sends, the low end of the measured record (${record}) → stop and re-plan`;
-  }
-  return `no interested reply in the first 200 sends → stop and re-plan (an assumption: ${record})`;
+  return 'review after the first 200 unique eligible buyers with a completed response window; no interested reply is a signal to investigate offer, delivery and targeting before re-planning, not proof of zero demand';
 }
 
 function killFor(change: { dimension: string; label: string; detail: string; cost: number; startDay?: { low: number; high: number }; supplier?: string }, r: Reconstruction | null, measured: MeasuredReply | null): string {
@@ -7483,10 +7480,10 @@ export function unestimatedLead(lead: Pick<ConstructedArrangement, 'key'>, const
     : 'Not an estimated plan: this arrangement holds no estimate, so these steps are the research that would make it estimable.';
 }
 
-/** The measured outreach reply interval the portfolio was read with, or null when nothing is measured. */
-export function measuredReplyOf(portfolio: Pick<GoalPortfolio, 'measuredRates'> | null | undefined): MeasuredReply | null {
-  const m = portfolio?.measuredRates;
-  return m && m.sent > 0 ? { sent: m.sent, low: m.low, high: m.high } : null;
+/** Legacy portfolio intervals counted email sends, not eligible mature buyers.
+ * No current or cached raw aggregate may authorize a reply kill criterion. */
+export function measuredReplyOf(_portfolio: Pick<GoalPortfolio, 'measuredRates'> | null | undefined): MeasuredReply | null {
+  return null;
 }
 
 /** What the goal allows to be spent, major units, as the steps report it: the ceiling, else the before-proof limit. */

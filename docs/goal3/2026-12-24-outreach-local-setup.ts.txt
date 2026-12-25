@@ -1,0 +1,23 @@
+import { vi } from 'vitest';
+// Snapshot-only harness: no production DB, history, or external-effect authority.
+// These modules are deliberately unavailable; real portfolio, provider analytics,
+// quant arithmetic and evidence assessment execute unchanged.
+vi.mock('../server/services/quant/knowledge.ts', () => ({
+  cachedCashKnowledge: () => null,
+}));
+vi.mock('../server/services/quant/history.ts', () => ({
+  acquireMarketHistory: () => { throw Error('history not available in isolated snapshot'); },
+  historyEvidence: () => { throw Error('history not available in isolated snapshot'); },
+}));
+vi.mock('../server/services/cash/authority.ts', () => ({
+  BRAIN_PRINCIPAL: {}, AUTHORITY_DECISION_KIND: 'mock',
+  decideAction: () => { throw Error('external effect forbidden'); },
+  recordEffectReceipt: () => { throw Error('external effect forbidden'); },
+}));
+vi.mock('../server/repos/cashMode.ts', () => ({
+  cashEventsOfKind: () => { throw Error('database not available'); },
+  cashEventsOfKindInProject: () => { throw Error('database not available'); },
+}));
+vi.mock('../server/services/operator/decisions.ts', () => ({
+  challengeDecision: () => { throw Error('model calls forbidden in offline snapshot'); },
+}));
