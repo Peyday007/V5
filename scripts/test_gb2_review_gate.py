@@ -118,6 +118,28 @@ class GateTests(unittest.TestCase):
         req['batches'][0][0]['question']='different question'
         with self.assertRaisesRegex(ValueError,'exact prepared bundle'):gate.validate_request(b,req,CTX)
 
+    def test_public_quote_precheck_matches_contiguous_normalized_body(self):
+        b=bundle();req,_=self.actual_comment(b)
+        item=req['batches'][0][0]
+        self.assertTrue(gate.quote_matches_index(req,item,'Property   managers paid $180 per completed inspection.'))
+        for altered in ('Property managers paid $181 per completed inspection.',
+                        'inspection. Property managers paid $180',
+                        'Property managers paid', 'The customer paid a fabricated price.'):
+            self.assertFalse(gate.quote_matches_index(req,item,altered))
+        self.assertFalse(gate.quote_matches_index(req,req['batches'][0][1],b['pages'][0]['text']))
+        self.assertNotIn(b['pages'][0]['text'],json.dumps(req))
+        # Tampering with public commitments cannot affect authority.
+        corrupt=copy.deepcopy(req)
+        corrupt['quote_window_indexes'][item['text_sha256']]='AA=='
+        with self.assertRaisesRegex(ValueError,'exact prepared bundle'):
+            gate.validate_request(b,corrupt,CTX)
+
+    def test_quote_mismatch_reports_packet_not_raw_source(self):
+        b=bundle();r=receipt(b);row=r['responses'][0]['decisions'][0]
+        row['quote']='The customer paid a fabricated price.'
+        with self.assertRaisesRegex(ValueError,'packet_id='+row['id']):
+            gate.validate_receipt(b,r,CTX)
+
     def test_actual_independent_identity_and_unchanged_run_receipt(self):
         b=bundle();req,record=self.actual_comment(b)
         body,identity=gate.comment_response(record,req)
