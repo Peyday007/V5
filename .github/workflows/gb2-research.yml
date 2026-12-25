@@ -6,7 +6,7 @@
 #
 #   1. check    V4's own tests pass at the revision asked for, before a dollar is spent.
 #   2. up       one temporary `gb2-` pod (scripts/gb2-pod.ts): refused past the owner's $50 total, never above
-#               $2.50/h, never Brain's pod.
+#               $3.00/h, never Brain's pod.
 #   3. session  V4's gpu_session.py, inside a container that is given the pod's address and its one-run key and
 #               nothing else: no account key, no repository token, only V4's checkout and an output directory.
 #   4. down     the pod is deleted whatever happened. A second job on another runner deletes it again, so a lost
@@ -38,9 +38,9 @@ on:
         required: false
         default: ''
       recipe:
-        description: 'The self-hosted model (server/services/cheap/runpodRestore.ts RECIPES).'
+        description: 'The self-hosted model (scripts/gb2-pod.ts GB2_RECIPES). Empty: the one V4 names in recipe.txt.'
         required: false
-        default: gpt-oss-120b-a100
+        default: ''
       minutes:
         description: 'The longest GB2 may use the model, 10-180. A one-shot focus run is capped to 155 for a 240-minute rental envelope.'
         required: false
@@ -87,7 +87,7 @@ jobs:
           if type(minutes) is not int or not 10 <= minutes <= 155:
               raise SystemExit('reviewed one-shot duration must fit the four-hour rental envelope')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write('v4_ref=' + request['v4_ref'] + '\nmode=research\nrecipe=gpt-oss-120b-a100\nminutes='+str(minutes)+'\nfocus_file='+focus+'\n')
+              out.write('v4_ref=' + request['v4_ref'] + '\nmode=research\nminutes='+str(minutes)+'\nfocus_file='+focus+'\n')
           print('Reviewed GB2 request:', request['request_id'], request['v4_ref'])
           PYREQUEST
       - uses: actions/checkout@v4
@@ -231,7 +231,8 @@ jobs:
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
-          GB2_RECIPE: ${{ steps.request.outputs.recipe || inputs.recipe }}
+          GB2_RECIPE: ${{ inputs.recipe }}
+          GB2_RECIPE_FILE: v4/experiments/glass_ball/recipe.txt
           MINUTES_INPUT: ${{ steps.request.outputs.minutes || inputs.minutes }}
           GB2_POD_FILE: ${{ runner.temp }}/gb2/pod.env
         run: |
