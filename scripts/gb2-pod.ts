@@ -143,10 +143,8 @@ async function down(apiKey: string): Promise<void> {
   throw new Error(`a GB2 pod may still be billing: ${left}`);
 }
 
-async function up(apiKey: string): Promise<void> {
-  const file = process.env['GB2_POD_FILE'];
-  if (!file) throw new Error('GB2_POD_FILE is required');
-  await down(apiKey);
+// Read-only protected budget check; no pod creation, deletion or changes.
+async function budget(apiKey: string): Promise<void> {
   const spentUsd = spentCeilingUsd(await workflowRuns(), Number(process.env['GITHUB_RUN_ID']), Date.now());
   const account = await accountReading(apiKey);
   console.log(
@@ -159,6 +157,13 @@ async function up(apiKey: string): Promise<void> {
     runAttempt: Number(process.env['GITHUB_RUN_ATTEMPT'] ?? 1),
   });
   if (why) throw new Error(why);
+}
+
+async function up(apiKey: string): Promise<void> {
+  const file = process.env['GB2_POD_FILE'];
+  if (!file) throw new Error('GB2_POD_FILE is required');
+  await down(apiKey);
+  await budget(apiKey); // Recheck immediately before renting.
   const recipe = recipeFor(process.env['GB2_RECIPE'] || 'gpt-oss-120b-a100');
   const key = randomBytes(24).toString('hex');
   console.log(`::add-mask::${key}`);
@@ -193,9 +198,9 @@ async function up(apiKey: string): Promise<void> {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const apiKey = process.env['RUNPOD_API_KEY']?.trim() ?? '';
   const action = process.argv[2];
-  const run = action === 'up' ? up : action === 'down' ? down : null;
+  const run = action === 'up' ? up : action === 'down' ? down : action === 'budget' ? budget : null;
   (async () => {
-    if (!run) throw new Error('usage: gb2-pod.ts up|down');
+    if (!run) throw new Error('usage: gb2-pod.ts up|down|budget');
     if (!apiKey) throw new Error('RUNPOD_API_KEY is required');
     await run(apiKey);
   })().catch((error) => {
@@ -203,3 +208,4 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     process.exit(1);
   });
 }
+
