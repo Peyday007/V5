@@ -205,8 +205,20 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
         'refund, chargeback or dispute window and any obligation still owed to the buyer after payment, with how either changes the money kept.',
     },
   ],
+  /*
+   * Few sellers publish what one sale costs them, but whoever charges for each line publishes its price. Asked as one
+   * figure, the question finished with nothing or with the buyer's own fees (ORIGINATED:UNMET_NEED:field-directcosts).
+   */
   ECONOMICS: [
-    { field: 'directCosts', ask: 'Find the published costs of delivering one sale: tools, materials, fees, subcontracted work, shipping — and the recurring costs that continue while the offer runs (subscriptions, platform fees, service still owed to the buyer).' },
+    {
+      field: 'directCosts',
+      ask:
+        'Find the published costs of delivering one sale: tools, materials, fees, subcontracted work, shipping — and the recurring ' +
+        'costs that continue while the offer runs (subscriptions, platform fees, service still owed to the buyer). Count only what ' +
+        'the seller — the party paid on this card — bears, never what the buyer or the platform pays. Take each cost line ' +
+        'separately from the published price or fee schedule of whoever charges it (the tool, payment processor, marketplace or ' +
+        'subcontractor), with its source and date. A line nobody publishes is unknown, never zero.',
+    },
     { field: 'requiredCapital', ask: 'State the most money that goes out before any comes back for one sale, and when it goes out.' },
   ],
   MARKET_VOLUME: [
@@ -537,7 +549,8 @@ export async function researchGoalPaths(input: {
       let lastReason: string | null = null;
       for (const a of openAttempts) {
         // Asked again only when that research ended without an answer a while ago (production held 161 such questions
-        // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again).
+        // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again). Research
+        // that finished and settled nothing is the same ending, once the application pass has had its turn.
         const ended = await endedWithoutAnswer(a.candidateId, now);
         if (ended) {
           lastReason = ended.reason;
@@ -545,7 +558,7 @@ export async function researchGoalPaths(input: {
         }
         const alive = await researchAlive(a.candidateId);
         if (alive) actedHere = true;
-        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
+        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'its research ended less than a day ago'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
         waiting = true;
         break;
       }
@@ -579,7 +592,7 @@ export async function researchGoalPaths(input: {
           ? approach.newEvidence.length
             ? `${nextStep} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
             : nextStep
-          : differentMethod(nextStep, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it');
+          : differentMethod(nextStep, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it', field);
       if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
       if (input.dryRun) {
         note(`${one.title.slice(0, 60)} ${field}: would ask`);
@@ -626,16 +639,24 @@ export async function researchGoalPaths(input: {
   return raised;
 }
 
+const OTHER_SOURCES_DEFAULT =
+  'the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable';
+const OTHER_SOURCES_FOR: Readonly<Record<string, string>> = {
+  directCosts:
+    'the price and fee pages of the suppliers behind each cost line (tools, payment processors, marketplaces, subcontractors, carriers), published rate cards and quotes, official fee schedules, archived copies of pages that are now unavailable',
+};
+
 /**
  * The same question, asked a different way. The second asking names what went
  * wrong and turns to other kinds of source; the third answers from comparable
- * published cases. Never the identical search twice.
+ * published cases. Never the identical search twice. A field whose answer is
+ * published by somebody other than the buyer or platform names its own sources.
  */
-export function differentMethod(ask: string, asking: number, previous: string): string {
+export function differentMethod(ask: string, asking: number, previous: string, field?: string): string {
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
   const method =
     asking <= 2
-      ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
+      ? `Do not repeat that approach. Use other kinds of source — ${(field && OTHER_SOURCES_FOR[field]) || OTHER_SOURCES_DEFAULT} — and say which you used.`
       : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
   return `${ask} An earlier attempt ended without an answer: ${why}. ${method}`;
 }
@@ -657,30 +678,32 @@ export async function researchAlive(candidateId: string | null): Promise<boolean
  * a DONE mission whose question is still open, or an idea turned away before any research ran. Null while it runs or
  * if it never started.
  */
-async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; missionDone: boolean } | null> {
+async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string } | null> {
   if (!candidateId) return null;
   const candidate = await getCandidate(candidateId);
   if (!candidate) return null;
   const mission = await latestMissionForCandidate(candidateId);
   if (mission) {
-    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', missionDone: true };
+    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question' };
     // A mission parked on a person for a day — the judge asked for more and
     // nothing could be attempted — is as stuck as a failed one.
     if (mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'NEEDS_HUMAN') return null;
-    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, missionDone: false };
+    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why` };
   }
   // No mission: the idea was parked or turned away before any research ran.
   if (candidate.state !== 'PARKED' && candidate.state !== 'REJECTED') return null;
-  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, missionDone: false };
+  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran` };
 }
 
 /**
  * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
- * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ * mission's findings are first the application pass's (`applyResearchAnswers`, every cash tick), which closes the need
+ * when one of them answers it. A need still open REASK_AFTER_MS later was not answered by them, and no other pass asks
+ * it another way, so it is asked again here like any other ending (ORIGINATED:UNMET_NEED:field-directcosts).
  */
 async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
   const ending = await attemptEnding(candidateId);
-  if (!ending || ending.missionDone) return null;
+  if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
   return { reason: ending.reason };
 }
