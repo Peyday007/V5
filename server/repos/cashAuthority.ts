@@ -201,7 +201,7 @@ export interface CommitOutcome {
   reason: string;
   /** True when this call collided with an equivalent one that already held it. */
   replayed: boolean;
-  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL';
+  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL' | 'GOAL_LIMIT';
 }
 
 /**
@@ -313,6 +313,9 @@ export async function commit(input: {
    * figure that is true at the moment of the insert.
    */
   deployableAfter?: () => Promise<number>;
+  /** Additional goal-specific refusal, evaluated after new insert with the
+   * same lock and rollback semantics, never on an equivalent replay. */
+  goalLimitAfter?: () => Promise<string | null>;
   at?: string;
 }): Promise<CommitOutcome> {
   const authority = await getAuthority(input.authorityId);
@@ -490,6 +493,11 @@ export async function commit(input: {
             'OVER_CAPITAL',
           );
         }
+      }
+
+      if (input.goalLimitAfter) {
+        const refusal = await input.goalLimitAfter();
+        if (refusal !== null) throw new CommitRefused(refusal, 'GOAL_LIMIT');
       }
 
       const mine = (

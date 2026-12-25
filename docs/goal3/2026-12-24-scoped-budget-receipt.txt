@@ -1,0 +1,193 @@
+Exact parent f867e17936d1996a4935f08d73da707e49cc422c; no actual transactions; controlled diagnostics.
+2a61bd4216b9f602df547ac108e446a9ececf754f6bbc9e570ad0649ddd4f832  red-preproof.log
+7724fe469dab40ffd7305da7b02d124d8641038b8b176db6e66a461beba22c1f  red-commitment.log
+fc992f239bf182aa45d80baced58cb6a1354e0f8f8ddb01bb3fba1c420e412b9  green-preproof-full.log
+
+--- old spending ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3PreProofSpend.test.ts (5 tests | 5 failed) 26ms
+   × goal pre-proof exposure > failed superseded pursuit cost cannot repeatedly reset a test budget 13ms
+     → .toMatch() expects to receive a string, but got object
+   × goal pre-proof exposure > duplicate links and active actual cost/peak are not charged twice 5ms
+     → expected 'Until a customer payment arrives, the…' to be null
+   × goal pre-proof exposure > a project-level payment is not scoped proof and a refund eliminates scoped proof 2ms
+     → .toMatch() expects to receive a string, but got object
+   × goal pre-proof exposure > actual provisional hold plus prior irreversible costs is caught before commit 2ms
+     → goalCommitmentRefusal is not a function
+   × goal pre-proof exposure > out-of-scope costs and other currency holds are not converted or charged 2ms
+     → goalCommitmentRefusal is not a function
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > failed superseded pursuit cost cannot repeatedly reset a test budget
+TypeError: .toMatch() expects to receive a string, but got object
+ ❯ tests/goal3PreProofSpend.test.ts:27:116
+     25|  it('failed superseded pursuit cost cannot repeatedly reset a test bud…
+     26|   io.links.push(link('old',at));io.opps.set('old',{...io.candidate,id:…
+     27|   expect(await spending.goalSpendingRefusal({opportunity:io.candidate …
+       |                                                                                                                    ^
+     28|  });
+     29|  it('duplicate links and active actual cost/peak are not charged twice…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > duplicate links and active actual cost/peak are not charged twice
+AssertionError: expected 'Until a customer payment arrives, the…' to be null
+
+- Expected: 
+null
+
++ Received: 
+"Until a customer payment arrives, the goal \"goal\" may tie up at most USD 300 — the owner wants proof it works before more is spent. USD 300 is tied up and this needs USD 100. Start with something smaller, or let the first one pay."
+
+ ❯ tests/goal3PreProofSpend.test.ts:32:116
+     30|   io.links.push(link('active'),link('active'));
+     31|   io.opps.set('active',{...io.candidate,id:'active',state:'EXECUTING',…
+     32|   expect(await spending.goalSpendingRefusal({opportunity:io.candidate …
+       |                                                                                                                    ^
+     33|  });
+     34|  it('a project-level payment is not scoped proof and a refund eliminat…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > a project-level payment is not scoped proof and a refund eliminates scoped proof
+TypeError: .toMatch() expects to receive a string, but got object
+ ❯ tests/goal3PreProofSpend.test.ts:36:116
+     34|  it('a project-level payment is not scoped proof and a refund eliminat…
+     35|   io.target.proven=true;io.links.push(link('old'));io.opps.set('old',{…
+     36|   expect(await spending.goalSpendingRefusal({opportunity:io.candidate …
+       |                                                                                                                    ^
+     37|   io.ledger.set('old',{COST:25000,CUSTOMER_PAYMENT:5000,REFUND:0});
+     38|   expect(await spending.goalSpendingRefusal({opportunity:io.candidate …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > actual provisional hold plus prior irreversible costs is caught before commit
+TypeError: goalCommitmentRefusal is not a function
+ ❯ tests/goal3PreProofSpend.test.ts:43:34
+     41|   io.links.push(link('old',at));io.opps.set('old',{...io.candidate,id:…
+     42|   io.holds=[{opportunityId:'new',projectId:'p',currency:'USD',state:'H…
+     43|   expect(await (spending as any).goalCommitmentRefusal({opportunity:io…
+       |                                  ^
+     44|   io.holds[0].amountCents=5000;
+     45|   expect(await (spending as any).goalCommitmentRefusal({opportunity:io…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > out-of-scope costs and other currency holds are not converted or charged
+TypeError: goalCommitmentRefusal is not a function
+ ❯ tests/goal3PreProofSpend.test.ts:50:34
+     48|   io.links.push(link('foreign',at));io.opps.set('foreign',{...io.candi…
+     49|   io.holds=[{opportunityId:'new',projectId:'p',currency:'CAD',state:'H…
+     50|   expect(await (spending as any).goalCommitmentRefusal({opportunity:io…
+       |                                  ^
+     51|   expect(io.reads.mock.calls.every(([x])=>x.projectId==='p'&&x.currenc…
+     52|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+ Test Files  1 failed (1)
+      Tests  5 failed (5)
+   Start at  22:37:58
+   Duration  1.18s (transform 348ms, setup 0ms, collect 362ms, tests 26ms, environment 0ms, prepare 251ms)
+
+
+--- old commitment ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts (2 tests | 2 failed) 67ms
+   × new goal limit checked while provisional commitment is locked > refusal rolls back the new hold, with no claim an equivalent one exists 55ms
+     → expected { ok: true, …(3) } to match object { ok: false, …(3) }
+(1 matching property omitted from actual)
+   × new goal limit checked while provisional commitment is locked > a successful exact replay does not create a second hold or re-judge prior obligation 10ms
+     → expected "spy" to be called once, but got 0 times
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > new goal limit checked while provisional commitment is locked > refusal rolls back the new hold, with no claim an equivalent one exists
+AssertionError: expected { ok: true, …(3) } to match object { ok: false, …(3) }
+(1 matching property omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "commitment": null,
+-   "ok": false,
+-   "refusedBy": "GOAL_LIMIT",
++   "commitment": Object {
++     "amountCents": 10000,
++     "authorityId": "grant",
++     "createdAt": "2026-12-24T00:00:00Z",
++     "createdBy": "owner",
++     "currency": "USD",
++     "expectedResult": "receipt",
++     "id": "1",
++     "idempotencyKey": "key",
++     "opportunityId": "o",
++     "projectId": "p",
++     "purpose": "test",
++     "releaseReason": undefined,
++     "releasedAt": undefined,
++     "settledAt": undefined,
++     "spentCents": undefined,
++     "state": "HELD",
++     "stopCondition": "stop",
++     "updatedAt": "2026-12-24T00:00:00Z",
++   },
++   "ok": true,
+    "replayed": false,
+  }
+
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:32:18
+     30|   const hook=vi.fn(async()=>{expect(io.inside).toBe(true);expect(io.ro…
+     31|   const result=await commit({...request(),goalLimitAfter:hook} as any);
+     32|   expect(result).toMatchObject({ok:false,refusedBy:'GOAL_LIMIT',commit…
+       |                  ^
+     33|  });
+     34|  it('a successful exact replay does not create a second hold or re-jud…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/goal3CommitmentBudgetBoundary.test.ts > new goal limit checked while provisional commitment is locked > a successful exact replay does not create a second hold or re-judge prior obligation
+AssertionError: expected "spy" to be called once, but got 0 times
+ ❯ tests/goal3CommitmentBudgetBoundary.test.ts:39:16
+     37|   const denied=vi.fn(async()=> 'later evidence changed');
+     38|   expect(await commit({...request(),goalLimitAfter:denied} as any)).to…
+     39|   expect(hook).toHaveBeenCalledOnce();expect(denied).not.toHaveBeenCal…
+       |                ^
+     40|  });
+     41| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  22:39:38
+   Duration  2.03s (transform 405ms, setup 0ms, collect 403ms, tests 67ms, environment 0ms, prepare 491ms)
+
+
+--- fixed tests ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ✓ tests/goal3PreProofSpend.test.ts (6 tests) 22ms
+ ✓ tests/goal3CommitmentBudgetBoundary.test.ts (2 tests) 33ms
+
+ Test Files  2 passed (2)
+      Tests  8 passed (8)
+   Start at  22:39:41
+   Duration  2.52s (transform 1.08s, setup 0ms, collect 1.30s, tests 55ms, environment 3ms, prepare 450ms)
+
+
+--- real read-only expansion campaign unexposed control ---
+https://github.com/Peyday007/V5/actions/runs/51716467706/job/159872618685
+2026-12-25T03:23:27.3359378Z   grant-prospects: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out
+2026-12-25T03:23:27.3360154Z   bid-digest: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out
+2026-12-25T03:23:27.3360737Z   access-audit: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out

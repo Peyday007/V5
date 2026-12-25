@@ -75,7 +75,7 @@ import { cashTier } from './tier.ts';
 import type { OpeningReadiness } from '../../domain/openingReadiness.ts';
 import { discoveryAllowed } from './lifecycle.ts';
 import { cashPosition, checkMoneyEntry } from './money.ts';
-import { goalSpendingRefusal } from '../goals/spending.ts';
+import { goalSpendingRefusal, goalCommitmentRefusal } from '../goals/spending.ts';
 import { toJson } from '../../repos/util.ts';
 import { createHash } from 'node:crypto';
 import {
@@ -1376,6 +1376,11 @@ export async function commitSpend(input: {
           currency: decision.authority!.currency,
         })
       ).deployableCents,
+    ...(input.opportunityId ? { goalLimitAfter: async () => {
+      const scoped = await getOpportunity(input.opportunityId!);
+      if (!scoped || scoped.projectId !== input.projectId) return 'The linked opening could not be rechecked for this commitment.';
+      return goalCommitmentRefusal({ opportunity: scoped, currency: decision.authority!.currency });
+    } } : {}),
   });
   if (!outcome.ok || !outcome.commitment) return refuse(outcome.reason);
 

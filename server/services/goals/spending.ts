@@ -19,7 +19,9 @@
 import { listLinks, getWorkstream, workstreamsForRef } from '../../repos/register.ts';
 import { getOpportunity } from '../../repos/cashPortfolio.ts';
 import { actionsFor } from '../../repos/cashActions.ts';
-import { readTarget } from './target.ts';
+import { readTarget, type TargetReading } from './target.ts';
+import { totalsByKind } from '../../repos/cashLedger.ts';
+import { listCommitments } from '../../repos/cashAuthority.ts';
 import type { CashOpportunity } from '../../domain/types.ts';
 
 const WEEK = 7 * 86_400_000;
@@ -27,6 +29,97 @@ const IN_FLIGHT = new Set(['EXECUTING', 'DELIVERING']);
 
 function money(cents: number, currency: string): string {
   return `${currency} ${(cents / 100).toFixed(0)}`;
+}
+
+type GoalRow = NonNullable<Awaited<ReturnType<typeof getWorkstream>>>;
+
+function cents(value: unknown): number {
+  const n = value === undefined ? 0 : typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('invalid recorded cash amount');
+  return n;
+}
+
+function sumCents(values: readonly number[]): number {
+  return cents(values.reduce((a, b) => a + b, 0));
+}
+
+/** Attribution uses the goal's actual opening links. Keep superseded PURSUES
+ * links (previous attempts still spent money), but do not assign an unlinked
+ * project expense or a superseded source-only reference to this goal. */
+async function goalFundingReading(goal: GoalRow, target: TargetReading, opportunity: CashOpportunity) {
+  const links = await listLinks(goal.id, { includeSuperseded: true });
+  const live = new Set(links.filter(l => l.kind === 'OPPORTUNITY' && !l.supersededAt).map(l => l.ref));
+  live.add(opportunity.id);
+  const historical = new Set([...live, ...links.filter(l => l.kind === 'OPPORTUNITY' && l.relation === 'PURSUES').map(l => l.ref)]);
+  const holds = await listCommitments(target.projectId);
+  const byOpening = [];
+  for (const id of historical) {
+    const opening = id === opportunity.id ? opportunity : await getOpportunity(id);
+    if (!opening) throw new Error('missing linked opening');
+    if (opening.projectId !== target.projectId) continue;
+    if (opening.currency !== target.currency) throw new Error('goal and opening currencies disagree');
+    const query = { projectId: target.projectId, opportunityId: id, currency: target.currency };
+    const sinceGoal = await totalsByKind({ ...query, since: goal.target!.setAt });
+    const proof = target.since === goal.target!.setAt ? sinceGoal : await totalsByKind({ ...query, since: target.since });
+    const all = await totalsByKind(query);
+    const held = sumCents(holds.filter(h => h.projectId === target.projectId && h.currency === target.currency && h.opportunityId === id && h.state === 'HELD').map(h => cents(h.amountCents)));
+    // Same accounting owner semantics as cashPosition: a paid or released
+    // bill stops being unpaid; a settled cash hold is represented by COST,
+    // not counted again as a held commitment.
+    const unpaid = Math.max(0, cents(all.UNPAID_COMMITMENT) - sumCents([cents(all.COMMITMENT_PAID), cents(all.COMMITMENT_RELEASED)]));
+    byOpening.push({ opening, live: live.has(id), spent: cents(sinceGoal.COST), held, unpaid, payments: cents(proof.CUSTOMER_PAYMENT), refunds: cents(proof.REFUND) });
+  }
+  const paid = sumCents(byOpening.map(row => row.payments));
+  const refunds = sumCents(byOpening.map(row => row.refunds));
+  return { byOpening, proven: target.proven && paid > refunds, holds };
+}
+
+function preProofReason(title: string, actual: number, limit: number, currency: string): string {
+  return `The goal "${title}" has a pre-proof limit of ${limit} cents ${currency}; its scoped recorded cost and funding exposure would be at least ${actual} cents. No new commitment is admitted until the budget fits or scoped payment proof is established.`;
+}
+
+/** A real reservation is judged after its provisional insert, under the
+ * existing cash lock. No forecast peak is added to actual reservations;
+ * a replay is handled by the commitment repository before reaching this
+ * guard. Settlement/release/history are never held by this check. */
+export async function goalCommitmentRefusal(input: { opportunity: CashOpportunity; currency: string; now?: Date }): Promise<string | null> {
+  try {
+    for (const goalId of await workstreamsForRef('OPPORTUNITY', input.opportunity.id)) {
+      const goal = await getWorkstream(goalId);
+      if (!goal || goal.archivedAt || goal.cancelledAt || !goal.target || goal.target.projectId !== input.opportunity.projectId) continue;
+      const target = await readTarget(goal, input.now ?? new Date());
+      if (!target || target.achieved) continue;
+      if (target.currency !== input.currency || input.opportunity.currency !== target.currency) return 'Goal funding currency does not match the commitment; no conversion is assumed.';
+      const limit = target.capitalBeforeProofCents;
+      const total = target.capitalCeilingCents;
+      const weekly = target.capitalPerWeekCents;
+      if (limit === null && total === null && weekly === null) continue;
+      const actual = await goalFundingReading(goal, target, input.opportunity);
+      const title = goal.title.slice(0,80);
+      if (total !== null) {
+        const held = sumCents(actual.byOpening.map(row => sumCents([row.held, row.unpaid])));
+        if (held > cents(total)) return `The goal "${title}" may tie up at most ${total} cents ${target.currency}; actual held and unpaid commitments would be ${held} cents.`;
+      }
+      if (limit !== null && !actual.proven) {
+        const exposure = sumCents(actual.byOpening.map(row => sumCents([row.spent, row.held, row.unpaid])));
+        if (exposure > cents(limit)) return preProofReason(title, exposure, limit, target.currency);
+      }
+      if (weekly !== null) {
+        const since = Math.max(Date.parse(goal.target.setAt), (input.now ?? new Date()).getTime() - WEEK);
+        if (!Number.isFinite(since)) throw new Error('unreadable expenditure window');
+        const ids = new Set(actual.byOpening.map(row => row.opening.id));
+        const newlyCommitted = sumCents(actual.holds.filter(h => h.projectId === target.projectId && h.currency === target.currency && h.opportunityId !== null && ids.has(h.opportunityId)).filter(h => {
+          const at = Date.parse(h.createdAt);
+          if (!Number.isFinite(at)) throw new Error('unreadable commitment date');
+          return at >= since;
+        }).map(h => cents(h.amountCents)));
+        if (newlyCommitted > cents(weekly)) return `The goal "${title}" may newly tie up at most ${weekly} cents ${target.currency} in seven days; actual new commitments would be ${newlyCommitted} cents.`;
+      }
+    }
+    return null;
+  } catch {
+    return 'The scoped goal spending evidence could not be reconciled; hold new commitment rather than assume remaining budget.';
+  }
 }
 
 export async function goalSpendingRefusal(input: {
@@ -37,18 +130,21 @@ export async function goalSpendingRefusal(input: {
   const now = input.now ?? new Date();
   for (const goalId of await workstreamsForRef('OPPORTUNITY', input.opportunity.id)) {
     const goal = await getWorkstream(goalId);
-    if (!goal || goal.archivedAt || goal.cancelledAt || !goal.target) continue;
+    if (!goal || goal.archivedAt || goal.cancelledAt || !goal.target || goal.target.projectId !== input.opportunity.projectId) continue;
     const target = await readTarget(goal, now);
     if (!target || target.achieved) continue;
     const { capitalCeilingCents: total, capitalBeforeProofCents: beforeProof, capitalPerWeekCents: perWeek, currency } = target;
     if (total === null && beforeProof === null && perWeek === null) continue;
 
+    if (input.opportunity.currency !== currency) return 'Goal funding currency does not match the opening; no conversion is assumed.';
     let tiedUp = 0;
     let thisWeek = 0;
-    for (const link of await listLinks(goal.id)) {
-      if (link.kind !== 'OPPORTUNITY' || link.ref === input.opportunity.id) continue;
-      const other = await getOpportunity(link.ref);
-      if (!other || !IN_FLIGHT.has(other.state)) continue;
+    const liveIds = new Set((await listLinks(goal.id)).filter(link => link.kind === 'OPPORTUNITY').map(link => link.ref));
+    for (const id of liveIds) {
+      if (id === input.opportunity.id) continue;
+      const other = await getOpportunity(id);
+      if (!other || other.projectId !== target.projectId || !IN_FLIGHT.has(other.state)) continue;
+      if (other.currency !== currency) return 'A linked funding estimate has a different currency; recheck it before new execution.';
       const cents = other.peakFundingCents ?? 0;
       tiedUp += cents;
       const started = (await actionsFor(other.id))[0]?.createdAt;
@@ -59,12 +155,25 @@ export async function goalSpendingRefusal(input: {
     if (total !== null && after > total) {
       return `The goal "${title}" may tie up at most ${money(total, currency)}; ${money(tiedUp, currency)} is tied up and this needs ${money(input.neededCents, currency)}.`;
     }
-    if (beforeProof !== null && !target.proven && after > beforeProof) {
-      return (
-        `Until a customer payment arrives, the goal "${title}" may tie up at most ${money(beforeProof, currency)} — ` +
-        `the owner wants proof it works before more is spent. ${money(tiedUp, currency)} is tied up and this needs ` +
-        `${money(input.neededCents, currency)}. Start with something smaller, or let the first one pay.`
-      );
+    if (beforeProof !== null) {
+      try {
+        const actual = await goalFundingReading(goal, target, input.opportunity);
+        if (!actual.proven) {
+          // An active opening's projected peak may already include its actual
+          // costs/holds. Take the larger, never add overlapping estimates.
+          // Terminal attempts retain their actual irreversible costs even
+          // though their estimated peak no longer ties up cash.
+          const exposure = sumCents(actual.byOpening.map(row => {
+            const current = sumCents([row.spent, row.held, row.unpaid]);
+            const peak = row.opening.id === input.opportunity.id ? cents(input.neededCents)
+              : row.live && IN_FLIGHT.has(row.opening.state) ? cents(row.opening.peakFundingCents ?? 0) : 0;
+            return Math.max(current, peak);
+          }));
+          if (exposure > cents(beforeProof)) return preProofReason(title, exposure, beforeProof, currency);
+        }
+      } catch {
+        return 'The scoped goal spending evidence could not be reconciled; hold new execution rather than assume remaining budget.';
+      }
     }
     if (perWeek !== null && thisWeek + input.neededCents > perWeek) {
       return (
