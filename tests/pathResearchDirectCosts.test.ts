@@ -10,13 +10,19 @@ import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
-import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, listNeeds, setNeedCandidate, updateOpportunity } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { createOrchestration } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { applyResearchAnswers } from '../server/services/cash/answers.ts';
 import { REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, differentMethod, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
-import type { ConsideredOpening } from '../server/services/goals/plan.ts';
+import { withdrawResearchNotWorthIt } from '../server/services/cash/operate.ts';
+import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
+import { clearMateriality, recordMateriality } from '../server/services/goals/materiality.ts';
+import { setTerms } from '../server/services/goals/decide.ts';
+import { setTarget } from '../server/services/goals/target.ts';
+import { createWorkstream, getWorkstream } from '../server/repos/register.ts';
+import { readGoalPlan, type ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
 let userId = '';
@@ -27,6 +33,7 @@ const HOUR = 60 * 60 * 1000;
 const t0 = Date.parse('2026-12-01T00:00:00.000Z');
 
 beforeEach(async () => {
+  clearMateriality();
   projectId = (await freshProject()).project.id;
   userId = (await createUser({ email: `cost-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
   expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
@@ -183,5 +190,88 @@ describe('direct costs whose research finished without settling them (ORIGINATED
     expect(general).toMatch(/the buyer’s or platform’s own published terms and payout pages/);
     expect(differentMethod('Q', 2, 'nothing', 'payer')).toBe(general);
     expect(differentMethod('Q', 2, 'nothing', 'directCosts')).not.toBe(general);
+  });
+});
+
+/**
+ * The recorded openings are small: a puzzle pays $50 and a bounty pays once, against a goal a tenth of which is far
+ * more. The cases above give every opening the whole goal's reach, so they never met the pass's size floor.
+ */
+describe('the recorded openings, which are below the size floor, reach the re-ask', () => {
+  const SUDOKU = 'Artisanal Sudoku (a Substack publication of variant-Sudoku puzzles) publishes submission guidelines: contributors are paid $50 per puzzle';
+  const BOUNTY = "Market: GitHub's public bug bounty program (global, online). Reward decisions rest with GitHub security engineers";
+  const AFTER = t0 + REASK_AFTER_MS + HOUR;
+
+  const small = (id: string, over: Partial<ConsideredOpening>): PathResearchReading => {
+    const base = reading([id]);
+    return { ...base, considered: [{ ...base.considered[0]!, supportedReach: 0, potentialReach: 50, ...over }] };
+  };
+  const passOn = (r: PathResearchReading, at: number) => researchGoalPaths({ reading: r, projectId, now: new Date(at), dryRun: false });
+
+  /** An opening whose direct-costs question was asked while it was worth asking, and whose research finished with nothing. */
+  async function stranded(title: string): Promise<{ id: string; needId: string }> {
+    const id = await opening(title);
+    await pass(t0, [id]);
+    const needId = (await openCost(id))[0]!.id;
+    await researched(needId, 'DONE', t0);
+    return { id, needId };
+  }
+
+  it("reproduces the finding on the planner's own reading: both are below the floor, and both are asked another way", async () => {
+    const sudoku = await stranded(SUDOKU);
+    const bounty = await stranded(BOUNTY);
+    // The planner weighs an opening only with a payer and a way to be paid; production's own path questions show both were weighed.
+    for (const [id, payer, cents] of [[sudoku.id, 'Artisanal Sudoku', 5_000], [bounty.id, 'GitHub, Inc.', 61_700]] as const) {
+      await updateOpportunity(id, { payer, price_cents: cents, offer_scope: 'One accepted submission', reachable_channel: 'Its published submission page' });
+      for (const [field, value] of [[CAPTURE_KEY, 'Submit one piece and be paid on acceptance.'], ['payer', payer], ['price', `$${cents / 100}`]] as const) {
+        await recordCardFact({ projectId, opportunityId: id, field, kind: 'EVIDENCE', value, claimId: `clm_${field}_${id}`, needId: null, decidedBy: 'BRAIN' });
+      }
+    }
+    const g = await createWorkstream({ projectId, title: 'Collect cash', intent: 'Collect settled cash.', purpose: 'REVENUE_DIRECT', createdByUserId: userId });
+    await setTerms(g.id, { dueAt: new Date(Date.now() + 30 * 24 * HOUR).toISOString(), ownerUserId: userId }, `person:${userId}`);
+    expect((await setTarget({ goal: (await getWorkstream(g.id))!, metric: 'SETTLED_CASH', amountCents: 1_000_000, currency: 'USD', projectId, capitalCeilingCents: null, hoursCeiling: 200 })).ok).toBe(true);
+    const plan = (await readGoalPlan({ goalId: g.id, evaluations: 500 }))!;
+    const floor = plan.target.remainingCents / 100 / 10;
+    for (const { id } of [sudoku, bounty]) {
+      const one = plan.considered.find((c) => c.opportunityId === id)!;
+      expect(one).toMatchObject({ modelled: true, paysOnce: true });
+      expect(one.missing).toContain('ECONOMICS');
+      expect(Math.max(one.supportedReach, one.potentialReach!)).toBeLessThan(floor);
+    }
+    // Only the sizes and links are under test: nothing is being sold, and the sweep ranked nothing.
+    await passOn({ ...reading([]), considered: plan.considered, target: plan.target }, AFTER);
+    for (const { id, needId } of [sudoku, bounty]) {
+      expect((await costNeeds(id)).find((n) => n.id === needId)!.state).toBe('WITHDRAWN');
+      expect((await openCost(id)).map((n) => n.id)).not.toEqual([needId]);
+      expect(await methods(id)).toEqual(['DIRECT', 'OTHER_SOURCES']);
+    }
+  }, 60_000);
+
+  it('follows a stranded question where the price is not supported yet, beside the price question', async () => {
+    const { id } = await stranded('A repeat service at a guessed price');
+    await passOn(small(id, { potentialReach: 10_000 }), AFTER);
+    expect(await methods(id)).toEqual(['DIRECT', 'OTHER_SOURCES']);
+    expect((await listNeeds({ projectId, states: ['OPEN'] })).some((n) => n.opportunityId === id && n.blockerKey === 'FIELD:revenueRange')).toBe(true);
+  });
+
+  it('starts no new question below the floor, and leaves one inside its window alone', async () => {
+    const fresh = await opening('Small and never asked');
+    await passOn(small(fresh, {}), t0);
+    expect((await listNeeds({ projectId })).filter((n) => n.opportunityId === fresh)).toHaveLength(0);
+    await passOn(small(fresh, { potentialReach: 10_000 }), t0);
+    expect(await costNeeds(fresh)).toHaveLength(0);
+    const { id, needId } = await stranded('Finished just now');
+    await passOn(small(id, {}), t0 + HOUR);
+    expect((await openCost(id)).map((n) => n.id)).toEqual([needId]);
+  });
+
+  it("a small opening outside the goal's plan is not researched again: its question is withdrawn, never left stranded", async () => {
+    const { id, needId } = await stranded(SUDOKU);
+    const outside = small(id, { modelled: false, paysOnce: true });
+    await passOn(outside, AFTER);
+    expect(await methods(id)).toEqual(['DIRECT']);
+    recordMateriality('wst_goal', 10_000, outside.considered);
+    expect(await withdrawResearchNotWorthIt(projectId)).toContain(needId);
+    expect(await openCost(id)).toHaveLength(0);
   });
 });
