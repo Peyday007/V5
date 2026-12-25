@@ -12,7 +12,7 @@ import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { createOpportunity, listNeeds, setNeedCandidate, updateOpportunity } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
-import { createOrchestration } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, updateFragment } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { applyResearchAnswers } from '../server/services/cash/answers.ts';
 import { REASK_AFTER_MS, RESEARCH_ATTEMPT_EVENT, differentMethod, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
@@ -54,16 +54,23 @@ const pass = (at: number, ids: string[]) => researchGoalPaths({ reading: reading
 const costNeeds = async (id: string) => (await listNeeds({ projectId })).filter((n) => n.opportunityId === id && n.blockerKey === 'FIELD:directCosts');
 const openCost = async (id: string) => (await costNeeds(id)).filter((n) => n.state === 'OPEN');
 
-/** A packet holding one accepted, sourced claim of `claimType`, filed just before `at`. */
+/** A packet whose one accepted fragment holds one accepted, sourced claim of `claimType`, filed just before `at`: citable, so the application pass reads it. */
 async function packetWith(claimType: string, claim: string, at: number): Promise<string> {
   const layerId = (await getDb().get<{ id: string }>('SELECT id FROM layers WHERE project_id = ? LIMIT 1', [projectId]))!.id;
   const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'costs' });
   const packet = await createOrchestration({ projectId, layerId, runId: run.id, title: 'costs', assignment: 'costs', provider: 'WORKER', autoApprove: false });
+  const [fragment] = await createFragments([
+    {
+      orchestrationId: packet.id, projectId, layerId, geography: 'the market', requiredEvidence: [{ id: 'lane', description: 'a published source', necessity: 'REQUIRED' }],
+      acceptableSourceTypes: ['published pages'], excludedSourceTypes: [], completionCriteria: ['a passage'], minIndependentSources: 1, maxRepairs: 2, fragmentIndex: 0, fragmentKey: 'q', question: 'costs', dependsOn: [], attempt: 1,
+    },
+  ] as unknown as Parameters<typeof createFragments>[0]);
+  await updateFragment(fragment!.id, { status: 'ACCEPTED', completedAt: new Date(at).toISOString(), blockedReason: null });
   const id = `clm_cost_${++claims}`;
   await getDb().run(
-    `INSERT INTO research_claims (id, orchestration_id, pass_key, claim, claim_type, source_url, confidence, contradiction_state, validation_state, sourced, derived, derived_from, accepted, content_hash, created_at)
-     VALUES (?, ?, 'RESEARCH', ?, ?, 'https://example.test/fees', 0.9, 'UNCHALLENGED', 'VALID', 1, 0, '[]', 1, ?, ?)`,
-    [id, packet.id, claim, claimType, `h_${id}`, new Date(at - 1000).toISOString()],
+    `INSERT INTO research_claims (id, orchestration_id, fragment_id, pass_key, claim, claim_type, source_url, confidence, contradiction_state, validation_state, sourced, derived, derived_from, accepted, content_hash, created_at)
+     VALUES (?, ?, ?, 'RESEARCH', ?, ?, 'https://example.test/fees', 0.9, 'UNCHALLENGED', 'VALID', 1, 0, '[]', 1, ?, ?)`,
+    [id, packet.id, fragment!.id, claim, claimType, `h_${id}`, new Date(at - 1000).toISOString()],
   );
   return packet.id;
 }
@@ -176,6 +183,37 @@ describe('direct costs whose research finished without settling them (ORIGINATED
     await getDb().run('UPDATE cash_opportunities SET validation_orchestration_id = ? WHERE id = ?', [dive, id]);
     expect(await pass(at + 3 * REASK_AFTER_MS, [id])).toHaveLength(1);
     expect((await methods(id)).at(-1)).toBe('DIRECT');
+  }, 60_000);
+
+  /*
+   * The bound is on the question, not on why its findings were refused: a claim the gate accepted and the application
+   * pass turned away (money that is not a purchase, a buying signal with no date) settles nothing either.
+   */
+  it.each([
+    { refused: 'bounty money offered as a price', link: 'OFFER_AND_PRICE', field: 'revenueRange', claim: 'The program pays researchers a bug bounty of $617 for each valid report.', why: /not a purchase/ },
+    { refused: 'an undated buying signal', link: 'CURRENT_DEMAND', field: 'buyingEvidence', claim: 'A company asks for puzzle contributors on its website.', why: /has none/ },
+  ] as const)('is bounded on every path field: $refused, filed by every finished round, never restarts the methods', async ({ link, field, claim, why }) => {
+    const id = await opening('Accepted findings the card refuses');
+    const base = reading([id]);
+    const asking: PathResearchReading = { ...base, considered: [{ ...base.considered[0]!, missing: [link] }] };
+    const passField = (at: number) => researchGoalPaths({ reading: asking, projectId, now: new Date(at), dryRun: false });
+    const fieldNeeds = async () => (await listNeeds({ projectId })).filter((n) => n.opportunityId === id && n.blockerKey === `FIELD:${field}`);
+    let at = t0;
+    await passField(at);
+    for (let round = 0; round < 3; round += 1) {
+      const open = (await fieldNeeds()).filter((n) => n.state === 'OPEN');
+      expect(open).toHaveLength(1);
+      await researched(open[0]!.id, 'DONE', at + HOUR, await packetWith('SOURCED_FACT', claim, at + HOUR));
+      const read = await applyResearchAnswers(projectId);
+      expect(read.applied).toEqual([]);
+      expect(read.unanswered.find((u) => u.needId === open[0]!.id)?.detail).toMatch(why);
+      at += REASK_AFTER_MS + 2 * HOUR;
+      await passField(at);
+    }
+    for (let day = 1; day <= 2; day += 1) expect(await passField(at + day * REASK_AFTER_MS)).toEqual([]);
+    const asked = (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>).filter((d) => d['field'] === field);
+    expect(asked.map((d) => d['method'])).toEqual(['DIRECT', 'OTHER_SOURCES', 'COMPARABLES']);
+    expect(await fieldNeeds()).toHaveLength(3);
   }, 60_000);
 
   it("asks for the seller's own cost lines, each from whoever charges it, and never reads an unpublished one as zero", async () => {
