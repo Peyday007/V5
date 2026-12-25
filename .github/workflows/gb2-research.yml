@@ -82,7 +82,7 @@ jobs:
               raise SystemExit('the reviewed request must name an exact V4 commit')
           focus = request.get('focus_file','')
           minutes = request.get('minutes',45)
-          if 'focus_file' in request and (not isinstance(focus,str) or not re.fullmatch(r'commercial-focus-\d{4}-\d{2}-\d{2}\.json',focus)):
+          if 'focus_file' in request and (not isinstance(focus,str) or not re.fullmatch(r'commercial-focus-\d{4}-\d{2}-\d{2}(?:-\d{2})?\.json',focus)):
               raise SystemExit('invalid exact focus filename')
           if type(minutes) is not int or not 10 <= minutes <= 155:
               raise SystemExit('reviewed one-shot duration must fit the four-hour rental envelope')
@@ -131,7 +131,7 @@ jobs:
           rc=0
           focus_args=()
           if [ -n "${FOCUS_FILE:-}" ]; then
-            [[ "$FOCUS_FILE" =~ ^commercial-focus-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$ ]] || { echo "invalid focus filename"; exit 1; }
+            [[ "$FOCUS_FILE" =~ ^commercial-focus-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]{2})?\.json$ ]] || { echo "invalid focus filename"; exit 1; }
             focus_args=(--focus "/v4/experiments/glass_ball/$FOCUS_FILE")
           fi
           docker run --rm -v "$PWD/v4:/v4:ro" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
@@ -199,6 +199,17 @@ jobs:
             --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
             --request "$RUNNER_TEMP/gb2-independent-request/request.json" \
             --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json"
+      - name: Check exact reviewed-source routing before rental
+        run: |
+          set -euo pipefail
+          if [ -f "$PWD/v4/experiments/glass_ball/reviewed_source_priority.py" ]; then
+            docker run --rm --network none -v "$PWD/v4:/v4:ro" \
+              -v "$RUNNER_TEMP/gb2/prepared:/prepared:ro" \
+              -v "$RUNNER_TEMP/gb2-independent-request/request.json:/review-request.json:ro" \
+              -v "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json:/review-summary.json:ro" \
+              -w /v4/experiments/glass_ball python:3.12-slim \
+              python3 -m reviewed_source_priority --bundle /prepared/preflight.json --request /review-request.json --summary /review-summary.json
+          fi
       - name: Rent the card
         id: rent
         if: ${{ success() && steps.readiness.outcome == 'success' && (github.event_name == 'push' || inputs.mode != 'prepare') }}
@@ -225,11 +236,16 @@ jobs:
           args=(--mode "$MODE" --prior /prior --output /out)
           test -s "$RUNNER_TEMP/gb2/prepared/preflight.json"
           args+=(--prepared /prepared/preflight.json)
+          routing_mounts=()
+          if [ -f "$PWD/v4/experiments/glass_ball/reviewed_source_priority.py" ]; then
+            routing_mounts=(-v "$RUNNER_TEMP/gb2-independent-request/request.json:/review-request.json:ro" -v "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json:/review-summary.json:ro")
+            args+=(--review-routing-request /review-request.json --review-routing-summary /review-summary.json)
+          fi
           timeout --signal=TERM --kill-after=60 "$((GB2_USE_MINUTES * 60 + 120))" \
             docker run --rm --name gb2 --env-file "$RUNNER_TEMP/gb2/pod.env" \
               -e GB2_DEADLINE_EPOCH="$deadline" -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
               -v "$PWD/v4:/v4" -v "$RUNNER_TEMP/gb2/out:/out" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
-              -v "$RUNNER_TEMP/gb2/prepared:/prepared:ro" \
+              -v "$RUNNER_TEMP/gb2/prepared:/prepared:ro" "${routing_mounts[@]}" \
               -w /v4/experiments/glass_ball python:3.12-slim \
               python3 gpu_session.py "${args[@]}"
       - name: Give the card back

@@ -166,7 +166,15 @@ class GateTests(unittest.TestCase):
         self.assertIn("inputs.mode != 'prepare'",text)
         self.assertIn('--transport-only',text)
         start=text.index('      - name: Independently review')
-        stop=text.index('      - name: Rent the card')
+        stop=text.index('      - name: Check exact reviewed-source routing before rental')
+        rent=text.index('      - name: Rent the card')
+        routing=text[stop:rent]
+        self.assertIn('docker run --rm --network none',routing)
+        self.assertIn('/review-request.json:ro',routing)
+        self.assertIn('/review-summary.json:ro',routing)
+        for forbidden in ('GITHUB_TOKEN','RUNPOD_API_KEY','gb2-private-review','secrets.','--env-file','-e '):
+            self.assertNotIn(forbidden,routing)
+        self.assertIn('reviewed_source_priority',routing)
         self.assertIn('GITHUB_TOKEN',text[start:stop])
         self.assertNotIn('CLAUDE_CODE_OAUTH_TOKEN',text)
         self.assertIn('gb2-codex-review-request',text)
