@@ -24,6 +24,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
 import { PUBLISHED_PLAN_EVENT, weighedBy } from './contactAdmission.ts';
+import { goalFundingBasis } from '../goals/spending.ts';
 import type { CommitteeReading } from '../goals/committee.ts';
 import type { ChainLink } from '../goals/plan.ts';
 import type { CashCardFact, CashOpportunity } from '../../domain/types.ts';
@@ -2164,12 +2165,18 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
     // The live position also incorporates liabilities derived from invoice
     // and agreement state. A changed obligation need not append money yet.
     const position = goal.executionStartedAt ? await cashPosition({ projectId, currency: terms.currency }) : null;
+    // An existing expense can become attributable to the goal by a changed
+    // pursuit link, even if the ledger, forecast cards and owner words are
+    // untouched. Bind the exact material scope used by the spending guard.
+    const now = new Date();
+    const scopedFunding = goal.target ? await goalFundingBasis(goal, await readTarget(goal, now), now) : null;
     financialFeedback = createHash('sha256').update(JSON.stringify({
       ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, terms.currency),
       deployable: position?.deployableCents ?? null,
       proven, actualProgressCents, metric: goal.target?.metric ?? null, setAt: goal.target?.setAt ?? null,
       executionStartedAt: goal.executionStartedAt ?? null,
       weeklyCapital: goal.target?.capitalPerWeekCents ?? null,
+      ...(scopedFunding ? { scopedFunding } : {}),
     })).digest('hex');
   }
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings, ...(financialFeedback ? { financialFeedback } : {}) };
@@ -2193,7 +2200,7 @@ async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRe
   const out: string[] = [];
   if (now.intent !== basis.intent) out.push("the owner's objective changed since publication");
   if (now.terms !== basis.terms) out.push("the goal's stored terms (target, window, capital or hours) changed since publication");
-  if (now.financialFeedback !== basis.financialFeedback) out.push('the actual project cash, financial commitments, or target proof basis changed since the plan was checked');
+  if (now.financialFeedback !== basis.financialFeedback) out.push('the actual project cash, goal-scoped financial commitments, or target proof basis changed since the plan was checked');
   for (const [id, fp] of Object.entries(basis.openings)) if (now.openings[id] !== fp) out.push(`the record of opening ${id} (its card, facts or agreements) changed since publication`);
   if (basis.quantProjectId && basis.quantEvidence) {
     const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');

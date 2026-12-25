@@ -6,17 +6,17 @@ const io=vi.hoisted(()=>{
  const candidate={id:'new',projectId:'p',currency:'USD',state:'READY',peakFundingCents:10000};
  return {goal,candidate,target:{projectId:'p',currency:'USD',capitalCeilingCents:100000,capitalBeforeProofCents:30000,capitalPerWeekCents:null,proven:false,achieved:false,since:'2026-12-01T00:00:00Z'} as any,
   links:[] as any[],opps:new Map<string,any>(),ledger:new Map<string,any>(),holds:[] as any[],
-  reads:vi.fn(async (input:any)=>io.ledger.get(input.opportunityId)??{}),
+  reads:vi.fn(async (input:any)=>new Map(input.opportunityIds.map((id:string)=>[id,{all:io.ledger.get(id)??{},goal:io.ledger.get(id)??{},proof:io.ledger.get(id)??{}}]))),
  };
 });
 vi.mock('../server/repos/register.ts',()=>({
  listLinks:async(_goal:string,options:any)=>io.links.filter(l=>options?.includeSuperseded||!l.supersededAt),
  getWorkstream:async()=>io.goal,workstreamsForRef:async()=>['g']
 }));
-vi.mock('../server/repos/cashPortfolio.ts',()=>({getOpportunity:async(id:string)=>io.opps.get(id)??null}));
+vi.mock('../server/repos/cashPortfolio.ts',()=>({getOpportunity:async(id:string)=>io.opps.get(id)??null,getOpportunitiesByIds:async(ids:string[])=>new Map(ids.filter(id=>io.opps.has(id)).map(id=>[id,io.opps.get(id)]))}));
 vi.mock('../server/repos/cashActions.ts',()=>({actionsFor:async()=>[]}));
 vi.mock('../server/services/goals/target.ts',()=>({readTarget:async()=>io.target}));
-vi.mock('../server/repos/cashLedger.ts',()=>({totalsByKind:io.reads}));
+vi.mock('../server/repos/cashLedger.ts',()=>({scopedGoalMoneyTotals:io.reads}));
 vi.mock('../server/repos/cashAuthority.ts',()=>({listCommitments:async()=>io.holds}));
 const at='2026-12-24T00:00:00Z';
 const link=(id:string, supersededAt:string|null=null,relation='PURSUES')=>({kind:'OPPORTUNITY',ref:id,relation,supersededAt,createdAt:'2026-12-01T00:00:00Z'});
@@ -54,10 +54,21 @@ describe('goal pre-proof exposure',()=>{
   io.holds[1].createdAt='2026-12-02T00:00:00Z';
   expect(await (spending as any).goalCommitmentRefusal({opportunity:io.candidate,currency:'USD',now:new Date(at)})).toBeNull();
  });
+ it('material historical attribution changes the spending basis; empty research links and duplicates do not',async()=>{
+  const read=()=> (spending as any).goalFundingBasis(io.goal,io.target,new Date(at));
+  const initial=await read();
+  io.links.push(link('research',null,'SOURCE'));io.opps.set('research',{...io.candidate,id:'research',state:'DISCOVERED'});
+  expect(await read()).toEqual(initial);
+  io.links.push(link('old',at));io.opps.set('old',{...io.candidate,id:'old',state:'DECLINED'});io.ledger.set('old',{COST:25000});
+  const material=await read();
+  expect(material.rows).toEqual([{id:'old',spent:25000,held:0,unpaid:0,payments:0,refunds:0,peak:0}]);
+  expect(material).not.toEqual(initial);
+  io.links.push(link('old',at));expect(await read()).toEqual(material);
+ });
  it('out-of-scope costs and other currency holds are not converted or charged',async()=>{
   io.links.push(link('foreign',at));io.opps.set('foreign',{...io.candidate,id:'foreign',projectId:'other',state:'DECLINED'});io.ledger.set('foreign',{COST:800000});
   io.holds=[{opportunityId:'new',projectId:'p',currency:'CAD',state:'HELD',amountCents:500000}];
   expect(await (spending as any).goalCommitmentRefusal({opportunity:io.candidate,currency:'USD',now:new Date(at)})).toBeNull();
-  expect(io.reads.mock.calls.every(([x])=>x.projectId==='p'&&x.currency==='USD'&&x.opportunityId!=='foreign')).toBe(true);
+  expect(io.reads.mock.calls.every(([x])=>x.projectId==='p'&&x.currency==='USD'&&!x.opportunityIds.includes('foreign'))).toBe(true);
  });
 });

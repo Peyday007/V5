@@ -274,15 +274,24 @@ export async function runExternalEffect(input: ExternalRunInput): Promise<Extern
   // not held back. A withheld attempt opens no attempt row, so the provider was
   // never asked and the circuit is not held open by its own refusals; the
   // operation stays open (non-terminal) for a later attempt under this key.
+  // A hold on a new attempt (whether authorization or infrastructure) is
+  // not evidence of what an earlier possibly-sent attempt did. Preserve that
+  // uncertainty, including for native-idempotent operations that would have
+  // safely retried if the new send had been allowed.
+  const withholdNewSend = async (reason: string, category: 'DEPENDENCY_UNAVAILABLE' | 'NOT_AUTHORIZED'): Promise<ExternalOutcome> => {
+    const previous = await latestSentAttempt(operation.id);
+    if (previous && !(previous.endedAt !== null && previous.outcome === 'FAILED')) {
+      return await askAboutUnknown(input.adapter, operation, previous, input.businessId, {
+        baseReason: reason + ' An earlier send may already have happened.',
+        foundDetail: 'reconciled without a new send',
+        foundSummary: 'reconciled with the provider while a new send was held',
+      });
+    }
+    await failOperation(operation.id, { category, terminal: false, detail: reason });
+    return { status: 'FAILED', operation: (await getOperation(operation.id)) ?? operation, withheld: reason };
+  };
   const circuit = await openCircuit(input.projectId, input.namespace.name);
-  if (circuit) {
-    await failOperation(operation.id, { category: 'DEPENDENCY_UNAVAILABLE', terminal: false, detail: null });
-    return {
-      status: 'FAILED',
-      operation: (await getOperation(operation.id)) ?? operation,
-      withheld: withheldReason(circuit),
-    };
-  }
+  if (circuit) return await withholdNewSend(withheldReason(circuit), 'DEPENDENCY_UNAVAILABLE');
 
   if (input.beforeNewSend) {
     let held: string | null;
@@ -291,21 +300,7 @@ export async function runExternalEffect(input: ExternalRunInput): Promise<Extern
     } catch {
       held = 'The current authorization dependency could not be checked; no new effect was sent.';
     }
-    if (held !== null) {
-      const previous = await latestSentAttempt(operation.id);
-      // An idempotent retry may already have sent under this reservation.
-      // A newly revoked dependency cannot turn that possible effect into a
-      // definite failure: ask/reconcile the existing attempt without resending.
-      if (previous && !(previous.endedAt !== null && previous.outcome === 'FAILED')) {
-        return await askAboutUnknown(input.adapter, operation, previous, input.businessId, {
-          baseReason: held + ' An earlier send may already have happened.',
-          foundDetail: 'reconciled without a new authorized send',
-          foundSummary: 'reconciled with the provider while a new send was held',
-        });
-      }
-      await failOperation(operation.id, { category: 'NOT_AUTHORIZED', terminal: false, detail: held });
-      return { status: 'FAILED', operation: (await getOperation(operation.id)) ?? operation, withheld: held };
-    }
+    if (held !== null) return await withholdNewSend(held, 'NOT_AUTHORIZED');
   }
 
   const attemptNumber = await beginAttemptOn(operation.id);

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runExternalEffect } from '../server/services/effects/external.ts';
 const io=vi.hoisted(()=>{
  const make=()=>({id:'operation',state:'RESERVED',recoverAfter:'2026-12-24T00:00:00Z',attemptCount:0, failureCategory:null});
- return {make,operation:make() as any,outcome:'RESERVED',latest:null as any,
+ return {make,operation:make() as any,outcome:'RESERVED',latest:null as any,circuit:false,
    fail:vi.fn(async (_id:string, decision:any)=>{io.operation.failureCategory=decision.category;return true;}),
    begin:vi.fn(async()=>1),open:vi.fn(async()=>({id:'attempt'})),mark:vi.fn(async()=>true),
    send:vi.fn(async()=>({kind:'REJECTED',category:'PROVIDER_REJECTED',retryable:false})),
@@ -23,13 +23,13 @@ vi.mock('../server/services/effects/fingerprint.ts',()=>({
 vi.mock('../server/services/effects/adapter.ts',()=>({deriveProviderKey:()=> 'provider-key'}));
 vi.mock('../server/services/effects/engine.ts',()=>({BRAIN_BOUNDARY:'brain',OperationConflict:Error,OperationInProgress:Error}));
 vi.mock('../server/db/database.ts',()=>({getDb:()=>{throw Error('no database in diagnostic');}}));
-vi.mock('../server/services/effects/posture.ts',()=>({openCircuit:async()=>null,withheldReason:()=> 'circuit'}));
+vi.mock('../server/services/effects/posture.ts',()=>({openCircuit:async()=>io.circuit?{}:null,withheldReason:()=> 'circuit'}));
 function input(hold:()=>Promise<string|null>){return {
  adapter:{name:'test',effectClass:'EXTERNAL_IDEMPOTENT',validate:(x:unknown)=>x,fingerprintInputs:(x:unknown)=>x,send:io.send},
  namespace:{name:'cash.contact_buyer',version:1,principalScope:'PROJECT'},projectId:'p',key:'key',businessId:'b',payload:{},
  principalType:'SYSTEM',principalId:'brain',beforeNewSend:hold
 } as any;}
-beforeEach(()=>{vi.clearAllMocks();io.operation=io.make();io.outcome='RESERVED';io.latest=null;});
+beforeEach(()=>{vi.clearAllMocks();io.operation=io.make();io.outcome='RESERVED';io.latest=null;io.circuit=false;});
 describe('fresh authority applies only before a new provider send',()=>{
  it('holds a stale plan before any sent attempt',async()=>{
   const result=await runExternalEffect(input(async()=> 'actual financial basis changed'));
@@ -58,6 +58,18 @@ describe('fresh authority applies only before a new provider send',()=>{
   expect(io.send).toHaveBeenCalledTimes(1);
   const {retakeReleasedOperation}=await import('../server/repos/idempotency.ts');
   expect(retakeReleasedOperation).toHaveBeenCalledTimes(1);
+ });
+ it('an already uncertain send stays reconcilable when the circuit is open',async()=>{
+  io.outcome='RECOVERABLE';io.latest={id:'old',endedAt:null,outcome:null};io.circuit=true;
+  const result=await runExternalEffect(input(async()=> 'stale'));
+  expect(result).toMatchObject({status:'UNCERTAIN'});
+  expect(io.send).not.toHaveBeenCalled();expect(io.fail).not.toHaveBeenCalled();
+ });
+ it('a circuit without a previous send still reports a withheld dependency, not uncertainty',async()=>{
+  io.circuit=true;
+  const outcome=await runExternalEffect(input(async()=>null));
+  expect(outcome).toMatchObject({status:'FAILED',withheld:'circuit'});
+  expect(io.send).not.toHaveBeenCalled();expect(io.fail).toHaveBeenCalledTimes(1);
  });
  it('old uncertain idempotent attempt is not turned into a definite failure when new send is held',async()=>{
   io.outcome='RECOVERABLE';io.latest={id:'old',endedAt:null,outcome:null};

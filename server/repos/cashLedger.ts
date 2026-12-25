@@ -417,6 +417,36 @@ export async function totalsByKind(input: {
   return out;
 }
 
+/** Material goal money by exact opening, project and currency, with separate
+ * cumulative cost and proof windows. Aggregate all rows (not a capped recent
+ * history) in bounded ID batches; no conversion or unattributed project costs. */
+export async function scopedGoalMoneyTotals(input: {
+  projectId: string; currency: string; opportunityIds: readonly string[]; goalSince: string; proofSince: string;
+}): Promise<Map<string, { all: Partial<Record<CashMoneyKind, number>>; goal: Partial<Record<CashMoneyKind, number>>; proof: Partial<Record<CashMoneyKind, number>> }>> {
+  const ids = [...new Set(input.opportunityIds)];
+  const out = new Map(ids.map(id => [id, { all: {}, goal: {}, proof: {} }] as const)) as Map<string, { all: Partial<Record<CashMoneyKind, number>>; goal: Partial<Record<CashMoneyKind, number>>; proof: Partial<Record<CashMoneyKind, number>> }>;
+  for (let i=0; i<ids.length; i+=300) {
+    const slice=ids.slice(i,i+300);
+    const rows=await getDb().all<{ opportunity_id: string; kind: CashMoneyKind; total: number|string; goal_total: number|string; proof_total: number|string }>(
+      `SELECT opportunity_id, kind, COALESCE(SUM(amount_cents), 0) AS total,
+              COALESCE(SUM(CASE WHEN occurred_at >= ? THEN amount_cents ELSE 0 END), 0) AS goal_total,
+              COALESCE(SUM(CASE WHEN occurred_at >= ? THEN amount_cents ELSE 0 END), 0) AS proof_total
+         FROM cash_money_entries
+        WHERE project_id = ? AND currency = ? AND opportunity_id IN (${slice.map(() => '?').join(', ')})
+          AND kind IN ('COST','CUSTOMER_PAYMENT','REFUND','UNPAID_COMMITMENT','COMMITMENT_PAID','COMMITMENT_RELEASED')
+        GROUP BY opportunity_id, kind`,
+      [input.goalSince,input.proofSince,input.projectId,input.currency,...slice],
+    );
+    for (const row of rows) {
+      const entry=out.get(row.opportunity_id)!;
+      entry.all[row.kind]=Number(row.total);
+      entry.goal[row.kind]=Number(row.goal_total);
+      entry.proof[row.kind]=Number(row.proof_total);
+    }
+  }
+  return out;
+}
+
 /**
  * Payments a person recorded on a piece that no invoice names. Brain's own
  * entries are excluded: those are provider facts, each tied to what produced it.
