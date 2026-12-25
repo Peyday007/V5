@@ -1,0 +1,161 @@
+Controlled actual-source Vitest fixture IO. Not real market receipts. Parent 9da78bd5cd2d8cd2c3c2d79a2105a0e2269ce96d.
+eedf53582703c14738ff33bd41d09b6e43fdf4507679fd8a2fd18d1aaffb178f  red-published-budget.log
+1fb5609fb5e4d8659c5b2059df3faff0ccf68709a7158c7cf074d61bbd8cef7e  red-superseded-active.log
+d6a97c650e68cc3248a075c71fdd56833021d909952cb7f57642ee520858a7ae  red-unreadable-published.log
+2e4d7cad3004bf96996666ed5e30e7e9a2be2db7c39c8a257b7d56cd34977a12  green-published-budget-final.log
+
+=== red-published-budget.log ===
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3PreProofSpend.test.ts (9 tests | 2 failed) 28ms
+   × goal pre-proof exposure > a published opening with no live relation still carries its goal budget, including superseded published attempts 8ms
+     → .toMatch() expects to receive a string, but got object
+   × goal pre-proof exposure > a provisional revision weighs existing actual funding even before its opening is linked or first published 7ms
+     → expected [] to match object [ { id: 'new', spent: 7500 } ]
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > a published opening with no live relation still carries its goal budget, including superseded published attempts
+TypeError: .toMatch() expects to receive a string, but got object
+ ❯ tests/goal3PreProofSpend.test.ts:76:117
+     74|   io.opps.set('old',{...io.candidate,id:'old',state:'DECLINED'});io.le…
+     75|   io.holds=[{opportunityId:'new',projectId:'p',currency:'USD',state:'H…
+     76|   expect(await (spending as any).goalCommitmentRefusal({opportunity:io…
+       |                                                                                                                     ^
+     77|   expect(await spending.goalSpendingRefusal({opportunity:io.candidate …
+     78|   expect((await (spending as any).goalFundingBasis(io.goal,io.target,n…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > a provisional revision weighs existing actual funding even before its opening is linked or first published
+AssertionError: expected [] to match object [ { id: 'new', spent: 7500 } ]
+
+- Expected
++ Received
+
+- Array [
+-   Object {
+-     "id": "new",
+-     "spent": 7500,
+-   },
+- ]
++ Array []
+
+ ❯ tests/goal3PreProofSpend.test.ts:84:55
+     82|   const plain=await (spending as any).goalFundingBasis(io.goal,io.targ…
+     83|   const weighed=await (spending as any).goalFundingBasis(io.goal,io.ta…
+     84|   expect(plain.rows).toEqual([]);expect(weighed.rows).toMatchObject([{…
+       |                                                       ^
+     85|  });
+     86|  it('out-of-scope costs and other currency holds are not converted or …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 7 passed (9)
+   Start at  22:46:33
+   Duration  874ms (transform 232ms, setup 0ms, collect 239ms, tests 28ms, environment 1ms, prepare 194ms)
+
+
+=== red-superseded-active.log ===
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3PreProofSpend.test.ts (10 tests | 1 failed) 53ms
+   × goal pre-proof exposure > superseding a plan cannot release a still-executing historical opening or change the funding digest by itself 21ms
+     → expected { version: 1, scope: { …(2) }, …(3) } to deeply equal { version: 1, scope: { …(2) }, …(3) }
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > superseding a plan cannot release a still-executing historical opening or change the funding digest by itself
+AssertionError: expected { version: 1, scope: { …(2) }, …(3) } to deeply equal { version: 1, scope: { …(2) }, …(3) }
+
+- Expected
++ Received
+
+  Object {
+    "proven": false,
+-   "rows": Array [
+-     Object {
+-       "held": 0,
+-       "id": "old",
+-       "payments": 0,
+-       "peak": 15000,
+-       "refunds": 0,
+-       "spent": 0,
+-       "unpaid": 0,
+-     },
+-   ],
++   "rows": Array [],
+    "scope": Object {
+      "currency": "USD",
+      "projectId": "p",
+    },
+    "version": 1,
+    "weekly": null,
+  }
+
+ ❯ tests/goal3PreProofSpend.test.ts:94:90
+     92|   const proposed=await spending.goalFundingBasis(io.goal as any,io.tar…
+     93|   io.publications=[fresh,old];
+     94|   expect(await spending.goalFundingBasis(io.goal as any,io.target,new …
+       |                                                                                          ^
+     95|   expect(await spending.goalSpendingRefusal({opportunity:io.candidate …
+     96|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 9 passed (10)
+   Start at  22:48:25
+   Duration  1.81s (transform 682ms, setup 0ms, collect 865ms, tests 53ms, environment 1ms, prepare 298ms)
+
+
+=== red-unreadable-published.log ===
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3PreProofSpend.test.ts (11 tests | 1 failed) 155ms
+   × goal pre-proof exposure > unreadable target or a missing published dependency cannot silently approve new spending 38ms
+     → .toMatch() expects to receive a string, but got object
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3PreProofSpend.test.ts > goal pre-proof exposure > unreadable target or a missing published dependency cannot silently approve new spending
+TypeError: .toMatch() expects to receive a string, but got object
+ ❯ tests/goal3PreProofSpend.test.ts:100:116
+     98|   io.liveGoalIds=[];io.links=[];io.publications=[{workstreamId:'g',det…
+     99|   io.target.capitalBeforeProofCents=null;
+    100|   expect(await spending.goalSpendingRefusal({opportunity:io.candidate …
+       |                                                                                                                    ^
+    101|   io.publications=[{workstreamId:'g',detail:{plan:{strategy:{opportuni…
+    102|   const target=io.target;io.target=null;
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 10 passed (11)
+   Start at  22:48:50
+   Duration  2.03s (transform 582ms, setup 0ms, collect 699ms, tests 155ms, environment 0ms, prepare 394ms)
+
+
+=== green-published-budget-final.log ===
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ✓ tests/goal3PreProofSpend.test.ts (11 tests) 29ms
+ ✓ tests/goal3NewSendBoundary.test.ts (8 tests) 9ms
+ ✓ tests/goal3PublishedContactGate.test.ts (6 tests) 10ms
+ ✓ tests/goal3CommitmentBudgetBoundary.test.ts (2 tests) 7ms
+ ✓ tests/goal3ScopedFundingBasis.test.ts (1 test) 5ms
+
+ Test Files  5 passed (5)
+      Tests  28 passed (28)
+   Start at  22:48:59
+   Duration  2.19s (transform 493ms, setup 0ms, collect 1.65s, tests 60ms, environment 0ms, prepare 135ms)
+

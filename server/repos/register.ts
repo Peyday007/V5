@@ -346,6 +346,15 @@ export async function workstreamEventsOfKind(workstreamId: string, kind: string,
   return rows.map(mapEvent);
 }
 
+/** Complete history for identity/dependency scope, without the display limit. */
+export async function allWorkstreamEventsOfKind(workstreamId: string, kind: string): Promise<WorkstreamEvent[]> {
+  const rows = await getDb().all<WorkstreamEventRow>(
+    `SELECT * FROM workstream_events WHERE workstream_id = ? AND kind = ?
+      ORDER BY created_at DESC, id DESC`, [workstreamId, kind],
+  );
+  return rows.map(mapEvent);
+}
+
 /** All matching immutable events, not a newest-N window. Text prefilters
  * candidates only; the planning owner must check exact structured membership.
  * Opportunity IDs are globally unique, so history survives project reassignment

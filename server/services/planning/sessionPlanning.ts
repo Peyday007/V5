@@ -2169,7 +2169,7 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
     // pursuit link, even if the ledger, forecast cards and owner words are
     // untouched. Bind the exact material scope used by the spending guard.
     const now = new Date();
-    const scopedFunding = goal.target ? await goalFundingBasis(goal, await readTarget(goal, now), now) : null;
+    const scopedFunding = goal.target ? await goalFundingBasis(goal, await readTarget(goal, now), now, ids) : null;
     financialFeedback = createHash('sha256').update(JSON.stringify({
       ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, terms.currency),
       deployable: position?.deployableCents ?? null,

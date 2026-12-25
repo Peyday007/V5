@@ -1,4 +1,4 @@
-import { getWorkstream, workstreamEventsMentioning } from '../../repos/register.ts';
+import { getWorkstream, workstreamEventsMentioning, allWorkstreamEventsOfKind } from '../../repos/register.ts';
 import type { PlanRevision } from '../../domain/sessionPlanning.ts';
 
 export const PUBLISHED_PLAN_EVENT = 'PLANNING_FINAL';
@@ -6,6 +6,26 @@ export const PUBLISHED_PLAN_EVENT = 'PLANNING_FINAL';
 /** The openings a revision weighs (its strategy and chain): the only openings its basis rests on. */
 export function weighedBy(plan: Pick<PlanRevision, 'strategy' | 'chain'>): string[] {
   return [...new Set([...plan.strategy.opportunityIds, ...(plan.chain ?? []).map((c) => c.opportunityId)])];
+}
+
+function openingIdsOfPublication(detail: Record<string, unknown>): string[] {
+  const plan = detail['plan'] as PlanRevision | undefined;
+  if (!plan || !Array.isArray(plan.strategy?.opportunityIds)) throw new Error('unreadable publication dependencies');
+  return weighedBy(plan);
+}
+
+/** Exact dependency membership survives mutable links, process memory and
+ * later revisions. This is a lookup, not an approval. */
+export async function publishedOpeningGoalIds(opportunityId: string): Promise<string[]> {
+  const publications = await workstreamEventsMentioning(PUBLISHED_PLAN_EVENT, opportunityId);
+  return [...new Set(publications.filter(event => openingIdsOfPublication(event.detail).includes(opportunityId)).map(event=>event.workstreamId))].sort();
+}
+
+/** Complete historical scope plus the most recent published plan's openings.
+ * New/conditional proposal scope is supplied independently by the planner. */
+export async function publishedGoalOpeningScope(goalId: string): Promise<{ latest: string[]; historical: string[] }> {
+  const publications = await allWorkstreamEventsOfKind(goalId, PUBLISHED_PLAN_EVENT);
+  return { latest: publications[0] ? openingIdsOfPublication(publications[0].detail) : [], historical: [...new Set(publications.flatMap(event=>openingIdsOfPublication(event.detail)))].sort() };
 }
 
 /**
@@ -19,16 +39,7 @@ export function weighedBy(plan: Pick<PlanRevision, 'strategy' | 'chain'>): strin
  */
 export async function publishedPlanContactHold(input: { projectId: string; opportunityId: string }): Promise<string | null> {
   try {
-    const publications = await workstreamEventsMentioning(PUBLISHED_PLAN_EVENT, input.opportunityId);
-    const goals = new Set<string>();
-    for (const event of publications) {
-      const plan = event.detail['plan'] as PlanRevision | undefined;
-      if (!plan || !Array.isArray(plan.strategy?.opportunityIds)) {
-        return 'A matching published plan record has unreadable dependencies; reconcile it before new buyer contact.';
-      }
-      if (weighedBy(plan).includes(input.opportunityId)) goals.add(event.workstreamId);
-    }
-    for (const goalId of goals) {
+    for (const goalId of await publishedOpeningGoalIds(input.opportunityId)) {
       const goal = await getWorkstream(goalId);
       if (!goal || goal.archivedAt || goal.cancelledAt || goal.pausedAt || (goal.target?.projectId ?? goal.projectId) !== input.projectId) {
         return 'The published plan that carried this opening no longer has a live matching goal; hold new buyer contact.';

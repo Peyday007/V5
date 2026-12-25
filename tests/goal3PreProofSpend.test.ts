@@ -5,13 +5,13 @@ const io=vi.hoisted(()=>{
  const goal={id:'g',title:'goal',target:{projectId:'p',currency:'USD',setAt:'2026-12-01T00:00:00Z'}};
  const candidate={id:'new',projectId:'p',currency:'USD',state:'READY',peakFundingCents:10000};
  return {goal,candidate,target:{projectId:'p',currency:'USD',capitalCeilingCents:100000,capitalBeforeProofCents:30000,capitalPerWeekCents:null,proven:false,achieved:false,since:'2026-12-01T00:00:00Z'} as any,
-  links:[] as any[],opps:new Map<string,any>(),ledger:new Map<string,any>(),holds:[] as any[],
+  links:[] as any[],liveGoalIds:['g'],publications:[] as any[],opps:new Map<string,any>(),ledger:new Map<string,any>(),holds:[] as any[],
   reads:vi.fn(async (input:any)=>new Map(input.opportunityIds.map((id:string)=>[id,{all:io.ledger.get(id)??{},goal:io.ledger.get(id)??{},proof:io.ledger.get(id)??{}}]))),
  };
 });
 vi.mock('../server/repos/register.ts',()=>({
  listLinks:async(_goal:string,options:any)=>io.links.filter(l=>options?.includeSuperseded||!l.supersededAt),
- getWorkstream:async()=>io.goal,workstreamsForRef:async()=>['g']
+ getWorkstream:async()=>io.goal,workstreamsForRef:async()=>io.liveGoalIds,workstreamEventsMentioning:async()=>io.publications,allWorkstreamEventsOfKind:async()=>io.publications
 }));
 vi.mock('../server/repos/cashPortfolio.ts',()=>({getOpportunity:async(id:string)=>io.opps.get(id)??null,getOpportunitiesByIds:async(ids:string[])=>new Map(ids.filter(id=>io.opps.has(id)).map(id=>[id,io.opps.get(id)]))}));
 vi.mock('../server/repos/cashActions.ts',()=>({actionsFor:async()=>[]}));
@@ -20,7 +20,7 @@ vi.mock('../server/repos/cashLedger.ts',()=>({scopedGoalMoneyTotals:io.reads}));
 vi.mock('../server/repos/cashAuthority.ts',()=>({listCommitments:async()=>io.holds}));
 const at='2026-12-24T00:00:00Z';
 const link=(id:string, supersededAt:string|null=null,relation='PURSUES')=>({kind:'OPPORTUNITY',ref:id,relation,supersededAt,createdAt:'2026-12-01T00:00:00Z'});
-beforeEach(()=>{vi.clearAllMocks();io.links=[link('new')];io.opps=new Map([['new',io.candidate]]);io.ledger=new Map();io.holds=[];io.target={...io.target,proven:false,achieved:false,capitalCeilingCents:100000,capitalBeforeProofCents:30000,capitalPerWeekCents:null};});
+beforeEach(()=>{vi.clearAllMocks();io.links=[link('new')];io.liveGoalIds=['g'];io.publications=[];io.opps=new Map([['new',io.candidate]]);io.ledger=new Map();io.holds=[];io.target={...io.target,proven:false,achieved:false,capitalCeilingCents:100000,capitalBeforeProofCents:30000,capitalPerWeekCents:null};});
 describe('goal pre-proof exposure',()=>{
  it('failed superseded pursuit cost cannot repeatedly reset a test budget',async()=>{
   io.links.push(link('old',at));io.opps.set('old',{...io.candidate,id:'old',state:'DECLINED',peakFundingCents:25000});io.ledger.set('old',{COST:25000});
@@ -64,6 +64,45 @@ describe('goal pre-proof exposure',()=>{
   expect(material.rows).toEqual([{id:'old',spent:25000,held:0,unpaid:0,payments:0,refunds:0,peak:0}]);
   expect(material).not.toEqual(initial);
   io.links.push(link('old',at));expect(await read()).toEqual(material);
+ });
+ it('a published opening with no live relation still carries its goal budget, including superseded published attempts',async()=>{
+  io.liveGoalIds=[];io.links=[];
+  io.publications=[
+    {workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['new']},chain:[]}}},
+    {workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['old']},chain:[]}}},
+  ];
+  io.opps.set('old',{...io.candidate,id:'old',state:'DECLINED'});io.ledger.set('old',{COST:25000});
+  io.holds=[{opportunityId:'new',projectId:'p',currency:'USD',state:'HELD',amountCents:10000}];
+  expect(await (spending as any).goalCommitmentRefusal({opportunity:io.candidate,currency:'USD',now:new Date(at)})).toMatch(/pre-proof/i);
+  expect(await spending.goalSpendingRefusal({opportunity:io.candidate as any,neededCents:10000,now:new Date(at)})).toMatch(/pre-proof/i);
+  expect((await (spending as any).goalFundingBasis(io.goal,io.target,new Date(at))).rows.map((row:any)=>row.id)).toEqual(['new','old']);
+ });
+ it('a provisional revision weighs existing actual funding even before its opening is linked or first published',async()=>{
+  io.links=[];io.ledger.set('new',{COST:7500});
+  const plain=await (spending as any).goalFundingBasis(io.goal,io.target,new Date(at));
+  const weighed=await (spending as any).goalFundingBasis(io.goal,io.target,new Date(at),['new']);
+  expect(plain.rows).toEqual([]);expect(weighed.rows).toMatchObject([{id:'new',spent:7500}]);
+ });
+ it('superseding a plan cannot release a still-executing historical opening or change the funding digest by itself',async()=>{
+  io.liveGoalIds=[];io.links=[];io.target.capitalCeilingCents=20000;
+  io.opps.set('old',{...io.candidate,id:'old',state:'EXECUTING',peakFundingCents:15000});
+  const old={workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['old']},chain:[]}}};
+  const fresh={workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['new']},chain:[]}}};
+  io.publications=[old];
+  const proposed=await spending.goalFundingBasis(io.goal as any,io.target,new Date(at),['new']);
+  io.publications=[fresh,old];
+  expect(await spending.goalFundingBasis(io.goal as any,io.target,new Date(at),['new'])).toEqual(proposed);
+  expect(await spending.goalSpendingRefusal({opportunity:io.candidate as any,neededCents:10000,now:new Date(at)})).toMatch(/tie up/i);
+ });
+ it('unreadable target or a missing published dependency cannot silently approve new spending',async()=>{
+  io.liveGoalIds=[];io.links=[];io.publications=[{workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['new','missing']},chain:[]}}}];
+  io.target.capitalBeforeProofCents=null;
+  expect(await spending.goalSpendingRefusal({opportunity:io.candidate as any,neededCents:10000,now:new Date(at)})).toMatch(/reconcile/i);
+  io.publications=[{workstreamId:'g',detail:{plan:{strategy:{opportunityIds:['new']},chain:[]}}}];
+  const target=io.target;io.target=null;
+  expect(await spending.goalCommitmentRefusal({opportunity:io.candidate as any,currency:'USD',now:new Date(at)})).toMatch(/reconcile/i);
+  expect(await spending.goalSpendingRefusal({opportunity:io.candidate as any,neededCents:10000,now:new Date(at)})).toMatch(/reconcile/i);
+  io.target=target;
  });
  it('out-of-scope costs and other currency holds are not converted or charged',async()=>{
   io.links.push(link('foreign',at));io.opps.set('foreign',{...io.candidate,id:'foreign',projectId:'other',state:'DECLINED'});io.ledger.set('foreign',{COST:800000});
