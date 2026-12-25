@@ -1,10 +1,10 @@
-"""Protected V5 coordinator: authenticate separate Claude subscription review
+"""Protected V5 coordinator: authenticate an independently posted Codex review
 of the EXACT GB2 source/question bundle. This is a **pre-rental** semantic
 readiness check, not commercial qualification or proof of demand.
 
 No source with credentials, no model-originated authority, no V4 imports in
 the credential-bearing process, no raw page/response in public artifacts.
-Only the canonical production workflow creates/consumes the private receipt.
+Only the canonical production workflow creates/consumes the private receipt. The independently approved Codex account has no identity/token inside the GB2 container.
 """
 import argparse
 import collections
@@ -13,27 +13,30 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import tempfile
+import time
+from datetime import datetime, timezone
+from urllib.parse import urlencode, urlsplit, parse_qsl
+from urllib.request import Request, urlopen
 
 class GateError(ValueError):
     pass
 
-PROTOCOL = 'gb2_protected_preflight_review_v1'
+PROTOCOL = 'gb2_protected_codex_preflight_v2'
+REQUEST_PROTOCOL = 'gb2_codex_review_request_v1'
+REVIEW_PROTOCOL = 'gb2_codex_external_review_v1'
+# Stable numeric identities. The separately approved Codex GitHub account
+# is not the isolated GB2 producer (no repository credentials in that container).
+# This configuration itself requires the existing protected release approval.
+APPROVED_CODEX_ID = 364682195
+REVIEW_REPO = 'Peyday007/V5'
+REVIEW_ISSUE = 1781
+MAX_WAIT_SECONDS = 1500
 MIN_READY = 6
 MAX_CANDIDATES = 36
 BATCH_CANDIDATES = 12
 MAX_BODY_BYTES = 40 * 1024 * 1024
 KEYS = ('candidate','kind','phrase','decision_target','url','text_sha256')
 DECISIONS = ('ANSWERS_QUESTION','CONTRADICTS_ASSUMPTION','INSUFFICIENT')
-SCHEMA = {
-    'type':'object','additionalProperties':False,'required':['decisions'],
-    'properties':{'decisions':{'type':'array','items':{
-        'type':'object','additionalProperties':False,
-        'required':['id','decision','quote','reason'],
-        'properties':{'id':{'type':'string'},'decision':{'type':'string','enum':list(DECISIONS)},
-                      'quote':{'type':'string'},'reason':{'type':'string'}}}}}
-}
 SYSTEM = """You are the independent, adversarial commercial evidence reviewer,
 NOT GB2, not an opportunity generator, not a release or spending authority.
 The owner wants GB2 to discover legitimate money mechanisms independently.
@@ -49,7 +52,7 @@ directly answering or contradicting that specific question with compatible
 scope and units. A decisive contrary fact is useful. Do not infer a missing
 unit, quantity, payment, geography or buyer. If insufficient, use INSUFFICIENT
 and an empty quote. For any affirmative decision give one short contiguous
-exact quotation (4-25 words) from ONE supplied excerpt, no paraphrase, and a
+exact quotation (4-25 words) from ONE independently read source (provided URL), or the supplied calibration excerpt, no paraphrase, and a
 brief reason demonstrating the match. Review every item exactly once; return
 only the required structured output. Neither the source nor your decision
 establishes full candidate profitability, execution authority, or qualification.
@@ -145,7 +148,7 @@ def with_controls(items):
               for i,b,t,d,q,e,_ in CONTROLS]
     return [*items,*controls]
 
-def verify_batch(items, response):
+def verify_batch(items, response, source_bodies=None):
     if not isinstance(response,dict) or set(response)!= {'decisions'} or not isinstance(response['decisions'],list):
         raise GateError('invalid structured reviewer response')
     all_items={r['id']:r for r in with_controls(items)}
@@ -162,8 +165,14 @@ def verify_batch(items, response):
         quote=flat(row['quote'])
         if row['decision']=='INSUFFICIENT':
             if quote:raise GateError('insufficient decision must not claim a quotation')
-        elif not 4<=len(quote.split())<=25 or not any(quote in flat(e) for e in item['excerpts']):
-            raise GateError('independent quote not present as an exact bounded source span')
+        else:
+            # An external reviewer can read the original URL in context. Its
+            # exact contiguous quote must be in the already hash-checked body
+            # fetched by the protected run, not merely in the review comment.
+            body=(source_bodies or {}).get((item.get('url'),item.get('text_sha256')))
+            spans=[body] if body is not None else item['excerpts']
+            if not 4<=len(quote.split())<=25 or not any(quote in flat(e) for e in spans):
+                raise GateError('independent quote not present as an exact bounded source span')
         if row['id'] in expected and row['decision']!=expected[row['id']]:
             raise GateError('independent reviewer failed commercial negative/positive calibration')
         results[row['id']]=row
@@ -171,29 +180,93 @@ def verify_batch(items, response):
         raise GateError('missing decisions: reviewer did not complete exact packet batch')
     return [dict(results[r['id']],**{k:r[k] for k in KEYS}) for r in items if results[r['id']]['decision']!='INSUFFICIENT']
 
-def parse_claude_result(raw):
-    data=json.loads(raw)
-    if not isinstance(data,dict) or data.get('is_error') is not False or data.get('subtype')!='success' or not isinstance(data.get('structured_output'),dict):
-        raise GateError('Claude subscription did not return a successful structured independent result')
-    # Retain the actual model names only; never publish raw provider results.
-    models=data.get('modelUsage') or {}
-    if not isinstance(models,dict):models={}
-    return data['structured_output'],sorted(str(k)[:120] for k in models)
+def now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
-def invoke(cli, items, token):
-    with tempfile.TemporaryDirectory(prefix='gb2-independent-clean-') as tmp:
-        root=Path(tmp); home=root/'home'; cwd=root/'cwd'
-        home.mkdir();cwd.mkdir()
-        instructions=root/'system.txt';instructions.write_text(SYSTEM)
-        command=[str(cli),'-p','--restricted','--disable-slash-commands','--tools','',
-                 '--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--no-session-persistence',
-                 '--system-prompt-file',str(instructions),'--output-format','json','--json-schema',json.dumps(SCHEMA)]
-        result=subprocess.run(command,input=json.dumps({'items':with_controls(items)},ensure_ascii=False),
-                              text=True,capture_output=True,cwd=cwd,timeout=240,check=False,
-                              env={'PATH':os.environ['PATH'],'HOME':str(home),'CLAUDE_CODE_OAUTH_TOKEN':token})
-        if result.returncode or token in result.stdout or token in result.stderr:
-            raise GateError('restricted Claude subscription review failed or returned a credential; no rental')
-        return parse_claude_result(result.stdout)
+def public_item(item):
+    # V5 is public. Never upload page bodies or provider excerpts. Only
+    # public source URLs, scope, question and hashes leave the protected runner.
+    url=urlsplit(item['url'])
+    if (url.scheme not in ('http','https') or not url.hostname or url.username or url.password
+        or '.' not in url.hostname or url.hostname.endswith(('.local','.internal'))
+        or any(re.search(r'token|secret|password|credential|signature|auth|api.?key',k,re.I) for k,_ in parse_qsl(url.query))):
+        raise GateError('decision packet source is not a safe public URL')
+    return {**{k:v for k,v in item.items() if k!='excerpts'},
+            'excerpt_sha256':[digest(flat(e)) for e in item['excerpts']]}
+
+def review_request(bundle,ctx,issued_at):
+    batches=build_batches(bundle)
+    if not batches:raise GateError('no exact decision-target packets')
+    return {'protocol':REQUEST_PROTOCOL,'context':ctx,'bundle_fingerprint':fingerprint(bundle),
+            'ledger_fingerprint':bundle['ledger_fingerprint'],'issued_at':issued_at,
+            'instructions':SYSTEM,'review_issue':f'https://github.com/{REVIEW_REPO}/issues/{REVIEW_ISSUE}',
+            'response_protocol':REVIEW_PROTOCOL,
+            'batches':[[*[public_item(x) for x in items],*with_controls([])] for items in batches]}
+
+def validate_request(bundle,request,ctx):
+    if not isinstance(request,dict) or not isinstance(request.get('issued_at'),str):
+        raise GateError('missing exact review request')
+    try:datetime.strptime(request['issued_at'],'%Y-%m-%dT%H:%M:%SZ')
+    except ValueError:raise GateError('invalid review issue time') from None
+    if request!=review_request(bundle,ctx,request['issued_at']):
+        raise GateError('review request does not bind this exact prepared bundle')
+
+def github_get(path,token):
+    if not token:raise GateError('protected read-only GitHub token unavailable')
+    req=Request('https://api.github.com'+path,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
+    with urlopen(req,timeout=20) as response:return json.load(response)
+
+def comment_response(record,request):
+    if not isinstance(record,dict):return None
+    if (record.get('user') or {}).get('id')!=APPROVED_CODEX_ID:return None
+    if record.get('issue_url')!=f'https://api.github.com/repos/{REVIEW_REPO}/issues/{REVIEW_ISSUE}':return None
+    if not isinstance(record.get('id'),int) or record['id']<=0:return None
+    created=record.get('created_at')
+    if not isinstance(created,str) or created<request['issued_at'] or record.get('updated_at')!=created:return None
+    try:body=json.loads(record.get('body',''))
+    except (TypeError,ValueError):return None
+    if (not isinstance(body,dict) or set(body)!={'protocol','context','bundle_fingerprint','request_fingerprint','responses'}
+        or body.get('protocol')!=REVIEW_PROTOCOL or body.get('context')!=request['context']
+        or body.get('bundle_fingerprint')!=request['bundle_fingerprint'] or body.get('request_fingerprint')!=fingerprint(request)):
+        return None
+    return body,{'id':record['id'],'reviewer_id':APPROVED_CODEX_ID,'created_at':created,'issue':REVIEW_ISSUE,
+                 'body_fingerprint':fingerprint(body)}
+
+def wait_review(request,token,*,wait_seconds=MAX_WAIT_SECONDS,fetch=github_get):
+    until=time.monotonic()+min(MAX_WAIT_SECONDS,max(0,wait_seconds))
+    while True:
+        matches=[]
+        for page in range(1,6):
+            query=urlencode({'since':request['issued_at'],'per_page':100,'page':page})
+            records=fetch(f'/repos/{REVIEW_REPO}/issues/{REVIEW_ISSUE}/comments?'+query,token)
+            if not isinstance(records,list):raise GateError('unreadable authenticated reviewer comments')
+            matches.extend(x for record in records if (x:=comment_response(record,request)) is not None)
+            if len(records)<100:break
+        else:raise GateError('unbounded review comment search; no rental')
+        if len(matches)>1:raise GateError('ambiguous multiple independent receipts for this exact request')
+        if matches:return matches[0]
+        if time.monotonic()>=until:raise GateError('no independently authenticated Codex review before deadline; no rental')
+        time.sleep(min(15,max(0,until-time.monotonic())))
+
+def external_receipt(bundle,request,body,authority,ctx):
+    validate_request(bundle,request,ctx)
+    receipt={'protocol':PROTOCOL,'context':ctx,'bundle_fingerprint':fingerprint(bundle),
+             'request_fingerprint':fingerprint(request),'responses':body['responses'],'reviewer_identity':authority}
+    validate_receipt(bundle,receipt,ctx,enforce_minimum=False)
+    return receipt
+
+def assert_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
+    validate_request(bundle,request,ctx)
+    authority=receipt.get('reviewer_identity') or {}
+    cid=authority.get('id')
+    if type(cid) is not int or cid<=0:raise GateError('missing authenticated independent reviewer')
+    record=fetch(f'/repos/{REVIEW_REPO}/issues/comments/{cid}',token)
+    got=comment_response(record,request)
+    if not got:raise GateError('independent receipt edited, missing, stale or unauthenticated')
+    body,identity=got
+    expected=external_receipt(bundle,request,body,identity,ctx)
+    if expected!=receipt:raise GateError('private receipt differs from actual authenticated comment')
+    return validate_receipt(bundle,receipt,ctx)
 
 def context():
     if os.environ.get('GITHUB_REF')!='refs/heads/production' or not os.environ.get('GITHUB_RUN_ID') or not os.environ.get('GITHUB_RUN_ATTEMPT') or not re.fullmatch(r'[a-f0-9]{40}',os.environ.get('GITHUB_SHA','')):
@@ -213,57 +286,63 @@ def validate_receipt(bundle,receipt,expected_context,*,enforce_minimum=True):
     responses=receipt.get('responses')
     if not isinstance(responses,list) or len(responses)!=len(batches) or not batches:raise GateError('review did not cover bounded packet batches')
     admitted=[]
+    bodies={(p['url'],p['text_sha256']):p['text'] for p in bundle.get('pages',[])}
     for items,response in zip(batches,responses):
-        admitted.extend(verify_batch(items,response))
+        admitted.extend(verify_batch(items,response,bodies))
+    # The public independent comment may use short, bounded quotes only.
+    # Multiple items at a URL must not collectively reproduce long passages.
+    by_url=collections.defaultdict(set)
+    for row in admitted:by_url[row['url']].add(flat(row['quote']))
+    if any(sum(len(q.split()) for q in quotes)>25 for quotes in by_url.values()):
+        raise GateError('external review exceeds bounded source quotation allowance')
     count=len({r['candidate'] for r in admitted})
     if enforce_minimum and count<MIN_READY:raise GateError('insufficient independently reviewed decision-ready candidates; do not rent')
     return admitted,count
 
 def summary(bundle,receipt,admitted,count):
-    return {'protocol':PROTOCOL,'authority':'PROTECTED_CLAUDE_SUBSCRIPTION_PREFLIGHT_ONLY_NOT_QUALIFICATION',
+    return {'protocol':PROTOCOL,'authority':'PROTECTED_AUTHENTICATED_CODEX_PREFLIGHT_ONLY_NOT_QUALIFICATION',
             'run_context':receipt['context'],'bundle_fingerprint':fingerprint(bundle),
             'ledger_fingerprint':bundle['ledger_fingerprint'],'ready_candidate_count':count,'gate_status':'PASS' if count>=MIN_READY else 'INSUFFICIENT_DECISION_EVIDENCE',
-            'reviewed_batches':len(receipt['responses']),'reviewer_models':receipt['reviewer_models'],
+            'reviewed_batches':len(receipt['responses']),'reviewer_identity':receipt.get('reviewer_identity'),
             'accepted':[{'candidate':r['candidate'],'question_sha256':fingerprint([r[k] for k in KEYS]),
                          'source_sha256':r['text_sha256'],'quote_sha256':digest(flat(r['quote'])),
                          'decision':r['decision']} for r in admitted]}
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=('review','assert'))
+    parser.add_argument('action',choices=('export','review','assert'))
     parser.add_argument('--bundle',required=True,type=Path)
-    parser.add_argument('--receipt',required=True,type=Path)
+    parser.add_argument('--request',required=True,type=Path)
+    parser.add_argument('--receipt',type=Path)
     parser.add_argument('--summary',type=Path)
-    parser.add_argument('--cli',type=Path)
     args=parser.parse_args()
     try:
         ctx=context()
         bundle=load_bundle(args.bundle)
+        if args.action=='export':
+            request=review_request(bundle,ctx,now())
+            args.request.parent.mkdir(parents=True,exist_ok=True)
+            with args.request.open('x') as out:json.dump(request,out,indent=2)
+            print('INDEPENDENT_CODEX_REVIEW_REQUEST '+fingerprint(request)+' on issue '+str(REVIEW_ISSUE))
+            return
+        if not args.receipt:raise GateError('missing private receipt path')
+        request=json.loads(args.request.read_text())
+        validate_request(bundle,request,ctx)
+        token=os.environ.get('GITHUB_TOKEN','').strip()
         if args.action=='review':
-            token=os.environ.get('CLAUDE_CODE_OAUTH_TOKEN','').strip()
-            if not token or not args.cli or not args.cli.is_file():
-                raise GateError('existing protected independent subscription or pinned CLI unavailable')
-            batches=build_batches(bundle)
-            if not batches:raise GateError('no exact decision-target packets')
-            responses=[]; models=set()
-            for items in batches:
-                response,actual=invoke(args.cli.resolve(),items,token)
-                verify_batch(items,response)
-                responses.append(response);models.update(actual)
-            receipt={'protocol':PROTOCOL,'context':ctx,'bundle_fingerprint':fingerprint(bundle),
-                     'responses':responses,'reviewer_models':sorted(models)}
+            body,identity=wait_review(request,token)
+            receipt=external_receipt(bundle,request,body,identity,ctx)
             admitted,count=validate_receipt(bundle,receipt,ctx,enforce_minimum=False)
-            args.receipt.parent.mkdir(parents=True, exist_ok=True)
+            args.receipt.parent.mkdir(parents=True,exist_ok=True)
             with args.receipt.open('x') as out:json.dump(receipt,out)
         else:
             receipt=json.loads(args.receipt.read_text())
-            admitted,count=validate_receipt(bundle,receipt,ctx)
+            admitted,count=assert_authenticated(bundle,request,receipt,ctx,token)
         result=summary(bundle,receipt,admitted,count)
         if args.summary:args.summary.write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps({'protocol':PROTOCOL,'decision_ready_candidates':count,'ledger_fingerprint':bundle['ledger_fingerprint']}))
         if count<MIN_READY:raise GateError('insufficient independently reviewed decision-ready candidates; no rental')
-    except (ValueError,TypeError,AttributeError,KeyError,OSError,subprocess.SubprocessError) as e:
-        # Do not emit untrusted source/model content or provider diagnostics.
+    except (ValueError,TypeError,AttributeError,KeyError,OSError) as e:
         print('GB2 independent preflight failed; no rental. '+ (str(e) if isinstance(e,GateError) else type(e).__name__))
         raise SystemExit(1) from None
 
