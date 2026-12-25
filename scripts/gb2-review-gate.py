@@ -7,6 +7,7 @@ the credential-bearing process, no raw page/response in public artifacts.
 Only the canonical production workflow creates/consumes the private receipt. The independently approved Codex account has no identity/token inside the GB2 container.
 """
 import argparse
+import base64
 import collections
 import hashlib
 import json
@@ -35,6 +36,9 @@ MIN_READY = 6
 MAX_CANDIDATES = 36
 BATCH_CANDIDATES = 12
 MAX_BODY_BYTES = 40 * 1024 * 1024
+QUOTE_WORDS = 4
+QUOTE_HASH_BYTES = 16
+MAX_QUOTE_INDEX_BYTES = 32 * 1024 * 1024
 KEYS = ('candidate','kind','phrase','decision_target','url','text_sha256')
 DECISIONS = ('ANSWERS_QUESTION','CONTRADICTS_ASSUMPTION','INSUFFICIENT')
 SYSTEM = """You are the independent, adversarial commercial evidence reviewer,
@@ -172,7 +176,7 @@ def verify_batch(items, response, source_bodies=None):
             body=(source_bodies or {}).get((item.get('url'),item.get('text_sha256')))
             spans=[body] if body is not None else item['excerpts']
             if not 4<=len(quote.split())<=25 or not any(quote in flat(e) for e in spans):
-                raise GateError('independent quote not present as an exact bounded source span')
+                raise GateError('independent quote not present as an exact bounded source span; packet_id='+row['id'])
         if row['id'] in expected and row['decision']!=expected[row['id']]:
             raise GateError('independent reviewer failed commercial negative/positive calibration')
         results[row['id']]=row
@@ -194,14 +198,52 @@ def public_item(item):
     return {**{k:v for k,v in item.items() if k!='excerpts'},
             'excerpt_sha256':[digest(flat(e)) for e in item['excerpts']]}
 
+def quote_window_index(body, source_sha):
+    """Ordered opaque commitments, not source excerpts. The protected gate
+    still verifies the entire exact quote against the original body."""
+    words=flat(body).split()
+    prefix=bytes.fromhex(source_sha)
+    return b''.join(hashlib.sha256(prefix+' '.join(words[i:i+QUOTE_WORDS]).encode()).digest()[:QUOTE_HASH_BYTES]
+                    for i in range(max(0,len(words)-QUOTE_WORDS+1)))
+
+
+def quote_matches_index(request,item,quote):
+    """Independent reviewer can check a read-source quote before posting.
+    This is a transport diagnostic only, never an authorization or admission."""
+    words=flat(quote).split()
+    if not QUOTE_WORDS<=len(words)<=25:return False
+    h=item.get('text_sha256')
+    if not isinstance(h,str) or not re.fullmatch(r'[a-f0-9]{64}',h):return False
+    encoded=request.get('quote_window_indexes',{}).get(h)
+    if not isinstance(encoded,str):return False
+    try:raw=base64.b64decode(encoded,validate=True)
+    except (ValueError,TypeError):return False
+    if len(raw)%QUOTE_HASH_BYTES or len(raw)>MAX_QUOTE_INDEX_BYTES:return False
+    needle=quote_window_index(quote,h)
+    pos=raw.find(needle)
+    while pos>=0 and pos%QUOTE_HASH_BYTES:pos=raw.find(needle,pos+1)
+    return pos>=0
+
+
 def review_request(bundle,ctx,issued_at):
     batches=build_batches(bundle)
     if not batches:raise GateError('no exact decision-target packets')
+    public_batches=[[*[public_item(x) for x in items],*with_controls([])] for items in batches]
+    needed={x['text_sha256'] for items in batches for x in items}
+    indexes={}
+    total_bytes=0
+    for page in bundle.get('pages',[]):
+        h=page['text_sha256']
+        if h not in needed or h in indexes:continue
+        raw=quote_window_index(page['text'],h)
+        total_bytes+=len(raw)
+        if total_bytes>MAX_QUOTE_INDEX_BYTES:raise GateError('quote-check index exceeds bounded public artifact size; reduce the CPU focus batch')
+        indexes[h]=base64.b64encode(raw).decode('ascii')
     return {'protocol':REQUEST_PROTOCOL,'context':ctx,'bundle_fingerprint':fingerprint(bundle),
             'ledger_fingerprint':bundle['ledger_fingerprint'],'issued_at':issued_at,
             'instructions':SYSTEM,'review_issue':f'https://github.com/{REVIEW_REPO}/issues/{REVIEW_ISSUE}',
             'response_protocol':REVIEW_PROTOCOL,
-            'batches':[[*[public_item(x) for x in items],*with_controls([])] for items in batches]}
+            'batches':public_batches, 'quote_window_indexes':indexes}
 
 def validate_request(bundle,request,ctx):
     if not isinstance(request,dict) or not isinstance(request.get('issued_at'),str):
