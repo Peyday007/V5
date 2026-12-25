@@ -92,13 +92,19 @@ describe('the workflow', () => {
     expect(session).not.toMatch(/secrets\.|github\.token/);
     expect(step('V4 passes its own tests before anything is rented')).toContain('--network none');
   });
-  it('deletes the pod whatever happened, and again from a second runner', () => {
-    expect(step('Give the card back')).toMatch(/if: always\(\)[\s\S]*gb2-pod\.ts down/);
-    expect(text).toMatch(/\n {2}handback:[\s\S]*needs: session\n {4}if: always\(\)[\s\S]*gb2-pod\.ts down/);
+  it('always deletes the pod on every rental-capable mode, again from a second runner, without credentials in prepare', () => {
+    const cleanupGuard = "if: ${{ always() && (github.event_name == 'push' || inputs.mode != 'prepare') }}";
+    const primary = step('Give the card back');
+    expect(primary).toContain(cleanupGuard);
+    expect(primary).toContain('gb2-pod.ts down');
+    const backup = text.slice(text.indexOf('\n  handback:'));
+    expect(backup).toContain('needs: session');
+    expect(backup).toContain(cleanupGuard);
+    expect(backup).toContain('gb2-pod.ts down');
   });
   it('continues by itself on the kept ledger, and uses a card only when one was rented', () => {
     expect(text).toMatch(/schedule:\n {4}- cron:/);
-    expect(step('GB2 uses it')).toContain("if: steps.rent.outputs.rented == 'true'");
+    expect(step('GB2 uses it')).toContain("if: ${{ success() && steps.rent.outputs.rented == 'true' }}");
     expect(step('GB2 uses it')).toContain("inputs.mode || 'research'");
     expect(step('The ledger the next run starts from')).toContain("inputs.mode != 'evaluate'");
     expect(text).not.toMatch(/\$\{\{ inputs\.(?:v4_ref|recipe|minutes|mode) \}\}/);
