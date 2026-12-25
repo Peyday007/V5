@@ -77,6 +77,15 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
   const goal = await getWorkstream(revision.goalId);
   const target = goal ? await readTarget(goal) : null;
   if (!goal || !target) { const g = grounded('SOFTWARE_LIMITATION', 'the goal or target could not be read'); return { legs: [], contactsPerDay: null, identity: 'unavailable', gaps: [g.detail], grounds: [g] }; }
+  // The owner's prospective limit is not an account balance. Once execution
+  // has started the proposed next schedule must fit the existing reconciled
+  // project cash position including holds, unpaid obligations and reserves.
+  const actualFinancial = {
+    projectId: target.projectId, currency: target.currency, remainingCents: target.remainingCents,
+    deployableCents: goal.executionStartedAt
+      ? (await (await import('../cash/money.ts')).cashPosition({ projectId: target.projectId, currency: target.currency })).deployableCents
+      : null,
+  };
   const ids = revision.strategy.opportunityIds;
   forgetKnowledge(target.projectId);
   const arrangements = ids.some((id) => id.startsWith('arr_')) ? await (await import('../goals/plan.ts')).goalArrangements(goal, target, new Date()) : [];
@@ -120,7 +129,7 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
   const stated = statedContactsPerDay(target.resources);
   const { missingPermissions } = await import('../goals/plan.ts');
   const permissionsMissing = await missingPermissions(target.projectId);
-  return { legs, permissionsMissing, daysAvailable: target.daysLeft, contactsPerDay: stated ?? measured?.perDay ?? null, gaps: grounds.map((g) => g.detail), grounds, identity: digestOf({ outreachPolicy: OUTREACH_EVIDENCE_POLICY, goal: goal.intent, contract: contract.digest, facts: knowledge.watermark, sources: [...knowledge.sources].sort(([a], [b]) => a.localeCompare(b)), claimStates: [...profileClaims].sort((a, b) => a.id.localeCompare(b.id)), models: legs.map((l) => ({ model: l.model, capacity: l.capacity, fees: l.fees, success: l.executionSuccess?.used })) }) };
+  return { legs, permissionsMissing, actualFinancial, daysAvailable: target.daysLeft, contactsPerDay: stated ?? measured?.perDay ?? null, gaps: grounds.map((g) => g.detail), grounds, identity: digestOf({ outreachPolicy: OUTREACH_EVIDENCE_POLICY, goal: goal.intent, contract: contract.digest, actualFinancial, facts: knowledge.watermark, sources: [...knowledge.sources].sort(([a], [b]) => a.localeCompare(b)), claimStates: [...profileClaims].sort((a, b) => a.id.localeCompare(b.id)), models: legs.map((l) => ({ model: l.model, capacity: l.capacity, fees: l.fees, success: l.executionSuccess?.used })) }) };
 }
 
 /** Snapshot dependencies in batches, including comparables and claim validity, not just selected cards. */

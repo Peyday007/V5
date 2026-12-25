@@ -1,0 +1,193 @@
+G3-ADAPT-03b controlled exact-source diagnostic receipt; V5 parent f70946ea00ea6c524bed0b8ecc4f551b41ccc1b5.
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/324b2548410c
+
+ ❯ tests/goal3LiveFinancialSlice.local.test.ts (3 tests | 2 failed) 73ms
+   × exact pre-engine decision refuses a real-ledger deficit beyond original target 55ms
+     → expected 'CONTINUE_TO_ENGINE' to be 'CANDIDATE_ONLY' // Object.is equality
+   × exact pre-engine decision refuses prospective spend above actual deployable cash after start 2ms
+     → expected 'CONTINUE_TO_ENGINE' to be 'CANDIDATE_ONLY' // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3LiveFinancialSlice.local.test.ts > exact pre-engine decision refuses a real-ledger deficit beyond original target
+AssertionError: expected 'CONTINUE_TO_ENGINE' to be 'CANDIDATE_ONLY' // Object.is equality
+
+Expected: "CANDIDATE_ONLY"
+Received: "CONTINUE_TO_ENGINE"
+
+ ❯ tests/goal3LiveFinancialSlice.local.test.ts:18:71
+     16| };
+     17| it('exact pre-engine decision refuses a real-ledger deficit beyond ori…
+     18|   const x=evaluate(testInput(125000,null));expect(x.financial.status).…
+       |                                                                       ^
+     19| });
+     20| it('exact pre-engine decision refuses prospective spend above actual d…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/goal3LiveFinancialSlice.local.test.ts > exact pre-engine decision refuses prospective spend above actual deployable cash after start
+AssertionError: expected 'CONTINUE_TO_ENGINE' to be 'CANDIDATE_ONLY' // Object.is equality
+
+Expected: "CANDIDATE_ONLY"
+Received: "CONTINUE_TO_ENGINE"
+
+ ❯ tests/goal3LiveFinancialSlice.local.test.ts:21:71
+     19| });
+     20| it('exact pre-engine decision refuses prospective spend above actual d…
+     21|   const x=evaluate(testInput(100000,5000));expect(x.financial.status).…
+       |                                                                       ^
+     22| });
+     23| it('same planned exposure fits sufficient actual funds; no pre-executi…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+   Start at  21:50:39
+   Duration  4.70s (transform 171ms, setup 0ms, collect 3.23s, tests 73ms, environment 2ms, prepare 258ms)
+
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/324b2548410c
+
+ ✓ tests/goal3ProviderReceipt.test.ts (7 tests) 174ms
+ ✓ tests/goal3ContactReconciliation.test.ts (6 tests) 35ms
+ ✓ tests/goal3LegacyWorkChargeGate.test.ts (2 tests) 7ms
+ ✓ tests/goal3LegacyAgreementGate.test.ts (3 tests) 7ms
+ ✓ tests/goal3ObservationBinding.test.ts (8 tests) 40ms
+ ✓ tests/goal3FinancialBasis.test.ts (3 tests) 171ms
+ ✓ tests/goal3LiveFinancialSlice.local.test.ts (4 tests) 43ms
+ ✓ tests/goal3FinancialBasisSlice.local.test.ts (1 test) 10ms
+ ✓ tests/goal3ReceiptRepository.test.ts (1 test) 1ms
+
+ Test Files  9 passed (9)
+      Tests  35 passed (35)
+   Start at  21:51:46
+   Duration  10.17s (transform 2.87s, setup 0ms, collect 8.06s, tests 488ms, environment 0ms, prepare 405ms)
+
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/324b2548410c
+
+ ✓ tests/goal3FinancialBasisSlice.local.test.ts (1 test) 66ms
+ ✓ tests/goal3LiveFinancialSlice.local.test.ts (4 tests) 5ms
+
+ Test Files  2 passed (2)
+      Tests  5 passed (5)
+   Start at  21:52:16
+   Duration  1.91s (transform 92ms, setup 0ms, collect 1.28s, tests 71ms, environment 0ms, prepare 102ms)
+
+
+Local-only exact pre-engine source slice and exact cashTrace harness (not default integration):
+import { it, expect } from 'vitest';
+import fs from 'node:fs';
+import ts from 'typescript';
+const compile=(src:string)=>ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+const cashTrace=new Function('exports',compile(fs.readFileSync('.goal3-cashTrace-exact.local.ts','utf8'))+';return exports.cashTrace;')({});
+const raw=fs.readFileSync('server/services/planning/revisionForecast.ts','utf8');
+const start=raw.indexOf('export function evaluateRevision');
+const stop=raw.indexOf('  const worlds = input.worlds',start);
+const source=raw.slice(start,stop)+'\nreturn {gaps,grounds,financial:{status:"CONTINUE_TO_ENGINE"}};\n}';
+const evaluate=new Function('exports','cashTrace','grounded','integer','sum',compile(source)+';return exports.evaluateRevision;')({},cashTrace,(basis:string,detail:string,evidence:string[])=>({basis,detail,evidence}),(n:number,low=0)=>Number.isSafeInteger(n)&&n>=low,(xs:number[])=>xs.reduce((a,b)=>a+b,0));
+const testInput=(remainingCents:number,deployableCents:number|null)=>{
+  const contract={terms:{targetCents:100000,currency:'USD',metric:'COLLECTED_CASH',windowDays:30,totalSpendCapCents:50000,preProofSpendCapCents:20000,exposureCapCents:50000}};
+  const revision={stance:'EXECUTABLE',strategy:{opportunityIds:['o']},steps:[{id:'reach',performer:'BRAIN',kind:'REACH',evidence:[],costCents:10000},{id:'collect',performer:'BRAIN',kind:'COLLECT',evidence:[],costCents:0}],cash:[{day:1,kind:'SPEND',amountCents:10000,stepId:'reach'},{day:5,kind:'RECEIPT',amountCents:100000,stepId:'collect',settlesDay:5}],proofDay:5,quantities:[],execution:{legs:[{opportunityId:'o',stepIds:['reach','collect'],startDay:1,lastContactDay:2,deliveryDay:5,settlesDay:5,contactsPerDay:10,maxOrders:1,priceCents:100000,targetCents:100000}]}};
+  const model={gaps:[],grounds:[],legs:[],contactsPerDay:100,identity:'controlled',daysAvailable:30,actualFinancial:{remainingCents,deployableCents,projectId:'p',currency:'USD'}};
+  return {revision,contract,model,required:.9,digest:'controlled'};
+};
+it('exact pre-engine decision refuses a real-ledger deficit beyond original target',()=>{
+  const x=evaluate(testInput(125000,null));expect(x.financial.status).toBe('CANDIDATE_ONLY');expect(x.gaps.join(' ')).toMatch(/remaining.*125000|125000.*remaining/i);
+});
+it('exact pre-engine decision refuses prospective spend above actual deployable cash after start',()=>{
+  const x=evaluate(testInput(100000,5000));expect(x.financial.status).toBe('CANDIDATE_ONLY');expect(x.gaps.join(' ')).toMatch(/deployable/i);
+});
+it('same planned exposure fits sufficient actual funds; no pre-execution invented cash requirement',()=>{
+  for(const cash of [10000,20000,null]) expect(evaluate(testInput(100000,cash)).financial.status).toBe('CONTINUE_TO_ENGINE');
+});
+it('mismatched currency and non-finite financial position are held, never converted or filled in',()=>{
+ const x=testInput(100000,10000); x.model.actualFinancial.currency='EUR'; expect(evaluate(x).gaps.join(' ')).toMatch(/different currency/);
+ const y=testInput(100000,Infinity); expect(evaluate(y).gaps.join(' ')).toMatch(/unreadable/);
+});
+
+Exact parent cashTrace function used by the diagnostic slice:
+export function cashTrace(r: Pick<PlanRevisionInput, 'cash' | 'proofDay'>, terms: Pick<ContractTerms, 'windowDays' | 'exposureCapCents' | 'totalSpendCapCents'>): CashTrace {
+  const entries = [...r.cash].sort((a, b) => a.day - b.day);
+  let spent = 0, committed = 0, pre = 0, collected = 0, inWindow = 0, refunds = 0;
+  for (const e of entries) {
+    const amt = e.amountCents;
+    if (e.kind === 'SPEND' || e.kind === 'FEE') {
+      spent += amt;
+      if (r.proofDay === null || e.day <= r.proofDay) pre += amt;
+    } else if (e.kind === 'COMMIT') {
+      committed += amt;
+      if (r.proofDay === null || e.day <= r.proofDay) pre += amt;
+    } else if (e.kind === 'RELEASE') {
+      committed = Math.max(0, committed - amt);
+      if (r.proofDay === null || e.day <= r.proofDay) pre = Math.max(0, pre - amt);
+    } else if (e.kind === 'RECEIPT') {
+      collected += amt;
+      if (terms.windowDays === null || e.day <= terms.windowDays) inWindow += amt;
+    } else if (e.kind === 'REFUND') {
+      refunds += amt;
+      inWindow -= amt;
+    }
+  }
+  // Out-of-pocket by day: money spent so far minus receipts that have SETTLED by that day.
+  const days = [...new Set(entries.flatMap((e) => [e.day, ...(e.kind === 'RECEIPT' && e.settlesDay != null ? [e.settlesDay] : [])]))].sort((a, b) => a - b);
+  let maxExposure = 0, minCash = Number.POSITIVE_INFINITY, minDay: number | null = null;
+  const capital = terms.exposureCapCents ?? terms.totalSpendCapCents ?? 0;
+  const funded = entries.filter((e) => e.kind === 'FUNDING').reduce((s, e) => s + e.amountCents, 0);
+  for (const d of days) {
+    const out = entries.filter((e) => (e.kind === 'SPEND' || e.kind === 'FEE') && e.day <= d).reduce((s, e) => s + e.amountCents, 0)
+      + entries.filter((e) => e.kind === 'REFUND' && e.day <= d).reduce((s, e) => s + e.amountCents, 0);
+    const settled = entries.filter((e) => e.kind === 'RECEIPT' && (e.settlesDay ?? e.day) <= d).reduce((s, e) => s + e.amountCents, 0);
+    // Committed but unspent money is exposure too: it is owed whether or not it has left yet.
+    const committedBy = Math.max(0, entries.filter((e) => e.kind === 'COMMIT' && e.day <= d).reduce((s, e) => s + e.amountCents, 0) - entries.filter((e) => e.kind === 'RELEASE' && e.day <= d).reduce((s, e) => s + e.amountCents, 0));
+    const exposure = out - settled + committedBy;
+    maxExposure = Math.max(maxExposure, exposure);
+    // The owner's advance is available from the day it is made; it never counts as collected.
+    const cash = capital + entries.filter((e) => e.kind === 'FUNDING' && e.day <= d).reduce((s, e) => s + e.amountCents, 0) - exposure;
+    if (cash < minCash) { minCash = cash; minDay = d; }
+  }
+  return {
+    totalSpentCents: spent,
+    committedOpenCents: committed,
+    preProofCents: pre,
+    maxExposureCents: maxExposure,
+    minCashCents: Number.isFinite(minCash) ? minCash : capital,
+    minCashDay: minDay,
+    collectedCents: collected,
+    collectedInWindowCents: inWindow,
+    refundsCents: refunds,
+    ownerFundedCents: funded,
+    netCents: collected - refunds - spent,
+  };
+}
+
+
+Updated local-only actual planBasis/basisChanges source slice:
+import { expect, it } from 'vitest';
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import ts from 'typescript';
+const source = fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8');
+const part = source.slice(source.indexOf('interface PlanBasis '), source.indexOf('/** Publish the current revision'));
+const js = ts.transpileModule(part, { compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS} }).outputText;
+const state = { money: 'snapshot-one', proof: false, progress: 0, held: 0, deployable:1000, currency: 'USD' as string | null, calls: 0 };
+const goal = { executionStartedAt:null as string|null, intent: 'Collect $3000 in thirty days', target: { metric: 'COLLECTED_CASH', setAt: '2026-12-01', capitalPerWeekCents: null }};
+const make = () => new Function('createHash','liveGoal','storedTerms','openingRecords','cashPlanningBasis','heldCentsForProject','cashPosition','require',js+'\nreturn {planBasis,basisChanges};')(
+  createHash, async()=>goal, async()=>({projectId:'p',currency:state.currency,proven:state.proof,actualProgressCents:state.progress,exclusions:[],ownerPhysicalWork:'UNKNOWN',requiredProbability:null,targetCents:300000}), async()=>new Map(), async()=>{state.calls++;return state.money;}, async()=>state.held, async()=>({heldCommitmentsCents:state.held,deployableCents:state.deployable}), ()=>{throw Error('unexpected external dependency');});
+it('actual existing basisChanges must invalidate a formerly checked basis when only the financial ledger changes', async()=>{
+  const a=make(); const prior=await a.planBasis('g',[]); expect(await a.basisChanges('g',prior)).toEqual([]);
+  state.money='late-refund'; expect(await a.basisChanges('g',prior)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const after=await a.planBasis('g',[]); expect(await a.basisChanges('g',after)).toEqual([]);
+  state.proof=true; expect(await a.basisChanges('g',after)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const withProof=await a.planBasis('g',[]); state.held=100; expect(await a.basisChanges('g',withProof)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const withHold=await a.planBasis('g',[]); state.progress=-250; expect(await a.basisChanges('g',withHold)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const notStarted=await a.planBasis('g',[]); goal.executionStartedAt='2026-12-24'; expect(await a.basisChanges('g',notStarted)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const started=await a.planBasis('g',[]); state.deployable=50; expect(await a.basisChanges('g',started)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  const {financialFeedback: _, ...legacy}=await a.planBasis('g',[]); expect(await a.basisChanges('g',legacy)).toEqual(expect.arrayContaining([expect.stringMatching(/cash|financial/i)]));
+  state.currency=null; state.calls=0; const generic=await a.planBasis('g',[]); expect(await a.basisChanges('g',generic)).toEqual([]); expect(state.calls).toBe(0);
+});

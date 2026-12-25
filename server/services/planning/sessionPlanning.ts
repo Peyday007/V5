@@ -29,6 +29,8 @@ import type { CashCardFact, CashOpportunity } from '../../domain/types.ts';
 import type { CashAgreement } from '../../domain/cashJourney.ts';
 import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
 import { cashPlanningBasis } from '../../repos/cashLedger.ts';
+import { heldCentsForProject } from '../../repos/cashAuthority.ts';
+import { cashPosition } from '../cash/money.ts';
 import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
 import { CORE_CHAIN_LINK, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
@@ -243,7 +245,7 @@ async function liveGoal(goalId: string) {
 }
 
 /** The stored record's terms, read through Brain's own target reader. */
-export async function storedTerms(goalId: string, now: Date = new Date()): Promise<StoredGoalTerms & { proven: boolean; projectId: string | null }> {
+export async function storedTerms(goalId: string, now: Date = new Date()): Promise<StoredGoalTerms & { proven: boolean; projectId: string | null; actualProgressCents: number | null }> {
   const goal = await liveGoal(goalId);
   const t = await readTarget(goal, now);
   const { goalExclusions } = await import('../cash/exclusions.ts');
@@ -271,6 +273,7 @@ export async function storedTerms(goalId: string, now: Date = new Date()): Promi
     ownerPhysicalWork: readOwnerPhysicalWork(words),
     requiredProbability: await requiredProbabilityFor(goalId, null, now),
     proven: t?.proven ?? false,
+    actualProgressCents: t?.achievedCents ?? null,
     projectId: t?.projectId ?? goal.projectId ?? null,
   };
 }
@@ -2142,7 +2145,7 @@ const fingerprint = (value: unknown): string => createHash('sha256').update(JSON
 async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
   const goal = await liveGoal(goalId);
   // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
-  const { proven, projectId, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId);
+  const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId);
   const openings: Record<string, string> = {};
   const ids = [...new Set(opportunityIds)].sort();
   const records = await openingRecords(ids);
@@ -2154,11 +2157,20 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
   // stated terms remain identical. A fresh check/review is required even for
   // a conditional plan with no exact-plan forecast. Unknown scope is not
   // assigned an invented currency; nonfinancial goals need no ledger query.
-  const financialFeedback = projectId && terms.currency ? createHash('sha256').update(JSON.stringify({
-    ledger: await cashPlanningBasis({ projectId, currency: terms.currency }),
-    proven, metric: goal.target?.metric ?? null, setAt: goal.target?.setAt ?? null,
-    weeklyCapital: goal.target?.capitalPerWeekCents ?? null,
-  })).digest('hex') : undefined;
+  let financialFeedback: string | undefined;
+  if (projectId && terms.currency) {
+    const ledger = await cashPlanningBasis({ projectId, currency: terms.currency });
+    // The live position also incorporates liabilities derived from invoice
+    // and agreement state. A changed obligation need not append money yet.
+    const position = goal.executionStartedAt ? await cashPosition({ projectId, currency: terms.currency }) : null;
+    financialFeedback = createHash('sha256').update(JSON.stringify({
+      ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, terms.currency),
+      deployable: position?.deployableCents ?? null,
+      proven, actualProgressCents, metric: goal.target?.metric ?? null, setAt: goal.target?.setAt ?? null,
+      executionStartedAt: goal.executionStartedAt ?? null,
+      weeklyCapital: goal.target?.capitalPerWeekCents ?? null,
+    })).digest('hex');
+  }
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings, ...(financialFeedback ? { financialFeedback } : {}) };
 }
 

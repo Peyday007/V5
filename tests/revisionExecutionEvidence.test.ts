@@ -46,6 +46,24 @@ describe('a fixed final plan is forecast by the real demand and parameter engine
     const late = fixture(); late.model.legs[0]!.model.daysToCash = fixed(29);
     expect(evaluate(late).financial.status).toBe('CANDIDATE_ONLY');
   });
+  it('rechecks a new schedule against actual financial deterioration without equating an owner limit with cash', () => {
+    const refund = fixture();
+    refund.model.actualFinancial = { projectId: 'controlled-fixture', currency: 'USD', remainingCents: 1_000_001, deployableCents: null };
+    const shortTarget = evaluate(refund);
+    expect(shortTarget.financial.status).toBe('CANDIDATE_ONLY');
+    expect(shortTarget.gaps.join(' ')).toMatch(/remaining target/);
+    const unfunded = fixture();
+    unfunded.model.actualFinancial = { projectId: 'controlled-fixture', currency: 'USD', remainingCents: 1_000_000, deployableCents: 9_999 };
+    const cashHeld = evaluate(unfunded);
+    expect(cashHeld.financial.status).toBe('CANDIDATE_ONLY');
+    expect(cashHeld.gaps.join(' ')).toMatch(/deployable position/);
+    const funded = fixture();
+    funded.model.actualFinancial = { ...unfunded.model.actualFinancial, deployableCents: 10_000 };
+    expect(evaluate(funded).financial.status).toBe('ACCEPTED');
+    const wrongCurrency = fixture();
+    wrongCurrency.model.actualFinancial = { ...unfunded.model.actualFinancial, currency: 'EUR' };
+    expect(evaluate(wrongCurrency).gaps.join(' ')).toMatch(/different currency/);
+  });
   it('refuses altered prices, fees, delivery limits and missing operational evidence', () => {
     for (const mutate of [
       (f: ReturnType<typeof fixture>) => { f.r.execution!.legs[0]!.priceCents = 200_000; },

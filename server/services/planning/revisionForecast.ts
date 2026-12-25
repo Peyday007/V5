@@ -36,6 +36,8 @@ export interface RevisionModel {
   identity: string;
   daysAvailable?: number | null;
   permissionsMissing?: string[];
+  /** Server-read ledger feedback; deployable is null before commercial execution starts. */
+  actualFinancial?: { projectId: string; currency: string; remainingCents: number; deployableCents: number | null };
 }
 export interface RevisionEvaluation {
   financial: FinancialAcceptance;
@@ -95,7 +97,21 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
   if (!['COLLECTED_CASH', 'SETTLED_CASH', 'PROFIT', 'NET_CASH'].includes(t.metric)) gap('SOFTWARE_LIMITATION', `unsupported target metric ${t.metric}; do not silently substitute gross receipts or profit`);
   const selected = new Set(r.strategy.opportunityIds);
   if (new Set(legs.map((l) => l.opportunityId)).size !== legs.length || selected.size !== legs.length || legs.some((l) => !selected.has(l.opportunityId))) gap('MISSING_EVIDENCE', 'execution legs must name each selected opening exactly once');
-  if (t.targetCents !== null && sum(legs.map((l) => l.targetCents)) < t.targetCents) gap('OWNER_CONSTRAINT', 'execution target allocations do not carry the goal');
+  const actual = model.actualFinancial;
+  if (actual && (actual.currency !== t.currency || !integer(actual.remainingCents) || (actual.deployableCents !== null && !Number.isSafeInteger(actual.deployableCents)))) {
+    gap('SOFTWARE_LIMITATION', 'the actual financial position is unreadable or in a different currency');
+    return refuse();
+  }
+  // A realized loss or refund can make the remaining objective larger than
+  // its original value. The original contract remains an independent floor:
+  // the current revision/check schema cannot yet safely credit partial
+  // progress as completed execution steps.
+  const targetToCarry = Math.max(t.targetCents ?? 0, actual?.remainingCents ?? 0);
+  if (sum(legs.map((l) => l.targetCents)) < targetToCarry) {
+    gap('OWNER_CONSTRAINT', actual && actual.remainingCents > (t.targetCents ?? 0)
+      ? `execution allocations do not carry the ledger's remaining target of ${targetToCarry} cents after realized losses/refunds`
+      : 'execution target allocations do not carry the goal');
+  }
   const covered = legs.flatMap((l) => l.stepIds);
   if (new Set(covered).size !== covered.length) gap('MISSING_EVIDENCE', 'execution legs double-count a step');
   if (r.steps.some((s) => s.performer !== 'OWNER' && !covered.includes(s.id))) gap('MISSING_EVIDENCE', 'an operational step is not represented in execution.legs');
@@ -124,6 +140,9 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
   // so disjoint assignment remains possible even if populations overlap completely.
   if (legs.length > 1 && model.legs.some((x) => x.model.prospects == null || x.model.prospects < totalContacts)) gap('MISSING_EVIDENCE', 'multiple legs need an evidenced disjoint contact allocation or pools each large enough for the entire scheduled allocation');
   const trace = cashTrace(r, t);
+  if (actual && actual.deployableCents !== null && trace.maxExposureCents > Math.max(0, actual.deployableCents)) {
+    gap('ADVERSE_EVIDENCE', `the plan needs ${trace.maxExposureCents} cents of new working cash, but the current deployable position is ${actual.deployableCents} cents; reduce exposure or establish verified funding before execution`, [`cash-position:${actual.projectId}:${actual.currency}`]);
+  }
   if (trace.totalSpentCents + trace.committedOpenCents > (t.totalSpendCapCents ?? Infinity)) gap('OWNER_CONSTRAINT', 'the submitted cash schedule exceeds total spending');
   if (trace.preProofCents > (t.preProofSpendCapCents ?? Infinity) || (t.preProofSpendCapCents !== null && r.proofDay === null)) gap('OWNER_CONSTRAINT', 'the submitted cash schedule does not satisfy the pre-proof limit');
   if (trace.maxExposureCents > (t.exposureCapCents ?? Infinity)) gap('OWNER_CONSTRAINT', 'the submitted cash schedule exceeds exposure');
@@ -220,7 +239,7 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
   if (!accepted) gap('ADVERSE_EVIDENCE', `the conservative whole-plan lower bound of this exact schedule is ${(lowerBound * 100).toFixed(1)}%, below ${((input.required ?? 0) * 100).toFixed(1)}% (a finding about this plan's inputs, not that the goal cannot be reached)`, results.flatMap((x) => x.sources));
   const financial: FinancialAcceptance = { status: accepted ? 'ACCEPTED' : 'CANDIDATE_ONLY', required: input.required, probability: { value: lowerBound, lowerBound, basis: 'EVIDENCED_PORTFOLIO', sample: Math.min(...results.map((x) => x.sample)) }, acceptedIds: accepted ? [...selected] : null, revisionForecast: { revisionDigest: input.digest, contractDigest: contract.digest, scope: 'WHOLE_PLAN', engine: { worlds, basis: 'PROBABILITY', reach: lowerBound, members: [...selected] } } };
   const committeeInput: CommitteeInput = {
-    evidence: { revisionDigest: input.digest, forecastEvidenceIdentity: model.identity, execution: { plan: r.execution, steps: r.steps, cash: r.cash, operatingInputs: model.legs.map((b) => ({ opportunityId: b.model.opportunity.id, capacity: b.capacity, fees: b.fees, fixedCosts: b.fixedCosts, reliability: b.executionSuccess ? { label: b.executionSuccess.label, tier: b.executionSuccess.tier, p05: b.executionSuccess.p05, p50: b.executionSuccess.p50, p95: b.executionSuccess.p95, events: b.executionSuccess.events, sources: b.executionSuccess.sources, trace: b.executionSuccess.trace } : null })) }, metric: ['PROFIT', 'NET_CASH'].includes(t.metric) ? 'NET_CASH' : 'GROSS_RECEIPTS', goalId: r.goalId, objective: contract.words, remaining: t.targetCents === null ? 0 : t.targetCents / 100, daysLeft: t.windowDays, capitalCeiling: t.exposureCapCents === null ? null : t.exposureCapCents / 100, currency: t.currency,
+    evidence: { revisionDigest: input.digest, forecastEvidenceIdentity: model.identity, execution: { plan: r.execution, steps: r.steps, cash: r.cash, operatingInputs: model.legs.map((b) => ({ opportunityId: b.model.opportunity.id, capacity: b.capacity, fees: b.fees, fixedCosts: b.fixedCosts, reliability: b.executionSuccess ? { label: b.executionSuccess.label, tier: b.executionSuccess.tier, p05: b.executionSuccess.p05, p50: b.executionSuccess.p50, p95: b.executionSuccess.p95, events: b.executionSuccess.events, sources: b.executionSuccess.sources, trace: b.executionSuccess.trace } : null })) }, metric: ['PROFIT', 'NET_CASH'].includes(t.metric) ? 'NET_CASH' : 'GROSS_RECEIPTS', goalId: r.goalId, objective: contract.words, remaining: targetToCarry / 100, daysLeft: t.windowDays, capitalCeiling: t.exposureCapCents === null ? null : t.exposureCapCents / 100, currency: t.currency,
       legs: legs.map((l) => {
         const one = model.legs.find((x) => x.model.opportunity.id === l.opportunityId)!.model;
         const bounded = { ...one, volume: { ...one.volume, value: Math.min(l.maxOrders, one.volume.value ?? l.maxOrders), low: Math.min(l.maxOrders, one.volume.low ?? l.maxOrders), high: Math.min(l.maxOrders, one.volume.high ?? l.maxOrders), note: `${one.volume.note}; bounded by the actual order cap` }, daysToCash: { ...one.daysToCash, value: l.settlesDay, low: l.settlesDay, high: l.settlesDay, note: `${one.daysToCash.note}; scheduled bank date, delay risk evaluated separately` } };
