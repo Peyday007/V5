@@ -484,26 +484,26 @@ describe('on production rows: the acquisition dependency is planned on every kno
       expect(m.probability.status).toBe('UNKNOWN');
       expect(m.timeToHarmDays.status).toBe('UNKNOWN');
     }
-    expect(plan.substitutes).toEqual([expect.objectContaining({ key: 'Partner list @ partner referral', readiness: 'VALIDATED', changesMechanism: true, eligible: true, sharedWithPrimary: [] })]);
+    expect(plan.substitutes).toEqual([expect.objectContaining({ key: 'Partner list @ partner referral', readiness: 'LOCATED', changesMechanism: true, eligible: false, sharedWithPrimary: [] })]);
     // judgeAlternatives ran: with cash at risk unknown it says it cannot judge, and names why.
     expect(plan.alternatives.required).toBeNull();
     expect(plan.alternatives.missing).toEqual(expect.arrayContaining([expect.stringMatching(/cash at risk/)]));
   });
 
-  it('a switch re-derives the funnel from the substitute\'s own measured figures', async () => {
+  it('an unscoped contact record supplies no decision-grade funnel', async () => {
     await path('Campaign A', 'email (Instantly)', 10, 2, 2);
     await path('Partner list', 'partner referral', 4, 0, 2);
     const { record } = await assessProjectFallbackPlan(projectId, { authority: granted, recoveryWindow: window });
     const chain = record!.chains.find((c) => c.failureCondition.includes('stops delivering'))!;
     expect(chain.primaryPath).toMatch(/^Campaign A @ email \(Instantly\)/);
     const impact = chain.replacements[0]!.impact!;
-    // Primary: 10 reached, 8 delivered, 2 of 8 answer. Partner list: 4 reached, all delivered, 2 of 4 answer.
-    expect(impact.before.deliveredProspects!.value).toBeCloseTo(8);
-    expect(impact.before.responders!.value).toBeCloseTo(2);
-    expect(impact.after.prospectsReached!.value).toBe(4);
-    expect(impact.after.deliveredProspects!.value).toBeCloseTo(4);
-    expect(impact.after.responders!.value).toBeCloseTo(2);
-    expect(impact.changed).toEqual(expect.arrayContaining(['prospectsReached', 'deliverability', 'responseRate', 'deliveredProspects']));
+    // The database rows record outcomes, not completed unique-prospect
+    // response windows. None can supply a measured probability or capacity.
+    expect(impact.before.deliveredProspects!.status).toBe('UNKNOWN');
+    expect(impact.before.responders!.status).toBe('UNKNOWN');
+    expect(impact.after.prospectsReached!.status).toBe('UNKNOWN');
+    expect(impact.after.deliveredProspects!.status).toBe('UNKNOWN');
+    expect(impact.after.responders!.status).toBe('UNKNOWN');
     expect(impact.portfolioUnreadBecause).toBe('no portfolio was given');
   });
 

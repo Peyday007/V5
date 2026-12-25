@@ -205,7 +205,9 @@ export function switchVerification(failureMode: string, switchedAt: string, resu
   const good = failureMode === 'prospects-stop-answering'
     ? (r: ContactResult) => r.result !== 'CONTACT_UNDELIVERABLE' && r.result !== 'BUYER_SILENT'
     : (r: ContactResult) => r.result !== 'CONTACT_UNDELIVERABLE';
-  return results.find((r) => Date.parse(r.at) > after && good(r)) ?? null;
+  return results.find((r) => r.evidenceScope !== 'LEGACY_UNSCOPED'
+    && ['CONTACT_UNDELIVERABLE', 'BUYER_SILENT', 'BUYER_REPLIED', 'BUYER_ACCEPTED', 'BUYER_COUNTERED', 'BUYER_DECLINED'].includes(r.result)
+    && Date.parse(r.at) > after && good(r)) ?? null;
 }
 
 const DAY_MS = 86_400_000;
@@ -276,21 +278,26 @@ export async function keepSwitchOutcome(
   return { decisionWritten, settled: failure.occurrence };
 }
 
-/** Reads the three records and the failures, and decides. Null when no plan is on record. */
+/** Reads the recorded structures only when the current acquisition evidence can support a decision. */
 export async function readSwitchDecision(projectId: string): Promise<FallbackSwitchDecision | null> {
-  const [reading, { readProjectIndependence }, { readFallbackPreparation }, { readFailureRecoveries }] = await Promise.all([
-    import('./fallbackPlanReading.ts'),
+  const reading = await import('./fallbackPlanReading.ts');
+  const paths = await reading.readMeasuredPaths(projectId);
+  // Stored failure/switch/independence records may have been derived from
+  // contact actions (including unsent leads), not unique mature exposed buyers.
+  // Preserve them as history, but never carry their inferred failure forward
+  // when no current decision-grade cohort can reproduce it.
+  if (paths.length === 0 || paths.some((p) => p.evidenceScope !== 'MATURE_UNIQUE_OFFER')) return null;
+  const [{ readProjectIndependence }, { readFallbackPreparation }, { readFailureRecoveries }] = await Promise.all([
     import('./fallbackIndependence.ts'),
     import('./fallbackPreparation.ts'),
     import('./ledger.ts'),
   ]);
-  const [plan, independence, preparation, failures, decisions, paths] = await Promise.all([
+  const [plan, independence, preparation, failures, decisions] = await Promise.all([
     reading.readProjectFallbackPlan(projectId),
     readProjectIndependence(projectId),
     readFallbackPreparation(projectId),
     readFailureRecoveries(projectId),
     reading.readSwitchDecisionRecords(projectId),
-    reading.readMeasuredPaths(projectId),
   ]);
   if (!plan) return null;
   const results = (p: AcquisitionPath) => reading.readContactResults(projectId, p);

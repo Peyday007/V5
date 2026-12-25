@@ -32,6 +32,7 @@
  * nothing, sends nothing and decides nothing: it is the structure a switch
  * decision reads.
  */
+import { OUTREACH_EVIDENCE_POLICY } from '../goals/evidenceAuthority.ts';
 import { getDb } from '../../db/database.ts';
 import { recordBinEvent } from '../../repos/bins.ts';
 import { getCashMode } from '../../repos/cashMode.ts';
@@ -84,6 +85,14 @@ function share(meaning: string, numerator: number, denominator: number, source: 
 }
 
 function funnelOf(p: MeasuredPath, projectId: string): Record<string, Figure> {
+  if (p.evidenceScope === 'LEGACY_UNSCOPED') {
+    const missing = ['unique eligible buyers, exact offer, verified exposure and closed observation window'];
+    return {
+      prospectsReached: unknownFigure(`${keyOf(p)}: prospects reached`, 'prospects', missing),
+      deliverability: unknownFigure(`${keyOf(p)}: share of prospects delivered`, 'share', missing),
+      responseRate: unknownFigure(`${keyOf(p)}: share of delivered prospects answering`, 'share', missing),
+    };
+  }
   const source = `cash_outcomes CONTACT_RESULT rows of project ${projectId}, mechanism "${p.mechanism}", channel "${p.channel}"`;
   return {
     prospectsReached: figure(`${keyOf(p)}: prospects reached`, 'prospects', p.contacts, source),
@@ -113,7 +122,7 @@ export function acquisitionFailureModes(primary: MeasuredPath, recoveryWindowDay
         `the CONTACT_UNDELIVERABLE share of ${path}'s contact results rises`,
         'the sending accounts\' health in the workspace reading falls',
       ],
-      failureEvidence: [`cash_outcomes CONTACT_UNDELIVERABLE rows for ${path}`],
+      failureEvidence: [primary.evidenceScope === 'LEGACY_UNSCOPED' ? `source-bound delivery failure receipts and unique eligible cohort for ${path} (legacy outcome rows are context only)` : `cash_outcomes CONTACT_UNDELIVERABLE rows for ${path}`],
       timeToHarmDays: unknownFigure(`${path}: days from the channel failing to lost pipeline`, 'days', ['a measured lag from send to answer']),
       recoveryWindowDays,
       probability: unknownFigure(`${path}: the channel stops delivering this period`, 'probability', ['a measured history of channel failures']),
@@ -122,7 +131,7 @@ export function acquisitionFailureModes(primary: MeasuredPath, recoveryWindowDay
       key: 'prospects-stop-answering',
       condition: `${path}: the prospects it reaches stop answering`,
       detectionSignals: [`the share of ${path}'s delivered prospects answering falls`],
-      failureEvidence: [`cash_outcomes BUYER_SILENT rows for ${path}`],
+      failureEvidence: [primary.evidenceScope === 'LEGACY_UNSCOPED' ? `verified delivery and completed observation windows on an exact offer for ${path} (legacy outcome rows are context only)` : `cash_outcomes BUYER_SILENT rows for ${path}`],
       timeToHarmDays: unknownFigure(`${path}: days from answers stopping to lost pipeline`, 'days', ['a measured lag from send to answer']),
       recoveryWindowDays,
       probability: unknownFigure(`${path}: its prospects stop answering this period`, 'probability', ['a measured history of response collapses']),
@@ -180,6 +189,7 @@ export async function readMeasuredPaths(projectId: string): Promise<MeasuredPath
     mechanism: r.mechanism ?? 'unspecified',
     channel: r.channel ?? 'unspecified',
     contacts: Number(r.n),
+    evidenceScope: 'LEGACY_UNSCOPED',
     undeliverable: Number(r.bounced),
     answered: Number(r.answered),
   }));
@@ -193,7 +203,7 @@ export async function readProjectFallbackPlan(projectId: string): Promise<Projec
   );
   try {
     const value = (JSON.parse(row?.measures ?? '{}') as { fallbackPlan?: ProjectFallbackPlanRecord }).fallbackPlan;
-    return value && typeof value.signature === 'string' ? value : null;
+    return value && typeof value.signature === 'string' && value.signature.startsWith(OUTREACH_EVIDENCE_POLICY + ':') ? value : null;
   } catch {
     return null;
   }
@@ -201,7 +211,7 @@ export async function readProjectFallbackPlan(projectId: string): Promise<Projec
 
 /** What the plan is, without figures that move on every new contact or every day. */
 function signatureOf(plan: FallbackPlan, chains: readonly FallbackChain[]): string {
-  return JSON.stringify([
+  return OUTREACH_EVIDENCE_POLICY + ':' + JSON.stringify([
     plan.dependency,
     plan.failureModes.map((m) => m.key),
     plan.substitutes.map((s) => [s.key, s.readiness, s.eligible, s.sharedWithPrimary]),
@@ -254,7 +264,7 @@ export async function assessProjectFallbackPlan(
       `${plan.dependency}: ${plan.failureModes.length} failure mode(s), ${plan.substitutes.length} substitute(s); ` +
       `alternatives ${plan.alternatives.required === null ? 'not judged' : `${plan.alternatives.required} required, ${plan.alternatives.met ? 'met' : 'not met'}`}`
     ).slice(0, 480),
-    evidenceClass: 'MEASURED',
+    evidenceClass: paths.some((p) => p.evidenceScope === 'LEGACY_UNSCOPED') ? 'UNKNOWN' : 'MEASURED',
     measures: { fallbackPlan: record },
   });
   return { record, written: true };
@@ -270,6 +280,8 @@ export interface ContactResult {
   /** The row's `value_text`: CONTACT_UNDELIVERABLE, BUYER_SILENT or an answer. */
   result: string;
   at: string;
+  /** Legacy row creation time and contact outcome are not cohort event proof. */
+  evidenceScope?: 'LEGACY_UNSCOPED' | 'MATURE_UNIQUE_OFFER';
 }
 
 /**
@@ -304,7 +316,9 @@ export function acquisitionFailures(dependencyKey: string, pathKey: string, resu
   assertModesNamed(modes.map((m) => m.mode));
   const out: FailureRecoveryInput[] = [];
   for (const { mode, considered, failed } of modes) {
-    const seq = results.filter(considered);
+    const seq = results.filter((r) => r.evidenceScope !== 'LEGACY_UNSCOPED'
+      && ['CONTACT_UNDELIVERABLE', 'BUYER_SILENT', 'BUYER_REPLIED', 'BUYER_ACCEPTED', 'BUYER_COUNTERED', 'BUYER_DECLINED'].includes(r.result)
+      && Number.isFinite(Date.parse(r.at)) && considered(r));
     let good = 0;
     let total = 0;
     let i = 0;
@@ -453,7 +467,7 @@ export async function ownPathRecoveries(
 ): Promise<Set<string>> {
   const out = new Set<string>();
   for (const path of paths) {
-    if (path.contacts <= 0) continue;
+    if (path.contacts <= 0 || path.evidenceScope === 'LEGACY_UNSCOPED') continue;
     for (const f of acquisitionFailures(dependencyKey, keyOf(path), await results(path))) if (f.recovered === true) out.add(f.occurrence);
   }
   return out;
@@ -468,7 +482,7 @@ export async function readContactResults(projectId: string, path: AcquisitionPat
       ORDER BY created_at ASC, id ASC`,
     [projectId, path.mechanism, path.channel],
   );
-  return rows.map((r) => ({ id: r.id, result: r.value_text ?? '', at: r.created_at }));
+  return rows.map((r) => ({ id: r.id, result: r.value_text ?? '', at: r.created_at, evidenceScope: 'LEGACY_UNSCOPED' }));
 }
 
 /**
@@ -543,7 +557,7 @@ export async function recordAcquisitionFailures(
 ): Promise<{ occurrence: string; recovered: boolean | null; written: boolean }[]> {
   const found: FailureRecoveryInput[] = [];
   for (const path of paths) {
-    if (path.contacts <= 0) continue;
+    if (path.contacts <= 0 || path.evidenceScope === 'LEGACY_UNSCOPED') continue;
     const results = await (deps.results ?? ((p: AcquisitionPath) => readContactResults(projectId, p)))(path);
     found.push(...acquisitionFailures(dependencyKey, keyOf(path), results));
   }

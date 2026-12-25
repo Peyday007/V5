@@ -15,6 +15,7 @@ describe('outreach denominator policy changes the existing revision evidence ide
     const old = digestOf(historicalBasis);
     const revised = await revisionEvidenceFingerprint('fixture-project');
     expect(revised).not.toEqual(old);
+    expect(revised).not.toEqual(digestOf({ outreachPolicy: 'unique-mature-buyer-required-v1', ...historicalBasis }));
     expect(revised).toEqual(digestOf({ outreachPolicy: OUTREACH_EVIDENCE_POLICY, ...historicalBasis }));
     expect(await revisionEvidenceFingerprint('fixture-project')).toBe(revised);
   });

@@ -1,0 +1,5 @@
+import { vi } from 'vitest';
+vi.mock('../server/repos/cashLedger.ts', () => ({listMoneyEntriesByOpportunity: () => { throw Error('ledger unavailable'); }}));
+vi.mock('../server/repos/cashPortfolio.ts', () => ({listOpportunities: () => { throw Error('portfolio unavailable'); }}));
+vi.mock('../server/domain/decision.ts', () => ({reviewDecision: () => { throw Error('review unavailable'); }}));
+vi.mock('../server/services/operator/decisions.ts', () => ({challengeDecision: () => { throw Error('model calls forbidden'); }}));

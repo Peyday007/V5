@@ -264,18 +264,19 @@ describe('on production rows: a project\'s acquisition paths are scored by commo
     expect(record!.independence.concentration[0]).toMatchObject({ cause: channelCause('email (Instantly)'), share: 1, survivorsIfItFails: [] });
     // Unknown figures are never judged: no diversity verdict on a blank (invariant 39).
     expect(record!.diversity.every((d) => d.verdict === 'NOT_JUDGED')).toBe(true);
-    expect(record!.actions.every((a) => a.action === 'SWITCH')).toBe(true);
+    expect(record!.actions.every((a) => a.action === 'INELIGIBLE')).toBe(true);
   });
 
-  it('a path on a different channel account is an independent backup', async () => {
+  it('a different channel is only located until its cohort is validated', async () => {
     await contacts('Campaign A', 'email (Instantly)', 5);
     await contacts('Campaign B', 'email (Instantly)', 3);
     await contacts('Partner list', 'partner referral', 2);
     const { record } = await assessProjectIndependence(projectId, { authority: granted });
     expect(record!.independence.namedBackups).toBe(2);
-    expect(record!.independence.independentBackups).toBe(1);
+    expect(record!.independence.independentBackups).toBe(0);
     const concentration = Object.fromEntries(record!.independence.concentration.map((c) => [c.cause, c.survivorsIfItFails]));
-    expect(concentration[channelCause('email (Instantly)')]).toEqual(['Partner list @ partner referral']);
+    expect(concentration[channelCause('email (Instantly)')]).toEqual([]);
+    expect(record!.dependency.substitutes.every((s) => s.readiness === 'LOCATED')).toBe(true);
   });
 
   it('without standing authority no substitute is eligible: each is rejected with the reason, never switched to', async () => {
@@ -301,7 +302,7 @@ describe('on production rows: a project\'s acquisition paths are scored by commo
     await contacts('Partner list', 'partner referral', 1);
     expect((await assessProjectIndependence(projectId, { authority: granted })).written).toBe(true);
     expect(await events()).toBe(2);
-    expect((await readProjectIndependence(projectId))!.independence.independentBackups).toBe(1);
+    expect((await readProjectIndependence(projectId))!.independence.independentBackups).toBe(0);
   });
 
   it('with no outreach on record there is nothing to score and nothing is written', async () => {

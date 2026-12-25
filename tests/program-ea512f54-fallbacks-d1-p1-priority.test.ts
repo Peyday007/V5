@@ -253,19 +253,19 @@ describe('on production rows: fallbacks are ranked for preparation on every cash
   const sprint = async () => ({ id: 'cmd_test', horizonDays: 30 });
   const count = async () => Number((await getDb().get<{ n: number }>(`SELECT COUNT(*) AS n FROM bin_events WHERE event_type = ? AND project_id = ?`, [FALLBACK_PREPARATION_EVENT, projectId]))?.n ?? 0);
 
-  it('a cash sprint makes acquisition a blocked-revenue-objective dependency; a path that already ran is a cheap reversible backup, prepared early', async () => {
+  it('a cash sprint makes acquisition a blocked-revenue-objective dependency; unscoped rows only locate an unqualified backup', async () => {
     await path('Campaign A', 'email (Instantly)', 4);
     await path('Partner list', 'partner referral', 2);
     const { ranking, written } = await prepareProjectFallbacks(projectId, { authority: granted, sprint, failures: async () => [] });
     expect(written).toBe(true);
     expect(ranking!.ranked).toEqual([
-      expect.objectContaining({ rank: 1, substitute: 'Partner list @ partner referral', decidedBy: 'BLOCKED_REVENUE_OBJECTIVE', promoted: false, lowCost: true, reversible: true, prepareEarly: true, eligible: true }),
+      expect.objectContaining({ rank: 1, substitute: 'Partner list @ partner referral', decidedBy: 'BLOCKED_REVENUE_OBJECTIVE', promoted: false, lowCost: null, reversible: null, prepareEarly: false, eligible: false }),
     ]);
-    expect(ranking!.ranked[0]!.reason).toMatch(/low cost and reversible: prepare early/);
+    expect(ranking!.ranked[0]!.ineligibleBecause.join(' ')).toMatch(/evidence route is unverified/);
     expect(ranking!.preservesOngoingWork).toBe(true);
     // The order recorded on the ledger carries it, so production reads which backups to prepare first.
     const held = await readFallbackPreparation(projectId);
-    expect(held!.ranked.filter((one) => one.prepareEarly).map((one) => one.substitute)).toEqual(['Partner list @ partner referral']);
+    expect(held!.ranked.filter((one) => one.prepareEarly).map((one) => one.substitute)).toEqual([]);
   });
 
   it('what the rows do not show stays unknown: a path that never ran, or a dependency with obligations, is not read as cheap or reversible', async () => {
@@ -292,7 +292,7 @@ describe('on production rows: fallbacks are ranked for preparation on every cash
     expect(ranking!.ranked[0]).toMatchObject({ decidedBy: 'NO_CONSEQUENCE', consequenceClasses: [] });
   });
 
-  it('an unrecovered failure of the dependency on the ledger promotes it, with that failure as the reason', async () => {
+  it('an unrecovered historical failure cannot promote an unvalidated path', async () => {
     await path('Campaign A', 'email (Instantly)', 3);
     await path('Partner list', 'partner referral', 1);
     await recordFailureRecovery(
@@ -304,8 +304,7 @@ describe('on production rows: fallbacks are ranked for preparation on every cash
       { projectId },
     );
     const { ranking } = await prepareProjectFallbacks(projectId, { authority: granted, sprint });
-    expect(ranking!.ranked[0]).toMatchObject({ decidedBy: 'LIVE_DEPENDENCY', promoted: true });
-    expect(ranking!.ranked[0]!.promotedBecause).toMatch(/failure occ-1 \(channel-stops-delivering\) is on the ledger and recovery is not yet known/);
+    expect(ranking!.ranked[0]).toMatchObject({ promoted: false, eligible: false, prepareEarly: false });
   });
 
   it('records the order once, again only when it changes, and nothing with no dependency on record', async () => {

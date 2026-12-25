@@ -78,47 +78,21 @@ describe('on production rows: the acquisition dependency records its own failure
     );
   }
 
-  it('runs on the production path with nothing injected: the channel stopping promotes its safeguard, and its recovery settles it', async () => {
-    for (let i = 0; i < 8; i++) await row('Campaign A', 'email (Instantly)', i, 'BUYER_REPLIED', i);
-    await row('Partner list', 'partner referral', 0, 'BUYER_REPLIED', 0);
-    for (let i = 8; i < 11; i++) await row('Campaign A', 'email (Instantly)', i, 'CONTACT_UNDELIVERABLE', i);
-
-    await keepCashLedger(projectId, []);
-    const failures = await readFailureRecoveries(projectId);
-    expect(failures).toEqual([
-      expect.objectContaining({ dependency: `acquisition:${projectId}`, failureMode: 'channel-stops-delivering', recovered: null }),
-    ]);
-    const live = await readFallbackPreparation(projectId);
-    expect(live!.ranked[0]).toMatchObject({ substitute: 'Partner list @ partner referral', decidedBy: 'LIVE_DEPENDENCY', promoted: true });
-    expect(live!.ranked[0]!.promotedBecause).toMatch(/channel-stops-delivering\) is on the ledger and recovery is not yet known/);
-
-    await row('Campaign A', 'email (Instantly)', 11, 'BUYER_REPLIED', 11);
-    await keepCashLedger(projectId, []);
-    expect((await readFailureRecoveries(projectId)).map((f) => f.recovered)).toEqual([true]);
-    expect((await readFallbackPreparation(projectId))!.ranked[0]).toMatchObject({ promoted: false });
-  });
-
-  it('a primary overtaken after it failed: the new primary is not failed, nothing is promoted, and the old path\'s recovery is still read', async () => {
+  it('keeps raw contact histories contextual: no inferred failure, live promotion, or recovery', async () => {
     for (let i = 0; i < 8; i++) await row('Campaign A', 'email (Instantly)', i, 'BUYER_REPLIED', i);
     for (let i = 8; i < 11; i++) await row('Campaign A', 'email (Instantly)', i, 'CONTACT_UNDELIVERABLE', i);
     await row('Partner list', 'partner referral', 0, 'BUYER_REPLIED', 0);
     await keepCashLedger(projectId, []);
-    expect((await readFallbackPreparation(projectId))!.ranked[0]).toMatchObject({ decidedBy: 'LIVE_DEPENDENCY', promoted: true });
-
-    // Outreach moves to the partner list, which overtakes Campaign A and runs healthy.
+    expect(await readFailureRecoveries(projectId)).toEqual([]);
+    expect((await readFallbackPreparation(projectId))!.ranked[0]).toMatchObject({ promoted: false, eligible: false, prepareEarly: false });
+    // More outcome rows, even a new apparent leader and late reply, do not
+    // repair the missing exposure, buyer identity or offer scope.
     for (let i = 1; i < 16; i++) await row('Partner list', 'partner referral', i, 'BUYER_REPLIED', 11 + i);
-    await keepCashLedger(projectId, []);
-    const held = await readFailureRecoveries(projectId);
-    expect(held).toEqual([expect.objectContaining({ path: 'Campaign A @ email (Instantly)', failureMode: 'channel-stops-delivering', recovered: null })]);
-    expect((await readFallbackPreparation(projectId))!.ranked[0]).toMatchObject({ substitute: 'Campaign A @ email (Instantly)', promoted: false });
-    forgetKnowledge();
-    const knowledge = await loadCashKnowledge(projectId);
-    expect(knowledge.fallbackDecision).toMatchObject({ state: 'PRIMARY', failure: null, replacement: null });
-    expect(knowledge.fallbackDecision!.primaryPath).toMatch(/^Partner list @ partner referral \(/);
-
-    // Campaign A is no longer primary, and its rows are still read: a good result settles its failure.
     await row('Campaign A', 'email (Instantly)', 11, 'BUYER_REPLIED', 30);
     await keepCashLedger(projectId, []);
-    expect((await readFailureRecoveries(projectId)).map((f) => [f.path, f.recovered])).toEqual([['Campaign A @ email (Instantly)', true]]);
+    expect(await readFailureRecoveries(projectId)).toEqual([]);
+    expect((await readFallbackPreparation(projectId))!.ranked[0]).toMatchObject({ promoted: false, eligible: false });
+    forgetKnowledge();
+    expect((await loadCashKnowledge(projectId)).fallbackDecision).toBeNull();
   });
 });

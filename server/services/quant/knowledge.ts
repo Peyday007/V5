@@ -1097,31 +1097,16 @@ function lineageOf(fact: CashCardFact, knowledge: CashKnowledge): string[] {
   return [`fact:${fact.id}`];
 }
 
-/**
- * The switched acquisition path's re-derived funnel as a `respond`
- * observation: its responders out of the prospects it reached, measured on
- * this project's own contact results. Only when the recorded fallback plan
- * has switched (an unrecovered primary failure on the ledger, a qualified
- * substitute) and the funnel is measured; the failed primary contributes
- * nothing here. Broad when the substitute's mechanism differs from the
- * opening's.
- */
-export function switchedPathObservations(knowledge: CashKnowledge, target: CashOpportunity): Observation[] {
-  const decision = knowledge.fallbackDecision;
-  if (!decision || decision.state !== 'SWITCHED' || !decision.replacement || !decision.funnel) return [];
-  const [mechanism = 'unstated', channel = 'unstated'] = decision.replacement.split(' @ ');
-  const trials = Math.round(decision.funnel.prospectsReached);
-  const successes = Math.min(trials, Math.max(0, Math.round(decision.funnel.responders)));
-  if (trials <= 0) return [];
-  return [{
-    id: `fallback-switch:${decision.dependency}:${decision.replacement}`,
-    value: { kind: 'COUNT', successes, trials },
-    context: { mechanism, channel },
-    lineage: [`cash_outcomes:${knowledge.projectId}:${mechanism}:${channel}`],
-    source: { kind: 'OTHER', ref: `fallback-switch:${decision.failure?.occurrence ?? decision.dependency}`, note: decision.funnel.source },
-    broad: mechanism !== target.mechanism,
-    measures: `prospects answering on ${decision.replacement}, the path the plan switched to after ${decision.primaryPath} failed`,
-  }];
+/** A switched acquisition path remains a planning context, not a sampled
+ * positive-interest rate. An independently admitted cohort will need its own
+ * explicit interest/eligibility/exposure and offer scope before inference. */
+export function switchedPathObservations(_knowledge: CashKnowledge, _target: CashOpportunity): Observation[] {
+  // A switch is a planning decision, not a new experiment. Its funnel is
+  // generic answers over contact-outcome rows, not positive buying interest
+  // among a unique, eligible, mature exact-offer cohort. Never turn its
+  // projected responders (which can be fractional) into observed binomial
+  // successes/trials. Retain the switch and evidence in the plan as context.
+  return [];
 }
 
 /** One researched fact read as an observation of a quantity: everything but what depends on the target. */

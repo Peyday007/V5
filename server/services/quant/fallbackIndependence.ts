@@ -32,6 +32,7 @@
  *  - **Unknown is reconciled, never retried** (invariant 26). An unknown
  *    external confirmation yields `RECONCILE_FIRST`. There is no retry action.
  */
+import { OUTREACH_EVIDENCE_POLICY } from '../goals/evidenceAuthority.ts';
 import { ineligibility, type Dependency, type Substitute } from './fallbacks.ts';
 import { detectSharedExposure, type ActivityFacts } from './challenge.ts';
 import type { PortfolioProblem, PortfolioReading } from './portfolio.ts';
@@ -381,8 +382,11 @@ export const FALLBACK_INDEPENDENCE_EVENT = 'FALLBACK_INDEPENDENCE_SCORED';
 export interface AcquisitionPath {
   mechanism: string;
   channel: string;
-  /** Recorded contact results: prospects the path measurably reached (never messages sent). */
+  /** Distinct opportunity records for legacy readings; actual prospect count only in admitted cohort readings. */
   contacts: number;
+  /** Legacy outcome rows are context, not an authenticated, eligible, mature buyer cohort.
+   * Undefined is reserved for pure structural models; a live reader must declare its scope. */
+  evidenceScope?: 'LEGACY_UNSCOPED' | 'MATURE_UNIQUE_OFFER';
   /**
    * What the same rows measured about how the path performs — the facts a
    * harm is read from (`pathHarms`). Absent when nothing was read; a path that
@@ -434,7 +438,7 @@ export const HARM_SLOWER_FACTOR = 2;
  */
 export function pathHarms(primary: AcquisitionPath, path: AcquisitionPath): PathHarm[] {
   const m = path.measured;
-  if (!m) return [];
+  if (!m || path.evidenceScope === 'LEGACY_UNSCOPED' || primary.evidenceScope === 'LEGACY_UNSCOPED') return [];
   const harms: PathHarm[] = [];
   const low: string[] = [];
   if (m.contactResults >= HARM_MIN_RESULTS && m.undeliverable / m.contactResults > HARM_UNDELIVERABLE_SHARE) {
@@ -523,7 +527,7 @@ export function acquisitionDependency(
     key: `acquisition:${projectId}`,
     label: `buyer acquisition for project ${projectId}`,
     servesActivity: 'reaching buyers: every revenue pathway of the project starts here',
-    primaryPath: `${keyOf(primary)} (${primary.contacts} prospect(s) reached)`,
+    primaryPath: primary.evidenceScope === 'LEGACY_UNSCOPED' ? `${keyOf(primary)} (${primary.contacts} opportunity records; buyer exposure unverified)` : `${keyOf(primary)} (${primary.contacts} prospect(s) reached)`,
     primaryFailureProbability: unknownFigure(`${keyOf(primary)} fails this period`, 'probability', ['a measured failure rate of the path']),
     commonCauses: [channelCause(primary.channel)],
     failureModes: [],
@@ -531,8 +535,11 @@ export function acquisitionDependency(
       key: keyOf(p),
       label: `${p.mechanism} through ${p.channel}`,
       changes: p.channel === primary.channel ? ['SEGMENT'] : ['DISTRIBUTION'],
-      readiness: 'VALIDATED',
-      capacity: observed(`${keyOf(p)}: prospects reached`, 'prospects', p.contacts, source(p)),
+      readiness: p.evidenceScope === 'LEGACY_UNSCOPED' ? 'LOCATED' : 'VALIDATED',
+      ...(p.evidenceScope === 'LEGACY_UNSCOPED' ? { evidenceRoute: { verified: false, basis: 'legacy contact outcomes lack unique eligible buyer, exact offer, exposure and maturity proof' } } : {}),
+      capacity: p.evidenceScope === 'LEGACY_UNSCOPED'
+        ? unknownFigure(`${keyOf(p)}: prospects reached`, 'prospects', ['unique eligible buyer exposure and offer scope'])
+        : observed(`${keyOf(p)}: prospects reached`, 'prospects', p.contacts, source(p)),
       failureProbability: unknownFigure(`${keyOf(p)} fails this period`, 'probability', ['a measured failure rate of the path']),
       commonCauses: [channelCause(p.channel)],
       eligibility: {
@@ -620,6 +627,7 @@ export async function readAcquisitionPaths(projectId: string): Promise<Acquisiti
       mechanism: r.mechanism ?? 'unspecified',
       channel: r.channel ?? 'unspecified',
       contacts: Number(r.n ?? 0),
+      evidenceScope: 'LEGACY_UNSCOPED',
       measured: {
         contactResults: Number(r.results ?? 0),
         undeliverable: Number(r.undeliverable ?? 0),
@@ -639,7 +647,7 @@ export async function readProjectIndependence(projectId: string): Promise<Projec
   );
   try {
     const value = (JSON.parse(row?.measures ?? '{}') as { independence?: ProjectIndependenceRecord }).independence;
-    return value && typeof value.signature === 'string' ? value : null;
+    return value && typeof value.signature === 'string' && value.signature.startsWith(OUTREACH_EVIDENCE_POLICY + ':') ? value : null;
   } catch {
     return null;
   }
@@ -647,7 +655,7 @@ export async function readProjectIndependence(projectId: string): Promise<Projec
 
 /** What a reading is, without the counts that move on every new contact: a new contact alone is not a new reading. */
 function signatureOf(primary: string, dependency: Dependency, scored: Pick<ProjectIndependenceRecord, 'independence' | 'actions' | 'diversity'>): string {
-  return JSON.stringify([
+  return OUTREACH_EVIDENCE_POLICY + ':' + JSON.stringify([
     primary,
     dependency.substitutes.map((s) => [s.key, s.eligibility.authorized]),
     scored.independence.independentBackups,
@@ -703,7 +711,7 @@ export async function assessProjectIndependence(
       `${dependency.key}: ${scored.independence.namedBackups} named backup(s), ${scored.independence.independentBackups} independent; ` +
       (shared ? `most concentrated cause "${shared.cause}" under ${shared.paths.length} path(s)` : 'no common cause stated')
     ).slice(0, 480),
-    evidenceClass: 'MEASURED',
+    evidenceClass: paths.some((p) => p.evidenceScope === 'LEGACY_UNSCOPED') ? 'UNKNOWN' : 'MEASURED',
     measures: { independence: record },
   });
   return { record, written: true };

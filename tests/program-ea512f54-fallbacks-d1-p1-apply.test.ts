@@ -11,7 +11,7 @@ import { createAuthority } from '../server/repos/cashAuthority.ts';
 import { ALWAYS_PROHIBITED_COMMERCIAL, COMMERCIAL_ACTIONS } from '../server/services/cash/authority.ts';
 import { getDb } from '../server/db/database.ts';
 import { forgetKnowledge, inferCashQuantity, loadCashKnowledge, observationsFor } from '../server/services/quant/knowledge.ts';
-import { keepCashLedger, readFailureRecoveries, recordFailureRecovery, type FailureRecoveryInput, type FailureRecoveryRecord } from '../server/services/quant/ledger.ts';
+import { readFailureRecoveries, recordFailureRecovery, type FailureRecoveryInput, type FailureRecoveryRecord } from '../server/services/quant/ledger.ts';
 import { readSwitchDecision, switchDecision, switchVerification, triedOf } from '../server/services/quant/fallbackApply.ts';
 import {
   ACQUISITION_METHODS,
@@ -206,41 +206,23 @@ describe('on production rows: a knowledge refresh reads the records back and the
     ...over,
   });
 
-  it('runs on the primary, switches after a recorded failure, and the respond estimate moves to the switched path', async () => {
+  it('does not promote unscoped historical outcome rows into a switch or positive-interest estimate', async () => {
     await path('Campaign A', 'email (Instantly)', 10, 2, 2);
     await path('Campaign B', 'email (Instantly)', 6, 0, 1);
     await path('Partner list', 'partner referral', 4, 0, 2);
-
     let knowledge = await loadCashKnowledge(projectId);
-    expect(knowledge.fallbackDecision).toMatchObject({ state: 'PRIMARY', dependency: `acquisition:${projectId}` });
-    expect(observationsFor(knowledge, 'respond', target('Partner list')).some((o) => o.id.startsWith('fallback-switch:'))).toBe(false);
+    expect(knowledge.fallbackDecision).toBeNull();
     expect(inferCashQuantity(knowledge, 'respond', target('Partner list'))).toBeNull();
-
+    // Retain an existing recorded failure, but neither re-interpret it as a
+    // validated alternative nor manufacture a response posterior from it.
     await recordFailureRecovery(failed(), { projectId });
     forgetKnowledge();
     knowledge = await loadCashKnowledge(projectId);
-    const decision = knowledge.fallbackDecision!;
-    expect(decision.state).toBe('SWITCHED');
-    // Campaign B goes out through the same suspended account: one correlated failure, never the backup.
-    expect(decision.replacement).toBe('Partner list @ partner referral');
-    expect(decision.passedOver.find((p) => p.substitute === 'Campaign B @ email (Instantly)')?.because.join(' ')).toMatch(/channel account: email \(Instantly\)/);
-    expect(decision.funnel).toMatchObject({ responders: 2, prospectsReached: 4 });
-    expect(await readSwitchDecision(projectId)).toMatchObject({ state: 'SWITCHED', replacement: 'Partner list @ partner referral' });
-
-    const switched = observationsFor(knowledge, 'respond', target('Partner list')).find((o) => o.id.startsWith('fallback-switch:'))!;
-    expect(switched.value).toEqual({ kind: 'COUNT', successes: 2, trials: 4 });
-    expect(switched.broad).toBe(false);
-    const estimate = inferCashQuantity(knowledge, 'respond', target('Partner list'));
-    expect(estimate).not.toBeNull();
-    expect(estimate!.p50).toBeGreaterThan(0.2);
-    expect(estimate!.p50).toBeLessThan(0.8);
-
-    // Recovery recorded: the plan is back on its primary, and the switched path stops feeding the estimate.
-    await recordFailureRecovery(failed({ recovered: true }), { projectId });
-    forgetKnowledge();
-    knowledge = await loadCashKnowledge(projectId);
-    expect(knowledge.fallbackDecision!.state).toBe('PRIMARY');
+    expect(knowledge.fallbackDecision).toBeNull();
+    expect(await readSwitchDecision(projectId)).toBeNull();
     expect(observationsFor(knowledge, 'respond', target('Partner list')).some((o) => o.id.startsWith('fallback-switch:'))).toBe(false);
+    expect(inferCashQuantity(knowledge, 'respond', target('Partner list'))).toBeNull();
+    expect(await readFailureRecoveries(projectId)).toEqual([expect.objectContaining({ occurrence: failed().occurrence, recovered: null })]);
   });
 
   it('without standing authority the substitute is ineligible and nothing is switched to', async () => {
@@ -251,7 +233,7 @@ describe('on production rows: a knowledge refresh reads the records back and the
     await path('Partner list', 'partner referral', 3, 0, 1);
     await recordFailureRecovery(failed(), { projectId });
     const knowledge = await loadCashKnowledge(projectId);
-    expect(knowledge.fallbackDecision).toMatchObject({ state: 'NO_REPLACEMENT', replacement: null });
+    expect(knowledge.fallbackDecision).toBeNull();
     expect(observationsFor(knowledge, 'respond', target('Partner list')).some((o) => o.id.startsWith('fallback-switch:'))).toBe(false);
   });
 });
@@ -339,47 +321,19 @@ describe('a switch is recorded as what Brain tried, verified on the substitute\'
     }
     const past = (d: number) => new Date(Date.UTC(2026, 9, 1 + d));
 
-    it('records the switch once, settles the failure when the substitute delivers, and stays switched until the failed path recovers on its own rows', async () => {
+    it('never manufactures a switch or recovery from unscoped outcome rows, including delayed entries', async () => {
       for (let i = 0; i < 8; i++) await row('Campaign A', 'email (Instantly)', i, 'BUYER_REPLIED', past(i));
       for (let i = 0; i < 3; i++) await row('Partner list', 'partner referral', i, 'BUYER_REPLIED', past(i));
       for (let i = 8; i < 11; i++) await row('Campaign A', 'email (Instantly)', i, 'CONTACT_UNDELIVERABLE', past(i));
-
-      let knowledge = await loadCashKnowledge(projectId);
-      expect(knowledge.fallbackDecision).toMatchObject({ state: 'SWITCHED', replacement: 'Partner list @ partner referral' });
-      const decisions = await readSwitchDecisionRecords(projectId);
-      expect(decisions).toEqual([expect.objectContaining({ state: 'SWITCHED', replacement: 'Partner list @ partner referral' })]);
-      expect(decisions[0]!.tried[0]).toMatch(new RegExp(`^${SWITCH_TRIED_PREFIX}acquisition:${projectId} from Campaign A @ email \\(Instantly\\)`));
-      let [held] = await readFailureRecoveries(projectId);
-      // Open while no substitute row verifies the switch; the methods it names are what a recurring class hands Factory.
-      expect(held).toMatchObject({ path: 'Campaign A @ email (Instantly)', recovered: null });
-      expect(held!.methodsToImprove).toEqual(ACQUISITION_METHODS['channel-stops-delivering']);
-
-      // The same decision on the next refresh is not recorded again.
-      forgetKnowledge();
-      await loadCashKnowledge(projectId);
-      expect(await readSwitchDecisionRecords(projectId)).toHaveLength(1);
-
-      // The substitute delivers after the switch: the switch worked, and the failure says so.
+      expect((await loadCashKnowledge(projectId)).fallbackDecision).toBeNull();
+      expect(await readFailureRecoveries(projectId)).toEqual([]);
+      expect(await readSwitchDecisionRecords(projectId)).toEqual([]);
       await row('Partner list', 'partner referral', 3, 'BUYER_REPLIED', new Date(Date.now() + 1000));
-      forgetKnowledge();
-      await loadCashKnowledge(projectId);
-      [held] = await readFailureRecoveries(projectId);
-      expect(held!.recovered).toBe(true);
-      expect(held!.tried[0]).toMatch(new RegExp(`^${SWITCH_TRIED_PREFIX}`));
-      expect(held!.tried[held!.tried.length - 1]).toMatch(/^recovery verified: Partner list @ partner referral recorded result .* \(BUYER_REPLIED\)/);
-      expect(held!.timeLostDays).not.toBeNull();
-
-      // Recovered by the switch, not by Campaign A: the plan stays on the partner list.
-      forgetKnowledge();
-      knowledge = await loadCashKnowledge(projectId);
-      expect(knowledge.fallbackDecision).toMatchObject({ state: 'SWITCHED', replacement: 'Partner list @ partner referral' });
-
-      // Campaign A's own rows recover: the plan is back on its primary.
       await row('Campaign A', 'email (Instantly)', 11, 'BUYER_REPLIED', new Date(Date.now() + 2000));
-      await keepCashLedger(projectId, []);
       forgetKnowledge();
-      knowledge = await loadCashKnowledge(projectId);
-      expect(knowledge.fallbackDecision!.state).toBe('PRIMARY');
+      expect((await loadCashKnowledge(projectId)).fallbackDecision).toBeNull();
+      expect(await readFailureRecoveries(projectId)).toEqual([]);
+      expect(await readSwitchDecisionRecords(projectId)).toEqual([]);
     });
   });
 });

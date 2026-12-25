@@ -58,7 +58,7 @@ export const MIN_RECORD_SENDS = 500;
 export const MIN_REPLIES_FOR_INTEREST = 20;
 
 /** Invalidate legacy quantitative forecasts whose inference policy allowed send-event buyer rates. */
-export const OUTREACH_EVIDENCE_POLICY = 'unique-mature-buyer-required-v1' as const;
+export const OUTREACH_EVIDENCE_POLICY = 'unique-mature-buyer-required-v2-fallback' as const;
 
 export type EvidenceAuthority =
   /** Measured on this plan's own implementation: it binds the estimate. */

@@ -34,6 +34,7 @@
  * `REUSED_OWNERS` names, not a second store. It schedules, switches and pauses
  * nothing; discovery and execution go on exactly as before.
  */
+import { OUTREACH_EVIDENCE_POLICY } from '../goals/evidenceAuthority.ts';
 import { recordBinEvent } from '../../repos/bins.ts';
 import { getDb } from '../../db/database.ts';
 import { getCashMode } from '../../repos/cashMode.ts';
@@ -136,14 +137,14 @@ export async function readFallbackPreparation(projectId: string): Promise<Fallba
   );
   try {
     const value = (JSON.parse(row?.measures ?? '{}') as { preparation?: FallbackPreparationRecord }).preparation;
-    return value && typeof value.signature === 'string' ? value : null;
+    return value && typeof value.signature === 'string' && value.signature.startsWith(OUTREACH_EVIDENCE_POLICY + ':') ? value : null;
   } catch {
     return null;
   }
 }
 
 function signatureOf(ranked: readonly RankedFallback[]): string {
-  return JSON.stringify(ranked.map((r) => [r.rank, r.dependency, r.substitute, r.decidedBy, r.promoted, r.prepareEarly, r.eligible]));
+  return OUTREACH_EVIDENCE_POLICY + ':' + JSON.stringify(ranked.map((r) => [r.rank, r.dependency, r.substitute, r.decidedBy, r.promoted, r.prepareEarly, r.eligible]));
 }
 
 /**
@@ -184,7 +185,9 @@ export async function prepareProjectFallbacks(
     await recordAcquisitionFailures(projectId, built.dependency.key, paths);
     return readFailureRecoveries(projectId);
   }))();
-  const ranking = rankFallbacks([priorityInputFor(built.dependency, sprint, failures)]);
+  const scopedFailures = paths.some((p) => p.evidenceScope === 'LEGACY_UNSCOPED')
+    ? failures.filter((f) => f.dependency !== built.dependency.key) : failures;
+  const ranking = rankFallbacks([priorityInputFor(built.dependency, sprint, scopedFailures)]);
   if (ranking.ranked.length === 0) return { ranking, written: false };
   const signature = signatureOf(ranking.ranked);
   const last = await (deps.last ?? (() => readFallbackPreparation(projectId)))();
@@ -197,7 +200,7 @@ export async function prepareProjectFallbacks(
     workloadClass: 'fallback-preparation',
     outcome: 'RANKED',
     reason: `${ranking.ranked.length} fallback(s) ranked for preparation; first: ${first.dependency} → ${first.substitute} (${first.decidedBy}); ${ranking.ranked.filter((r) => r.prepareEarly).length} to prepare early`.slice(0, 480),
-    evidenceClass: 'MEASURED',
+    evidenceClass: paths.some((p) => p.evidenceScope === 'LEGACY_UNSCOPED') ? 'UNKNOWN' : 'MEASURED',
     measures: { preparation: record },
   });
   return { ranking, written: true };
