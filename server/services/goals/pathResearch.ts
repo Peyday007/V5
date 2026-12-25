@@ -464,11 +464,22 @@ export async function researchGoalPaths(input: {
     // Judged by size only once its volume is known or it pays once by nature (see materiality.ts).
     const sizeKnown = one.volumeEstablished !== false || one.competitiveAward || one.paysOnce === true;
     // Too small to research — unless it is being sold: how many buyers exist is what could make it larger.
-    if (sizeKnown && potential(one) < floor && one.potentialReach !== null && !sold) {
+    const tooSmall = sizeKnown && potential(one) < floor && one.potentialReach !== null && !sold;
+    /*
+     * The floor decides what is asked for the first time, never what becomes of a question already asked. One whose
+     * research ended without an answer still blocks its opening, and below the floor nothing asked it another way, so
+     * it stayed open for ever (ORIGINATED:UNMET_NEED:field-directcosts: a $50 submission, a bounty). It is followed to
+     * its end by the methods left, inside the same caps. An opening too small for the goal and outside its plan is not
+     * researched at all: `withdrawResearchNotWorthIt` withdraws its questions, which it does not do for a plan member.
+     */
+    const followUps = !sold && (tooSmall ? one.modelled : one.supportedReach < floor) ? await strandedAsks(asks, one.opportunityId, open, now) : [];
+    if (tooSmall && followUps.length === 0) {
       note(`${one.title.slice(0, 60)}: too small to matter — at most ${Math.round(potential(one))} of the ${Math.round(remaining)} still needed, even if every buyer agreed`);
       continue;
     }
-    if (one.supportedReach < floor && !sold) {
+    if (tooSmall) {
+      asks = followUps;
+    } else if (one.supportedReach < floor && !sold) {
       // (An opening being sold keeps every question it has: its research runs beside the sale.)
       // No supported price big enough yet: what buyers actually pay decides
       // whether anything else about it is worth asking, so ask that alone.
@@ -477,6 +488,7 @@ export async function researchGoalPaths(input: {
       if (one.missing.includes('REACHABLE_BUYER')) asks = [...asks, FIELDS_FOR.REACHABLE_BUYER![0]!];
       // Small per sale with volume unknown: how many buyers, how often, is asked beside the price.
       if (!sizeKnown) asks = [...asks, FIELDS_FOR.MARKET_VOLUME![0]!];
+      asks = [...asks, ...followUps.filter((f) => !asks.some((a) => a.field === f.field))];
     } else if (!one.volumeEstablished && one.supportedReach < remaining && !one.competitiveAward && !asks.some((a) => a.field === 'buyerVolume')) {
       // One deal cannot carry the goal: whether it sells again — how many
       // buyers, how often — is investigated, never assumed (§81).
@@ -637,6 +649,16 @@ export async function researchGoalPaths(input: {
   }
   note(`live path questions ${openHere} of ${questionCap}; openings researched ${openings} of ${openingCap}`);
   return raised;
+}
+
+/** Of these questions, the ones already open on this opening whose research ended without an answer long enough ago. */
+async function strandedAsks<T extends { field: string }>(asks: readonly T[], opportunityId: string, open: Awaited<ReturnType<typeof listNeeds>>, now: Date): Promise<T[]> {
+  const out: T[] = [];
+  for (const ask of asks) {
+    const need = open.find((n) => n.requestKey === questionKey(opportunityId, ask.field));
+    if (need && (await endedWithoutAnswer(need.candidateId, now))) out.push(ask);
+  }
+  return out;
 }
 
 const OTHER_SOURCES_DEFAULT =
