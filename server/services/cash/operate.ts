@@ -1963,7 +1963,10 @@ export async function advanceWithinAuthority(projectId: string): Promise<Authori
         one.occurrence === occurrence &&
         one.retry === retry &&
         one.operation.state === 'RESERVED' &&
-        one.operation.failureCategory !== null,
+        one.operation.failureCategory !== null &&
+        // A plan/authority hold made before any provider attempt can be
+        // re-evaluated after re-planning; provider failures still need a person.
+        !(one.operation.failureCategory === 'NOT_AUTHORIZED' && one.operation.attemptCount === 0),
     );
     if (retry > 0 || refusedHere) {
       out.withheld.push({
@@ -2003,6 +2006,15 @@ export async function advanceWithinAuthority(projectId: string): Promise<Authori
      * buyers behind them (S-0486). A send that throws still counts: a throw
      * is not evidence nothing left (§20).
      */
+    // Avoid creating/releasing a reservation for every stale plan on every tick.
+    // The shared provider boundary rechecks this after reserving, including
+    // manual sends, experiments and retries.
+    const { publishedPlanContactHold } = await import('../planning/contactAdmission.ts');
+    const planHeld = await publishedPlanContactHold({ projectId, opportunityId: opportunity.id });
+    if (planHeld) {
+      out.withheld.push({ opportunityId: opportunity.id, because: planHeld });
+      continue;
+    }
     sentThisPass += 1;
     let outcome: ExternalOutcome;
     try {

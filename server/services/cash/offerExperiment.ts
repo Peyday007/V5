@@ -881,6 +881,18 @@ export async function sendExperimentOffers(input: {
       amountCents: null,
       stateAtSend: `EXPERIMENT:${def.id}`,
     });
+    if (outcome.status === 'FAILED' && outcome.withheld) {
+      // A current-plan or authority hold (also an open circuit) is not a
+      // send. Stop the batch rather than reserve every remaining buyer under
+      // the same obsolete basis, and keep the refused operation on record.
+      await recordEffectReceipt({
+        projectId: input.projectId, opportunityId: def.opportunityId, action: 'CONTACT_BUYER',
+        decisionId: decision.decisionId, disposition: 'FAILED', receiptRef: null,
+        operationId: outcome.operation.id, actorRef: BRAIN_PRINCIPAL,
+      });
+      blockedBy.push(outcome.withheld);
+      break;
+    }
     sent.push({ email: message.to, status: outcome.status, receiptRef: receiptOf(outcome) });
     await recordEffectReceipt({
       projectId: input.projectId,

@@ -1,0 +1,195 @@
+Exact parent ec7059d1870d003a7acadd4f55e96cfb3b1f6b0b; controlled diagnostics only.
+cf919e229da7165813d07aae9d84714b17e1800698f3630f26923adb5f5b5f57  red-new-send.log
+390cb7d735c8af44bd730eba9c99b624101fa78df6b009d253c117d5b7234e15  red-contact-caller.log
+2118439d81a0dd32af9a380e8c29dc2f71bb5354c0add1dc4f5afb9b8451ebc8  green-contact-full.log
+
+--- old engine ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3NewSendBoundary.test.ts (5 tests | 3 failed) 53ms
+   × fresh authority applies only before a new provider send > holds a stale plan before any sent attempt 34ms
+     → expected { status: 'FAILED', …(1) } to match object { status: 'FAILED', …(1) }
+(6 matching properties omitted from actual)
+   × fresh authority applies only before a new provider send > denies an unreadable guard without calling the provider 9ms
+     → expected { status: 'FAILED', …(1) } to match object { status: 'FAILED', …(1) }
+(6 matching properties omitted from actual)
+   × fresh authority applies only before a new provider send > old uncertain idempotent attempt is not turned into a definite failure when new send is held 6ms
+     → expected { status: 'FAILED', …(1) } to match object { status: 'UNCERTAIN' }
+(6 matching properties omitted from actual)
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3NewSendBoundary.test.ts > fresh authority applies only before a new provider send > holds a stale plan before any sent attempt
+AssertionError: expected { status: 'FAILED', …(1) } to match object { status: 'FAILED', …(1) }
+(6 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+    "status": "FAILED",
+-   "withheld": "actual financial basis changed",
+  }
+
+ ❯ tests/goal3NewSendBoundary.test.ts:36:18
+     34|  it('holds a stale plan before any sent attempt',async()=>{
+     35|   const result=await runExternalEffect(input(async()=> 'actual financi…
+     36|   expect(result).toMatchObject({status:'FAILED',withheld:'actual finan…
+       |                  ^
+     37|   expect(io.send).not.toHaveBeenCalled();expect(io.open).not.toHaveBee…
+     38|   expect(io.fail).toHaveBeenCalledWith('operation',{category:'NOT_AUTH…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  tests/goal3NewSendBoundary.test.ts > fresh authority applies only before a new provider send > denies an unreadable guard without calling the provider
+AssertionError: expected { status: 'FAILED', …(1) } to match object { status: 'FAILED', …(1) }
+(6 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+    "status": "FAILED",
+-   "withheld": StringMatching /could not/i,
+  }
+
+ ❯ tests/goal3NewSendBoundary.test.ts:42:18
+     40|  it('denies an unreadable guard without calling the provider',async()=…
+     41|   const result=await runExternalEffect(input(async()=>{throw Error('un…
+     42|   expect(result).toMatchObject({status:'FAILED',withheld:expect.string…
+       |                  ^
+     43|   expect(io.send).not.toHaveBeenCalled();
+     44|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  tests/goal3NewSendBoundary.test.ts > fresh authority applies only before a new provider send > old uncertain idempotent attempt is not turned into a definite failure when new send is held
+AssertionError: expected { status: 'FAILED', …(1) } to match object { status: 'UNCERTAIN' }
+(6 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "status": "UNCERTAIN",
++   "status": "FAILED",
+  }
+
+ ❯ tests/goal3NewSendBoundary.test.ts:58:18
+     56|   io.outcome='RECOVERABLE';io.latest={id:'old',endedAt:null,outcome:nu…
+     57|   const result=await runExternalEffect(input(async()=> 'stale'));
+     58|   expect(result).toMatchObject({status:'UNCERTAIN'});
+       |                  ^
+     59|   expect(io.send).not.toHaveBeenCalled();expect(io.fail).not.toHaveBee…
+     60|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 2 passed (5)
+   Start at  22:32:03
+   Duration  2.22s (transform 461ms, setup 0ms, collect 490ms, tests 53ms, environment 0ms, prepare 556ms)
+
+
+--- old caller ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ❯ tests/goal3PublishedContactGate.test.ts (6 tests | 3 failed) 31ms
+   × exact published dependency holds new contact > stale actual financial basis prevents outbound contact and writes no send intent 21ms
+     → expected { status: 'CONFIRMED' } to match object { status: 'FAILED', …(1) }
+   × exact published dependency holds new contact > an exactly matched fresh checked plan permits only the original grant and intent 3ms
+     → expected { status: 'CONFIRMED' } to match object { status: 'FAILED', …(1) }
+   × exact published dependency holds new contact > an earlier intent under another grant must not be relabelled as a fresh effect 2ms
+     → expected { status: 'CONFIRMED' } to match object { status: 'FAILED', …(1) }
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3PublishedContactGate.test.ts > exact published dependency holds new contact > stale actual financial basis prevents outbound contact and writes no send intent
+AssertionError: expected { status: 'CONFIRMED' } to match object { status: 'FAILED', …(1) }
+
+- Expected
++ Received
+
+  Object {
+-   "status": "FAILED",
+-   "withheld": StringMatching /actual project cash changed/,
++   "status": "CONFIRMED",
+  }
+
+ ❯ tests/goal3PublishedContactGate.test.ts:43:18
+     41|   io.state={final:null,currentCheck:io.check,staleBecause:['the actual…
+     42|   const result=await sendCommercialEffect(request());
+     43|   expect(result).toMatchObject({status:'FAILED',withheld:expect.string…
+       |                  ^
+     44|   expect(io.send).not.toHaveBeenCalled();expect(io.record).not.toHaveB…
+     45|   expect(io.states).toHaveBeenCalledWith('g',{resumePending:false});
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  tests/goal3PublishedContactGate.test.ts > exact published dependency holds new contact > an exactly matched fresh checked plan permits only the original grant and intent
+AssertionError: expected { status: 'CONFIRMED' } to match object { status: 'FAILED', …(1) }
+
+- Expected
++ Received
+
+  Object {
+-   "status": "FAILED",
+-   "withheld": StringMatching /grant/,
++   "status": "CONFIRMED",
+  }
+
+ ❯ tests/goal3PublishedContactGate.test.ts:61:49
+     59|   expect(io.record).toHaveBeenCalledTimes(1);expect(io.send).toHaveBee…
+     60|   io.authority={...io.authority,id:'replacement'};
+     61|   expect(await sendCommercialEffect(request())).toMatchObject({status:…
+       |                                                 ^
+     62|   expect(io.send).toHaveBeenCalledTimes(1);
+     63|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  tests/goal3PublishedContactGate.test.ts > exact published dependency holds new contact > an earlier intent under another grant must not be relabelled as a fresh effect
+AssertionError: expected { status: 'CONFIRMED' } to match object { status: 'FAILED', …(1) }
+
+- Expected
++ Received
+
+  Object {
+-   "status": "FAILED",
+-   "withheld": StringMatching /earlier contact intent/,
++   "status": "CONFIRMED",
+  }
+
+ ❯ tests/goal3PublishedContactGate.test.ts:77:78
+     75|  it('an earlier intent under another grant must not be relabelled as a…
+     76|   await sendCommercialEffect(request());io.authority={...io.authority,…
+     77|   expect(await sendCommercialEffect({...request(),authorityId:'new-gra…
+       |                                                                              ^
+     78|   expect(io.send).toHaveBeenCalledTimes(1);expect(io.record).toHaveBee…
+     79|  });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 3 passed (6)
+   Start at  22:34:11
+   Duration  988ms (transform 269ms, setup 0ms, collect 308ms, tests 31ms, environment 0ms, prepare 184ms)
+
+
+--- repaired actual-source tests (IO mocks) ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/ac23a3e61c0e
+
+ ✓ tests/goal3PublishedContactGate.test.ts (6 tests) 64ms
+ ✓ tests/goal3NewSendBoundary.test.ts (6 tests) 44ms
+
+ Test Files  2 passed (2)
+      Tests  12 passed (12)
+   Start at  22:34:13
+   Duration  2.66s (transform 928ms, setup 0ms, collect 1.21s, tests 109ms, environment 0ms, prepare 458ms)
+

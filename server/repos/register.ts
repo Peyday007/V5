@@ -346,6 +346,19 @@ export async function workstreamEventsOfKind(workstreamId: string, kind: string,
   return rows.map(mapEvent);
 }
 
+/** All matching immutable events, not a newest-N window. Text prefilters
+ * candidates only; the planning owner must check exact structured membership.
+ * Opportunity IDs are globally unique, so history survives project reassignment
+ * and superseded workstream links. */
+export async function workstreamEventsMentioning(kind: string, ref: string): Promise<WorkstreamEvent[]> {
+  const rows = await getDb().all<WorkstreamEventRow>(
+    `SELECT * FROM workstream_events WHERE kind = ? AND detail LIKE ?
+      ORDER BY created_at DESC, id DESC`,
+    [kind, `%${JSON.stringify(ref)}%`],
+  );
+  return rows.map(mapEvent);
+}
+
 /**
  * Matching events within each workstream's newest overall window, in input
  * workstream order. Limit each indexed history before applying the kind filter.

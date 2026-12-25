@@ -23,6 +23,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
+import { PUBLISHED_PLAN_EVENT, weighedBy } from './contactAdmission.ts';
 import type { CommitteeReading } from '../goals/committee.ts';
 import type { ChainLink } from '../goals/plan.ts';
 import type { CashCardFact, CashOpportunity } from '../../domain/types.ts';
@@ -84,7 +85,7 @@ export const PLANNING_EVENTS = {
   revision: 'PLANNING_REVISION',
   check: 'PLANNING_CHECK',
   review: 'PLANNING_REVIEW',
-  final: 'PLANNING_FINAL',
+  final: PUBLISHED_PLAN_EVENT,
   research: 'PLANNING_RESEARCH',
   /** What the goal's continuation queued, and each change of its state (`continuePlanning`). */
   continuation: 'PLANNING_CONTINUATION',
@@ -2043,7 +2044,7 @@ async function conditionsOn(goalId: string, revisionId: string): Promise<ReviewC
 
 // ------------------------------------------------------------------------------------- state
 
-export async function planningState(goalId: string) {
+export async function planningState(goalId: string, options: { resumePending?: boolean } = {}) {
   const contract = await currentContract(goalId);
   const revs = await revisions(goalId);
   const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis });
@@ -2052,7 +2053,7 @@ export async function planningState(goalId: string) {
   const current = revs[revs.length - 1] ?? null;
   const currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
   const final = finals[finals.length - 1] ?? null;
-  if (current && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
+  if (options.resumePending !== false && current && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
     // On a process restart the in-memory task is gone; the next state/context read resumes
     // the same saved revision instead of generating another revision or asking the owner.
     void completeRevisionCheck({ revision: current, contract, problems: currentCheck.problems, trace: currentCheck.trace ?? cashTrace(current, contract.terms), brainRun: currentCheck.brain, basis: currentCheck.basis }).catch(() => undefined);
@@ -2062,7 +2063,7 @@ export async function planningState(goalId: string) {
   // an objective narrowed to one industry, a cut capital limit and new contradicting evidence each left the old plan
   // reported as current, so no session knew to re-plan).
   const finalCheck = final ? checks.filter((c) => c.revisionId === final.revisionId && c.digest === final.digest).pop() : null;
-  const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast) : [];
+  const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
   if (final) {
     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
       const live = await withExecutors(final.plan.steps, final.plan.strategy.opportunityIds, await fulfilmentOf(final.plan.strategy.opportunityIds), final.plan.execution);
@@ -2084,7 +2085,7 @@ export async function planningState(goalId: string) {
       final.qualification = financialQualification({ revision: current, check: currentCheck, targetCents: contract.terms.targetCents, required: await requiredProbabilityFor(goalId, contract) });
     }
   }
-  const current_ = final && current && final.revisionId === current.revisionId && contract && final.contractDigest === contract.digest && changed.length === 0;
+  const current_ = final && current && final.revisionId === current.revisionId && final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0;
   return {
     contract,
     revisions: revs,
@@ -2172,11 +2173,6 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
     })).digest('hex');
   }
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings, ...(financialFeedback ? { financialFeedback } : {}) };
-}
-
-/** The openings a revision weighs (its strategy and chain): the only openings its basis rests on. */
-function weighedBy(plan: Pick<PlanRevision, 'strategy' | 'chain'>): string[] {
-  return [...new Set([...plan.strategy.opportunityIds, ...(plan.chain ?? []).map((c) => c.opportunityId)])];
 }
 
 /**

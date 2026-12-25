@@ -33,6 +33,7 @@ import {
   reserveOperation,
   succeedOperation,
   takeOverOperation,
+  retakeReleasedOperation,
   beginAttemptOn,
   findOperation,
 } from '../../repos/idempotency.ts';
@@ -70,6 +71,9 @@ export interface ExternalRunInput {
   principalType: ActorType;
   principalId: string;
   correlationId?: string | null;
+  /** Negative authorization at the new-send boundary; null only means this
+   * additional dependency did not refuse. Never called for replay/reconciliation. */
+  beforeNewSend?: () => Promise<string | null>;
 }
 
 /**
@@ -245,11 +249,11 @@ export async function runExternalEffect(input: ExternalRunInput): Promise<Extern
       // The one path that must never quietly become another send.
       return await resumeUncertain(input.adapter, reserved.operation, input.businessId);
     case 'RECOVERABLE': {
-      const taken = await takeOverOperation(
-        reserved.operation.id,
-        reserved.operation.recoverAfter ?? '',
-        nextLease(),
-      );
+      // A definitely withheld/failed reservation must clear its earlier
+      // failure category atomically when taken back. Otherwise a crash during
+      // its newly authorized send still looks like a harmless released hold.
+      const retake = reserved.operation.failureCategory ? retakeReleasedOperation : takeOverOperation;
+      const taken = await retake(reserved.operation.id, reserved.operation.recoverAfter ?? '', nextLease());
       if (!taken) throw new OperationInProgress(reserved.operation);
       // An executor died. Whether it had already sent is exactly what the
       // attempt rows are for.
@@ -278,6 +282,30 @@ export async function runExternalEffect(input: ExternalRunInput): Promise<Extern
       operation: (await getOperation(operation.id)) ?? operation,
       withheld: withheldReason(circuit),
     };
+  }
+
+  if (input.beforeNewSend) {
+    let held: string | null;
+    try {
+      held = await input.beforeNewSend();
+    } catch {
+      held = 'The current authorization dependency could not be checked; no new effect was sent.';
+    }
+    if (held !== null) {
+      const previous = await latestSentAttempt(operation.id);
+      // An idempotent retry may already have sent under this reservation.
+      // A newly revoked dependency cannot turn that possible effect into a
+      // definite failure: ask/reconcile the existing attempt without resending.
+      if (previous && !(previous.endedAt !== null && previous.outcome === 'FAILED')) {
+        return await askAboutUnknown(input.adapter, operation, previous, input.businessId, {
+          baseReason: held + ' An earlier send may already have happened.',
+          foundDetail: 'reconciled without a new authorized send',
+          foundSummary: 'reconciled with the provider while a new send was held',
+        });
+      }
+      await failOperation(operation.id, { category: 'NOT_AUTHORIZED', terminal: false, detail: held });
+      return { status: 'FAILED', operation: (await getOperation(operation.id)) ?? operation, withheld: held };
+    }
   }
 
   const attemptNumber = await beginAttemptOn(operation.id);
