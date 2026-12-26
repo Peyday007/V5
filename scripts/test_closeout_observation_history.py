@@ -50,6 +50,27 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(run(), (41, 1))
         self.assertFalse(any("/runs/43/" in path for path in requested))
 
+    def test_reuses_prior_success_of_another_queued_rerun(self):
+        for status in ("queued", "pending", "requested"):
+            with self.subTest(status=status):
+                run, requested = self.fixture([self.record(41, attempt=2, status=status)],
+                                              {(41, 1): "success"}, {411: [self.receipt()]})
+                self.assertEqual(run(), (41, 1))
+                self.assertTrue(any("/runs/41/attempts/1" in path for path in requested))
+                self.assertFalse(any("/runs/41/attempts/2" in path for path in requested))
+
+    def test_refuses_ambiguous_prior_receipt_of_another_queued_rerun(self):
+        run, _ = self.fixture([self.record(41, attempt=2, status="queued")],
+                              {(41, 1): "success"}, {})
+        with self.assertRaisesRegex(history.UnreadableHistory, "do not agree"):
+            run()
+
+    def test_allows_read_after_prior_failed_attempt_of_another_pending_rerun(self):
+        run, requested = self.fixture([self.record(41, attempt=2, status="pending")],
+                                      {(41, 1): "failure"}, {})
+        self.assertIsNone(run())
+        self.assertFalse(any("/runs/41/attempts/2" in path for path in requested))
+
     def test_checks_earlier_attempt_on_same_run_but_never_current_attempt(self):
         run, requested = self.fixture([self.record(42, attempt=2, status="in_progress")],
                                       {(42, 1): "success"}, {421: [self.receipt(42)]}, attempt=2)

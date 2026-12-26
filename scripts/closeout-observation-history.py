@@ -41,14 +41,18 @@ def receipt_history(get, run_id, run_attempt, key, revision, packet):
             visited.add(rid)
             if run["head_branch"] != "production" or run["event"] != "workflow_dispatch":
                 raise UnreadableHistory("correlated run has unexpected branch or event")
-            if run["status"] in {"queued", "pending", "requested"}:
-                continue  # This workflow's existing concurrency group has not let this run execute.
-            if run["status"] != "completed":
-                raise UnreadableHistory("another correlated run may still be executing")
             attempts = run["run_attempt"]
             if not isinstance(attempts, int) or not 1 <= attempts <= 5:
                 raise UnreadableHistory("correlated run exceeds the attempt history bound")
-            for attempt in range(1, attempts + 1):
+            if run["status"] in {"queued", "pending", "requested"}:
+                # The current attempt has not entered this workflow's concurrency
+                # group, but a queued re-run may already have a completed receipt.
+                last_completed_attempt = attempts - 1
+            elif run["status"] == "completed":
+                last_completed_attempt = attempts
+            else:
+                raise UnreadableHistory("another correlated run may still be executing")
+            for attempt in range(1, last_completed_attempt + 1):
                 if verified_attempt(get, rid, attempt, key, revision, packet):
                     matches.append((rid, attempt))
         if len(runs) < 100:
