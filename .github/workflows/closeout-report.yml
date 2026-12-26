@@ -38,7 +38,11 @@
 # It is read-only in the script as well as here: `cash-report.ts`,
 # `admin.ts people list` and `fleet.ts show` open the database, print and
 # close. No deploy, no restart, no migration, no write.
+# A correlated run is discoverable while queued or running. The runner checks
+# its key against the packet and intended revision before touching production.
+# This identifies submissions; it does not make the dispatch API idempotent.
 name: Closeout report
+run-name: ${{ inputs.observation_key != '' && format('Closeout report [{0}]', inputs.observation_key) || 'Closeout report' }}
 
 on:
   workflow_dispatch:
@@ -57,6 +61,14 @@ on:
         default: ''
       campaign:
         description: 'Optional campaign id (fcp_...), for campaign and bins'
+        required: false
+        default: ''
+      expected_revision:
+        description: 'Optional exact deployed SHA for a correlated packet observation'
+        required: false
+        default: ''
+      observation_key:
+        description: 'Optional SHA-256 correlation key for this revision and packet, paired with expected_revision'
         required: false
         default: ''
 
@@ -93,6 +105,8 @@ jobs:
           IN_PROJECT: ${{ inputs.project }}
           IN_REF: ${{ inputs.ref }}
           IN_WHAT: ${{ inputs.what }}
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+          OBSERVATION_KEY: ${{ inputs.observation_key }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           # Inputs arrive through env and are refused unless plain, never pasted into the script (owner 2026-12-04).
@@ -122,6 +136,20 @@ jobs:
                 ;;
             esac
           done
+
+          if [ -n "$EXPECTED_REVISION" ] || [ -n "$OBSERVATION_KEY" ]; then
+            if [[ "$GITHUB_REF" != refs/heads/production || "$IN_WHAT" != packet ||
+                  -n "$project" || -n "$campaign" || ! "$ref" =~ ^orc_[A-Za-z0-9_-]+$ ||
+                  ! "$EXPECTED_REVISION" =~ ^[0-9a-f]{40}$ || ! "$OBSERVATION_KEY" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Correlated closeout requires the production workflow, an exact revision, a packet ID and its observation key."
+              exit 1
+            fi
+            expected_key=$(printf 'closeout-packet-v1\n%s\n%s\n' "$EXPECTED_REVISION" "$ref" | sha256sum | cut -d' ' -f1)
+            if [ "$OBSERVATION_KEY" != "$expected_key" ]; then
+              echo "::error::Observation key does not match this revision and packet."
+              exit 1
+            fi
+          fi
 
           # The allowlist is the control. The input's description is a label,
           # and a label is not a guard: a command composed from free text would
@@ -252,11 +280,28 @@ jobs:
           # died in `initDatabase` on the default ten-second connect wait while
           # the running Brain held its own clients; the remedy is waiting, not
           # more clients (config.ts `readConnectTimeoutMs`).
+          # Enforce the revision inside the same SSH command as the packet read.
+          # A second SSH call could reach a different machine during a release.
+          gate=''
+          if [ -n "$EXPECTED_REVISION" ]; then
+            gate="test \"\$BRAIN_REVISION\" = $EXPECTED_REVISION && "
+          fi
           set +e
           flyctl ssh console --app "$app" \
-            -C "sh -c 'BRAIN_DATABASE_POOL_SIZE=1 BRAIN_DATABASE_CONNECT_TIMEOUT_MS=60000 $cmd'" 2>&1 | tee closeout-report.txt
+            -C "sh -c '${gate}BRAIN_DATABASE_POOL_SIZE=1 BRAIN_DATABASE_CONNECT_TIMEOUT_MS=60000 $cmd'" \
+            2>&1 | tee closeout-report.txt
+          ssh_status=${PIPESTATUS[0]}
           set -e
-          grep -q "$marker" closeout-report.txt
+          if [ -n "$EXPECTED_REVISION" ]; then
+            if [ "$ssh_status" != 0 ] || ! grep -q "$marker" closeout-report.txt ||
+               ! grep -Fxq "SERVING_REVISION $EXPECTED_REVISION" closeout-report.txt; then
+              echo "::error::Packet report did not attest to the requested serving revision."
+              exit 1
+            fi
+            echo "CLOSEOUT-OBSERVATION: OK key=$OBSERVATION_KEY revision=$EXPECTED_REVISION packet=$ref run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" | tee -a closeout-report.txt
+          else
+            grep -q "$marker" closeout-report.txt
+          fi
 
       # Annotations are readable through the checks API where the log and the
       # artifact are not (their blob host is outside some readers' allowlist),
