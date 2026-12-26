@@ -17,6 +17,7 @@
  * keeps them in a local directory instead (tests).
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -332,9 +333,11 @@ export interface Continuation {
   origin: string;
   checkpoint?: AssignmentCheckpoint;
   cancelled?: boolean;
-  leases: { session: string; at: string; until: string; checkpointId?: string }[];
+  leases: { session: string; at: string; until: string; checkpointId?: string; checkpointVersion?: string }[];
 }
 const contPath = (origin: string) => `continuations/${origin}.json`;
+const recordVersion = (record: Continuation | AssignmentCheckpoint | null | undefined) =>
+  record ? createHash('sha256').update(JSON.stringify(record)).digest('hex') : null;
 
 /** New owner intent is unfinished even when an older claim was accepted; a heartbeat is not new intent. */
 export function checkpointSupersedesClaim(checkpoint: AssignmentCheckpoint, claim?: ClaimRecord): boolean {
@@ -372,7 +375,7 @@ function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], g
   });
 }
 
-export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string }
+export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string; recordVersion: string | null }
 
 /**
  * Assignments whose newest judged claim was not accepted. An assignment is its origin session plus every session that
@@ -403,7 +406,7 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     const live = lease && Date.parse(lease.until) > nowMs ? lease : null;
     out.push({
       origin: record.origin, claimId: checkpoint.id, claimedAt: checkpoint.at, verdict: 'INTERRUPTED',
-      leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null,
+      leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null, recordVersion: recordVersion(record),
     });
   }
   for (const [origin, xs] of groups) {
@@ -421,22 +424,26 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     // session may take over as soon as the claim is judged unaccepted, not when the clock runs out.
     const claimed = lease && xs.some((x) => x.c.sessionId === lease.session && x.c.continuation?.origin === origin && x.c.claimedAt > lease.at);
     const live = lease && !claimed && Date.parse(lease.until) > nowMs ? lease : null;
-    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null , ...(claimed ? { leaseEndedBy: lease!.session } : {}) });
+    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null, recordVersion: recordVersion(record), ...(claimed ? { leaseEndedBy: lease!.session } : {}) });
   }
   return out.sort((a, b) => a.claimedAt.localeCompare(b.claimedAt));
 }
 
 /** Take (or renew) the lease on an assignment. Two sessions cannot both find it free: the write is compare-and-set. */
-export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string, checkpointId?: string): Continuation | null {
+export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string, checkpointId?: string, expectedVersion?: string | null): Continuation | null {
   let taken: Continuation | null = null;
   const written = s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
-    const k: Continuation = cur ? JSON.parse(cur) : { origin, leases: [] };
+    const existing: Continuation | null = cur ? JSON.parse(cur) : null;
+    // The selector may have observed a terminal claim ending this holder's lease, before a new
+    // checkpoint renewed the same holder for changed intent. Re-evaluate on a fresh invocation.
+    if (expectedVersion !== undefined && recordVersion(existing) !== expectedVersion) return null;
+    const k: Continuation = existing ?? { origin, leases: [] };
     const last = k.leases.at(-1);
     // A live lease blocks, unless it is the one the caller saw ended by its holder's claim (still the last one).
     if (k.cancelled) return null;
     if (last && Date.parse(last.until) > nowMs && last.session !== session && last.session !== endedBy) return null;
     if (checkpointId && k.checkpoint?.id !== checkpointId) return null;
-    taken = { ...k, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString(), ...(checkpointId ? { checkpointId } : {}) }] };
+    taken = { ...k, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString(), ...(checkpointId && k.checkpoint ? { checkpointId, checkpointVersion: recordVersion(k.checkpoint)! } : {}) }] };
     return `${JSON.stringify(taken, null, 2)}\n`;
   });
   // The compare-and-set callback may run again after a losing push. Only a landed update owns the lease.
@@ -614,8 +621,8 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
       return { code: 1, out: 'refused: a continuation starts from the scheduled prompt\'s untouched ledger (this session\'s ledger is missing, closed, already worked on, or an owner\'s own assignment)' };
     }
     let lease: Continuation | null;
-    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy, u.verdict === 'INTERRUPTED' ? u.claimId : undefined); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
-    if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
+    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy, u.verdict === 'INTERRUPTED' ? u.claimId : undefined, u.recordVersion); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
+    if (!lease) return { code: 1, out: `${u.origin} changed or was taken by another session first` };
     const c = u.verdict === 'INTERRUPTED' ? lease.checkpoint! : need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);
     // The ledger is built in the same step as the lease: the session never holds an assignment without its words.
