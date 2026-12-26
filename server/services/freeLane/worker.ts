@@ -36,7 +36,7 @@ import { findingTakesQualifier, isStructuralFinding } from '../../domain/industr
 import { isBrainProject } from '../../domain/binPurpose.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { createWorker, getWorkerByName, grantMembership, listMembershipsForPrincipal } from '../../repos/identity.ts';
-import { CLAIMABLE_SQL, STANDING_REPLACEMENT_EXHAUSTION_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
+import { CLAIMABLE_SQL, STANDING_PRODUCER_CONTINUATION_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
 import { getMissionByOrchestration } from '../../repos/russellMissions.ts';
 import { completeUnleasedBin, getBin, recordBinEvent } from '../../repos/bins.ts';
 import { itemMeters, utf8Bytes, type ItemUsage } from './itemMeter.ts';
@@ -4029,13 +4029,14 @@ async function claimStandingBootstrap(askPacket: (packet: string, replacementId?
          JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
          JOIN russell_budget_reservations held ON held.id = m.reservation_id AND held.goal_id = m.goal_id
          -- Ordinary native claims already allow this work under the active grant.
-         -- Give an exhausted fragment's queued SCAN replacement the same alternating
-         -- preference after lapse, without changing the reservation or granting a slot.
+         -- Give an exhausted producer’s queued SCAN replacement or direct repair
+         -- the same alternating preference after lapse, without changing the
+         -- reservation or granting a slot.
          LEFT JOIN work_items replacement ON held.expires_at <= ? AND r.purpose = 'SCAN'
            AND replacement.orchestration_id = m.orchestration_id AND replacement.project_id = r.project_id
            AND replacement.work_type = 'RESEARCH_FRAGMENT' AND replacement.state = 'QUEUED'
            AND replacement.available_at <= ? AND replacement.attempt_count < replacement.max_attempts
-           AND ${STANDING_REPLACEMENT_EXHAUSTION_SQL}
+           AND ${STANDING_PRODUCER_CONTINUATION_SQL}
         WHERE r.project_id = ? AND r.state = 'OPEN'
           AND ((r.purpose = 'BOOTSTRAP' AND r.node_id IS NULL AND r.bucket_id IS NULL)
             OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
