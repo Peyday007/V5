@@ -269,7 +269,9 @@ jobs:
           [ ! -f case/stale ] && [ ! -s case/protected.txt ] || exit 0
           mkdir -p "$RUNNER_TEMP/merge-judge-cli"
           cd "$RUNNER_TEMP/merge-judge-cli"
-          npm install --prefix "$PWD" @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
+          # npm project-scoped installs require a manifest policy, not a CLI allow-scripts flag.
+          printf '%s\n' '{"private":true,"allowScripts":{"@anthropic-ai/claude-code@2.1.336":true}}' > package.json
+          npm install --prefix "$PWD" @anthropic-ai/claude-code@2.1.336 --strict-allow-scripts --no-audit --no-fund >/dev/null
           "$PWD/node_modules/.bin/claude" --version
 
       - name: Judge
