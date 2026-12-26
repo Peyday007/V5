@@ -531,6 +531,41 @@ describe('an execution defect its continuation does not clear is routed to repai
     }
   });
 
+  it('retries a legacy busy receipt but preserves a completed legacy handoff', async () => {
+    const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    const { afterExecutionRepairDelivered } = await import('../server/services/failureMemory/guard.ts');
+    const dispatch = await import('../server/services/dispatch/loop.ts');
+    const operation = 'dispatch_tick_stuck';
+    const deliveredAt = new Date().toISOString();
+    const pending = { id: 'imp_legacy_busy', weaknessKey: `EXECUTION:${operation}`, deliveredRef: 'pr:3', deliveredAt };
+    const completed = { ...pending, id: 'imp_legacy_ran', deliveredRef: 'pr:4' };
+    const busyDetail = 'the dispatch loop was already running a pass';
+    const ranDetail = 'a dispatch pass ran after the repair';
+    const base = { cycle: 'ENGINEERING' as const, entryPoint: 'RECOVERY', operation, failureCode: pending.weaknessKey };
+    for (const [candidate, detail] of [[pending, busyDetail], [completed, ranDetail]] as const) {
+      await recordFailureEvent({ ...base, workRef: candidate.id, kind: 'REPAIRED', evidenceRef: candidate.deliveredRef });
+      await recordFailureEvent({ ...base, workRef: candidate.id, kind: 'RESUMED', detail });
+    }
+    const dispatchPass = vi.spyOn(dispatch, 'dispatchTickIfIdle').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    try {
+      expect(await afterExecutionRepairDelivered(completed)).toMatchObject({ resumed: false });
+      expect(dispatchPass).not.toHaveBeenCalled();
+      expect(await afterExecutionRepairDelivered(pending)).toMatchObject({ resumed: false });
+      expect(await afterExecutionRepairDelivered(pending)).toMatchObject({ resumed: true });
+      expect(await afterExecutionRepairDelivered(pending)).toMatchObject({ resumed: false });
+      expect(dispatchPass).toHaveBeenCalledTimes(2);
+      const receipts = await getDb().all<{ kind: string; detail: string | null }>(
+        'SELECT kind, detail FROM failure_events WHERE work_ref = ?',
+        [pending.id],
+      );
+      expect(receipts.filter((receipt) => receipt.kind === 'REPAIRED')).toHaveLength(1);
+      expect(receipts.filter((receipt) => receipt.kind === 'RESUMED').map((receipt) => receipt.detail).sort())
+        .toEqual([ranDetail, busyDetail]);
+    } finally {
+      dispatchPass.mockRestore();
+    }
+  });
+
   it('writes one delivery and one handoff receipt when two workers see a repair', async () => {
     const { afterExecutionRepairDelivered } = await import('../server/services/failureMemory/guard.ts');
     const dispatch = await import('../server/services/dispatch/loop.ts');

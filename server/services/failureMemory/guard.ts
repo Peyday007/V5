@@ -191,14 +191,18 @@ export async function afterExecutionRepairDelivered(candidate: { id: string; wea
   if (!operation) return null;
   try {
     const { getDb } = await import('../../db/database.ts');
-    const events = await getDb().all<{ kind: string }>(
-      `SELECT kind FROM failure_events WHERE operation = ? AND work_ref = ?
+    const events = await getDb().all<{ kind: string; detail: string | null }>(
+      `SELECT kind, detail FROM failure_events WHERE operation = ? AND work_ref = ?
         AND kind IN ('REPAIRED', 'RESUMED', 'VERIFIED', 'REOPENED')`,
       [operation, candidate.id],
     );
-    if (events.some((event) => event.kind !== 'REPAIRED')) return { resumed: false, detail: 'handoff already settled' };
+    // Older code wrote RESUMED even when dispatchTickIfIdle declined the pass. Keep the historical
+    // receipt, but do not let that known busy response prevent recovery of the unfinished handoff.
+    const settled = events.some((event) => event.kind === 'VERIFIED' || event.kind === 'REOPENED'
+      || (event.kind === 'RESUMED' && event.detail !== 'the dispatch loop was already running a pass'));
+    if (settled) return { resumed: false, detail: 'handoff already settled' };
     const base = { cycle: 'ENGINEERING' as const, entryPoint: 'RECOVERY', operation, failureCode: `EXECUTION:${operation}`, workRef: candidate.id };
-    if (!events.length) {
+    if (!events.some((event) => event.kind === 'REPAIRED')) {
       await recordFailureEventOnce(`execution-repair:${candidate.id}`, {
         ...base, kind: 'REPAIRED', evidenceRef: candidate.deliveredRef,
         detail: `engineering delivered ${candidate.deliveredRef ?? '(no ref)'} at ${candidate.deliveredAt ?? 'unknown'} for ${candidate.weaknessKey}`,
