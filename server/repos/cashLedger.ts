@@ -109,6 +109,27 @@ export function moneyFingerprint(input: {
     .digest('hex');
 }
 
+/** An occurrence is an instant, not a locale-dependent date or a guessed
+ * midnight. Validate the local calendar components before applying the offset:
+ * Date.parse alone normalizes impossible dates (e.g. February 30).
+ * Legacy valid offset forms can be compared without changing their stored rows.
+ */
+export function canonicalMoneyOccurrence(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!m) return null;
+  const wall = m[1] + '.' + (m[2] ?? '').padEnd(3, '0');
+  const local = new Date(wall + 'Z');
+  if (!Number.isFinite(local.getTime()) || local.toISOString() !== wall + 'Z') return null;
+  const zone = m[3];
+  if (zone !== 'Z' && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4)) > 59)) return null;
+  const instant = new Date(wall + zone);
+  if (!Number.isFinite(instant.getTime())) return null;
+  const canonical = instant.toISOString();
+  // The ledger compares the fixed-width UTC representation lexically.
+  return canonical.length === 24 ? canonical : null;
+}
+
 /**
  * Write one money event, exactly once per key.
  *
@@ -122,6 +143,12 @@ export function moneyFingerprint(input: {
 export async function recordMoney(input: MoneyWrite): Promise<MoneyOutcome> {
   const id = newId('cme');
   const at = ledgerNow();
+  const explicitOccurrence = input.occurredAt !== undefined;
+  const occurrence = explicitOccurrence ? canonicalMoneyOccurrence(input.occurredAt) : at;
+  if (occurrence === null) {
+    return { ok: false, entry: null, replayed: false,
+      reason: 'The occurrence needs an unambiguous ISO timestamp with a valid calendar date and explicit UTC offset; no money entry was written.' };
+  }
   const fingerprint = moneyFingerprint(input);
 
   /*
@@ -179,7 +206,7 @@ export async function recordMoney(input: MoneyWrite): Promise<MoneyOutcome> {
       input.currency,
       input.verifiedReference ?? null,
       input.fundsAvailableAt ?? null,
-      input.occurredAt ?? at,
+      occurrence,
       input.note ?? null,
       input.recordedBy,
       at,
@@ -207,6 +234,14 @@ export async function recordMoney(input: MoneyWrite): Promise<MoneyOutcome> {
         'operation; reusing it for another is a new operation and needs its own key.',
       replayed: false,
     };
+  }
+  // The generated default clock is deliberately not operation identity.
+  // But a newly stated explicit occurrence cannot silently change the date
+  // of an already recorded payment, refund or liability. Compare instants
+  // even on legacy valid offset rows; never rewrite them.
+  if (explicitOccurrence && canonicalMoneyOccurrence(existing.occurred_at) !== occurrence) {
+    return { ok: false, entry: null, replayed: false,
+      reason: 'That key already recorded money with a different or unresolved occurrence; reconcile the original append-only entry instead of changing its date.' };
   }
   return { ok: true, entry: mapEntry(existing), reason: 'already recorded', replayed: true };
 }
@@ -370,10 +405,11 @@ export async function currenciesInLedger(projectId: string): Promise<string[]> {
 /**
  * The totals per kind, summed in the database.
  *
- * One grouped query rather than a fetch-and-reduce, so a project with years of
- * entries costs the same as one with ten. The aggregate is named and the
- * grouping column is in the select list, which is what makes this statement
- * sayable in both dialects.
+ * Ordinary totals use one grouped query. Decision-as-of reads instead page
+ * the exact scope to validate legacy timestamp instants and safe cents;
+ * malformed known rows hold rather than silently disappearing through a
+ * lexical date filter. This costs additional work proportional to the
+ * scoped history until legacy timestamps can be reconciled.
  */
 export async function totalsByKind(input: {
   projectId: string;
@@ -404,13 +440,55 @@ export async function totalsByKind(input: {
     where.push('currency = ?');
     params.push(input.currency);
   }
+  if (input.asOf !== undefined) {
+    const asOf = canonicalMoneyOccurrence(input.asOf);
+    const since = input.since === undefined ? null : canonicalMoneyOccurrence(input.since);
+    if (asOf === null || input.since !== undefined && since === null) {
+      throw new Error('The goal money snapshot has an invalid occurrence timestamp boundary.');
+    }
+    // Historic append-only rows predate the canonical writer guard. A
+    // lexical SQL date filter could silently omit an offset-format refund
+    // or an invalid liability. Page the exact project/currency scope and
+    // normalize actual instants without silently changing original data.
+    // Unknown recording/occurrence for a known row holds the reading.
+    const out = {} as Record<CashMoneyKind, number>;
+    const pageSize = 500;
+    let after: string | null = null;
+    for (;;) {
+      const page: { id: string; kind: string; amount_cents: number; occurred_at: string; created_at: string }[] =
+        await getDb().all<{ id: string; kind: string; amount_cents: number; occurred_at: string; created_at: string }>(
+          `SELECT id, kind, amount_cents, occurred_at, created_at
+             FROM cash_money_entries
+            WHERE ${where.join(' AND ')}${after === null ? '' : ' AND id > ?'}
+            ORDER BY id ASC LIMIT ${pageSize}`,
+          after === null ? params : [...params, after],
+        );
+      for (const row of page) {
+        const knownAt = canonicalMoneyOccurrence(row.created_at);
+        if (knownAt === null) throw new Error('A ledger recording timestamp is unresolved; reconcile it before using this goal reading.');
+        if (knownAt > asOf) continue; // it was not yet available to this decision
+        const occurred = canonicalMoneyOccurrence(row.occurred_at);
+        if (occurred === null) throw new Error('A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.');
+        if (occurred > asOf || since !== null && occurred < since) continue;
+        const kind = row.kind as CashMoneyKind;
+        const rawAmount: unknown = row.amount_cents;
+        const amount = typeof rawAmount === 'number' ? rawAmount
+          : typeof rawAmount === 'string' && /^\d+$/.test(rawAmount) ? Number(rawAmount) : NaN;
+        const sum = (out[kind] ?? 0) + amount;
+        if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(sum)) {
+          throw new Error('A known ledger amount is invalid or exceeds safe integer cents; reconcile it before using this goal reading.');
+        }
+        out[kind] = sum;
+      }
+      if (page.length < pageSize) return out;
+      const next = page[page.length - 1].id;
+      if (next === after) throw new Error('The goal money snapshot could not advance its ledger page.');
+      after = next;
+    }
+  }
   if (input.since) {
     where.push('occurred_at >= ?');
     params.push(input.since);
-  }
-  if (input.asOf) {
-    where.push('occurred_at <= ?', 'created_at <= ?');
-    params.push(input.asOf, input.asOf);
   }
   const rows = await getDb().all<{ kind: string; total: number }>(
     `SELECT kind, COALESCE(SUM(amount_cents), 0) AS total

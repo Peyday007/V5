@@ -1,0 +1,39 @@
+{
+  "authority": "CONTROLLED exact source SQLite replay, no actual market or financial event",
+  "fixture_sha256": "0d11610623cfbef71a03035f3a465aa54b2a9313b4f6e2dfa64e9de6829cc5e2",
+  "scoped_rows": 503,
+  "other_project_rows": 1,
+  "old_lexical": [
+    {
+      "kind": "CUSTOMER_PAYMENT",
+      "total": 501
+    }
+  ],
+  "normalized_actual": {
+    "CUSTOMER_PAYMENT": 501,
+    "REFUND": 100
+  },
+  "old_net": 501,
+  "new_net": 401,
+  "page_queries": [
+    {
+      "sql": "SELECT id, kind, amount_cents, occurred_at, created_at\n             FROM cash_money_entries\n            WHERE project_id = ? AND currency = ?\n            ORDER BY id ASC LIMIT 500",
+      "params": [
+        "p",
+        "USD"
+      ],
+      "result_rows": 500
+    },
+    {
+      "sql": "SELECT id, kind, amount_cents, occurred_at, created_at\n             FROM cash_money_entries\n            WHERE project_id = ? AND currency = ? AND id > ?\n            ORDER BY id ASC LIMIT 500",
+      "params": [
+        "p",
+        "USD",
+        "p0499"
+      ],
+      "result_rows": 3
+    }
+  ],
+  "late_error": "A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.",
+  "history_unchanged": true
+}

@@ -1,0 +1,7 @@
+G3-ADAPT-03k, exact parent 904cb523ae5fbf77d7c80fe2fa28af63510bfb3b
+CONTROLLED SOFTWARE AND SQLite replay; not actual financial activity, supplier or commercial outcome.
+Writer red b305365056895cfe4567cfdb52d783f520c0c01ec9ced8b9cc81a1b32e15d90d: 4/4 failed, original admitted ambiguous/impossible timestamp, retained noncanonical offset as text, did not bind stated replay time.
+Legacy as-of red c8d3d5d80e7d71f879e9a1a9586395b89924759948f911bbc6de55d88dfe281d: 2 failed/3 pass, offset-format refund omitted and invalid known liability not refused.
+Final focused 7 suites 46/46 PASS, SHA256 f907b3a54da86aaa79e1757c93e738ba93c4084d0393d0a05d3a843914819452; changed cashLedger.ts + two tests TypeScript transpile diagnostics 0.
+Exact actual-source SQLite controlled query replay docs/goal3/2026-12-25-money-legacy-asof-sql.json SHA256 195246bb3921c2c20a6fb8c084606a08a6097c829e4c358f1667311b2da0ae86, second replay byte-identical: 503 scoped rows, 1 outside, two bounded pages; prior lexical aggregate 501, correct net 401 (missing $1.00 refund), later-known malformed obligation holds, original rows retained. No full Postgres/V5 typecheck.
+Fresh V5 production f68dc288b0f73bacf83cab1073c73d13fd3e9e63 schedule listing Dec 26 03:15Z: newest Neighbor Card run remains 51868623105, expansion 51862456971. Reuse previously read verified raw receipts: 1294 sends, 19 bounces, 13 replies, 448 listed leads; expansion zero exposures. No new qualifying actual outcome/supplier/receipt or evidence of a live faulty timestamp; no production/outreach/spend.

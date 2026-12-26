@@ -10,7 +10,8 @@ function compile(s:string,params:string[],args:unknown[],exports:string) {
   return new Function(...params,'exports',js+'\nreturn '+exports)(...args,{});
 }
 const targetSource=source.slice(source.indexOf('export interface MetricTerm'),source.indexOf('export type SetTargetResult'));
-const cashSource=cash.slice(cash.indexOf('export async function totalsByKind'),cash.indexOf('/** Material goal money'));
+const normalizerSource=cash.slice(cash.indexOf('export function canonicalMoneyOccurrence'),cash.indexOf('export async function recordMoney'));
+const cashSource=normalizerSource+cash.slice(cash.indexOf('export async function totalsByKind'),cash.indexOf('/** Material goal money'));
 const row=(id:string,kind:string,amount:number,occurred_at:string,created_at=occurred_at,project_id='p',currency='USD')=>
  ({id,kind,amount_cents:amount,occurred_at,created_at,project_id,currency});
 const readings=[
@@ -25,6 +26,11 @@ function harness(rows=readings,monthly=false) {
  let lastSQL='';
  const db={all:async(sql:string,parameters:string[])=>{
   lastSQL=sql;const result:Record<string,number>={};
+  if(sql.includes('SELECT id, kind, amount_cents, occurred_at, created_at')){
+   return rows.filter(r=>r.project_id===parameters[0]&&(!sql.includes('currency = ?')||r.currency===parameters[1])
+    &&(!sql.includes('id > ?')||r.id>parameters[parameters.length-1]))
+    .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,500);
+  }
   const clauses=sql.slice(sql.indexOf('WHERE'),sql.indexOf('GROUP BY')).match(/(project_id|currency|occurred_at|created_at)\s*(>=|<=|=)\s*\?/g)??[];
   for(const r of rows){
    if(!clauses.every((c,i)=>{const [key,op]=c.split(/\s+/);const v=r[key as keyof typeof r];const p=parameters[i];return op==='='?v===p:op==='>='?v>=p:v<=p;}))continue;
@@ -41,7 +47,8 @@ function harness(rows=readings,monthly=false) {
 it('reconstructs only money both occurred and known as of the decision',async()=>{
  const h=harness(),a=await h.readTarget(h.goal,new Date('2026-12-24T23:00:00.000Z'));
  expect(a.achievedCents).toBe(300);expect(a.remainingCents).toBe(700);expect(a.achieved).toBe(false);
- expect(h.sql()).toMatch(/occurred_at <= \?/);expect(h.sql()).toMatch(/created_at <= \?/);
+ expect(h.sql()).toMatch(/SELECT id, kind, amount_cents, occurred_at, created_at/);expect(h.sql()).toMatch(/ORDER BY id ASC LIMIT 500/);
+ expect(h.sql()).not.toMatch(/occurred_at <=|created_at <=/);
  const b=await h.readTarget(h.goal,new Date('2026-12-25T23:00:00.000Z'));
  expect(b.achievedCents).toBe(700);expect(b.remainingCents).toBe(300);expect(b.achieved).toBe(false);
  const c=await h.readTarget(h.goal,new Date('2026-12-26T00:00:00.000Z'));
@@ -55,4 +62,37 @@ it('a future settlement cannot activate proof or meet the target early',async()=
 it('other current ledger totals retain existing optional unbounded semantics',async()=>{
  const h=harness();const r=await h.totalsByKind({projectId:'p',currency:'USD',since:'2026-12-21T00:00:00.000Z'});
  expect(r.CUSTOMER_PAYMENT).toBe(1900);expect(h.sql()).not.toMatch(/created_at <=/);
+});
+
+it('legacy offset refund cannot disappear at the decision boundary',async()=>{
+ const h=harness([row('paid','CUSTOMER_PAYMENT',1000,'2026-12-24T00:00:00.000Z'),
+  row('refund','REFUND',250,'2026-12-25T05:00:00+08:00','2026-12-24T22:00:00+00:00')]);
+ const r=await h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'));
+ expect(r.achievedCents).toBe(750);expect(r.achieved).toBe(false);
+});
+it('invalid legacy occurrence or recording date refuses the snapshot rather than dropping a liability',async()=>{
+ for(const [occurred,recorded] of [['2026-02-30T10:00:00Z','2026-12-24T21:00:00Z'],
+  ['unknown','2026-12-24T21:00:00Z'],['2026-12-24T21:00:00Z','not-known']]){
+  const h=harness([row('paid','CUSTOMER_PAYMENT',1000,'2026-12-24T00:00:00.000Z'),row('refund','REFUND',250,occurred,recorded)]);
+  await expect(h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'))).rejects.toThrow(/timestamp|occurrence/i);
+ }
+});
+
+it('exact scoped pagination preserves a legacy adverse row beyond first 500, and delayed unknown occurrence stays unknown until receipt',async()=>{
+ const many=Array.from({length:501},(_,i)=>row('p'+String(i).padStart(4,'0'),'CUSTOMER_PAYMENT',1,'2026-12-24T08:00:00Z'));
+ const h=harness([...many,row('z-refund','REFUND',100,'2026-12-25T00:30:00+03:00','2026-12-24T22:00:00Z'),
+  row('zz-late','REFUND',900,'unknown','2026-12-25T12:00:00Z')]);
+ const r=await h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'));
+ expect(r.achievedCents).toBe(401);expect(h.sql()).toMatch(/id > \?/);
+ await expect(h.readTarget(h.goal,new Date('2026-12-25T13:00:00Z'))).rejects.toThrow(/occurrence timestamp/);
+});
+
+it('known corrupt or overflowing amount must not become a zero refund or imprecise cash',async()=>{
+ for(const amount of [null,-1,1.25,Number.MAX_SAFE_INTEGER+1]){
+  const h=harness([row('paid','CUSTOMER_PAYMENT',1000,'2026-12-24T00:00:00Z'),row('bad','REFUND',amount as any,'2026-12-24T12:00:00Z')]);
+  await expect(h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'))).rejects.toThrow(/amount|safe integer/);
+ }
+ const h=harness([row('a','CUSTOMER_PAYMENT',Number.MAX_SAFE_INTEGER,'2026-12-24T12:00:00Z'),
+  row('b','CUSTOMER_PAYMENT',1,'2026-12-24T13:00:00Z')]);
+ await expect(h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'))).rejects.toThrow(/safe integer/);
 });
