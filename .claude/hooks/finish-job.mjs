@@ -2398,9 +2398,13 @@ export function cli(argv) {
     // The same claims `trial continue` groups under the assignment: the origin's own, and a lease session's that say
     // they continued it.
     const sessions = new Set(mine.leases.map((x) => x.session));
-    const claim = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
+    const newest = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
       .filter((c) => c && (c.sessionId === mine.origin || (sessions.has(c.sessionId) && c.continuation?.origin === mine.origin)) && typeof c.claimedAt === 'string' && Array.isArray(c.requirements))
-      .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0] ?? mine.checkpoint;
+      .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0];
+    // The lease identifies the checkpoint selected by trial continue, even if an older claim exists.
+    const selected = mine.leases.at(-1)?.checkpointId;
+    if (selected && mine.checkpoint?.id !== selected) return fail('the leased checkpoint is no longer available.');
+    const claim = selected ? mine.checkpoint : newest ?? mine.checkpoint;
     if (!claim) return fail(`no claim of ${mine.origin} on ${ref}.`);
     if (l?.continuation) return fail(`this ledger is already the continuation of ${l.continuation.origin}.`);
     if (isOpen(l)) {

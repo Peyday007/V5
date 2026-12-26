@@ -332,9 +332,19 @@ export interface Continuation {
   origin: string;
   checkpoint?: AssignmentCheckpoint;
   cancelled?: boolean;
-  leases: { session: string; at: string; until: string }[];
+  leases: { session: string; at: string; until: string; checkpointId?: string }[];
 }
 const contPath = (origin: string) => `continuations/${origin}.json`;
+
+/** New owner intent is unfinished even when an older claim was accepted; a heartbeat is not new intent. */
+export function checkpointSupersedesClaim(checkpoint: AssignmentCheckpoint, claim?: ClaimRecord): boolean {
+  if (!claim) return true;
+  if (!(Date.parse(checkpoint.at) >= Date.parse(claim.claimedAt))) return false;
+  const ownerWords = (owner: ClaimRecord['owner']) => owner.map(({ text }) => text);
+  const requirements = (rows: ClaimRecord['requirements']) => rows.map(({ id, text, source }) => [id, text, source]);
+  return JSON.stringify(ownerWords(checkpoint.owner)) !== JSON.stringify(ownerWords(claim.owner))
+    || JSON.stringify(requirements(checkpoint.requirements)) !== JSON.stringify(requirements(claim.requirements));
+}
 
 function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], git: Parameters<typeof claimFrom>[2] | null, at: string): boolean {
   const origin = typeof l.continuation?.origin === 'string' ? l.continuation.origin : l.sessionId;
@@ -356,7 +366,7 @@ function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], g
       branch: workingBranch ? git.branch : record.checkpoint?.branch ?? null,
       headSha: workingBranch ? git.head : record.checkpoint?.headSha ?? null,
     };
-    const lease = { session: l.sessionId, at: holder?.at ?? at, until: new Date(Date.parse(at) + CONTINUATION_LEASE_MS).toISOString() };
+    const lease = { ...holder, session: l.sessionId, at: holder?.at ?? at, until: new Date(Date.parse(at) + CONTINUATION_LEASE_MS).toISOString() };
     const leases = holder ? [...record.leases.slice(0, -1), lease] : [lease];
     return `${JSON.stringify({ ...record, leases, checkpoint, cancelled }, null, 2)}\n`;
   });
@@ -387,7 +397,8 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
   const out: Unfinished[] = [];
   for (const record of conts) {
     const checkpoint = record.checkpoint;
-    if (!checkpoint || record.cancelled || groups.has(record.origin)) continue;
+    const newest = [...(groups.get(record.origin) ?? [])].sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0];
+    if (!checkpoint || record.cancelled || !checkpointSupersedesClaim(checkpoint, newest?.c)) continue;
     const lease = record.leases.at(-1);
     const live = lease && Date.parse(lease.until) > nowMs ? lease : null;
     out.push({
@@ -399,6 +410,7 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     const record = conts.find((k) => k.origin === origin);
     if (record?.cancelled) continue;
     const newest = [...xs].sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0]!;
+    if (record?.checkpoint && checkpointSupersedesClaim(record.checkpoint, newest.c)) continue;
     if (!newest.v || RESOLVED.has(newest.v.word)) continue;
     // The window opens at the rejection, not at the claim: a verdict formed hours after its claim (63517c4b-…-1708,
     // claimed 2026-12-03T20:15Z, rejected 12-04T07:29Z) otherwise left its session no window at all.
@@ -415,18 +427,20 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
 }
 
 /** Take (or renew) the lease on an assignment. Two sessions cannot both find it free: the write is compare-and-set. */
-export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string): Continuation | null {
+export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string, checkpointId?: string): Continuation | null {
   let taken: Continuation | null = null;
-  s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
+  const written = s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
     const k: Continuation = cur ? JSON.parse(cur) : { origin, leases: [] };
     const last = k.leases.at(-1);
     // A live lease blocks, unless it is the one the caller saw ended by its holder's claim (still the last one).
     if (k.cancelled) return null;
     if (last && Date.parse(last.until) > nowMs && last.session !== session && last.session !== endedBy) return null;
-    taken = { ...k, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString() }] };
+    if (checkpointId && k.checkpoint?.id !== checkpointId) return null;
+    taken = { ...k, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString(), ...(checkpointId ? { checkpointId } : {}) }] };
     return `${JSON.stringify(taken, null, 2)}\n`;
   });
-  return taken;
+  // The compare-and-set callback may run again after a losing push. Only a landed update owns the lease.
+  return written ? taken : null;
 }
 
 function flag(argv: string[], name: string): string | undefined {
@@ -600,7 +614,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
       return { code: 1, out: 'refused: a continuation starts from the scheduled prompt\'s untouched ledger (this session\'s ledger is missing, closed, already worked on, or an owner\'s own assignment)' };
     }
     let lease: Continuation | null;
-    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
+    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy, u.verdict === 'INTERRUPTED' ? u.claimId : undefined); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
     if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
     const c = u.verdict === 'INTERRUPTED' ? lease.checkpoint! : need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);

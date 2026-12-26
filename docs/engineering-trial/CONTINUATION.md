@@ -16,7 +16,7 @@ On a carrier launched with `ENGINEERING_TRIAL_CHECKPOINTS=1`, the finish hook ch
 owner words, requirement IDs and branch revision on its continuation record. The same
 compare-and-set write renews its lease. If the lease expires before any terminal claim,
 the scheduled carrier can take the same assignment and rebuild the ledger from that
-checkpoint. The checkpoint cannot enter the judge queue. The next terminal claim goes
+checkpoint. A newer checkpoint whose owner words or requirement IDs/text/source differ from an older claim also remains unfinished; an unchanged heartbeat does not reopen accepted work. The takeover lease identifies the selected checkpoint so the hook does not restore an older claim. The checkpoint cannot enter the judge queue. The next terminal claim goes
 through ordinary independent verification. A resumed session must inspect saved branch
 and GitHub evidence before repeating work. Any changes that existed only in a lost worktree
 remain unavailable. The records branch is public in V5. Enable checkpointing only
