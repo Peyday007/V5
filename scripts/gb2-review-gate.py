@@ -7,6 +7,7 @@ the credential-bearing process, no raw page/response in public artifacts.
 Only the canonical production workflow creates/consumes the private receipt. The independently approved Codex account has no identity/token inside the GB2 container.
 """
 import argparse
+import base64
 import collections
 import hashlib
 import json
@@ -35,6 +36,9 @@ MIN_READY = 6
 MAX_CANDIDATES = 36
 BATCH_CANDIDATES = 12
 MAX_BODY_BYTES = 40 * 1024 * 1024
+QUOTE_WORDS = 4
+QUOTE_HASH_BYTES = 16
+MAX_QUOTE_INDEX_BYTES = 32 * 1024 * 1024
 KEYS = ('candidate','kind','phrase','decision_target','url','text_sha256')
 DECISIONS = ('ANSWERS_QUESTION','CONTRADICTS_ASSUMPTION','INSUFFICIENT')
 SYSTEM = """You are the independent, adversarial commercial evidence reviewer,
@@ -172,7 +176,7 @@ def verify_batch(items, response, source_bodies=None):
             body=(source_bodies or {}).get((item.get('url'),item.get('text_sha256')))
             spans=[body] if body is not None else item['excerpts']
             if not 4<=len(quote.split())<=25 or not any(quote in flat(e) for e in spans):
-                raise GateError('independent quote not present as an exact bounded source span')
+                raise GateError('independent quote not present as an exact bounded source span; packet_id='+row['id'])
         if row['id'] in expected and row['decision']!=expected[row['id']]:
             raise GateError('independent reviewer failed commercial negative/positive calibration')
         results[row['id']]=row
@@ -194,14 +198,52 @@ def public_item(item):
     return {**{k:v for k,v in item.items() if k!='excerpts'},
             'excerpt_sha256':[digest(flat(e)) for e in item['excerpts']]}
 
+def quote_window_index(body, source_sha):
+    """Ordered opaque commitments, not source excerpts. The protected gate
+    still verifies the entire exact quote against the original body."""
+    words=flat(body).split()
+    prefix=bytes.fromhex(source_sha)
+    return b''.join(hashlib.sha256(prefix+' '.join(words[i:i+QUOTE_WORDS]).encode()).digest()[:QUOTE_HASH_BYTES]
+                    for i in range(max(0,len(words)-QUOTE_WORDS+1)))
+
+
+def quote_matches_index(request,item,quote):
+    """Independent reviewer can check a read-source quote before posting.
+    This is a transport diagnostic only, never an authorization or admission."""
+    words=flat(quote).split()
+    if not QUOTE_WORDS<=len(words)<=25:return False
+    h=item.get('text_sha256')
+    if not isinstance(h,str) or not re.fullmatch(r'[a-f0-9]{64}',h):return False
+    encoded=request.get('quote_window_indexes',{}).get(h)
+    if not isinstance(encoded,str):return False
+    try:raw=base64.b64decode(encoded,validate=True)
+    except (ValueError,TypeError):return False
+    if len(raw)%QUOTE_HASH_BYTES or len(raw)>MAX_QUOTE_INDEX_BYTES:return False
+    needle=quote_window_index(quote,h)
+    pos=raw.find(needle)
+    while pos>=0 and pos%QUOTE_HASH_BYTES:pos=raw.find(needle,pos+1)
+    return pos>=0
+
+
 def review_request(bundle,ctx,issued_at):
     batches=build_batches(bundle)
     if not batches:raise GateError('no exact decision-target packets')
+    public_batches=[[*[public_item(x) for x in items],*with_controls([])] for items in batches]
+    needed={x['text_sha256'] for items in batches for x in items}
+    indexes={}
+    total_bytes=0
+    for page in bundle.get('pages',[]):
+        h=page['text_sha256']
+        if h not in needed or h in indexes:continue
+        raw=quote_window_index(page['text'],h)
+        total_bytes+=len(raw)
+        if total_bytes>MAX_QUOTE_INDEX_BYTES:raise GateError('quote-check index exceeds bounded public artifact size; reduce the CPU focus batch')
+        indexes[h]=base64.b64encode(raw).decode('ascii')
     return {'protocol':REQUEST_PROTOCOL,'context':ctx,'bundle_fingerprint':fingerprint(bundle),
             'ledger_fingerprint':bundle['ledger_fingerprint'],'issued_at':issued_at,
             'instructions':SYSTEM,'review_issue':f'https://github.com/{REVIEW_REPO}/issues/{REVIEW_ISSUE}',
             'response_protocol':REVIEW_PROTOCOL,
-            'batches':[[*[public_item(x) for x in items],*with_controls([])] for items in batches]}
+            'batches':public_batches, 'quote_window_indexes':indexes}
 
 def validate_request(bundle,request,ctx):
     if not isinstance(request,dict) or not isinstance(request.get('issued_at'),str):
@@ -268,6 +310,77 @@ def assert_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
     if expected!=receipt:raise GateError('private receipt differs from actual authenticated comment')
     return validate_receipt(bundle,receipt,ctx)
 
+NATIVE_PREPARE_PIN = 'a225a7c7784fa7084650105fb1a9371d221d5b0d'
+
+
+def require_native_prepare_context():
+    context()
+    if os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch':
+        raise GateError('native free prepare requires explicit protected prepare dispatch')
+    event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+    inputs=event.get('inputs',{})
+    if (inputs.get('mode') != 'prepare' or inputs.get('focus_file','') != ''
+        or inputs.get('v4_ref') != NATIVE_PREPARE_PIN):
+        raise GateError('native free prepare requires exact reviewed nonfocused V4 pin')
+
+
+def require_native_only_bundle(bundle):
+    """Refuse a broad fallback before asking the independent reviewer."""
+    if bundle.get('native_only') is not True or 'focus' in bundle:
+        raise GateError('native CPU review requires decisive-only transport')
+    candidates=bundle.get('candidates',[])
+    tasks={r.get('candidate'):r for r in bundle.get('native_decisive_source_tasks',[])}
+    if not candidates or len({c.get('name') for c in candidates})!=len(candidates):
+        raise GateError('missing or duplicate native candidate scope')
+    for c in candidates:
+        native=c.get('native_decisive_task',{})
+        declaration=tasks.get(c.get('name'),{})
+        if (not native.get('task_id') or native['task_id']!=declaration.get('task_id')
+                or len(c.get('queries',[]))!=1 or c.get('price_page') is not None):
+            raise GateError('ordinary query or guide escaped native-only scope')
+    names={c['name'] for c in candidates}
+    if any(not q.get('candidates') or set(q['candidates'])-names for q in bundle.get('queries',[])):
+        raise GateError('ordinary candidate escaped native-only scope')
+    batches=build_batches(bundle)
+    if not batches:
+        raise GateError('no exact scoped native decision packets; preserve acquisition hold')
+    # The non-scoped transport lane does not claim semantic decision evidence.
+    scoped={c['name'] for c in candidates if c['native_decisive_task'].get('scope_status')=='EXACT_RETAINED_FRAME_HYPOTHESIS'}
+    constraints={c['name'] for c in candidates
+                 if c['native_decisive_task'].get('scope_status')=='RETAINED_CONSTRAINT_CONTEXT_HYPOTHESIS'
+                 and tasks[c['name']].get('status')=='RETAINED_DIRECT_TRANSPORT'
+                 and c['queries'][0].get('decision_target')=='dimension_legality'}
+    if any(r['candidate'] not in scoped and not (r['candidate'] in constraints and r['decision_target']=='dimension_legality')
+           for batch in batches for r in batch):
+        raise GateError('review packet lacks native retained transaction scope')
+
+
+def assert_native_prepare_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
+    # Re-list bounded matching comments even if the saved original still
+    # exists: a competing exact-request receipt is an ambiguity, not consent.
+    validate_request(bundle,request,ctx)
+    listed=wait_review(request,token,wait_seconds=0,fetch=fetch)
+    cid=(receipt.get('reviewer_identity') or {}).get('id')
+    if type(cid) is not int or cid<=0:
+        raise GateError('missing authenticated independent reviewer')
+    record=fetch(f'/repos/{REVIEW_REPO}/issues/comments/{cid}',token)
+    got=comment_response(record,request)
+    if not got or got != listed:
+        raise GateError('independent receipt edited, missing, stale, ambiguous or unauthenticated')
+    body,identity=got
+    expected=external_receipt(bundle,request,body,identity,ctx)
+    if expected!=receipt:
+        raise GateError('private receipt differs from actual authenticated comment')
+    return validate_receipt(bundle,receipt,ctx,enforce_minimum=False)
+
+
+def native_prepare_summary(bundle,receipt,admitted,count):
+    value=summary(bundle,receipt,admitted,count)
+    value.update(authority='PROTECTED_AUTHENTICATED_NATIVE_CPU_PREPARE_ONLY_NOT_QUALIFICATION_OR_RENTAL',
+                 gate_mode='NATIVE_CPU_PREPARE_ONLY',rental_authorized=False,paid_ready=0)
+    return value
+
+
 def context():
     if os.environ.get('GITHUB_REF')!='refs/heads/production' or not os.environ.get('GITHUB_RUN_ID') or not os.environ.get('GITHUB_RUN_ATTEMPT') or not re.fullmatch(r'[a-f0-9]{40}',os.environ.get('GITHUB_SHA','')):
         raise GateError('must execute inside canonical protected V5 workflow')
@@ -310,7 +423,7 @@ def summary(bundle,receipt,admitted,count):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=('export','review','assert'))
+    parser.add_argument('action',choices=('export','review','assert','review-prepare','assert-prepare'))
     parser.add_argument('--bundle',required=True,type=Path)
     parser.add_argument('--request',required=True,type=Path)
     parser.add_argument('--receipt',type=Path)
@@ -318,7 +431,13 @@ def main():
     args=parser.parse_args()
     try:
         ctx=context()
+        free_only=args.action in ('review-prepare','assert-prepare')
+        if free_only:
+            require_native_prepare_context()
+            if not args.summary:raise GateError('native free prepare requires separate summary')
         bundle=load_bundle(args.bundle)
+        if free_only or bundle.get('native_only') is True:
+            require_native_only_bundle(bundle)
         if args.action=='export':
             request=review_request(bundle,ctx,now())
             args.request.parent.mkdir(parents=True,exist_ok=True)
@@ -329,7 +448,7 @@ def main():
         request=json.loads(args.request.read_text())
         validate_request(bundle,request,ctx)
         token=os.environ.get('GITHUB_TOKEN','').strip()
-        if args.action=='review':
+        if args.action in ('review','review-prepare'):
             body,identity=wait_review(request,token)
             receipt=external_receipt(bundle,request,body,identity,ctx)
             admitted,count=validate_receipt(bundle,receipt,ctx,enforce_minimum=False)
@@ -337,11 +456,14 @@ def main():
             with args.receipt.open('x') as out:json.dump(receipt,out)
         else:
             receipt=json.loads(args.receipt.read_text())
-            admitted,count=assert_authenticated(bundle,request,receipt,ctx,token)
-        result=summary(bundle,receipt,admitted,count)
+            if free_only:
+                admitted,count=assert_native_prepare_authenticated(bundle,request,receipt,ctx,token)
+            else:
+                admitted,count=assert_authenticated(bundle,request,receipt,ctx,token)
+        result=(native_prepare_summary if free_only else summary)(bundle,receipt,admitted,count)
         if args.summary:args.summary.write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps({'protocol':PROTOCOL,'decision_ready_candidates':count,'ledger_fingerprint':bundle['ledger_fingerprint']}))
-        if count<MIN_READY:raise GateError('insufficient independently reviewed decision-ready candidates; no rental')
+        if not free_only and count<MIN_READY:raise GateError('insufficient independently reviewed decision-ready candidates; no rental')
     except (ValueError,TypeError,AttributeError,KeyError,OSError) as e:
         print('GB2 independent preflight failed; no rental. '+ (str(e) if isinstance(e,GateError) else type(e).__name__))
         raise SystemExit(1) from None
