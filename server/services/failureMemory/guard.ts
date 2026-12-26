@@ -134,7 +134,7 @@ export async function executionFindingState(operation: string): Promise<{ open: 
     `SELECT MAX(CASE WHEN kind = 'INVESTIGATION' THEN last_at END) AS investigated,
             MAX(CASE WHEN kind = 'RESUMED' THEN last_at END) AS resumed,
             MAX(CASE WHEN kind = 'REPAIRED' THEN last_at END) AS repaired,
-            MAX(CASE WHEN kind = 'VERIFIED' THEN last_at END) AS verified
+            MAX(CASE WHEN kind = 'VERIFIED' AND work_ref IS NULL THEN last_at END) AS verified
        FROM failure_events WHERE operation = ? AND goal_id IS NULL`,
     [operation],
   );
