@@ -38,7 +38,7 @@ import { auditMatrixVerdict } from '../server/services/research/auditEligibility
 import { reopenProjection } from '../server/services/audit/integrityReaudit.ts';
 import { binForOrchestration } from '../server/repos/bins.ts';
 import { listCoverage, listRequirements } from '../server/repos/reconciliation.ts';
-import { CLAIMABLE_SQL, listWorkItemsForOrchestration, queueNow } from '../server/repos/workQueue.ts';
+import { CLAIMABLE_SQL, STANDING_REPLACEMENT_EXHAUSTION_SQL, listWorkItemsForOrchestration, queueNow } from '../server/repos/workQueue.ts';
 import { listAttempts, operationsForWorkItems } from '../server/repos/idempotency.ts';
 import { objectExists, objectSize, readObject, storageKeyOf } from '../server/services/storage.ts';
 import { getStorage, initStorage } from '../server/services/storage/index.ts';
@@ -87,11 +87,14 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
     id: string; live: number; total: number | string; live_total: number | string; generation: number;
     item_heartbeat: string | null; item_expires: string | null;
     disposition: string; queue_ready: number; created_at: string; available_at: string;
+    fragment_id: string | null; attempt_count: number; max_attempts: number; failure_category: string | null;
+    prior_exhaustion: number;
     lease_generation: number | null; worker_id: string | null; claimed_at: string | null; last_heartbeat_at: string | null;
     heartbeat_count: number | null; expires_at: string | null; ended_at: string | null; outcome: string | null;
   }>(
     `WITH producers AS (
-       SELECT id, project_id, created_at, updated_at, available_at, lease_generation AS generation,
+       SELECT id, project_id, orchestration_id, work_type, fragment_id, attempt_count, max_attempts, failure_category,
+              created_at, updated_at, available_at, lease_generation AS generation,
               heartbeat_at AS item_heartbeat, lease_expires_at AS item_expires,
               CASE WHEN state IN ('QUEUED', 'LEASED') THEN 1 ELSE 0 END AS live,
               COUNT(*) OVER () AS total,
@@ -105,13 +108,16 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
         ORDER BY live DESC, updated_at DESC, id DESC
         LIMIT ?
      )
-     SELECT w.*, l.lease_generation, l.worker_id, l.claimed_at, l.last_heartbeat_at,
-            l.heartbeat_count, l.expires_at, l.ended_at, l.outcome
-       FROM producers w LEFT JOIN work_leases l
-         ON l.id = (SELECT q.id FROM work_leases q WHERE q.work_item_id = w.id AND q.project_id = w.project_id
+     SELECT replacement.*, l.lease_generation, l.worker_id, l.claimed_at, l.last_heartbeat_at,
+            l.heartbeat_count, l.expires_at, l.ended_at, l.outcome,
+            CASE WHEN replacement.live = 1 AND ${STANDING_REPLACEMENT_EXHAUSTION_SQL}
+                 THEN 1 ELSE 0 END AS prior_exhaustion
+       FROM producers replacement LEFT JOIN work_leases l
+         ON l.id = (SELECT q.id FROM work_leases q
+                     WHERE q.work_item_id = replacement.id AND q.project_id = replacement.project_id
                      ORDER BY q.lease_generation DESC LIMIT 1)
-        AND l.project_id = w.project_id
-      ORDER BY w.live DESC, w.updated_at DESC, w.id DESC`,
+        AND l.project_id = replacement.project_id
+      ORDER BY replacement.live DESC, replacement.updated_at DESC, replacement.id DESC`,
     [sampledAt, sampledAt, sampledAt, sampledAt, packet.projectId, packet.id, 8],
   );
   if (rows.length === 0) return;
@@ -121,6 +127,11 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
   for (const row of rows) {
     console.log(`      producer queue ${row.id} ${row.disposition} · queue ready ${row.queue_ready ? 'yes' : 'no'}` +
       ` · created ${row.created_at} · available ${row.available_at}`);
+    console.log(`        fragment ${row.fragment_id ?? '—'} · attempts ${row.attempt_count}/${row.max_attempts}` +
+      ` · failure category ${row.failure_category ?? '—'}`);
+    if (row.live) {
+      console.log(`        same-fragment prior exhausted producer ${row.prior_exhaustion ? 'yes' : 'no'}`);
+    }
     console.log(`      producer lease ${row.id} item generation ${row.generation}` +
       ` · item heartbeat ${row.item_heartbeat ?? '—'} expires ${row.item_expires ?? '—'}`);
     console.log(row.lease_generation !== null
@@ -135,32 +146,44 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
 async function reportStandingAuthority(packet: ResearchOrchestration): Promise<void> {
   if (packet.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return;
   const link = await getDb().get<{
-    mission_id: string; goal_id: string | null; reservation_id: string | null; state: string | null; expires_at: string | null;
+    mission_id: string; mission_state: string; goal_id: string | null;
+    reservation_id: string | null; hold_kind: string | null; state: string | null;
+    expires_at: string | null; hold_matches_mission: number;
+    round_id: string | null; round_state: string | null; purpose: string | null;
+    node_id: string | null; bucket_id: string | null; opportunity_id: string | null; cash_mode_id: string | null;
   }>(
-    `SELECT m.id AS mission_id, m.goal_id, h.id AS reservation_id, h.state, h.expires_at
+    `SELECT m.id AS mission_id, m.state AS mission_state, m.goal_id,
+            h.id AS reservation_id, h.kind AS hold_kind, h.state, h.expires_at,
+            CASE WHEN h.idempotency_key = m.idempotency_key THEN 1 ELSE 0 END AS hold_matches_mission,
+            r.id AS round_id, r.state AS round_state, r.purpose, r.node_id, r.bucket_id, r.opportunity_id, r.cash_mode_id
        FROM russell_missions m
+       LEFT JOIN industry_rounds r ON r.candidate_id = m.candidate_id AND r.project_id = m.project_id
        LEFT JOIN russell_budget_reservations h ON h.id = m.reservation_id AND h.goal_id = m.goal_id
-         AND h.kind = 'MISSION' AND h.idempotency_key = m.idempotency_key
       WHERE m.orchestration_id = ? AND m.project_id = ? AND m.layer_id = ?
       ORDER BY m.created_at, m.rowid LIMIT 1`,
     [packet.id, packet.projectId, packet.layerId],
   );
   const checkedAt = authorityNow();
   const grant = link?.goal_id ? await getActiveSystemCommercialDiscoveryGrant(packet.projectId) : null;
-  console.log(`  standing mission ${link?.mission_id ?? '—'}`);
+  console.log(`  standing mission ${link?.mission_id ?? '—'} ${link?.mission_state ?? ''}`);
+  console.log(`  standing round   ${link?.round_id ?? '—'} ${link?.round_state ?? ''} ${link?.purpose ?? ''}` +
+    ` · node ${link?.node_id ?? '—'} · bucket ${link?.bucket_id ?? '—'}` +
+    ` · opportunity ${link?.opportunity_id ?? '—'} · cash mode ${link?.cash_mode_id ?? '—'}`);
   console.log(`  standing grant  ${link?.goal_id ?? '—'}   active for mission ${link?.goal_id ? (grant?.id === link.goal_id ? 'yes' : 'no') : '—'}`);
   if (!link?.reservation_id || !link.expires_at) {
     console.log('  mission hold    —');
     return;
   }
-  const held = link.state === 'HELD' && link.expires_at > checkedAt;
-  console.log(`  mission hold    ${link.reservation_id}   ${link.state}   expires ${link.expires_at}   held and unexpired ${held ? 'yes' : 'no'}`);
+  const held = link.hold_kind === 'MISSION' && link.state === 'HELD' && link.expires_at > checkedAt;
+  console.log(`  mission hold    ${link.reservation_id} ${link.hold_kind} ${link.state} · expires ${link.expires_at}` +
+    ` · held and unexpired ${held ? 'yes' : 'no'} · matching mission key ${link.hold_matches_mission ? 'yes' : 'no'}`);
+  if (link.hold_kind !== 'MISSION' || !link.hold_matches_mission) return;
   const recovery = await readStandingVerificationRecovery(packet.id);
   if (!recovery) {
-    console.log('  standing recovery selector   exact packet does not match');
+    console.log('  standing verifier recovery selector   exact packet does not match');
     return;
   }
-  console.log(`  standing recovery selector   verifier ${recovery.workId} fragment ${recovery.fragmentId}` +
+  console.log(`  standing verifier recovery selector   verifier ${recovery.workId} fragment ${recovery.fragmentId}` +
     `   selected next ${recovery.selectedNext ? 'yes' : 'no'}   stalled hold ${recovery.stalledHold ? 'yes' : 'no'}`);
   const prior = recovery.priorResearchWorkerIds;
   console.log(`  prior research lease workers   ${prior.length === 3 ? 'first 3: ' : ''}${prior.join(', ') || 'none'}`);

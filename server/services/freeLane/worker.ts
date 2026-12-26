@@ -36,7 +36,7 @@ import { findingTakesQualifier, isStructuralFinding } from '../../domain/industr
 import { isBrainProject } from '../../domain/binPurpose.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { createWorker, getWorkerByName, grantMembership, listMembershipsForPrincipal } from '../../repos/identity.ts';
-import { CLAIMABLE_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
+import { CLAIMABLE_SQL, STANDING_REPLACEMENT_EXHAUSTION_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
 import { getMissionByOrchestration } from '../../repos/russellMissions.ts';
 import { completeUnleasedBin, getBin, recordBinEvent } from '../../repos/bins.ts';
 import { itemMeters, utf8Bytes, type ItemUsage } from './itemMeter.ts';
@@ -4035,14 +4035,7 @@ async function claimStandingBootstrap(askPacket: (packet: string, replacementId?
            AND replacement.orchestration_id = m.orchestration_id AND replacement.project_id = r.project_id
            AND replacement.work_type = 'RESEARCH_FRAGMENT' AND replacement.state = 'QUEUED'
            AND replacement.available_at <= ? AND replacement.attempt_count < replacement.max_attempts
-           AND EXISTS (
-             SELECT 1 FROM work_items spent
-              WHERE spent.orchestration_id = replacement.orchestration_id AND spent.project_id = replacement.project_id
-                AND spent.fragment_id = replacement.fragment_id AND spent.work_type = replacement.work_type
-                AND spent.created_at <= replacement.created_at
-                AND spent.state = 'FAILED' AND spent.failure_category = 'ATTEMPTS_EXHAUSTED'
-                AND spent.attempt_count >= spent.max_attempts
-           )
+           AND ${STANDING_REPLACEMENT_EXHAUSTION_SQL}
         WHERE r.project_id = ? AND r.state = 'OPEN'
           AND ((r.purpose = 'BOOTSTRAP' AND r.node_id IS NULL AND r.bucket_id IS NULL)
             OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))

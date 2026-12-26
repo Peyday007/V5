@@ -532,6 +532,16 @@ export const CLAIMABLE_SQL = `( (state = 'QUEUED' AND available_at <= ?)
        OR (state = 'LEASED' AND lease_expires_at <= ?) )
       AND attempt_count < max_attempts`;
 
+/** Whether the `replacement` row continues an exhausted producer on the same fragment. */
+export const STANDING_REPLACEMENT_EXHAUSTION_SQL = `EXISTS (
+  SELECT 1 FROM work_items spent
+   WHERE spent.orchestration_id = replacement.orchestration_id AND spent.project_id = replacement.project_id
+     AND spent.fragment_id = replacement.fragment_id AND spent.work_type = replacement.work_type
+     AND spent.created_at <= replacement.created_at
+     AND spent.state = 'FAILED' AND spent.failure_category = 'ATTEMPTS_EXHAUSTED'
+     AND spent.attempt_count >= spent.max_attempts
+)`;
+
 /** Any prior fragment lease counts, even a refunded one. Only static SQL references are accepted here. */
 export function researchProducerLeaseSql(fragment: '?' | 'work_items.fragment_id'): string {
   return `SELECT 1 FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
