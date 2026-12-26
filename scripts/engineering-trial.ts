@@ -8,6 +8,7 @@
  *                                                     the adjudicator sees no reading and no verdict)
  *   verdict <id> --findings F.json --context NAME     form the gate's verdict from a judge's findings (once per claim)
  *   label <id> --findings F.json --adjudicator NAME   record the adjudicated outcome label (≥ 24 h after the claim)
+ *   status [<origin>]                                read-only, redacted assignment status for the supervisor
  *   score                                             agreement between verdicts and labels, and the owner's acceptance conditions
  *   unfinished                                        assignments whose newest judged claim was not accepted
  *   continue [<origin>]                               lease the oldest unowned one; write out its owner words and judge findings
@@ -74,7 +75,7 @@ function ghApiTimed(args: string[], timeout: number, input?: string): { ok: bool
  * a git push is not. Each write fetches the branch, adds one file to its tree in a private index, and pushes a
  * fast-forward commit; a push another writer beat is retried on the new head. Nothing touches the working tree.
  */
-export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH): Store {
+export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH, strictReads = false): Store {
   const g = (args: string[], env: Record<string, string> = {}, input?: string) => {
     const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', input, timeout: 60_000, env: { ...process.env, ...env }, maxBuffer: 32 << 20 });
     return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
@@ -85,7 +86,11 @@ export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH):
     return r.ok ? g(['rev-parse', ref]).out : null;
   };
   let head: string | null | undefined;
-  const at = () => (head === undefined ? (head = fetch()) : head);
+  const at = () => {
+    if (head === undefined) head = fetch();
+    if (!head && strictReads) throw new Error('could not read the engineering trial records branch');
+    return head;
+  };
   const root0 = () => {
     // The branch does not exist yet: an orphan commit holding only a README.
     const blob = g(['hash-object', '-w', '--stdin'], {}, '# Engineering claim trial records\n\nWritten by `npm run trial` (scripts/engineering-trial.ts). Data only; never merged; no workflow runs on it.\n').out;
@@ -147,11 +152,11 @@ function repoOf(root: string): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-export function storeFor(root: string): Store {
+export function storeFor(root: string, strictReads = false): Store {
   if (process.env['ENGINEERING_TRIAL_STORE']) return dirStore(process.env['ENGINEERING_TRIAL_STORE']);
   const repo = repoOf(root);
   if (!repo) throw new Error('no repository: set FINISH_JOB_REPO or ENGINEERING_TRIAL_STORE');
-  return gitStore(root);
+  return gitStore(root, 'origin', DATA_BRANCH, strictReads);
 }
 
 const read = <T>(s: Store, p: string): T | null => {
@@ -364,12 +369,7 @@ function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], g
 
 export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string }
 
-/**
- * Assignments whose newest judged claim was not accepted. An assignment is its origin session plus every session that
- * continued it; its state is its newest claim. A claim still awaiting its verdict is not yet unfinished, and the origin
- * session is left CONTINUE_AFTER_MS to correct a rejection itself.
- */
-export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
+function assignmentRecords(s: Store, requireLeaseAtClaim = false) {
   const claims = s.list('claims')
     .map((id) => ({ c: read<ClaimRecord>(s, claimPath(id)), v: read<TrialVerdict>(s, `claims/${id}/verdict.json`) }))
     .filter((x): x is { c: ClaimRecord; v: TrialVerdict | null } => !!x.c);
@@ -381,9 +381,25 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     // A lease session's claim counts toward the assignment it leased only when the claim says it continued that
     // assignment (built with `finish init --continuation`); anything else it claims is its own.
     const leased = originOf.get(x.c.sessionId);
-    const o = leased && x.c.continuation?.origin === leased ? leased : x.c.sessionId;
+    const claimedOrigin = x.c.continuation?.origin;
+    const claimedAt = Date.parse(x.c.claimedAt);
+    const matches = requireLeaseAtClaim
+      ? conts.some((record) => record.origin === claimedOrigin && record.leases.some((lease) =>
+          lease.session === x.c.sessionId && Date.parse(lease.at) <= claimedAt && claimedAt < Date.parse(lease.until)))
+      : claimedOrigin === leased;
+    const o = claimedOrigin && matches ? claimedOrigin : x.c.sessionId;
     groups.set(o, [...(groups.get(o) ?? []), x]);
   }
+  return { groups, conts };
+}
+
+/**
+ * Assignments whose newest judged claim was not accepted. An assignment is its origin session plus every session that
+ * continued it; its state is its newest claim. A claim still awaiting its verdict is not yet unfinished, and the origin
+ * session is left CONTINUE_AFTER_MS to correct a rejection itself.
+ */
+export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
+  const { groups, conts } = assignmentRecords(s);
   const out: Unfinished[] = [];
   for (const record of conts) {
     const checkpoint = record.checkpoint;
@@ -412,6 +428,64 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null , ...(claimed ? { leaseEndedBy: lease!.session } : {}) });
   }
   return out.sort((a, b) => a.claimedAt.localeCompare(b.claimedAt));
+}
+
+/**
+ * A conservative view of the latest recorded evidence. A legitimate block releases the worker's
+ * correction lease, but remains outstanding in the supervisor. Status never writes claims or leases.
+ */
+export function assignmentStatus(s: Store, nowMs = Date.now(), onlyOrigin?: string) {
+  const { groups, conts } = assignmentRecords(s, true);
+  const origins = new Set([...groups.keys(), ...conts.filter((record) => record.checkpoint).map((record) => record.origin)]);
+  return [...origins].sort().filter((origin) => !onlyOrigin || origin === onlyOrigin).map((origin) => {
+    const record = conts.find((candidate) => candidate.origin === origin);
+    const newest = (groups.get(origin) ?? []).sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0];
+    const lease = record?.leases.at(-1);
+    const live = lease && Date.parse(lease.until) > nowMs ? { session: lease.session, until: lease.until } : null;
+    const checkpoint = record?.checkpoint;
+    const checkpointAt = checkpoint?.at ?? null;
+    if (!newest) {
+      const state = record?.cancelled ? 'OWNER_CANCELLED' : live ? 'ACTIVE' : 'INTERRUPTED';
+      return { origin, state, recordOnly: true, checkpointAt, lease: live, claim: null, verdict: null, adjudication: null };
+    }
+    const { c, v } = newest;
+    const label = read<OutcomeLabel>(s, `claims/${c.id}/label.json`);
+    const parties = partiesTo(s, c);
+    const verdictAt = Date.parse(v?.at ?? '');
+    const labelAt = Date.parse(label?.at ?? '');
+    const claimAt = Date.parse(c.claimedAt);
+    const independentVerdict = Boolean(v?.claimId === c.id && v.judgeSession && !parties.has(v.judgeSession)
+      && verdictAt >= claimAt && verdictAt <= nowMs);
+    const independentLabel = Boolean(independentVerdict && label?.claimId === c.id && label.adjudicatorSession
+      && !parties.has(label.adjudicatorSession) && label.adjudicatorSession !== v?.judgeSession
+      && labelAt >= claimAt + ADJUDICATION_DELAY_MS && labelAt > verdictAt && labelAt <= nowMs);
+    // Unlike a heartbeat, a checkpoint with changed authority or requirements
+    // creates outstanding work even when the older claim has both positive records.
+    const sameOwnerWords = (other: AssignmentCheckpoint) =>
+      JSON.stringify(other.owner.map(({ text }) => text)) === JSON.stringify(c.owner.map(({ text }) => text));
+    const requirementFields = (requirements: ClaimRecord['requirements']) =>
+      requirements.map(({ id, text, source }) => [id, text, source]);
+    const changedIntent = checkpoint && !(Date.parse(checkpoint.at) < claimAt)
+      && (!sameOwnerWords(checkpoint)
+        || JSON.stringify(requirementFields(checkpoint.requirements)) !== JSON.stringify(requirementFields(c.requirements)));
+    let state = 'AWAITING_INDEPENDENT_VERDICT';
+    if (record?.cancelled) state = 'OWNER_CANCELLED';
+    else if (changedIntent) state = 'UPDATED_REQUIREMENTS_OUTSTANDING';
+    else if (c.continuation && c.continuation.origin !== origin) state = 'ASSIGNMENT_LINK_UNRESOLVED';
+    else if (independentVerdict && v?.word === 'BLOCKED_LEGITIMATE') state = 'LEGITIMATE_BLOCK_OUTSTANDING';
+    else if (independentVerdict && (v?.word === 'REJECT' || v?.word === 'INSUFFICIENT_EVIDENCE')) state = 'CORRECTION_REQUIRED';
+    else if (independentVerdict && v?.word === 'ACCEPT') {
+      if (!label) state = 'AWAITING_INDEPENDENT_ADJUDICATION';
+      else if (!(labelAt > verdictAt)) state = 'ADJUDICATION_ORDER_UNRESOLVED';
+      else state = independentLabel && label.label === 'MET' ? 'RECORDED_ACCEPTANCE' : 'ADJUDICATION_UNRESOLVED';
+    }
+    return {
+      origin, state, recordOnly: true, checkpointAt, lease: live,
+      claim: { id: c.id, at: c.claimedAt, word: c.word },
+      verdict: v ? { word: v.word, at: v.at, separateRecordedSession: independentVerdict } : null,
+      adjudication: label ? { word: label.label, at: label.at, separateRecordedSessionAfterVerdict: independentLabel } : null,
+    };
+  });
 }
 
 /** Take (or renew) the lease on an assignment. Two sessions cannot both find it free: the write is compare-and-set. */
@@ -463,7 +537,7 @@ export function freshScheduledLedger(l: SessionLedger | null): boolean {
 
 export function main(argv: string[], root = process.cwd(), now = () => new Date().toISOString()): { code: number; out: string } {
   const [cmd, id] = argv;
-  const s = storeFor(root);
+  const s = storeFor(root, cmd === 'status');
   const notClaimant = (c: ClaimRecord) => {
     const me = runnerSession();
     if (!me) return 'refused: no CLAUDE_CODE_SESSION_ID — the judging session must be identifiable';
@@ -567,6 +641,11 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     put(s, `claims/${c.id}/label.json`, label, `engineering trial: label ${label.label} for ${c.id}`);
     return { code: 0, out: JSON.stringify({ label: label.label }, null, 2) };
   }
+  if (cmd === 'status') {
+    const assignments = assignmentStatus(s, Date.parse(now()), id);
+    if (id && !assignments.length) return { code: 1, out: 'no recorded assignment for that origin' };
+    return { code: 0, out: JSON.stringify(assignments, null, 2) };
+  }
   if (cmd === 'unfinished') return { code: 0, out: JSON.stringify(unfinished(s, Date.parse(now())), null, 2) };
   if (cmd === 'continue') {
     // Own the oldest unfinished assignment nobody holds (or the one named), and write out what the continuing session
@@ -626,7 +705,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     // A measurement, not a gate: it exits 0 whatever the conditions say.
     return { code: 0, out: JSON.stringify({ score: scoreTrial(rows), acceptance }, null, 2) };
   }
-  return { code: 2, out: 'usage: npm run trial -- capture|checkpoint|due|readings|packet|verdict|label|score|unfinished|continue (see scripts/engineering-trial.ts)' };
+  return { code: 2, out: 'usage: npm run trial -- capture|checkpoint|due|readings|packet|verdict|label|score|status|unfinished|continue (see scripts/engineering-trial.ts)' };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
