@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCEPTANCE, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
-import { claimFrom, dirStore, due, gitStore, main, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
+import { claimFrom, dirStore, due, gitStore, main, takeLease, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
 const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
@@ -486,6 +486,44 @@ describe('the CLI over a store', () => {
     expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z'))).toEqual([]);
   });
 
+  it('does not return a stale lease when the compare-and-set retry loses to another worker', () => {
+    const data = dirStore(store);
+    const at = '2026-12-03T17:00:00.000Z';
+    const winner = { origin: 'race-origin', leases: [{ session: 'winner', at, until: '2026-12-03T23:00:00.000Z' }] };
+    const raced = { ...data, update: (_path: string, _message: string, next: (current: string | null) => string | null) => {
+      expect(next(null)).not.toBeNull(); // first candidate is beaten to the push
+      expect(next(JSON.stringify(winner))).toBeNull(); // retry sees the winning holder
+      return false;
+    } };
+    expect(takeLease(raced, winner.origin, 'loser', Date.parse(at), at)).toBeNull();
+  });
+
+  it('resumes newer owner intent despite an older accepted claim, never a mere heartbeat', () => {
+    const origin = 'new-owner-intent';
+    const old = claim({ id: 'accepted-claim', sessionId: origin });
+    const data = dirStore(store);
+    data.put(`claims/${old.id}/claim.json`, JSON.stringify(old), 'accepted fixture');
+    data.put(`claims/${old.id}/verdict.json`, JSON.stringify({ word: 'ACCEPT' }), 'accepted verdict');
+    const start = '2026-12-03T10:30:00.000Z', later = '2026-12-03T17:00:00.000Z';
+    const ledger = { sessionId: origin, status: 'ACTIVE', owner: old.owner, requirements: old.requirements };
+    as(origin);
+    const checkpoint = (l: object) => main(['checkpoint', '--ledger', file('new-intent.json', l)], work, () => start);
+    expect(checkpoint(ledger).code).toBe(0);
+    expect(unfinished(data, Date.parse(later))).toEqual([]);
+    const changed = { ...ledger, owner: [...old.owner, { at: start, text: 'Additional owner requirement.' }] };
+    expect(checkpoint(changed).code).toBe(0);
+    expect(unfinished(data, Date.parse(later))).toMatchObject([{ origin, verdict: 'INTERRUPTED', leasedBy: null }]);
+    as('next-owner-carrier');
+    fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+    fs.writeFileSync(path.join(work, '.claude/finish-job/next-owner-carrier.json'), JSON.stringify({
+      status: 'ACTIVE', ownerDigests: ['d'], requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [] }],
+    }));
+    const took = JSON.parse(main(['continue', origin], work, () => later).out);
+    expect(took).toMatchObject({ origin, claimId: `${origin}-checkpoint`, verdict: 'INTERRUPTED' });
+    expect(fs.readFileSync(took.ownerWords, 'utf8')).toContain('Additional owner requirement.');
+    expect(JSON.parse(data.get(`continuations/${origin}.json`)!).leases.at(-1).checkpointId).toBe(took.claimId);
+  });
+
   it('resumes an interrupted assignment from its checkpoint and fences the prior writer', () => {
     const ledger = {
       sessionId: 'unfinished-origin',
@@ -777,6 +815,44 @@ describe('the records branch is written through git, never through GitHub\'s wri
     expect(sh('git status --porcelain && git rev-parse --abbrev-ref HEAD', a).stdout.trim()).toBe('work');
     expect(sh('git ls-tree -r --name-only refs/trial/engineering-trial-records', a).stdout).toContain('README.md');
   }, 60_000);
+});
+
+describe('the continuation hook selects the checkpoint named by the lease', () => {
+  it('rebuilds newer intent from the real Git carrier instead of the older accepted claim', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-checkpoint-hook-'));
+    try {
+      const remote = path.join(dir, 'remote.git'), work = path.join(dir, 'work');
+      fs.mkdirSync(work);
+      const env = { ...process.env, FINISH_JOB_ROOT: work, CLAUDE_CODE_SESSION_ID: 'carrier', FINISH_JOB_STOP_DRIVER: 'codex', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+      const git = (...args: string[]) => expect(spawnSync('git', args, { cwd: work, env, encoding: 'utf8' }).status).toBe(0);
+      git('init', '--bare', remote);
+      git('init', '-b', 'production');
+      git('remote', 'add', 'origin', remote);
+      git('commit', '--allow-empty', '-m', 'fixture');
+      const records = gitStore(work);
+      const at = Date.now();
+      const old = claim({ id: 'older-claim', sessionId: 'origin', claimedAt: new Date(at - 10000).toISOString() });
+      records.put(`claims/${old.id}/claim.json`, JSON.stringify(old), 'older fixture');
+      records.put(`claims/${old.id}/verdict.json`, JSON.stringify({ word: 'ACCEPT' }), 'older verdict');
+      const checkpoint = {
+        id: 'origin-checkpoint', at: new Date(at - 5000).toISOString(),
+        owner: [{ at: new Date(at - 5000).toISOString(), text: 'New instruction' }],
+        requirements: [{ id: 'R1', text: 'New instruction', source: 'owner updated' }],
+      };
+      records.put('continuations/origin.json', JSON.stringify({
+        origin: 'origin', checkpoint, leases: [{ session: 'carrier', at: new Date(at - 1000).toISOString(),
+          until: new Date(at + 3600000).toISOString(), checkpointId: checkpoint.id }],
+      }), 'leased checkpoint');
+      const hook = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
+      const result = spawnSync(process.execPath, [hook, 'init', '--continuation'], { cwd: work, env, encoding: 'utf8' });
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      const ledger = JSON.parse(fs.readFileSync(path.join(work, '.claude/finish-job/carrier.json'), 'utf8'));
+      expect(ledger.continuation.claimId).toBe(checkpoint.id);
+      expect(ledger.requirements).toMatchObject([{ id: 'R1', text: 'New instruction' }]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('the finish hook records each distinct DONE claim, without changing the check', () => {
