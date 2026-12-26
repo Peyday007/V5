@@ -524,6 +524,61 @@ describe('the CLI over a store', () => {
     expect(unfinished(dirStore(store), Date.parse(takeover))).toEqual([]);
   });
 
+  it('exposes redacted current assignment status without treating a legitimate block as resolved', () => {
+    const origin = 'status-origin';
+    const recordedAt = '2026-12-03T10:00:00.000Z';
+    const verdictAt = '2026-12-03T11:00:00.000Z';
+    const labelAt = '2026-12-04T11:00:00.000Z';
+    const now = () => '2026-12-05T15:00:00.000Z';
+    const put = (id: string, name: string, contents: object) => {
+      fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
+      fs.writeFileSync(path.join(store, 'claims', id, name), JSON.stringify(contents));
+    };
+    const status = () => {
+      const result = main(['status', origin], work, now);
+      expect(result.code).toBe(0);
+      expect(result.out).not.toContain('private instruction');
+      return JSON.parse(result.out)[0];
+    };
+    const recordClaim = (id: string, date = recordedAt) => put(id, 'claim.json', {
+      ...claim(), id, owner: [{ at: recordedAt, text: 'private instruction' }], sessionId: origin, claimedAt: date,
+    });
+    const claimId = `${origin}-first`;
+    recordClaim(claimId);
+    expect(status()).toMatchObject({ state: 'AWAITING_INDEPENDENT_VERDICT' });
+
+    const verdict = (word: string, judgeSession = 'independent-judge') => put(claimId, 'verdict.json', {
+      claimId, word, judgeSession, at: verdictAt,
+    });
+    const label = (word: string, adjudicatorSession = 'independent-adjudicator') => put(claimId, 'label.json', {
+      claimId, label: word, adjudicatorSession, at: labelAt,
+    });
+    verdict('BLOCKED_LEGITIMATE');
+    label('BLOCKED_LEGITIMATE');
+    expect(status()).toMatchObject({
+      state: 'LEGITIMATE_BLOCK_OUTSTANDING',
+      verdict: { word: 'BLOCKED_LEGITIMATE', independent: true },
+      adjudication: { word: 'BLOCKED_LEGITIMATE', independentAfterVerdict: true },
+    });
+    verdict('REJECT');
+    expect(status()).toMatchObject({ state: 'CORRECTION_REQUIRED' });
+    verdict('ACCEPT', origin);
+    expect(status()).toMatchObject({ state: 'AWAITING_INDEPENDENT_VERDICT' });
+    verdict('ACCEPT');
+    label('MET', 'independent-judge');
+    expect(status()).toMatchObject({ state: 'AWAITING_INDEPENDENT_ADJUDICATION' });
+    label('NOT_MET');
+    expect(status()).toMatchObject({ state: 'ADJUDICATION_UNRESOLVED' });
+    label('MET');
+    expect(status()).toMatchObject({ state: 'VERIFIED_RESOLUTION' });
+
+    const newestClaim = `${origin}-newest`;
+    recordClaim(newestClaim, '2026-12-05T12:00:00.000Z');
+    expect(status()).toMatchObject({
+      state: 'AWAITING_INDEPENDENT_VERDICT', claim: { id: newestClaim }, verdict: null, adjudication: null,
+    });
+  });
+
   it('a continuer\'s claim ends its lease: the next fresh session takes over once that claim is judged unaccepted', () => {
     const put = (id: string, sid: string, at: string, word: string, extra: object = {}) => {
       fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });

@@ -33,6 +33,12 @@ claim on it: `due` routes those as `PARTY_TO_THE_ASSIGNMENT`.
 The assignment stays unfinished until a claim made by any session working on it is accepted. Each continuing
 session's own claims are recorded and judged the same way, so a takeover does not end the loop.
 
+A supervisor can run `npm run trial -- status [origin]` to read the newest claim, verdict, and
+adjudication without printing owner messages or findings. The view keeps an independently
+judged legitimate block outstanding. It shows verified resolution only when the latest
+claim was accepted and a different independent session later adjudicated it as MET.
+This view does not change the carrier's lease intake, trial evaluation, or approval rules.
+
 ## Each run, in order
 
 The existing scheduled task starts a fresh session in environment V1 every six hours.
