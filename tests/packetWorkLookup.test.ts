@@ -234,12 +234,12 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports the exact standing packet hold
     expect(live).toContain(`updated     ${packet.updatedAt}`);
     expect(live).toContain(`standing mission ${mission.id}`);
     expect(live).toContain(`standing grant  ${grant.grantId}   active for mission yes`);
-    expect(live).toContain(`mission hold    ${reservation.id}   HELD   expires ${reservation.expiresAt}   held and unexpired yes`);
+    expect(live).toContain(`mission hold    ${reservation.id} MISSION HELD · expires ${reservation.expiresAt} · held and unexpired yes · matching mission key yes`);
 
     const expiredAt = '2000-01-01T00:00:00.000Z';
     await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [expiredAt, reservation.id]);
     const expired = report(packet.id);
-    expect(expired).toContain(`mission hold    ${reservation.id}   HELD   expires ${expiredAt}   held and unexpired no`);
+    expect(expired).toContain(`mission hold    ${reservation.id} MISSION HELD · expires ${expiredAt} · held and unexpired no · matching mission key yes`);
     expect(await getReservation(reservation.id)).toEqual({ ...reservation, expiresAt: expiredAt });
     expect(await getOrchestration(packet.id)).toEqual(packet);
 
