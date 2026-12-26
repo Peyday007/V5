@@ -246,7 +246,9 @@ class GateTests(unittest.TestCase):
 
     def test_exact_successor_replays_authenticated_original_before_transport(self):
         text=(Path(__file__).parents[1]/'.github/workflows/gb2-research.yml').read_text()
-        auth=text.split('      - name: Authenticate exact original native free run',1)[1].split('      - name: CPU evidence preparation',1)[0]
+        auth=text.split('      - name: Authenticate exact original native free run',1)[1].split('      - name: Consume authenticated original native work',1)[0]
+        intake=text.split('      - name: Consume authenticated original native work',1)[1].split('      - name: Persist exact hash-only original work receipt',1)[0]
+        persist=text.split('      - name: Persist exact hash-only original work receipt',1)[1].split('      - name: CPU evidence preparation',1)[0]
         cpu=text.split('      - name: CPU evidence preparation',1)[1].split('      - name: Export bounded unscoped',1)[0]
         self.assertIn("inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == '"+gate.NATIVE_REPLAY_PIN+"'",auth)
         self.assertIn('GITHUB_TOKEN:',auth)
@@ -256,10 +258,27 @@ class GateTests(unittest.TestCase):
         self.assertIn('test "$id" = 17868948686',text)
         self.assertNotIn('GITHUB_TOKEN',cpu)
         self.assertIn('docker run --rm --network none',cpu)
-        self.assertIn('--expect-effective-fingerprint 8c30ec3573e16aca5205cf7759ca48d0bce9eaab2bc0800151a9cea8ec410228',cpu)
-        self.assertIn('--positive-work-out /native-inputs/replayed/positive-work.json',cpu)
-        self.assertLess(cpu.index('native_public_replay_runner.py'),cpu.index('python3 research_preflight.py'))
-        self.assertIn('ledger_args=(--state /native-inputs/replayed/ledger.json)',cpu)
+        self.assertIn('--expect-effective-fingerprint 8c30ec3573e16aca5205cf7759ca48d0bce9eaab2bc0800151a9cea8ec410228',intake)
+        self.assertIn('--positive-work-out /native-inputs/replayed/positive-work.json',intake)
+        self.assertLess(intake.index('native_public_replay_runner.py'),intake.index('native_positive_consumer.py'))
+        self.assertLess(text.index('      - name: Persist exact hash-only original work receipt'),text.index('python3 research_preflight.py'))
+        self.assertIn('ledger_args=(--state /native-inputs/replayed/state-after-intake.json)',cpu)
+        self.assertNotIn('ledger_args=(--state /native-inputs/replayed/ledger.json)',cpu)
+        exact="inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == '"+gate.NATIVE_REPLAY_PIN+"'"
+        for step in (intake,persist):
+            self.assertIn(exact,step)
+            self.assertNotIn('GITHUB_TOKEN',step)
+            self.assertNotIn('RUNPOD_API_KEY',step)
+        self.assertIn('--receipt /native-inputs/replayed/positive-consumption-receipt.json',intake)
+        self.assertIn('0b23b8c3d097e8a54aa03eb49abd439b67ca9f401a395b1d615cb6e12a32a819',intake)
+        self.assertIn('0b23b8c3d097e8a54aa03eb49abd439b67ca9f401a395b1d615cb6e12a32a819',cpu)
+        self.assertIn('path: ${{ runner.temp }}/gb2/out/native-positive-consumption-summary.json',persist)
+        self.assertIn('name: gb2-native-positive-consumption-${{ github.run_attempt }}',persist)
+        self.assertIn('if-no-files-found: error',persist)
+        self.assertIn('retention-days: 90',persist)
+        self.assertNotIn('private-intake.json',persist)
+        self.assertNotIn('positive-work.json',persist)
+        self.assertNotIn('state-after-intake.json',persist)
         self.assertIn('native_args=(--native-only --effective-ledger-output /native-inputs/ledger.json)',cpu)
         self.assertNotIn('gb2-native-origin',text[text.index('      - name: Every receipt'):])
 

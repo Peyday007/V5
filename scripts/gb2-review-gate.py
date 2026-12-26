@@ -311,7 +311,7 @@ def assert_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
     return validate_receipt(bundle,receipt,ctx)
 
 NATIVE_PREPARE_PIN = 'a225a7c7784fa7084650105fb1a9371d221d5b0d'
-NATIVE_REPLAY_PIN = 'ebd9adc22034295da05296bf907d000cc1979e53'
+NATIVE_REPLAY_PIN = '2b9f039332f5e99ca3665d89ff21cbcc25e14a50'
 NATIVE_PREPARE_PINS = (NATIVE_PREPARE_PIN, NATIVE_REPLAY_PIN)
 
 
