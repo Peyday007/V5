@@ -42,7 +42,7 @@ describe('correlated Closeout packet observation', () => {
   const packet = 'orc_packet';
   const key = createHash('sha256').update(`closeout-packet-v1\n${revision}\n${packet}\n`).digest('hex');
 
-  function runReport(env: Record<string, string> = {}) {
+  function runReport(env: NodeJS.ProcessEnv = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'closeout-observer-'));
     try {
       writeFileSync(join(dir, 'fly.toml'), 'app = "brain-fixture"\n');
