@@ -542,6 +542,12 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(judgeStep).not.toContain('--github-only');
     expect(judgeStep).not.toContain('--openai-only');
     expect(judgeStep.split(claudeVerdict)).toHaveLength(2);
+    expect(judgeStep).toContain('[ "$rc" -eq 75 ] || exit "$rc"');
+    expect(judgeStep.match(/run_claude correction /g)).toHaveLength(1);
+    expect(judgeStep.match(/--claude-verdict --claude-evidence-correction/g)).toHaveLength(1);
+    expect(judgeStep).toContain('local work="$work_root/$1" brief="$2" rc');
+    expect(judgeStep).toContain('--system-prompt-file "$brief"');
+    expect(judgeStep).toContain('< "$GITHUB_WORKSPACE/case/claude-input.json"');
     const localBackend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
     const launcher = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
     expect(launcher).toContain('env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope');
@@ -742,6 +748,62 @@ describe('normal judge CLI failure paths keep safe evidence and their original e
       expect(() => run('--claude-input')).toThrow();
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
+  it('offers one evidence correction for a missing-path refusal without leaking the rejected response or offering an approval', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const dir = fixture();
+    const secret = 'fake-jude-oauth-123456';
+    const env = { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: secret };
+    const run = (...flags: string[]) => spawnSync(process.execPath, ['trusted/scripts/merge-judge-openai.mjs', ...flags], { cwd: dir, env, encoding: 'utf8' });
+    const result = (value: unknown) => fs.writeFileSync(path.join(dir, 'case/claude-result.json'), JSON.stringify(value));
+    const value = (finding: unknown) => ({ subtype: 'success', is_error: false,
+      structured_output: { verdict: 'REQUEST_CHANGES', summary: 'Rejected model text must stay private', findings: [finding] } });
+    const filename = 'config/settings.json';
+    const correct = { severity: 'blocking', rule: 1, file: filename, line: 2, evidenceKind: 'MISSING_PATH',
+      evidenceExcerpt: null, problem: 'Rule 1: requirement missing.', fix: 'Implement the requested configuration change.' };
+    try {
+      fs.writeFileSync(path.join(dir, 'case/pr.json'), JSON.stringify({ body: 'Original change\nAlso update config/settings.json to add the required setting.' }));
+      const input = run('--claude-input');
+      expect(input.status).toBe(0);
+      result(value({ ...correct, line: 1 }));
+      const failed = run('--claude-verdict');
+      expect(failed.status).toBe(75);
+      expect(failed.stdout).toBe('');
+      const brief = fs.readFileSync(path.join(dir, 'case/claude-correction-brief.md'), 'utf8');
+      const original = fs.readFileSync(path.join(dir, 'trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md'), 'utf8');
+      expect(brief.startsWith(original)).toBe(true);
+      const suffix = brief.slice(original.length);
+      expect(suffix).toContain('REQUEST_PATH_MISMATCH');
+      expect(suffix).toContain('exact PR body line');
+      for (const text of [filename, 'Rejected model text must stay private', secret, 'Also update']) expect(suffix).not.toContain(text);
+      expect(run('--claude-input').stdout).toBe(input.stdout);
+      const receipt = () => fs.readFileSync(path.join(dir, 'case/judge-diagnostics.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+      expect(receipt()[0]).toMatchObject({ backend: 'claude', kind: 'UNSUPPORTED_CASE_EVIDENCE', evidenceReason: 'REQUEST_PATH_MISMATCH' });
+      // Missing/unsupported evidence cannot be converted into approval, even by a valid empty APPROVE.
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: 'ok', findings: [] } });
+      const dropped = run('--claude-verdict', '--claude-evidence-correction');
+      expect(dropped.status).toBe(1);
+      expect(dropped.stdout).toBe('');
+      // A second invalid rejection terminates without suggesting a third inference.
+      result(value({ ...correct, line: 1 }));
+      const invalid = run('--claude-verdict', '--claude-evidence-correction');
+      expect(invalid.status).toBe(1);
+      expect(invalid.stdout).toBe('');
+      // An independently supported correction passes the original gate.
+      result(value(correct));
+      const repaired = run('--claude-verdict', '--claude-evidence-correction');
+      expect(repaired.status).toBe(0);
+      expect(JSON.parse(repaired.stdout).verdict).toBe('REQUEST_CHANGES');
+      // Malformed/credential outputs do not enter an evidence retry.
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: secret, findings: [] } });
+      expect(run('--claude-verdict').status).toBe(1);
+      fs.writeFileSync(path.join(dir, 'case/claude-result.json'), secret);
+      expect(run('--claude-verdict').status).toBe(1);
+      expect(receipt().at(-1)).toMatchObject({ backend: 'claude', kind: 'MALFORMED_JSON' });
+      expect(JSON.stringify(receipt())).not.toContain(secret);
+      expect(JSON.stringify(receipt())).not.toContain('Rejected model text must stay private');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('tags a canonical CLI review and the normal sweep consumes that exact policy', async () => {
     const { execFileSync } = await import('node:child_process');
     const dir = fixture();
