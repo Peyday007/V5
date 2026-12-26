@@ -26,7 +26,7 @@ import {
   type FailureReport,
   type Investigation,
 } from '../../domain/failureMemory.ts';
-import { noteCheck, priorInvestigations, recordCoalesced, recordFailureEvent } from '../../repos/failureMemory.ts';
+import { noteCheck, priorInvestigations, recordCoalesced, recordFailureEvent, recordFailureEventOnce } from '../../repos/failureMemory.ts';
 
 export interface GuardContext {
   cycle: Cycle;
@@ -191,14 +191,26 @@ export async function afterExecutionRepairDelivered(candidate: { id: string; wea
   if (!operation) return null;
   try {
     const { getDb } = await import('../../db/database.ts');
-    const done = await getDb().get<{ id: string }>(`SELECT id FROM failure_events WHERE kind = 'REPAIRED' AND work_ref = ?`, [candidate.id]);
-    if (done) return { resumed: false, detail: 'already recorded' };
-    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'ENGINEERING', entryPoint: 'RECOVERY', operation, failureCode: `EXECUTION:${operation}`, workRef: candidate.id, evidenceRef: candidate.deliveredRef, detail: `engineering delivered ${candidate.deliveredRef ?? '(no ref)'} at ${candidate.deliveredAt ?? 'unknown'} for ${candidate.weaknessKey}` });
+    const events = await getDb().all<{ kind: string }>(
+      `SELECT kind FROM failure_events WHERE operation = ? AND work_ref = ?
+        AND kind IN ('REPAIRED', 'RESUMED', 'VERIFIED', 'REOPENED')`,
+      [operation, candidate.id],
+    );
+    if (events.some((event) => event.kind !== 'REPAIRED')) return { resumed: false, detail: 'handoff already settled' };
+    const base = { cycle: 'ENGINEERING' as const, entryPoint: 'RECOVERY', operation, failureCode: `EXECUTION:${operation}`, workRef: candidate.id };
+    if (!events.length) {
+      await recordFailureEventOnce(`execution-repair:${candidate.id}`, {
+        ...base, kind: 'REPAIRED', evidenceRef: candidate.deliveredRef,
+        detail: `engineering delivered ${candidate.deliveredRef ?? '(no ref)'} at ${candidate.deliveredAt ?? 'unknown'} for ${candidate.weaknessKey}`,
+      });
+    }
+    // Delivery alone leaves a pending handoff. A busy dispatcher or interrupted pass can be tried at the next
+    // improvement tick. The existing per-generation dispatch claims fence its side effects across those attempts.
     const { dispatchTickIfIdle } = await import('../dispatch/loop.ts');
-    const ran = await dispatchTickIfIdle({});
-    const detail = ran ? 'a dispatch pass ran after the repair' : 'the dispatch loop was already running a pass';
-    await recordFailureEvent({ kind: 'RESUMED', cycle: 'ENGINEERING', entryPoint: 'RECOVERY', operation, failureCode: `EXECUTION:${operation}`, workRef: candidate.id, detail });
-    return { resumed: true, detail };
+    if (!(await dispatchTickIfIdle({}))) return { resumed: false, detail: 'waiting for the dispatch loop to become idle' };
+    const detail = 'a dispatch pass ran after the repair';
+    const resumed = await recordFailureEventOnce(`execution-resume:${candidate.id}`, { ...base, kind: 'RESUMED', detail });
+    return { resumed, detail };
   } catch (error) {
     warn(`resuming ${operation} after ${candidate.id}`, error);
     return null;
