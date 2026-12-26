@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, encodeReviewEvidence, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, reviewRequestLineLocators, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
+import { carriesSecret, claudeEvidenceCorrectionGuidance, encodeReviewEvidence, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, reviewRequestLineLocators, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -10,6 +10,7 @@ const githubOnly = process.argv.includes('--github-only');
 const openaiOnly = process.argv.includes('--openai-only');
 const claudeInput = process.argv.includes('--claude-input');
 const claudeVerdict = process.argv.includes('--claude-verdict');
+const claudeEvidenceCorrection = process.argv.includes('--claude-evidence-correction');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
 const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
 const localModel = 'qwen2.5-coder-7b';
@@ -218,11 +219,31 @@ if (process.argv.includes('--check-local-scope')) {
 } else if (claudeVerdict) {
   try {
     const result = JSON.parse(readFileSync('case/claude-result.json', 'utf8'));
-    if (result.is_error !== false || result.subtype !== 'success' || !result.structured_output) throw new Error();
+    if (result?.is_error !== false || result.subtype !== 'success' || !result.structured_output) {
+      throw new Error('Claude returned no complete verdict.');
+    }
     const verdict = validateCaseVerdict(verdictFrom(JSON.stringify(result.structured_output)));
+    // A repairable first refusal implies a blocking finding or rejection intent. The second
+    // attempt may substantiate it, but cannot erase it to turn an unavailable judgment into approval.
+    if (claudeEvidenceCorrection && verdict.verdict !== 'REQUEST_CHANGES') {
+      throw Object.assign(new Error('Evidence correction did not support the prior blocking finding.'), { code: 'UNSUPPORTED_RULE_FINDING' });
+    }
     process.stdout.write(JSON.stringify(verdict) + '\n');
-  } catch {
-    throw new Error('Claude did not return a usable, case-supported verdict.');
+  } catch (error) {
+    // JSON parse errors may quote model text. Classify without treating that text as metadata.
+    const { kind, evidenceReason } = error instanceof SyntaxError ? { kind: 'MALFORMED_JSON' } : judgeFailureKind(error);
+    const diagnostic = recordJudgeDiagnostic({ backend: 'claude', kind, evidenceReason });
+    const guidance = !claudeEvidenceCorrection && claudeEvidenceCorrectionGuidance(diagnostic);
+    if (guidance) {
+      // Exit 75 is a single correction invitation, not a verdict. Keep the exact original case
+      // input and canonical brief; only append fixed predicate guidance from the validator.
+      const brief = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
+      writeFileSync('case/claude-correction-brief.md', brief + guidance);
+      process.exitCode = 75;
+    } else {
+      process.exitCode = 1;
+    }
+    console.error('Claude did not return a usable, case-supported verdict.');
   }
 } else if (probe) {
   if (!modelsToken) throw new Error('The probe requires an Actions token with models: read.');
