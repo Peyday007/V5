@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCEPTANCE, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
-import { claimFrom, dirStore, due, gitStore, main, takeLease, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
+import { admitClaim, claimFrom, dirStore, due, gitStore, main, takeLease, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
 const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
@@ -736,6 +736,147 @@ describe('the records branch is written through git, never through GitHub\'s wri
     expect(sh('git status --porcelain && git rev-parse --abbrev-ref HEAD', a).stdout.trim()).toBe('work');
     expect(sh('git ls-tree -r --name-only refs/trial/engineering-trial-records', a).stdout).toContain('README.md');
   }, 60_000);
+});
+
+describe('checkpointed terminal admission and ownership failure', () => {
+  it('conditionally commits claim, readings and receipt together after an actual Git fast-forward race', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-claim-cas-'));
+    try {
+      const remote = path.join(dir, 'remote.git');
+      const git = (cwd: string, ...args: string[]) => {
+        const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git(dir, 'init', '--bare', remote);
+      const clone = (sid: string) => {
+        const work = path.join(dir, sid);
+        fs.mkdirSync(work);
+        git(work, 'init', '-b', 'production');
+        git(work, 'config', 'user.name', 'fixture');
+        git(work, 'config', 'user.email', 'fixture@example.invalid');
+        git(work, 'remote', 'add', 'origin', remote);
+        git(work, 'commit', '--allow-empty', '-m', 'fixture');
+        return work;
+      };
+      const a = clone('a'), b = clone('b'), sa = gitStore(a), sb = gitStore(b);
+      const origin = 'origin', key = 'continuations/origin.json', at = '2026-12-03T10:00:00.000Z';
+      const checkpoint = { id: 'origin-checkpoint', at, owner: claim().owner, requirements: claim().requirements };
+      const record = { origin, checkpoint, leases: [{ session: 'a', at, until: '2026-12-03T10:03:00.000Z' }] };
+      const version = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+      sa.put(key, JSON.stringify(record), 'first holder');
+      const terminal = (sid: string, time: string) => claim({
+        id: `${sid}-terminal`, sessionId: sid, claimedAt: time, continuation: { origin, claimId: checkpoint.id },
+      });
+      let callbacks = 0;
+      const raced: ReturnType<typeof gitStore> = {
+        ...sa,
+        transaction: (message, next) => sa.transaction(message, (get) => {
+          const candidate = next(get);
+          if (callbacks++ === 0) {
+            expect(candidate).not.toBeNull();
+            // The other worker acquires the eligible lease before the first candidate can push.
+            const time = '2026-12-03T10:04:00.000Z';
+            expect(takeLease(sb, origin, 'b', Date.parse(time), time, undefined, checkpoint.id, version(record))).not.toBeNull();
+          }
+          return candidate;
+        }),
+      };
+      expect(admitClaim(raced, terminal('a', at), R, null, () => at, true, version(record))).toBeNull();
+      expect(callbacks).toBe(2);
+      const live = gitStore(b), time = '2026-12-03T10:05:00.000Z';
+      expect(live.get('claims/a-terminal/claim.json')).toBeNull();
+      expect(live.get('claims/a-terminal/readings.json')).toBeNull();
+      const before = JSON.parse(live.get(key)!);
+      expect(admitClaim(live, terminal('b', time), R, null, () => time, true, version(before))).toMatchObject({ id: 'b-terminal' });
+      const fresh = gitStore(b);
+      expect(JSON.parse(fresh.get('claims/b-terminal/readings.json')!)).toEqual(R);
+      expect(JSON.parse(fresh.get(key)!).terminalClaim).toMatchObject({ id: 'b-terminal', session: 'b' });
+      expect(due(fresh, Date.parse(time), 'independent')).toMatchObject({ verdict: ['b-terminal'] });
+      // A pre-claim selection cannot now take over even if it was otherwise eligible.
+      expect(takeLease(fresh, origin, 'other', Date.parse(time), time, 'b', undefined, version(before))).toBeNull();
+      expect(admitClaim(fresh, terminal('b', time), R, null, () => '2026-12-03T17:00:00.000Z', true)).toBeNull();
+      git(a, 'remote', 'set-url', 'origin', path.join(dir, 'unavailable.git'));
+      let entered = false;
+      expect(() => gitStore(a).transaction('must not create an orphan', () => { entered = true; return { 'bad.json': 'bad' }; })).toThrow(/could not establish/);
+      expect(entered).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('refuses unknown expired ownership before mutation and recovers only on fresh verification', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-network-gate-'));
+    try {
+      const remote = path.join(dir, 'remote.git'), work = path.join(dir, 'work');
+      fs.mkdirSync(work);
+      const sid = 'network-pilot', transcript = path.join(work, 'rollout.jsonl');
+      const owner = 'Implement the fixture.\n\nVerify the expected result independently.';
+      const env: NodeJS.ProcessEnv = { ...process.env, FINISH_JOB_ROOT: work, FINISH_JOB_STOP_DRIVER: 'codex',
+        FINISH_JOB_CODEX_TRANSCRIPT: transcript, CODEX_THREAD_ID: sid, FINISH_JOB_REPO: 'fixture/repo', ENGINEERING_TRIAL_OFFLINE: '1' };
+      for (const name of ['CLAUDE_CODE_SESSION_ID', 'ENGINEERING_TRIAL_STORE', 'ENGINEERING_TRIAL_CHECKPOINTS',
+        'ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT', 'ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256', 'FINISH_JOB_NOW']) delete env[name];
+      const git = (...args: string[]) => {
+        const result = spawnSync('git', args, { cwd: work, env, encoding: 'utf8' });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git('init', '--bare', remote);
+      git('init', '-b', 'production');
+      git('config', 'user.name', 'fixture'); git('config', 'user.email', 'fixture@example.invalid');
+      git('remote', 'add', 'origin', remote); git('commit', '--allow-empty', '-m', 'fixture');
+      fs.mkdirSync(path.join(work, 'scripts'));
+      fs.copyFileSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+      fs.symlinkSync(path.join(__dirname, '../server'), path.join(work, 'server'), 'dir');
+      fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'), 'dir');
+      fs.writeFileSync(transcript, [
+        { type: 'session_meta', payload: { id: sid } },
+        { type: 'event_msg', timestamp: new Date().toISOString(), payload: { type: 'user_message', message: owner } },
+      ].map((x) => JSON.stringify(x)).join('\n'));
+      const hook = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
+      const invoke = (hookEvent: string, fields: object) => spawnSync(process.execPath, [hook, 'hook'], {
+        cwd: work, env, encoding: 'utf8', input: JSON.stringify({ hook_event_name: hookEvent, session_id: sid, ...fields }), timeout: 45_000,
+      });
+      const call = (command: string) => invoke('PreToolUse', { tool_name: 'Bash', tool_input: { command } });
+      expect(invoke('UserPromptSubmit', { prompt: owner }).status).toBe(0);
+      env.ENGINEERING_TRIAL_CHECKPOINTS = '1';
+      const key = `continuations/${sid}.json`;
+      // No actual public disclosure authority = no write, even with the pilot flag.
+      expect(call('touch must-not-run').stderr).toContain('public-safe assignment authorization');
+      expect(gitStore(work).get(key)).toBeNull();
+      env.ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT = '1';
+      env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 = '0'.repeat(64);
+      expect(call('touch must-not-run').status).toBe(2);
+      expect(gitStore(work).get(key)).toBeNull();
+      env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 = createHash('sha256').update(JSON.stringify([owner])).digest('hex');
+      const ledgerFile = path.join(work, '.claude/finish-job', `${sid}.json`);
+      const expireReceipt = () => {
+        const ledger = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
+        ledger.checkpoint = { ...ledger.checkpoint, attemptedAt: new Date(Date.now() - 7 * 3600000).toISOString() };
+        fs.writeFileSync(ledgerFile, JSON.stringify(ledger));
+      };
+      expireReceipt();
+      expect(call('touch permitted').status).toBe(0);
+      const stored = gitStore(work), record = JSON.parse(stored.get(key)!);
+      record.leases.at(-1).until = new Date(Date.now() - 1000).toISOString();
+      stored.put(key, JSON.stringify(record), 'expired fixture lease');
+      expireReceipt();
+      git('remote', 'set-url', 'origin', path.join(dir, 'unavailable.git'));
+      const denied = call('touch must-not-run');
+      expect(denied.status).toBe(2);
+      expect(denied.stderr).toContain('assignment ownership is not verified');
+      expect(call('git status').status).toBe(0);
+      expect(call('git status; touch must-not-run').status).toBe(2);
+      // Legacy non-pilot behavior is unchanged.
+      env.ENGINEERING_TRIAL_CHECKPOINTS = '0';
+      expect(call('touch legacy').status).toBe(0);
+      env.ENGINEERING_TRIAL_CHECKPOINTS = '1';
+      git('remote', 'set-url', 'origin', remote);
+      expireReceipt();
+      expect(call('touch permitted').status).toBe(0);
+      expect(Date.parse(JSON.parse(gitStore(work).get(key)!).leases.at(-1).until)).toBeGreaterThan(Date.now());
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
 });
 
 describe('the continuation hook selects the checkpoint named by the lease', () => {
