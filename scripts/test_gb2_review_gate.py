@@ -209,6 +209,8 @@ class GateTests(unittest.TestCase):
             with patch.dict(os.environ,env,clear=True):
                 p.write_text(json.dumps({'inputs':valid}))
                 gate.require_native_prepare_context()
+                p.write_text(json.dumps({'inputs':dict(valid,v4_ref=gate.NATIVE_REPLAY_PIN)}))
+                gate.require_native_prepare_context()
                 for change in ({'mode':'research'},{'focus_file':'anything'},{'v4_ref':'a'*40}):
                     p.write_text(json.dumps({'inputs':dict(valid,**change)}))
                     with self.assertRaisesRegex(ValueError,'exact reviewed nonfocused'):
@@ -224,7 +226,7 @@ class GateTests(unittest.TestCase):
         self.assertIn('min_transport=6',cpu)
         self.assertIn('if [ "$NATIVE_PREPARE" = true ]; then',cpu)
         self.assertIn('min_transport=1',cpu)
-        self.assertIn("inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == '"+gate.NATIVE_PREPARE_PIN+"'",cpu)
+        self.assertIn("inputs.mode == 'prepare' && inputs.focus_file == '' && (inputs.v4_ref == '"+gate.NATIVE_PREPARE_PIN+"' || inputs.v4_ref == '"+gate.NATIVE_REPLAY_PIN+"')",cpu)
         self.assertIn('--min-prepared "$min_transport" --transport-only',cpu)
         rent=text.split('      - name: Rent the card',1)[1].split('      - name: GB2 uses it',1)[0]
         self.assertIn("steps.readiness.outcome == 'success'",rent)
@@ -241,6 +243,25 @@ class GateTests(unittest.TestCase):
         self.assertIn('NO_NATIVE_SCOPED_BODIES_HOLD',cpu)
         self.assertIn('native_scoped_association_count',cpu)
         self.assertIn('"${ledger_args[@]}"',cpu)
+
+    def test_exact_successor_replays_authenticated_original_before_transport(self):
+        text=(Path(__file__).parents[1]/'.github/workflows/gb2-research.yml').read_text()
+        auth=text.split('      - name: Authenticate exact original native free run',1)[1].split('      - name: CPU evidence preparation',1)[0]
+        cpu=text.split('      - name: CPU evidence preparation',1)[1].split('      - name: Export bounded unscoped',1)[0]
+        self.assertIn("inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == '"+gate.NATIVE_REPLAY_PIN+"'",auth)
+        self.assertIn('GITHUB_TOKEN:',auth)
+        self.assertNotIn('docker run',auth)
+        self.assertIn('--run-id 51910002967 --attempt 1',auth)
+        self.assertIn('--approved-producer-sha 70f576278ebde0ad0138f03678efbbcae5cb1e2f',auth)
+        self.assertIn('test "$id" = 17868948686',text)
+        self.assertNotIn('GITHUB_TOKEN',cpu)
+        self.assertIn('docker run --rm --network none',cpu)
+        self.assertIn('--expect-effective-fingerprint 8c30ec3573e16aca5205cf7759ca48d0bce9eaab2bc0800151a9cea8ec410228',cpu)
+        self.assertIn('--positive-work-out /native-inputs/replayed/positive-work.json',cpu)
+        self.assertLess(cpu.index('native_public_replay_runner.py'),cpu.index('python3 research_preflight.py'))
+        self.assertIn('ledger_args=(--state /native-inputs/replayed/ledger.json)',cpu)
+        self.assertIn('native_args=(--native-only --effective-ledger-output /native-inputs/ledger.json)',cpu)
+        self.assertNotIn('gb2-native-origin',text[text.index('      - name: Every receipt'):])
 
     def test_native_only_review_refuses_broad_or_unscoped_packet(self):
         b=bundle(1)

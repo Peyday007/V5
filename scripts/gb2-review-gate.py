@@ -311,6 +311,8 @@ def assert_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
     return validate_receipt(bundle,receipt,ctx)
 
 NATIVE_PREPARE_PIN = 'a225a7c7784fa7084650105fb1a9371d221d5b0d'
+NATIVE_REPLAY_PIN = 'ebd9adc22034295da05296bf907d000cc1979e53'
+NATIVE_PREPARE_PINS = (NATIVE_PREPARE_PIN, NATIVE_REPLAY_PIN)
 
 
 def require_native_prepare_context():
@@ -320,7 +322,7 @@ def require_native_prepare_context():
     event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     inputs=event.get('inputs',{})
     if (inputs.get('mode') != 'prepare' or inputs.get('focus_file','') != ''
-        or inputs.get('v4_ref') != NATIVE_PREPARE_PIN):
+        or inputs.get('v4_ref') not in NATIVE_PREPARE_PINS):
         raise GateError('native free prepare requires exact reviewed nonfocused V4 pin')
 
 
