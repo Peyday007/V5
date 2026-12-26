@@ -8,6 +8,7 @@
  * - a legitimate blocker is neither success nor avoidable failure.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -498,6 +499,24 @@ describe('the CLI over a store', () => {
     expect(takeLease(raced, winner.origin, 'loser', Date.parse(at), at)).toBeNull();
   });
 
+  it('refuses a stale claim-ended lease selection after a changed checkpoint renews that same holder', () => {
+    const data = dirStore(store), origin = 'renewed-intent';
+    const holder = 'existing-worker', at = '2026-12-03T17:00:00.000Z';
+    const old = claim({ id: 'rejected-worker-claim', sessionId: holder, claimedAt: '2026-12-03T10:00:00.000Z',
+      continuation: { origin, claimId: 'older' } });
+    data.put(`claims/${old.id}/claim.json`, JSON.stringify(old), 'older claim');
+    data.put(`claims/${old.id}/verdict.json`, JSON.stringify({ word: 'REJECT' }), 'rejected claim');
+    const rec = { origin, leases: [{ session: holder, at: '2026-12-03T09:00:00.000Z', until: '2026-12-03T15:00:00.000Z' }] };
+    data.put(`continuations/${origin}.json`, JSON.stringify(rec), 'prior lease');
+    const selected = unfinished(data, Date.parse(at))[0]!;
+    expect(selected).toMatchObject({ origin, leaseEndedBy: holder });
+    const renewed = { ...rec, leases: [{ ...rec.leases[0], until: '2026-12-03T23:00:00.000Z' }],
+      checkpoint: { id: `${origin}-checkpoint`, at, owner: [{ at, text: 'Updated owner intent' }], requirements: old.requirements } };
+    data.put(`continuations/${origin}.json`, JSON.stringify(renewed), 'new owner intent');
+    expect(takeLease(data, origin, 'other', Date.parse(at), at, selected.leaseEndedBy, undefined, selected.recordVersion)).toBeNull();
+    expect(unfinished(data, Date.parse(at))[0]).toMatchObject({ origin, leasedBy: holder, verdict: 'INTERRUPTED' });
+  });
+
   it('resumes newer owner intent despite an older accepted claim, never a mere heartbeat', () => {
     const origin = 'new-owner-intent';
     const old = claim({ id: 'accepted-claim', sessionId: origin });
@@ -521,7 +540,9 @@ describe('the CLI over a store', () => {
     const took = JSON.parse(main(['continue', origin], work, () => later).out);
     expect(took).toMatchObject({ origin, claimId: `${origin}-checkpoint`, verdict: 'INTERRUPTED' });
     expect(fs.readFileSync(took.ownerWords, 'utf8')).toContain('Additional owner requirement.');
-    expect(JSON.parse(data.get(`continuations/${origin}.json`)!).leases.at(-1).checkpointId).toBe(took.claimId);
+    const record = JSON.parse(data.get(`continuations/${origin}.json`)!);
+    expect(record.leases.at(-1)).toMatchObject({ checkpointId: took.claimId,
+      checkpointVersion: createHash('sha256').update(JSON.stringify(record.checkpoint)).digest('hex') });
   });
 
   it('resumes an interrupted assignment from its checkpoint and fences the prior writer', () => {
@@ -841,7 +862,7 @@ describe('the continuation hook selects the checkpoint named by the lease', () =
       };
       records.put('continuations/origin.json', JSON.stringify({
         origin: 'origin', checkpoint, leases: [{ session: 'carrier', at: new Date(at - 1000).toISOString(),
-          until: new Date(at + 3600000).toISOString(), checkpointId: checkpoint.id }],
+          until: new Date(at + 3600000).toISOString(), checkpointId: checkpoint.id, checkpointVersion: createHash('sha256').update(JSON.stringify(checkpoint)).digest('hex') }],
       }), 'leased checkpoint');
       const hook = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
       const result = spawnSync(process.execPath, [hook, 'init', '--continuation'], { cwd: work, env, encoding: 'utf8' });
@@ -849,6 +870,13 @@ describe('the continuation hook selects the checkpoint named by the lease', () =
       const ledger = JSON.parse(fs.readFileSync(path.join(work, '.claude/finish-job/carrier.json'), 'utf8'));
       expect(ledger.continuation.claimId).toBe(checkpoint.id);
       expect(ledger.requirements).toMatchObject([{ id: 'R1', text: 'New instruction' }]);
+      // A substituted checkpoint with the same logical ID is not the leased checkpoint version.
+      const record = JSON.parse(records.get('continuations/origin.json')!);
+      record.checkpoint.owner[0].text = 'Different instruction';
+      records.put('continuations/origin.json', JSON.stringify(record), 'changed checkpoint');
+      const stale = spawnSync(process.execPath, [hook, 'init', '--continuation'], { cwd: work, env, encoding: 'utf8' });
+      expect(stale.status).toBe(1);
+      expect(stale.stdout).toContain('leased checkpoint version is no longer available');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
