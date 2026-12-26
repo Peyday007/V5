@@ -22,7 +22,7 @@ import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
-import { advancePacket, concludeUnworkablePackets } from '../server/services/research/packetRunner.ts';
+import { advancePacket, concludeUnworkablePackets, settleStalledStandingScan } from '../server/services/research/packetRunner.ts';
 import { judgeCandidate } from '../server/services/russell/planning.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 import { resetSearchState, SEARCH_OUTAGE_FRAGMENTS, webSearch } from '../server/services/sources/discover.ts';
@@ -1729,7 +1729,11 @@ it.each(['stop', 'revoke'] as const)('blocks the next provider operation on an a
 
 it('settles an expired standing scan with a stale released producer without retrying it', async () => {
   vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
-  await freshProject();
+  const ordinary = await freshProject();
+  const ordinaryLayer = await ordinary.layerByName('Monetization Logic');
+  const addOrdinary = await ordinaryResearch(ordinary.project.id, ordinaryLayer.id);
+  const unrelated = await addOrdinary(10);
+  const { runPacketRecoveryPasses } = await import('../server/services/russell/loop.ts');
   const { closeIndustryRound, createNode, listIndustryRounds } = await import('../server/repos/industry.ts');
   const { outcomeOf, writeBack } = await import('../server/services/russell/writeback.ts');
   const { projectId } = (await provisionSystemCommercialDiscoveryAuthority())!;
@@ -1770,12 +1774,12 @@ it('settles an expired standing scan with a stale released producer without retr
   const hold = await getReservation(mission.reservationId!);
   const activeUntil = new Date(Date.now() + 3_600_000).toISOString();
   await db.run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [activeUntil, mission.reservationId]);
-  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  expect(await settleStalledStandingScan()).toBeNull();
   await db.run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [old, mission.reservationId]);
 
   const fresh = new Date().toISOString();
   await db.run('UPDATE work_items SET updated_at = ? WHERE id = ?', [fresh, producer!.id]);
-  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  expect(await settleStalledStandingScan()).toBeNull();
   await db.run('UPDATE work_items SET updated_at = ? WHERE id = ?', [old, producer!.id]);
   let passActive = true;
   const run = db.run.bind(db);
@@ -1784,22 +1788,39 @@ it('settles an expired standing scan with a stale released producer without retr
     if (sql.includes("SET state = 'CANCELLED'") && params?.includes(producer!.id) && result.changes === 1) passActive = false;
     return result;
   });
-  expect(await concludeUnworkablePackets(10, undefined, () => passActive)).toEqual([]);
+  expect(await settleStalledStandingScan(() => passActive)).toBeNull();
   cancelAtDeadline.mockRestore();
   expect(passActive).toBe(false);
   expect(await getOrchestration(orchestrationId)).toMatchObject({ status: 'RESEARCHING' });
 
   vi.stubEnv('BRAIN_GB2_STOP', '1');
-  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  expect(await settleStalledStandingScan()).toBeNull();
   expect(await getWorkItem(producer!.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
   vi.stubEnv('BRAIN_GB2_STOP', undefined);
-  expect(await concludeUnworkablePackets(10)).toEqual([{ orchestrationId, retired: 1 }]);
+  // A failure in the general exhaustion sweep must not hide the exact scan
+  // settlement. Exercise the same two-pass entry point used by Russell's tick.
+  const all = db.all.bind(db);
+  const unrelatedFailure = vi.spyOn(db, 'all').mockImplementation(async (sql, params) => {
+    if (sql.includes('SELECT DISTINCT o.id AS id') && sql.includes('w.attempt_count >= w.max_attempts')) {
+      throw new Error('fixture unrelated packet sweep failed');
+    }
+    return all(sql, params);
+  });
+  const report: Parameters<typeof runPacketRecoveryPasses>[0] = { passFailures: [], retiredPacketWork: [] };
+  try {
+    await runPacketRecoveryPasses(report, 10, () => {});
+  } finally {
+    unrelatedFailure.mockRestore();
+  }
+  expect(report.passFailures).toEqual([{ pass: 'unworkable-packets', error: 'fixture unrelated packet sweep failed' }]);
+  expect(report.retiredPacketWork).toEqual([{ orchestrationId, retired: 1 }]);
+  expect(await getWorkItem(unrelated.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
   expect(await getOrchestration(orchestrationId)).toMatchObject({ status: 'FAILED', documentId: null });
   expect(await getWorkItem(producer!.id)).toMatchObject({ state: 'CANCELLED', attemptCount: 0, leaseGeneration: 2 });
   expect(await listLeases(producer!.id)).toEqual(leases);
   expect(await listClaimsForFragment(fragment!.id)).toEqual(claims);
   expect(await getReservation(mission.reservationId!)).toEqual(hold);
-  expect(await concludeUnworkablePackets(10)).toEqual([]);
+  expect(await settleStalledStandingScan()).toBeNull();
 
   expect(await outcomeOf(mission)).toBe('FAILED');
   expect(await writeBack({ missionId: mission.id, outcome: 'FAILED', conclusion: '', provenance: { orchestrationId } }))
