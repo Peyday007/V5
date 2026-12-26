@@ -1409,29 +1409,50 @@ function assignmentOwner(l) {
   return owner;
 }
 
+/** A failed renewal permits only explicitly read-only reconciliation, never a dispatch or a write. */
+function checkpointReadOnly(e) {
+  if (/^(Read|Grep|Glob|LS)$/.test(String(e.tool_name))) return true;
+  if (e.tool_name !== 'Bash') return false;
+  const command = String(e.tool_input?.command ?? '').trim();
+  // No shell chaining, substitution, files written through redirection, or arbitrary flags.
+  return /^(?:pwd|git status(?: --short| --branch| --porcelain)?|git remote -v|git rev-parse HEAD|git log -[1-9][0-9]?(?: --oneline)?|gh (?:issue|pr|run) view [0-9]+|gh run list|npm run -s trial -- (?:status(?: [a-zA-Z0-9_-]+)?|unfinished))$/.test(command);
+}
+
 /** Reuse the trial carrier to checkpoint active owner work before a terminal claim exists. */
 function checkpointAssignment(sid, { force = false } = {}) {
   if (process.env.ENGINEERING_TRIAL_CHECKPOINTS !== '1') return '';
   const l = loadLedger(sid);
-  if (!l || (!isOpen(l) && !(force && l.status === 'CANCELLED')) || (isScheduledLedger(l) && !l.continuation)) return '';
+  if (!l) return 'assignment checkpoint ledger could not be read';
+  if ((!isOpen(l) && !(force && l.status === 'CANCELLED')) || (isScheduledLedger(l) && !l.continuation)) return '';
+  if (!process.env.ENGINEERING_TRIAL_STORE && (process.env.ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT !== '1' ||
+      !/^[a-f0-9]{64}$/.test(process.env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 ?? ''))) {
+    return 'assignment checkpoint refused: explicit public-safe assignment authorization is required for the records branch';
+  }
   const now = clock();
-  if (!force && now - Date.parse(l.checkpoint?.attemptedAt ?? '') < 10 * 60_000) return l.checkpoint.failure ?? '';
+  const elapsed = now - Date.parse(l.checkpoint?.attemptedAt ?? '');
+  if (!force && elapsed >= 0) {
+    // A recent successful renewal is a bounded receipt of a six-hour lease.
+    // Unknown or failed attempts never borrow that receipt, and can retry promptly.
+    if (l.checkpoint?.savedAt === l.checkpoint?.attemptedAt && !l.checkpoint?.failure && elapsed < 10 * 60_000 &&
+        l.checkpoint.publicOwnerSha === (process.env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 ?? null)) return '';
+    if (l.checkpoint?.failure && elapsed < 15_000) return l.checkpoint.failure;
+  }
+  l.checkpoint = { attemptedAt: new Date(now).toISOString(), publicOwnerSha: process.env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 ?? null };
   try {
     const owner = assignmentOwner(l);
     const g = gitInfo(false);
     const git = g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null;
-    l.checkpoint = { attemptedAt: new Date(now).toISOString() };
     const result = spawnSync('timeout', ['-k', '3', '15', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'checkpoint', '--ledger', '-'], {
       cwd: root(), encoding: 'utf8', input: JSON.stringify({ ...l, owner, git }), timeout: 20_000,
       env: { ...process.env, ...(process.env.FINISH_JOB_STOP_DRIVER === 'codex' ? { CODEX_THREAD_ID: sid } : { CLAUDE_CODE_SESSION_ID: sid }) },
     });
     if (result.status === 0 && result.stdout.trim() === 'checkpoint saved') l.checkpoint.savedAt = l.checkpoint.attemptedAt;
     else l.checkpoint.failure = short((result.stdout || result.stderr || 'checkpoint write returned no receipt').trim(), 300);
-    saveLedger(l);
-    return l.checkpoint.failure ?? '';
   } catch (error) {
-    return short(String(error.message ?? error), 300);
+    l.checkpoint.failure = short(String(error.message ?? error), 300) || 'checkpoint ownership could not be established';
   }
+  saveLedger(l);
+  return l.checkpoint.failure ?? '';
 }
 
 function captureClaim(l, g) {
@@ -2336,13 +2357,21 @@ export function hook(e) {
     return { out: ctx ? JSON.stringify({ hookSpecificOutput: { hookEventName: name, additionalContext: ctx } }) : '' };
   }
   if (name === 'PreToolUse') {
-    const refusal = hookPreTool(e);
-    if (!refusal) {
+    try {
+      const refusal = hookPreTool(e);
+      if (refusal) return { err: refusal, code: 2 };
       returnRejected(e.session_id);
       const checkpoint = checkpointAssignment(e.session_id);
-      if (checkpoint.includes('assignment lease is held elsewhere')) return { code: 2, err: checkpoint };
+      if (checkpoint && !checkpointReadOnly(e)) return { code: 2, err: `FINISH-JOB: assignment ownership is not verified; side-effecting work is refused. ${checkpoint}` };
+      return {};
+    } catch (error) {
+      // The legacy hook can remain non-blocking on incidental errors, but an opted-in
+      // pilot must never turn an ownership check failure into permission to mutate.
+      if (process.env.ENGINEERING_TRIAL_CHECKPOINTS === '1' && !checkpointReadOnly(e)) {
+        return { code: 2, err: 'FINISH-JOB: assignment ownership check failed; read-only reconciliation is permitted.' };
+      }
+      throw error;
     }
-    return refusal ? { err: refusal, code: 2 } : {};
   }
   if (name === 'SessionStart' && e.source === 'startup') ensureRalphInstalled();
   return {};
