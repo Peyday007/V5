@@ -561,7 +561,7 @@ export function reviewSweepDecision(reviews, judge, head, policyKey, now = Date.
   return { needed: now >= retryAt, reason: now >= retryAt ? 'RETRY_DUE' : 'RETRY_BACKOFF', retryAt };
 }
 
-const DIAGNOSTIC_BACKENDS = new Set(['github', 'local', 'openai', 'local-runtime']);
+const DIAGNOSTIC_BACKENDS = new Set(['github', 'local', 'openai', 'local-runtime', 'claude']);
 const DIAGNOSTIC_KINDS = new Set(['HTTP', 'TIMEOUT', 'MALFORMED_JSON', 'INCOMPLETE_VERDICT', 'INVALID_VERDICT', 'INFERENCE_ERROR',
   'NON_JSON', 'UNCONFIGURED', 'UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
 
@@ -571,6 +571,15 @@ const DIAGNOSTIC_EVIDENCE_REASONS = new Set([
   'MISSING_PATH_RULE', 'MISSING_PATH_LINE', 'MISSING_PATH_PRESENT', 'REQUEST_LINE_MISMATCH',
   'REQUEST_PATH_MISMATCH', 'FINDING_EVIDENCE_KIND',
 ]);
+
+/** The correction prompt is entirely trusted text plus an allowlisted validator reason, never a previous model answer. */
+export function claudeEvidenceCorrectionGuidance(failure) {
+  const reason = failure.kind === 'UNSUPPORTED_RULE_FINDING' ? 'UNSUPPORTED_RULE_FINDING'
+    : failure.kind === 'UNSUPPORTED_CASE_EVIDENCE' && DIAGNOSTIC_EVIDENCE_REASONS.has(failure.evidenceReason)
+      && !['INCOMPLETE_CASE', 'VERDICT_SHAPE'].includes(failure.evidenceReason) ? failure.evidenceReason : null;
+  if (!reason) return null;
+  return `\n\n## Evidence correction\nThe previous answer failed deterministic validation (${reason}). Re-read the same complete case under the same governing rules. Bind any blocking finding to its applicable rule, concrete repair, and exact supported file and line. For MISSING_PATH, use the exact PR body line from bodyLines that names the required path; the path must be absent from files.txt, and this evidence kind applies only to Rule 1. For DIFF_LINE, quote the exact changed line with its diff prefix and corresponding old/new line number; DIFF_ADDED_LINE or DIFF_REMOVED_LINE requires the matching changed side at that line. Do not cite a nearby or unrelated line. Return only the structured verdict justified by the case.\n`;
+}
 
 /** Only fixed classes and bounded numbers are persisted; never exception text, prompts, credentials or model output. */
 export function recordJudgeDiagnostic(input, dir = 'case') {

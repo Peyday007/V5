@@ -295,19 +295,41 @@ jobs:
           export CLAUDE_CODE_OAUTH_TOKEN
           env -u CLAUDE_CODE_OAUTH_TOKEN node trusted/scripts/merge-judge-openai.mjs --claude-input > case/claude-input.json
           schema=$(node trusted/scripts/merge-judge.mjs schema strict)
-          work=$(mktemp -d "$RUNNER_TEMP/merge-judge-clean.XXXXXX")
-          trap 'rm -rf "$work" case/claude-input.json case/claude-result.json' EXIT
-          mkdir -p "$work/home" "$work/cwd"
-          # Bare mode does not support subscription OAuth. Restricted mode and a new HOME/cwd
-          # instead prevent project or user hooks, MCP, session state and model filesystem tools.
-          if ! (cd "$work/cwd" && env -i PATH="$PATH" HOME="$work/home" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" \
-            timeout 300s "$RUNNER_TEMP/merge-judge-cli/node_modules/.bin/claude" -p \
-            --restricted --disable-slash-commands --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
-            --no-session-persistence --system-prompt-file "$GITHUB_WORKSPACE/trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md" \
-            --output-format json --json-schema "$schema" < "$GITHUB_WORKSPACE/case/claude-input.json") > case/claude-result.json 2>/dev/null; then
-            echo "::error::Claude subscription review failed or timed out; no verdict."; exit 1
+          work_root=$(mktemp -d "$RUNNER_TEMP/merge-judge-clean.XXXXXX")
+          trap 'rm -rf "$work_root" case/claude-input.json case/claude-result.json case/claude-correction-brief.md case/verdict.json.tmp' EXIT
+          # Bare mode does not support subscription OAuth. Restricted mode and a fresh HOME/cwd
+          # on each attempt prevent hooks, MCP, session state and model filesystem tools.
+          run_claude() {
+            local work="$work_root/$1" brief="$2" rc
+            mkdir -p "$work/home" "$work/cwd"
+            if (cd "$work/cwd" && env -i PATH="$PATH" HOME="$work/home" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" \
+              timeout 300s "$RUNNER_TEMP/merge-judge-cli/node_modules/.bin/claude" -p \
+              --restricted --disable-slash-commands --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+              --no-session-persistence --system-prompt-file "$brief" \
+              --output-format json --json-schema "$schema" < "$GITHUB_WORKSPACE/case/claude-input.json") > case/claude-result.json 2>/dev/null; then
+              return 0
+            else
+              rc=$?
+              if [ "$rc" -eq 124 ]; then
+                node trusted/scripts/merge-judge.mjs diagnostic claude TIMEOUT
+              else
+                node trusted/scripts/merge-judge.mjs diagnostic claude INFERENCE_ERROR
+              fi
+              echo "::error::Claude subscription review failed or timed out; no verdict."
+              return "$rc"
+            fi
+          }
+          run_claude first "$GITHUB_WORKSPACE/trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md"
+          if node trusted/scripts/merge-judge-openai.mjs --claude-verdict > case/verdict.json.tmp; then
+            :
+          else
+            rc=$?
+            # Only a deterministic, repairable evidence refusal invites one correction (exit 75).
+            # The same original input, trust boundary, schema, credential and validators apply.
+            [ "$rc" -eq 75 ] || exit "$rc"
+            run_claude correction "$GITHUB_WORKSPACE/case/claude-correction-brief.md"
+            node trusted/scripts/merge-judge-openai.mjs --claude-verdict --claude-evidence-correction > case/verdict.json.tmp
           fi
-          node trusted/scripts/merge-judge-openai.mjs --claude-verdict > case/verdict.json.tmp
           mv case/verdict.json.tmp case/verdict.json
 
       - name: Qualification result (read-only)
