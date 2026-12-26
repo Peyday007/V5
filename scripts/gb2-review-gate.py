@@ -297,7 +297,7 @@ def external_receipt(bundle,request,body,authority,ctx):
     validate_receipt(bundle,receipt,ctx,enforce_minimum=False)
     return receipt
 
-def assert_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
+def reassert_authenticated_receipt(bundle,request,receipt,ctx,token,fetch):
     validate_request(bundle,request,ctx)
     authority=receipt.get('reviewer_identity') or {}
     cid=authority.get('id')
@@ -308,6 +308,12 @@ def assert_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
     body,identity=got
     expected=external_receipt(bundle,request,body,identity,ctx)
     if expected!=receipt:raise GateError('private receipt differs from actual authenticated comment')
+    # The saved comment can still be intact when a competing receipt appears.
+    if got != wait_review(request,token,wait_seconds=0,fetch=fetch):
+        raise GateError('independent receipt differs from the current authenticated listing')
+
+def assert_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
+    reassert_authenticated_receipt(bundle,request,receipt,ctx,token,fetch)
     return validate_receipt(bundle,receipt,ctx)
 
 NATIVE_PREPARE_PIN = 'a225a7c7784fa7084650105fb1a9371d221d5b0d'
@@ -356,21 +362,7 @@ def require_native_only_bundle(bundle):
 
 
 def assert_native_prepare_authenticated(bundle,request,receipt,ctx,token,fetch=github_get):
-    # Re-list bounded matching comments even if the saved original still
-    # exists: a competing exact-request receipt is an ambiguity, not consent.
-    validate_request(bundle,request,ctx)
-    listed=wait_review(request,token,wait_seconds=0,fetch=fetch)
-    cid=(receipt.get('reviewer_identity') or {}).get('id')
-    if type(cid) is not int or cid<=0:
-        raise GateError('missing authenticated independent reviewer')
-    record=fetch(f'/repos/{REVIEW_REPO}/issues/comments/{cid}',token)
-    got=comment_response(record,request)
-    if not got or got != listed:
-        raise GateError('independent receipt edited, missing, stale, ambiguous or unauthenticated')
-    body,identity=got
-    expected=external_receipt(bundle,request,body,identity,ctx)
-    if expected!=receipt:
-        raise GateError('private receipt differs from actual authenticated comment')
+    reassert_authenticated_receipt(bundle,request,receipt,ctx,token,fetch)
     return validate_receipt(bundle,receipt,ctx,enforce_minimum=False)
 
 
