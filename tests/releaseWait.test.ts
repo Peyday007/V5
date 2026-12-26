@@ -12,6 +12,7 @@ import {
   reachedFly,
   readDeployOnPush,
   readLane,
+  readReleaseReceipt,
   releaseLane,
   waitForPrPostgresCheck,
   waitForReleaseLane,
@@ -278,5 +279,53 @@ describe('an autonomous merge still needs a protected, approved head', () => {
     expect(mergeReadiness({ ...pr, isDraft: true }, 'production')).toMatch(/open, ready/);
     expect(mergeReadiness({ ...pr, isCrossRepository: true }, 'production')).toMatch(/same-repository/);
     expect(mergeReadiness(pr, 'staging')).toMatch(/canonical branch/);
+  });
+});
+
+describe('the protected deployment receipt for a merged PR', () => {
+  function forge({ fly = 'success', exact = 'failure', comparison = 'ahead' } = {}): GitHubGet {
+    return async path => {
+      if (path.endsWith('/pulls/12')) return { merged: true, merge_commit_sha: OLD, base: { ref: 'production' } };
+      if (path.endsWith('/git/ref/tags/deployed/production')) return { object: { type: 'commit', sha: TIP } };
+      if (path.endsWith(`/compare/${OLD}...${TIP}`)) return { status: comparison };
+      if (path.includes(`head_sha=${TIP}`)) return { workflow_runs: [{ id: 12, run_attempt: 2, status: 'completed', conclusion: 'success', head_sha: TIP }] };
+      if (path.includes(`head_sha=${OLD}`)) return { workflow_runs: [
+        { id: 11, status: exact === 'queued' ? 'queued' : 'completed', conclusion: exact, head_sha: OLD },
+      ] };
+      if (path.includes('/runs/12/attempts/2/jobs')) return { jobs: [{ name: 'Deploy to Fly', status: 'completed', conclusion: fly }] };
+      throw new Error(`unexpected request: ${path}`);
+    };
+  }
+
+  it('binds the deployed descendant to a successful Fly job', async () => {
+    await expect(readReleaseReceipt(forge(), REPO, 'production', '12')).resolves.toEqual({
+      status: 'released', mergeSha: OLD, markedSha: TIP, runId: 12, runAttempt: 2, match: 'descendant',
+    });
+  });
+
+  it('refuses an observation when the deployment marker changes while reading the run', async () => {
+    const stable = forge();
+    let markersRead = 0;
+    const get: GitHubGet = async path => {
+      if (path.endsWith('/git/ref/tags/deployed/production') && ++markersRead > 1) {
+        return { object: { type: 'commit', sha: OLD } };
+      }
+      return stable(path);
+    };
+    await expect(readReleaseReceipt(get, REPO, 'production', '12')).resolves.toEqual({
+      status: 'unverified', mergeSha: OLD, markedSha: OLD,
+    });
+  });
+
+  it('distinguishes a pending or failed exact release from a green workflow that skipped Fly', async () => {
+    await expect(readReleaseReceipt(forge({ fly: 'skipped' }), REPO, 'production', '12')).resolves.toMatchObject({
+      status: 'failed', runId: 11,
+    });
+    await expect(readReleaseReceipt(forge({ fly: 'skipped', exact: 'queued' }), REPO, 'production', '12')).resolves.toMatchObject({
+      status: 'pending', runId: 11,
+    });
+    await expect(readReleaseReceipt(forge({ comparison: 'diverged', exact: 'success' }), REPO, 'production', '12')).resolves.toMatchObject({
+      status: 'unverified',
+    });
   });
 });
