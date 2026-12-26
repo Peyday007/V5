@@ -75,7 +75,10 @@ for (const key of [
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { cleanup, fireEvent, render, screen, waitFor } = await import('@testing-library/react');
+const { cleanup, configure, fireEvent, render, screen, waitFor } = await import('@testing-library/react');
+// A click here writes to the database and re-reads the whole Cash page. On a busy Postgres runner that takes longer
+// than the library's one second (run 51552186287), so it is given ten. What must appear is unchanged.
+configure({ asyncUtilTimeout: 10_000 });
 const { act, createElement } = await import('react');
 const { CashSection } = await import('../client/src/russell/Cash.tsx');
 
@@ -422,8 +425,11 @@ describe('marking an opening exhausted', () => {
       expect(row?.exhaustedReason).toBe('The buyer took the one-off and moved on.');
     });
 
-    const events = await listCashEventsFor(id);
-    expect(events.some((event) => event.kind === 'CASH_OPENING_EXHAUSTED')).toBe(true);
+    // The event is written just after the row, so seeing the row does not mean the event is there yet.
+    await waitFor(async () => {
+      const events = await listCashEventsFor(id);
+      expect(events.some((event) => event.kind === 'CASH_OPENING_EXHAUSTED')).toBe(true);
+    });
 
     // Reached only while `exhaustedAt` is null, so a re-read must not offer it
     // again for the same piece.
