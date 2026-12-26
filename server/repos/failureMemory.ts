@@ -183,9 +183,11 @@ export async function executionInvestigations(sinceIso: string, operations: read
     [...operations, sinceIso],
   );
   if (rows.length === 0) return [];
+  // A repair receipt verifies its candidate. Only monitor evidence closes an operation episode.
   const closes = await getDb().all<{ operation: string; kind: string; n: number | string; last_at: string }>(
     `SELECT operation, kind, COUNT(*) AS n, MAX(last_at) AS last_at FROM failure_events
       WHERE kind IN ('RESUMED', 'VERIFIED', 'REPAIRED') AND goal_id IS NULL AND operation IN (${marks}) AND last_at >= ?
+        AND (kind <> 'VERIFIED' OR work_ref IS NULL)
       GROUP BY operation, kind`,
     [...operations, sinceIso],
   );

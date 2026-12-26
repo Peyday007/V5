@@ -183,6 +183,24 @@ describe('a failed release reaches the failure memory (Release 03: engineering f
     await freshProject();
   });
 
+  it('keeps a renewed failure open when an older repair posts its verification receipt', async () => {
+    const { recordFailureEvent, executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { executionFindingState } = await import('../server/services/failureMemory/guard.ts');
+    const operation = 'release:deploy';
+    const base = { cycle: 'ENGINEERING' as const, operation };
+    await recordFailureEvent({ ...base, kind: 'INVESTIGATION', entryPoint: 'MONITORING' });
+    // A concurrent assessment finished examining the earlier repair after the new failure arrived.
+    await recordFailureEvent({ ...base, kind: 'VERIFIED', entryPoint: 'RECOVERY', workRef: 'older-repair' });
+    expect(await executionFindingState(operation)).toMatchObject({ open: true, verifiedAt: null });
+    expect((await executionInvestigations(iso(T0), [operation]))[0]).toMatchObject({
+      closedAt: null, verifiedAt: null, episodesClosed: 0,
+    });
+
+    await recordFailureEvent({ ...base, kind: 'VERIFIED', entryPoint: 'MONITORING', evidenceRef: 'new-successful-run' });
+    expect(await executionFindingState(operation)).toMatchObject({ open: false });
+    expect((await executionInvestigations(iso(T0), [operation]))[0]).toMatchObject({ episodesClosed: 1 });
+  });
+
   it('reports each failed Deploy or full gate on the canonical branch once, through reportFailure; a cancelled or off-branch run is not a failure', async () => {
     const { getDb } = await import('../server/db/database.ts');
     const sources = synthetic(T0, 6, testBound, { failEvery: 2 });
