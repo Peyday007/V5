@@ -486,6 +486,44 @@ describe('the CLI over a store', () => {
     expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z'))).toEqual([]);
   });
 
+  it('resumes an interrupted assignment from its checkpoint and fences the prior writer', () => {
+    const ledger = {
+      sessionId: 'unfinished-origin',
+      status: 'ACTIVE',
+      owner: claim().owner,
+      requirements: claim().requirements,
+      git: { repo: 'owner/repo', branch: 'codex/in-progress', head: 'saved-head' },
+    };
+    const write = (at: string, l = ledger) => main(['checkpoint', '--ledger', file('checkpoint-ledger.json', l)], work, () => at);
+    const start = '2026-12-03T10:00:00.000Z';
+    const takeover = '2026-12-03T17:00:00.000Z';
+    as(ledger.sessionId);
+    expect(write(start)).toMatchObject({ code: 0, out: 'checkpoint saved' });
+    expect(unfinished(dirStore(store), Date.parse(start))[0]).toMatchObject({ leasedBy: ledger.sessionId });
+    expect(due(dirStore(store), Date.parse(takeover))).toMatchObject({ verdict: [] });
+    const contender = (sid: string) => {
+      as(sid);
+      fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+      fs.writeFileSync(path.join(work, '.claude/finish-job', `${sid}.json`), JSON.stringify({
+        status: 'ACTIVE', ownerDigests: ['d'], requirements: [{
+          text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [],
+        }],
+      }));
+      return main(['continue'], work, () => takeover);
+    };
+    const took = JSON.parse(contender('recovery-A').out);
+    expect(took).toMatchObject({ origin: ledger.sessionId, verdict: 'INTERRUPTED', branch: ledger.git.branch });
+    expect(fs.readFileSync(took.ownerWords, 'utf8')).toBe(ledger.owner.map((m) => m.text).join('\n\n'));
+    expect(contender('recovery-B').out).toContain('leased by recovery-A');
+    as(ledger.sessionId);
+    expect(write(takeover)).toMatchObject({ code: 1, out: expect.stringContaining('lease is held elsewhere') });
+    as('recovery-A');
+    const completed = { ...ledger, sessionId: 'recovery-A', continuation: { origin: ledger.sessionId, claimId: took.claimId },
+      lastCheck: { word: 'DONE', rows: [] } };
+    expect(main(['capture', '--ledger', file('recovered-ledger.json', completed)], work, () => takeover).code).toBe(0);
+    expect(unfinished(dirStore(store), Date.parse(takeover))).toEqual([]);
+  });
+
   it('a continuer\'s claim ends its lease: the next fresh session takes over once that claim is judged unaccepted', () => {
     const put = (id: string, sid: string, at: string, word: string, extra: object = {}) => {
       fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });

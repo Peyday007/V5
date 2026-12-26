@@ -1378,6 +1378,62 @@ export function codexClaimOwner(jsonl, sessionId, digests) {
   return messages.size === expected.size ? [...expected].map((digest) => messages.get(digest)) : [];
 }
 
+function assignmentOwner(l) {
+  const native = process.env.FINISH_JOB_STOP_DRIVER === 'codex';
+  const t = native ? process.env.FINISH_JOB_CODEX_TRANSCRIPT : transcriptFor(l.sessionId);
+  if ((!t && !(native && l.continuation?.owner?.length)) || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
+    throw new Error(t ? 'no trial script in this checkout' : 'no session transcript, so no owner words');
+  }
+  // The owner's words of this assignment: from its first message on, not earlier finished assignments in the session.
+  const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
+  // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
+  const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
+  // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
+  // scheduled prompt that started this session is not the owner's.
+  const inherited = l.continuation?.owner ?? [];
+  const inheritedDigests = new Set(inherited.map((m) => createHash('sha256').update(m.text.trim()).digest('hex')));
+  const localDigests = (l.ownerDigests ?? []).filter((digest) => !inheritedDigests.has(digest));
+  const said = native
+    ? (t ? codexClaimOwner(fs.readFileSync(t, 'utf8'), l.sessionId, localDigests) : [])
+    : (t ? humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from) : []);
+  if (native && said.length !== localDigests.length) {
+    throw new Error('Codex owner turns could not be matched to the active ledger');
+  }
+  const since = Date.parse(l.createdAt) - 10 * 60_000;
+  const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
+  // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
+  // nobody's assignment: no claim, so it can never become one the next session continues.
+  if (!l.continuation && owner.every((m) => /^Continuation run\b/.test(String(m.text).trim()))) {
+    throw new Error('no owner words but the scheduler\'s; no record written');
+  }
+  return owner;
+}
+
+/** Reuse the trial carrier to checkpoint active owner work before a terminal claim exists. */
+function checkpointAssignment(sid, { force = false } = {}) {
+  if (process.env.ENGINEERING_TRIAL_CHECKPOINTS !== '1') return '';
+  const l = loadLedger(sid);
+  if (!l || (!isOpen(l) && !(force && l.status === 'CANCELLED')) || (isScheduledLedger(l) && !l.continuation)) return '';
+  const now = clock();
+  if (!force && now - Date.parse(l.checkpoint?.attemptedAt ?? '') < 10 * 60_000) return l.checkpoint.failure ?? '';
+  try {
+    const owner = assignmentOwner(l);
+    const g = gitInfo(false);
+    const git = g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null;
+    l.checkpoint = { attemptedAt: new Date(now).toISOString() };
+    const result = spawnSync('timeout', ['-k', '3', '15', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'checkpoint', '--ledger', '-'], {
+      cwd: root(), encoding: 'utf8', input: JSON.stringify({ ...l, owner, git }), timeout: 20_000,
+      env: { ...process.env, ...(process.env.FINISH_JOB_STOP_DRIVER === 'codex' ? { CODEX_THREAD_ID: sid } : { CLAUDE_CODE_SESSION_ID: sid }) },
+    });
+    if (result.status === 0 && result.stdout.trim() === 'checkpoint saved') l.checkpoint.savedAt = l.checkpoint.attemptedAt;
+    else l.checkpoint.failure = short((result.stdout || result.stderr || 'checkpoint write returned no receipt').trim(), 300);
+    saveLedger(l);
+    return l.checkpoint.failure ?? '';
+  } catch (error) {
+    return short(String(error.message ?? error), 300);
+  }
+}
+
 function captureClaim(l, g) {
   try {
     const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status]), ...(l.trial?.returned ? [l.trial.returned.claimId] : [])]));
@@ -1392,36 +1448,7 @@ function captureClaim(l, g) {
     }
     // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
     if ((l.trial.attempts[fp] ?? 0) >= 3) return;
-    const native = process.env.FINISH_JOB_STOP_DRIVER === 'codex';
-    const t = native ? process.env.FINISH_JOB_CODEX_TRANSCRIPT : transcriptFor(l.sessionId);
-    if ((!t && !(native && l.continuation?.owner?.length)) || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
-      l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
-      return;
-    }
-    // The owner's words of this assignment: from its first message on, not earlier finished assignments in the session.
-    const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
-    // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
-    const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
-    // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
-    // scheduled prompt that started this session is not the owner's.
-    const inherited = l.continuation?.owner ?? [];
-    const inheritedDigests = new Set(inherited.map((m) => createHash('sha256').update(m.text.trim()).digest('hex')));
-    const localDigests = (l.ownerDigests ?? []).filter((digest) => !inheritedDigests.has(digest));
-    const said = native
-      ? (t ? codexClaimOwner(fs.readFileSync(t, 'utf8'), l.sessionId, localDigests) : [])
-      : (t ? humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from) : []);
-    if (native && said.length !== localDigests.length) {
-      l.trial.skipped = { at: l.lastCheck.at, why: 'Codex owner turns could not be matched to the active ledger' };
-      return;
-    }
-    const since = Date.parse(l.createdAt) - 10 * 60_000;
-    const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
-    // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
-    // nobody's assignment: no claim, so it can never become one the next session continues.
-    if (!l.continuation && owner.every((m) => /^Continuation run\b/.test(String(m.text).trim()))) {
-      l.trial.skipped = { at: l.lastCheck.at, why: 'no owner words but the scheduler\'s; no claim recorded' };
-      return;
-    }
+    const owner = assignmentOwner(l);
     // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
     const input = JSON.stringify({
       ...l, owner,
@@ -2303,12 +2330,18 @@ export function hook(e) {
   if (name === 'SubagentStop') return subagentStop(e);
   if (name === 'UserPromptSubmit') {
     const back = returnRejected(e.session_id);
-    const ctx = [back, hookUserPrompt(e)].filter(Boolean).join('\n\n');
+    const prompt = hookUserPrompt(e);
+    const checkpoint = prompt && checkpointAssignment(e.session_id, { force: true });
+    const ctx = [back, prompt, checkpoint && `Assignment checkpoint pending: ${checkpoint}`].filter(Boolean).join('\n\n');
     return { out: ctx ? JSON.stringify({ hookSpecificOutput: { hookEventName: name, additionalContext: ctx } }) : '' };
   }
   if (name === 'PreToolUse') {
     const refusal = hookPreTool(e);
-    if (!refusal) returnRejected(e.session_id);
+    if (!refusal) {
+      returnRejected(e.session_id);
+      const checkpoint = checkpointAssignment(e.session_id);
+      if (checkpoint.includes('assignment lease is held elsewhere')) return { code: 2, err: checkpoint };
+    }
     return refusal ? { err: refusal, code: 2 } : {};
   }
   if (name === 'SessionStart' && e.source === 'startup') ensureRalphInstalled();
@@ -2367,7 +2400,7 @@ export function cli(argv) {
     const sessions = new Set(mine.leases.map((x) => x.session));
     const claim = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
       .filter((c) => c && (c.sessionId === mine.origin || (sessions.has(c.sessionId) && c.continuation?.origin === mine.origin)) && typeof c.claimedAt === 'string' && Array.isArray(c.requirements))
-      .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0];
+      .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0] ?? mine.checkpoint;
     if (!claim) return fail(`no claim of ${mine.origin} on ${ref}.`);
     if (l?.continuation) return fail(`this ledger is already the continuation of ${l.continuation.origin}.`);
     if (isOpen(l)) {
