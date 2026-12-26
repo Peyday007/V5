@@ -221,6 +221,8 @@ jobs:
               python3 native_frame_packet.py --ledger /native-inputs/ledger.json \
                 --bundle /prepared/preflight.json --catalog /v4/experiments/glass_ball/research-tick.json \
                 --out /frame/request.json
+            mkdir -m 700 "$frame/public"
+            python3 scripts/gb2-native-frame-public.py "$frame/request.json" "$frame/public/request.json"
             python3 - "$RUNNER_TEMP/gb2/out/preflight-summary.json" "$frame/request.json" <<'PYROUTE'
           import json, os, sys
           p=json.load(open(sys.argv[1])); f=json.load(open(sys.argv[2]))
@@ -247,7 +249,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gb2-native-framing-request
-          path: ${{ runner.temp }}/gb2-native-framing-request/request.json
+          path: ${{ runner.temp }}/gb2-native-framing-request/public/request.json
           if-no-files-found: error
           retention-days: 7
       - name: Check remaining authorized rental budget without touching pods

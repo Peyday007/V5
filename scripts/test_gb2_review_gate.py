@@ -294,6 +294,39 @@ class GateTests(unittest.TestCase):
             self.assertIn('native_scoped=true',out.read_text())
             self.assertIn('native_frame_count=0',out.read_text())
 
+    def test_native_framing_public_artifact_has_no_source_excerpts(self):
+        spec=importlib.util.spec_from_file_location('native_frame_public',Path(__file__).with_name('gb2-native-frame-public.py'))
+        mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+        quote='controlled confidential fixture raw excerpt should never be public'
+        source={'url':'https://example.org/pricing','kind':'web','body_sha256':'b'*64,'excerpt':quote}
+        task={'candidate':'fixture_candidate','task_id':'a'*24,'request_fingerprint':'c'*64,
+              'question':'Which operator buyer and unit are indicated?','sources':[source]}
+        task['id']=gate.fingerprint(task)
+        req={'protocol':mod.REQUEST,'authority':'FRAMING_HYPOTHESIS_ONLY_NOT_SOURCE_ADMISSION',
+             'ledger_fingerprint':'d'*64,'catalog_fingerprint':'e'*64,'bundle_fingerprint':'f'*64,
+             'tasks':[task],'instruction':'fixture','commercial_qualification':False,'rental_authorized':False,'paid_ready':0}
+        result=mod.public_packet(req,CTX,'2026-12-26T00:00:00Z')
+        self.assertNotIn(quote,json.dumps(result))
+        self.assertNotIn('excerpt',result['tasks'][0]['sources'][0])
+        self.assertEqual(result['private_request_fingerprint'],gate.fingerprint(req))
+        self.assertEqual(result['tasks'][0]['id'],task['id'])
+        index=result['tasks'][0]['sources'][0]['quote_window_index']
+        self.assertTrue(gate.quote_matches_index({'quote_window_indexes':{'b'*64:index}},
+                                                 {'text_sha256':'b'*64},quote))
+        self.assertFalse(gate.quote_matches_index({'quote_window_indexes':{'b'*64:index}},
+                                                  {'text_sha256':'b'*64},'another invented relevant quote'))
+        for url in ('https://user:pass@example.org/pricing','https://example.org/pricing?token=abc',
+                    'https://example.org/pricing#private','http://example.org/pricing','https://internal.local/pricing'):
+            changed=copy.deepcopy(req);t=changed['tasks'][0];t['sources'][0]['url']=url
+            t['id']=gate.fingerprint({k:v for k,v in t.items() if k!='id'})
+            with self.assertRaises(ValueError):mod.public_packet(changed,CTX,'2026-12-26T00:00:00Z')
+        changed=copy.deepcopy(req);changed['tasks'][0]['sources'][0]['excerpt']='Tampered fixture excerpt'
+        with self.assertRaises(ValueError):mod.public_packet(changed,CTX,'2026-12-26T00:00:00Z')
+        workflow=(Path(__file__).parents[1]/'.github/workflows/gb2-research.yml').read_text()
+        self.assertIn('python3 scripts/gb2-native-frame-public.py "$frame/request.json" "$frame/public/request.json"',workflow)
+        self.assertIn('path: ${{ runner.temp }}/gb2-native-framing-request/public/request.json',workflow)
+        self.assertNotIn('path: ${{ runner.temp }}/gb2-native-framing-request/request.json',workflow)
+
     def test_native_unscoped_transport_has_free_framing_hold_not_generic_review(self):
         text=(Path(__file__).parents[1]/'.github/workflows/gb2-research.yml').read_text()
         self.assertIn('UNSCOPED_FRAMING_REQUEST_ONLY',text)
