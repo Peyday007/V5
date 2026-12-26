@@ -12,6 +12,16 @@ session gets two hours from the rejection (the verdict, not the claim) to correc
 session takes the assignment over, holding a six-hour lease that only one session can hold. When that lease lapses,
 another session may take it.
 
+On a carrier launched with `ENGINEERING_TRIAL_CHECKPOINTS=1`, the finish hook checkpoints the active ledger's
+owner words, requirement IDs and branch revision on its continuation record. The same
+compare-and-set write renews its lease. If the lease expires before any terminal claim,
+the scheduled carrier can take the same assignment and rebuild the ledger from that
+checkpoint. The checkpoint cannot enter the judge queue. The next terminal claim goes
+through ordinary independent verification. A resumed session must inspect saved branch
+and GitHub evidence before repeating work. Any changes that existed only in a lost worktree
+remain unavailable. The records branch is public in V5. Enable checkpointing only
+for assignments whose owner text is approved for that destination.
+
 The rejection reaches the session that made the claim by itself (`.claude/hooks/finish-job.mjs`, "the correction
 loop"): on its next prompt, tool call or check, the ledger reads the verdict on its own newest claim from the records,
 reopens (even a DONE ledger), re-arms the stop with the judge's findings, and holds each named requirement open until

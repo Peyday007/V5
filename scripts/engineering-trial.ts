@@ -318,11 +318,49 @@ export const CONTINUATION_LEASE_MS = 6 * 3_600_000;
 export const CONTINUE_AFTER_MS = 2 * 3_600_000;
 const RESOLVED = new Set(['ACCEPT', 'BLOCKED_LEGITIMATE']);
 
+interface AssignmentCheckpoint {
+  id: string;
+  at: string;
+  owner: ClaimRecord['owner'];
+  requirements: ClaimRecord['requirements'];
+  repo: string | null;
+  branch: string | null;
+  headSha: string | null;
+}
+
 export interface Continuation {
   origin: string;
+  checkpoint?: AssignmentCheckpoint;
+  cancelled?: boolean;
   leases: { session: string; at: string; until: string }[];
 }
 const contPath = (origin: string) => `continuations/${origin}.json`;
+
+function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], git: Parameters<typeof claimFrom>[2] | null, at: string): boolean {
+  const origin = typeof l.continuation?.origin === 'string' ? l.continuation.origin : l.sessionId;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(origin)) return false;
+  const cancelled = l.status === 'CANCELLED';
+  const requirements = l.requirements
+    .filter((r) => String(r.source).startsWith('owner '))
+    .map(({ id, text, source }) => ({ id, text, source }));
+  if (!owner.length || !requirements.length) return false;
+  return s.update(contPath(origin), `engineering trial: checkpoint ${origin}`, (cur) => {
+    const record: Continuation = cur ? JSON.parse(cur) : { origin, leases: [] };
+    const holder = record.leases.at(-1);
+    if (record.cancelled || (holder && holder.session !== l.sessionId)) return null;
+    if (!holder && l.sessionId !== origin) return null;
+    const workingBranch = git?.branch && (git.branch !== git.canonical || !record.checkpoint?.branch);
+    const checkpoint = {
+      id: `${origin}-checkpoint`, at, owner, requirements,
+      repo: git?.repo ?? record.checkpoint?.repo ?? null,
+      branch: workingBranch ? git.branch : record.checkpoint?.branch ?? null,
+      headSha: workingBranch ? git.head : record.checkpoint?.headSha ?? null,
+    };
+    const lease = { session: l.sessionId, at: holder?.at ?? at, until: new Date(Date.parse(at) + CONTINUATION_LEASE_MS).toISOString() };
+    const leases = holder ? [...record.leases.slice(0, -1), lease] : [lease];
+    return `${JSON.stringify({ ...record, leases, checkpoint, cancelled }, null, 2)}\n`;
+  });
+}
 
 export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string }
 
@@ -337,7 +375,7 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     .filter((x): x is { c: ClaimRecord; v: TrialVerdict | null } => !!x.c);
   const conts = s.list('continuations').map((f) => read<Continuation>(s, `continuations/${f}`)).filter((x): x is Continuation => !!x);
   const originOf = new Map<string, string>();
-  for (const k of conts) for (const l of k.leases) originOf.set(l.session, k.origin);
+  for (const k of conts) for (const l of k.leases) if (l.session !== k.origin) originOf.set(l.session, k.origin);
   const groups = new Map<string, typeof claims>();
   for (const x of claims) {
     // A lease session's claim counts toward the assignment it leased only when the claim says it continued that
@@ -347,14 +385,26 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     groups.set(o, [...(groups.get(o) ?? []), x]);
   }
   const out: Unfinished[] = [];
+  for (const record of conts) {
+    const checkpoint = record.checkpoint;
+    if (!checkpoint || record.cancelled || groups.has(record.origin)) continue;
+    const lease = record.leases.at(-1);
+    const live = lease && Date.parse(lease.until) > nowMs ? lease : null;
+    out.push({
+      origin: record.origin, claimId: checkpoint.id, claimedAt: checkpoint.at, verdict: 'INTERRUPTED',
+      leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null,
+    });
+  }
   for (const [origin, xs] of groups) {
+    const record = conts.find((k) => k.origin === origin);
+    if (record?.cancelled) continue;
     const newest = [...xs].sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0]!;
     if (!newest.v || RESOLVED.has(newest.v.word)) continue;
     // The window opens at the rejection, not at the claim: a verdict formed hours after its claim (63517c4b-…-1708,
     // claimed 2026-12-03T20:15Z, rejected 12-04T07:29Z) otherwise left its session no window at all.
     const rejectedAt = Math.max(Date.parse(newest.c.claimedAt), Date.parse(newest.v.at ?? '') || 0);
     if (nowMs - rejectedAt < CONTINUE_AFTER_MS) continue;
-    const lease = conts.find((k) => k.origin === origin)?.leases.at(-1) ?? null;
+    const lease = record?.leases.at(-1) ?? null;
     // A lease ends early once its holder has claimed on the assignment: the claim is its turn, and the next fresh
     // session may take over as soon as the claim is judged unaccepted, not when the clock runs out.
     const claimed = lease && xs.some((x) => x.c.sessionId === lease.session && x.c.continuation?.origin === origin && x.c.claimedAt > lease.at);
@@ -368,11 +418,12 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
 export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string): Continuation | null {
   let taken: Continuation | null = null;
   s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
-    const k = cur ? (JSON.parse(cur) as Continuation) : { origin, leases: [] };
+    const k: Continuation = cur ? JSON.parse(cur) : { origin, leases: [] };
     const last = k.leases.at(-1);
     // A live lease blocks, unless it is the one the caller saw ended by its holder's claim (still the last one).
+    if (k.cancelled) return null;
     if (last && Date.parse(last.until) > nowMs && last.session !== session && last.session !== endedBy) return null;
-    taken = { origin, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString() }] };
+    taken = { ...k, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString() }] };
     return `${JSON.stringify(taken, null, 2)}\n`;
   });
   return taken;
@@ -426,7 +477,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     if (!c) throw new Error(`no claim ${cid ?? '(none given)'}`);
     return c;
   };
-  if (cmd === 'capture') {
+  if (cmd === 'capture' || cmd === 'checkpoint') {
     const src = flag(argv, 'ledger');
     const l = JSON.parse(fs.readFileSync(src === '-' ? 0 : src!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
     const fp = flag(argv, 'fp');
@@ -436,6 +487,15 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const me = runnerSession();
     if (!me) return { code: 1, out: 'refused: no CLAUDE_CODE_SESSION_ID; a claim is recorded only by the session that made it' };
     if (me !== l.sessionId) return { code: 1, out: `refused: session ${me} cannot record a claim for session ${l.sessionId}` };
+    if (cmd === 'checkpoint') {
+      const written = writeCheckpoint(s, l, owner, l.git ?? null, now());
+      return written ? { code: 0, out: 'checkpoint saved' } : { code: 1, out: 'checkpoint refused: assignment lease is held elsewhere or cancelled' };
+    }
+    const origin = typeof l.continuation?.origin === 'string' ? l.continuation.origin : l.sessionId;
+    const assignment = read<Continuation>(s, contPath(origin));
+    if (assignment?.checkpoint && (assignment.cancelled || assignment.leases.at(-1)?.session !== me)) {
+      return { code: 1, out: 'claim refused: assignment lease is held elsewhere or cancelled' };
+    }
     const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
     // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records. A
     // fingerprint whose claim was already judged is a re-claim (its ledger lost with a container, or the same rows
@@ -542,7 +602,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     let lease: Continuation | null;
     try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
     if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
-    const c = need(u.claimId);
+    const c = u.verdict === 'INTERRUPTED' ? lease.checkpoint! : need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);
     // The ledger is built in the same step as the lease: the session never holds an assignment without its words.
     let built = renewing ? 'kept (renewal)' : 'not built';
@@ -555,8 +615,8 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const owner = path.join(dir, 'owner-words.md');
     fs.writeFileSync(owner, c.owner.map((m) => m.text).join('\n\n'));
     const findings = (v?.findings ?? []).filter((f) => f.status !== 'MET').map((f) => ({ requirementId: f.requirementId, status: f.status, why: f.why }));
-    fs.writeFileSync(path.join(dir, 'judge-findings.json'), `${JSON.stringify({ claimId: c.id, verdict: v?.word, firstDivergence: v?.firstDivergence, findings }, null, 2)}\n`);
-    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo, ledger: built }, null, 2) };
+    fs.writeFileSync(path.join(dir, 'judge-findings.json'), `${JSON.stringify({ claimId: c.id, verdict: v?.word ?? u.verdict, firstDivergence: v?.firstDivergence, findings }, null, 2)}\n`);
+    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word ?? u.verdict, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo, ledger: built }, null, 2) };
   }
   if (cmd === 'score') {
     const rows = s.list('claims').map((cid) => ({ claimId: cid, verdict: read<TrialVerdict>(s, `claims/${cid}/verdict.json`), label: read<OutcomeLabel>(s, `claims/${cid}/label.json`) }));
@@ -566,7 +626,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     // A measurement, not a gate: it exits 0 whatever the conditions say.
     return { code: 0, out: JSON.stringify({ score: scoreTrial(rows), acceptance }, null, 2) };
   }
-  return { code: 2, out: 'usage: npm run trial -- capture|due|readings|packet|verdict|label|score|unfinished|continue (see scripts/engineering-trial.ts)' };
+  return { code: 2, out: 'usage: npm run trial -- capture|checkpoint|due|readings|packet|verdict|label|score|unfinished|continue (see scripts/engineering-trial.ts)' };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
