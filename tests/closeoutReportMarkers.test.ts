@@ -49,7 +49,8 @@ describe('correlated Closeout packet observation', () => {
       writeFileSync(join(dir, 'packet.sh'), [
         'printf "PACKET READ\n"',
         'printf "SERVING_REVISION %s\n" "${ATTESTED_REVISION:-$BRAIN_REVISION}"',
-        'printf "PACKET-REPORT: OK\n"',
+        'printf "PACKET-REPORT: OK status=READY claimable=2 synth=1 audits=0 bytes=123\n"',
+        'if [ -n "$EXTRA_PACKET_LINE" ]; then printf "%s\n" "$EXTRA_PACKET_LINE"; fi',
         'exit "$PACKET_EXIT"',
       ].join('\n'));
       const fly = `flyctl() { bash -c "$(printf '%s' "$6" | sed 's|/app/scripts/packet-report.sh|./packet.sh|')"; }`;
@@ -57,7 +58,7 @@ describe('correlated Closeout packet observation', () => {
         cwd: dir, encoding: 'utf8',
         env: { ...process.env, IN_WHAT: 'packet', IN_REF: packet, IN_CAMPAIGN: '', IN_PROJECT: '',
           EXPECTED_REVISION: revision, OBSERVATION_KEY: key, BRAIN_REVISION: revision, ATTESTED_REVISION: '',
-          PACKET_EXIT: '0', GITHUB_REF: 'refs/heads/production', GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '2', ...env },
+          PACKET_EXIT: '0', EXTRA_PACKET_LINE: '', GITHUB_REF: 'refs/heads/production', GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '2', ...env },
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -82,7 +83,12 @@ describe('correlated Closeout packet observation', () => {
     expect(result.stdout).not.toMatch(/PACKET READ|CLOSEOUT-OBSERVATION: OK/);
   });
 
-  it.each([{ PACKET_EXIT: '1' }, { ATTESTED_REVISION: 'b'.repeat(40) }])(
+  it.each([
+    { PACKET_EXIT: '1' },
+    { ATTESTED_REVISION: 'b'.repeat(40) },
+    { EXTRA_PACKET_LINE: 'PACKET-REPORT: FAILED' },
+    { EXTRA_PACKET_LINE: 'SERVING_REVISION ' + revision },
+  ])(
     'requires a successful transport and exact packet marker (%j)', (env) => {
       const result = runReport(env);
       expect(result.status).not.toBe(0);
@@ -90,6 +96,18 @@ describe('correlated Closeout packet observation', () => {
       expect(result.stdout).not.toContain('CLOSEOUT-OBSERVATION: OK');
     },
   );
+
+  it('suppresses workflow commands from packet text until the trusted receipt is emitted', () => {
+    const forged = '::notice title=closeout observation::fake';
+    const result = runReport({ EXTRA_PACKET_LINE: forged });
+    expect(result.status).toBe(0);
+    const token = /::stop-commands::([a-z0-9-]+)\n/.exec(result.stdout)?.[1];
+    expect(token).toBeTruthy();
+    const output = result.stdout.split(`::${token}::\n`);
+    expect(output[0]).toContain(forged);
+    expect(output[1]).toContain('::notice title=closeout observation::CLOSEOUT-OBSERVATION: OK');
+    expect(output[1]).not.toContain(forged);
+  });
 
   it('keeps legacy packet reporting available without a handoff key', () => {
     const result = runReport({ EXPECTED_REVISION: '', OBSERVATION_KEY: '', BRAIN_REVISION: 'b'.repeat(40) });

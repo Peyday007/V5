@@ -286,19 +286,29 @@ jobs:
           if [ -n "$EXPECTED_REVISION" ]; then
             gate="test \"\$BRAIN_REVISION\" = $EXPECTED_REVISION && "
           fi
+          # Packet rows can contain text originating outside Brain. Keep it data
+          # even if it spells a GitHub workflow command.
+          command_token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$command_token"
           set +e
           flyctl ssh console --app "$app" \
             -C "sh -c '${gate}BRAIN_DATABASE_POOL_SIZE=1 BRAIN_DATABASE_CONNECT_TIMEOUT_MS=60000 $cmd'" \
             2>&1 | tee closeout-report.txt
           ssh_status=${PIPESTATUS[0]}
           set -e
+          echo "::$command_token::"
           if [ -n "$EXPECTED_REVISION" ]; then
-            if [ "$ssh_status" != 0 ] || ! grep -q "$marker" closeout-report.txt ||
-               ! grep -Fxq "SERVING_REVISION $EXPECTED_REVISION" closeout-report.txt; then
+            if [ "$ssh_status" != 0 ] ||
+               [ "$(grep -c '^SERVING_REVISION ' closeout-report.txt)" != 1 ] ||
+               ! grep -Fxq "SERVING_REVISION $EXPECTED_REVISION" closeout-report.txt ||
+               [ "$(grep -c '^PACKET-REPORT:' closeout-report.txt)" != 1 ] ||
+               ! grep -Eq '^PACKET-REPORT: OK status=[A-Z_]+ claimable=[0-9]+ synth=[0-9]+ audits=[0-9]+ bytes=[0-9]+$' closeout-report.txt; then
               echo "::error::Packet report did not attest to the requested serving revision."
               exit 1
             fi
-            echo "CLOSEOUT-OBSERVATION: OK key=$OBSERVATION_KEY revision=$EXPECTED_REVISION packet=$ref run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" | tee -a closeout-report.txt
+            receipt="CLOSEOUT-OBSERVATION: OK key=$OBSERVATION_KEY revision=$EXPECTED_REVISION packet=$ref run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            echo "$receipt" | tee -a closeout-report.txt
+            echo "::notice title=closeout observation::$receipt"
           else
             grep -q "$marker" closeout-report.txt
           fi
