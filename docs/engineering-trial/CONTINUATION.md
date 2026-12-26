@@ -34,10 +34,16 @@ The assignment stays unfinished until a claim made by any session working on it 
 session's own claims are recorded and judged the same way, so a takeover does not end the loop.
 
 A supervisor can run `npm run trial -- status [origin]` to read the newest claim, verdict, and
-adjudication without printing owner messages or findings. The view keeps an independently
-judged legitimate block outstanding. It shows verified resolution only when the latest
-claim was accepted and a different independent session later adjudicated it as MET.
-This view does not change the carrier's lease intake, trial evaluation, or approval rules.
+adjudication without printing owner messages or findings. The view keeps a recorded legitimate
+block outstanding and keeps changed checkpoint requirements open despite older acceptance. It
+links a continuation claim only when the recorded lease covers the claim time.
+`RECORDED_ACCEPTANCE` means the latest claim has ACCEPT and a later eligible MET label from
+separate session identifiers in the trial records. Supervisors still require authenticated
+operational evidence before closing an assignment.
+
+The existing write-once label command can record a label before a verdict exists. The status
+view reports such an ordering as unresolved when the verdict arrives and does not rewrite the
+label. The view leaves carrier lease intake, trial evaluation, and approval rules unchanged.
 
 ## Each run, in order
 

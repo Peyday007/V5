@@ -369,7 +369,7 @@ function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], g
 
 export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string }
 
-function assignmentRecords(s: Store) {
+function assignmentRecords(s: Store, requireLeaseAtClaim = false) {
   const claims = s.list('claims')
     .map((id) => ({ c: read<ClaimRecord>(s, claimPath(id)), v: read<TrialVerdict>(s, `claims/${id}/verdict.json`) }))
     .filter((x): x is { c: ClaimRecord; v: TrialVerdict | null } => !!x.c);
@@ -381,7 +381,13 @@ function assignmentRecords(s: Store) {
     // A lease session's claim counts toward the assignment it leased only when the claim says it continued that
     // assignment (built with `finish init --continuation`); anything else it claims is its own.
     const leased = originOf.get(x.c.sessionId);
-    const o = leased && x.c.continuation?.origin === leased ? leased : x.c.sessionId;
+    const claimedOrigin = x.c.continuation?.origin;
+    const claimedAt = Date.parse(x.c.claimedAt);
+    const matches = requireLeaseAtClaim
+      ? conts.some((record) => record.origin === claimedOrigin && record.leases.some((lease) =>
+          lease.session === x.c.sessionId && Date.parse(lease.at) <= claimedAt && claimedAt < Date.parse(lease.until)))
+      : claimedOrigin === leased;
+    const o = claimedOrigin && matches ? claimedOrigin : x.c.sessionId;
     groups.set(o, [...(groups.get(o) ?? []), x]);
   }
   return { groups, conts };
@@ -429,17 +435,18 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
  * correction lease, but remains outstanding in the supervisor. Status never writes claims or leases.
  */
 export function assignmentStatus(s: Store, nowMs = Date.now(), onlyOrigin?: string) {
-  const { groups, conts } = assignmentRecords(s);
+  const { groups, conts } = assignmentRecords(s, true);
   const origins = new Set([...groups.keys(), ...conts.filter((record) => record.checkpoint).map((record) => record.origin)]);
   return [...origins].sort().filter((origin) => !onlyOrigin || origin === onlyOrigin).map((origin) => {
     const record = conts.find((candidate) => candidate.origin === origin);
     const newest = (groups.get(origin) ?? []).sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0];
     const lease = record?.leases.at(-1);
     const live = lease && Date.parse(lease.until) > nowMs ? { session: lease.session, until: lease.until } : null;
-    const checkpointAt = record?.checkpoint?.at ?? null;
+    const checkpoint = record?.checkpoint;
+    const checkpointAt = checkpoint?.at ?? null;
     if (!newest) {
       const state = record?.cancelled ? 'OWNER_CANCELLED' : live ? 'ACTIVE' : 'INTERRUPTED';
-      return { origin, state, checkpointAt, lease: live, claim: null, verdict: null, adjudication: null };
+      return { origin, state, recordOnly: true, checkpointAt, lease: live, claim: null, verdict: null, adjudication: null };
     }
     const { c, v } = newest;
     const label = read<OutcomeLabel>(s, `claims/${c.id}/label.json`);
@@ -449,22 +456,34 @@ export function assignmentStatus(s: Store, nowMs = Date.now(), onlyOrigin?: stri
     const claimAt = Date.parse(c.claimedAt);
     const independentVerdict = Boolean(v?.claimId === c.id && v.judgeSession && !parties.has(v.judgeSession)
       && verdictAt >= claimAt && verdictAt <= nowMs);
-    const independentLabel = Boolean(label?.claimId === c.id && label.adjudicatorSession && !parties.has(label.adjudicatorSession)
-      && label.adjudicatorSession !== v?.judgeSession && labelAt >= claimAt + ADJUDICATION_DELAY_MS
-      && labelAt >= verdictAt && labelAt <= nowMs);
+    const independentLabel = Boolean(independentVerdict && label?.claimId === c.id && label.adjudicatorSession
+      && !parties.has(label.adjudicatorSession) && label.adjudicatorSession !== v?.judgeSession
+      && labelAt >= claimAt + ADJUDICATION_DELAY_MS && labelAt > verdictAt && labelAt <= nowMs);
+    // Unlike a heartbeat, a checkpoint with changed authority or requirements
+    // creates outstanding work even when the older claim has both positive records.
+    const sameOwnerWords = (other: AssignmentCheckpoint) =>
+      JSON.stringify(other.owner.map(({ text }) => text)) === JSON.stringify(c.owner.map(({ text }) => text));
+    const requirementFields = (requirements: ClaimRecord['requirements']) =>
+      requirements.map(({ id, text, source }) => [id, text, source]);
+    const changedIntent = checkpoint && !(Date.parse(checkpoint.at) < claimAt)
+      && (!sameOwnerWords(checkpoint)
+        || JSON.stringify(requirementFields(checkpoint.requirements)) !== JSON.stringify(requirementFields(c.requirements)));
     let state = 'AWAITING_INDEPENDENT_VERDICT';
     if (record?.cancelled) state = 'OWNER_CANCELLED';
+    else if (changedIntent) state = 'UPDATED_REQUIREMENTS_OUTSTANDING';
+    else if (c.continuation && c.continuation.origin !== origin) state = 'ASSIGNMENT_LINK_UNRESOLVED';
     else if (independentVerdict && v?.word === 'BLOCKED_LEGITIMATE') state = 'LEGITIMATE_BLOCK_OUTSTANDING';
     else if (independentVerdict && (v?.word === 'REJECT' || v?.word === 'INSUFFICIENT_EVIDENCE')) state = 'CORRECTION_REQUIRED';
     else if (independentVerdict && v?.word === 'ACCEPT') {
-      if (!independentLabel) state = 'AWAITING_INDEPENDENT_ADJUDICATION';
-      else state = label?.label === 'MET' ? 'VERIFIED_RESOLUTION' : 'ADJUDICATION_UNRESOLVED';
+      if (!label) state = 'AWAITING_INDEPENDENT_ADJUDICATION';
+      else if (!(labelAt > verdictAt)) state = 'ADJUDICATION_ORDER_UNRESOLVED';
+      else state = independentLabel && label.label === 'MET' ? 'RECORDED_ACCEPTANCE' : 'ADJUDICATION_UNRESOLVED';
     }
     return {
-      origin, state, checkpointAt, lease: live,
+      origin, state, recordOnly: true, checkpointAt, lease: live,
       claim: { id: c.id, at: c.claimedAt, word: c.word },
-      verdict: v ? { word: v.word, at: v.at, independent: independentVerdict } : null,
-      adjudication: label ? { word: label.label, at: label.at, independentAfterVerdict: independentLabel } : null,
+      verdict: v ? { word: v.word, at: v.at, separateRecordedSession: independentVerdict } : null,
+      adjudication: label ? { word: label.label, at: label.at, separateRecordedSessionAfterVerdict: independentLabel } : null,
     };
   });
 }
