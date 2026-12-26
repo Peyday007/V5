@@ -163,6 +163,26 @@ describe('a parked research bin whose packet has not moved', () => {
     const statements = await statementsDuring(() => reconcileBins(projectId));
     expect(statements.filter((sql) => /SELECT \* FROM bins/.test(sql))).toEqual([]);
   });
+
+  it('keeps packet reports out of repeated state checks', async () => {
+    const { binId, orchestrationId } = await parkedResearchBin();
+    await updateOrchestration(orchestrationId, { reportText: 'r'.repeat(64 * 1024) });
+
+    const statements = await statementsDuring(() => reconcileBins(projectId));
+    const packetReads = statements.filter((sql) => /FROM research_orchestrations\b/.test(sql));
+    expect(packetReads.length).toBeGreaterThan(0);
+    expect(packetReads.every((sql) => !/SELECT \*/.test(sql))).toBe(true);
+    expect((await getBin(binId))!.state).toBe('NEEDS_HUMAN');
+
+    const fullRow = await getDb().get(
+      'SELECT * FROM research_orchestrations WHERE id = ?', [orchestrationId],
+    );
+    const state = await getDb().get(packetReads[0]!, [orchestrationId]);
+    expect(state).toMatchObject({ id: orchestrationId, status: 'NEEDS_HUMAN' });
+    // JSON sizes approximate the returned payload, excluding protocol overhead.
+    expect(Buffer.byteLength(JSON.stringify(fullRow))).toBeGreaterThan(64 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(state))).toBeLessThan(256);
+  });
 });
 
 describe('a project\'s audits are read in a fixed number of statements', () => {

@@ -45,7 +45,7 @@ import {
   listCommitments,
   liveAuthority,
 } from '../../repos/cashAuthority.ts';
-import { cashEventsOfKindInProject, recordCashEvent } from '../../repos/cashMode.ts';
+import { cashEventsOfKindInProject, latestCashEventTimes, recordCashEvent } from '../../repos/cashMode.ts';
 import { needForKey, openNeedForKey } from '../../repos/cashPortfolio.ts';
 import { getProject } from '../../repos/projects.ts';
 import { closeNeed, raiseNeed } from './needs.ts';
@@ -905,12 +905,10 @@ export async function setEmergencyStop(input: {
 
 /** Whether the project's newest stop-control row says risky mutations are paused. */
 export async function emergencyStopOn(projectId: string): Promise<boolean> {
-  const stops = await cashEventsOfKindInProject(projectId, EMERGENCY_STOP_KIND);
-  const last = stops[stops.length - 1];
-  if (!last) return false;
-  const resumes = await cashEventsOfKindInProject(projectId, EMERGENCY_RESUME_KIND);
-  const resumed = resumes[resumes.length - 1];
-  return !resumed || resumed.createdAt <= last.createdAt;
+  const { first: stoppedAt, second: resumedAt } = await latestCashEventTimes(
+    projectId, EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND,
+  );
+  return stoppedAt !== null && (resumedAt === null || resumedAt <= stoppedAt);
 }
 
 /** Revoked: nothing is in force and the newest grant ended by revocation, not by a later grant or by time. */

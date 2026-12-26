@@ -434,6 +434,8 @@ export function worstCaseMicros(input: {
   return inputs + outputs;
 }
 
+class ReservationContention extends Error {}
+
 export type ReserveOutcome =
   | { ok: true; reservation: Reservation; replayed: boolean }
   | { ok: false; reason: string; remainingMicros: number };
@@ -441,7 +443,8 @@ export type ReserveOutcome =
 /**
  * Commit the worst case, or refuse.
  *
- * One guarded `UPDATE` carries the whole proof: the ledger row, the generation
+ * A transaction commits the reservation and its guarded ledger update together.
+ * The update checks the ledger row, the generation
  * it was read at, and the arithmetic. A loser retries against the new
  * generation a bounded number of times and is then refused — an ordinary
  * outcome under contention, not an error.
@@ -459,11 +462,6 @@ export async function reserve(input: {
 }): Promise<ReserveOutcome> {
   const at = input.at ?? nowIso();
 
-  // A retried attempt reserves once. Step 6's rule, and the reason the key is
-  // derived from the turn rather than from the attempt.
-  const already = await reservationByKey(input.idempotencyKey);
-  if (already) return { ok: true, reservation: already, replayed: true };
-
   const micros = worstCaseMicros({
     model: input.model,
     maxInputTokens: input.maxInputTokens,
@@ -471,8 +469,15 @@ export async function reserve(input: {
   });
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
+    // Check the operation key again after contention: another attempt may
+    // have used the last available capacity for this very operation.
+    const already = await reservationByKey(input.idempotencyKey);
+    if (already) return { ok: true, reservation: already, replayed: true };
+
     const ledger = await ledgerFor(input.authorization, at);
     if (ledger.heldMicros + ledger.settledMicros + micros > ledger.ceilingMicros) {
+      const replay = await reservationByKey(input.idempotencyKey);
+      if (replay) return { ok: true, reservation: replay, replayed: true };
       return {
         ok: false,
         reason: 'this would go past the ceiling somebody set for this period',
@@ -482,42 +487,55 @@ export async function reserve(input: {
         ),
       };
     }
-    const claimed = await getDb().run(
-      `UPDATE spend_ledger
-          SET held_micros = held_micros + ?, generation = generation + 1, updated_at = ?
-        WHERE id = ?
-          AND generation = ?
-          AND held_micros + settled_micros + ? <= ceiling_micros`,
-      [micros, at, ledger.id, ledger.generation, micros],
-    );
-    if (claimed.changes === 0) continue;
 
-    const id = newId('srv');
-    await getDb().run(
-      `INSERT INTO spend_reservations
-         (id, authorization_id, ledger_id, owner_user_id, project_id, conversation_id,
-          model_row_id, input_micros_per_mtok, output_micros_per_mtok, pricing_version,
-          max_input_tokens, max_output_tokens, reserved_micros, state, idempotency_key, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HELD', ?, ?)`,
-      [
-        id,
-        input.authorization.id,
-        ledger.id,
-        input.ownerUserId,
-        input.projectId ?? null,
-        input.conversationId ?? null,
-        input.model.id,
-        input.model.inputMicrosPerMTok,
-        input.model.outputMicrosPerMTok,
-        input.model.pricingVersion,
-        input.maxInputTokens,
-        input.maxOutputTokens,
-        micros,
-        input.idempotencyKey,
-        at,
-      ],
-    );
-    return { ok: true, reservation: (await getReservation(id))!, replayed: false };
+    const db = getDb();
+    try {
+      const reservation = await db.transaction(async () => {
+        const id = newId('srv');
+        const inserted = await db.run(
+          `INSERT INTO spend_reservations
+             (id, authorization_id, ledger_id, owner_user_id, project_id, conversation_id,
+              model_row_id, input_micros_per_mtok, output_micros_per_mtok, pricing_version,
+              max_input_tokens, max_output_tokens, reserved_micros, state, idempotency_key, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HELD', ?, ?)
+           ON CONFLICT (idempotency_key) DO NOTHING`,
+          [
+            id,
+            input.authorization.id,
+            ledger.id,
+            input.ownerUserId,
+            input.projectId ?? null,
+            input.conversationId ?? null,
+            input.model.id,
+            input.model.inputMicrosPerMTok,
+            input.model.outputMicrosPerMTok,
+            input.model.pricingVersion,
+            input.maxInputTokens,
+            input.maxOutputTokens,
+            micros,
+            input.idempotencyKey,
+            at,
+          ],
+        );
+        if (inserted.changes === 0) throw new ReservationContention();
+
+        const claimed = await db.run(
+          `UPDATE spend_ledger
+              SET held_micros = held_micros + ?, generation = generation + 1, updated_at = ?
+            WHERE id = ?
+              AND generation = ?
+              AND held_micros + settled_micros + ? <= ceiling_micros`,
+          [micros, at, ledger.id, ledger.generation, micros],
+        );
+        if (claimed.changes === 0) throw new ReservationContention();
+        const saved = await getReservation(id);
+        if (!saved) throw new Error('The spend reservation was not readable before commit.');
+        return saved;
+      });
+      return { ok: true, reservation, replayed: false };
+    } catch (error) {
+      if (!(error instanceof ReservationContention)) throw error;
+    }
   }
   return { ok: false, reason: 'the ledger was too busy to commit against', remainingMicros: 0 };
 }
@@ -536,40 +554,43 @@ export async function settle(input: {
   outputTokens: number;
   at?: string;
 }): Promise<{ ok: boolean; actualMicros: number }> {
-  const at = input.at ?? nowIso();
-  const reservation = await getReservation(input.reservationId);
-  if (!reservation || reservation.state !== 'HELD') return { ok: false, actualMicros: 0 };
+  const db = getDb();
+  return db.transaction(async () => {
+    const at = input.at ?? nowIso();
+    const reservation = await getReservation(input.reservationId);
+    if (!reservation || reservation.state !== 'HELD') return { ok: false, actualMicros: 0 };
 
-  const rows = await getDb().all<{
-    input_micros_per_mtok: number;
-    output_micros_per_mtok: number;
-  }>(
-    'SELECT input_micros_per_mtok, output_micros_per_mtok FROM spend_reservations WHERE id = ?',
-    [reservation.id],
-  );
-  const price = rows[0]!;
-  const raw =
-    Math.ceil((input.inputTokens * Number(price.input_micros_per_mtok)) / 1_000_000) +
-    Math.ceil((input.outputTokens * Number(price.output_micros_per_mtok)) / 1_000_000);
-  const actual = Math.min(raw, reservation.reservedMicros);
+    const rows = await db.all<{
+      input_micros_per_mtok: number;
+      output_micros_per_mtok: number;
+    }>(
+      'SELECT input_micros_per_mtok, output_micros_per_mtok FROM spend_reservations WHERE id = ?',
+      [reservation.id],
+    );
+    const price = rows[0]!;
+    const raw =
+      Math.ceil((input.inputTokens * Number(price.input_micros_per_mtok)) / 1_000_000) +
+      Math.ceil((input.outputTokens * Number(price.output_micros_per_mtok)) / 1_000_000);
+    const actual = Math.min(raw, reservation.reservedMicros);
 
-  const claimed = await getDb().run(
-    `UPDATE spend_reservations
-        SET state = 'SETTLED', actual_input_tokens = ?, actual_output_tokens = ?,
-            actual_micros = ?, settled_at = ?
-      WHERE id = ? AND state = 'HELD'`,
-    [input.inputTokens, input.outputTokens, actual, at, reservation.id],
-  );
-  if (claimed.changes === 0) return { ok: false, actualMicros: 0 };
+    const claimed = await db.run(
+      `UPDATE spend_reservations
+          SET state = 'SETTLED', actual_input_tokens = ?, actual_output_tokens = ?,
+              actual_micros = ?, settled_at = ?
+        WHERE id = ? AND state = 'HELD'`,
+      [input.inputTokens, input.outputTokens, actual, at, reservation.id],
+    );
+    if (claimed.changes === 0) return { ok: false, actualMicros: 0 };
 
-  await getDb().run(
-    `UPDATE spend_ledger
-        SET held_micros = held_micros - ?, settled_micros = settled_micros + ?,
-            generation = generation + 1, updated_at = ?
-      WHERE id = ?`,
-    [reservation.reservedMicros, actual, at, reservation.ledgerId],
-  );
-  return { ok: true, actualMicros: actual };
+    await db.run(
+      `UPDATE spend_ledger
+          SET held_micros = held_micros - ?, settled_micros = settled_micros + ?,
+              generation = generation + 1, updated_at = ?
+        WHERE id = ?`,
+      [reservation.reservedMicros, actual, at, reservation.ledgerId],
+    );
+    return { ok: true, actualMicros: actual };
+  });
 }
 
 /**
@@ -584,23 +605,26 @@ export async function release(input: {
   reason: string;
   at?: string;
 }): Promise<boolean> {
-  const at = input.at ?? nowIso();
-  const reservation = await getReservation(input.reservationId);
-  if (!reservation || reservation.state !== 'HELD') return false;
-  const claimed = await getDb().run(
-    `UPDATE spend_reservations
-        SET state = 'RELEASED', outcome_reason = ?, settled_at = ?
-      WHERE id = ? AND state = 'HELD'`,
-    [input.reason, at, reservation.id],
-  );
-  if (claimed.changes === 0) return false;
-  await getDb().run(
-    `UPDATE spend_ledger
-        SET held_micros = held_micros - ?, generation = generation + 1, updated_at = ?
-      WHERE id = ?`,
-    [reservation.reservedMicros, at, reservation.ledgerId],
-  );
-  return true;
+  const db = getDb();
+  return db.transaction(async () => {
+    const at = input.at ?? nowIso();
+    const reservation = await getReservation(input.reservationId);
+    if (!reservation || reservation.state !== 'HELD') return false;
+    const claimed = await db.run(
+      `UPDATE spend_reservations
+          SET state = 'RELEASED', outcome_reason = ?, settled_at = ?
+        WHERE id = ? AND state = 'HELD'`,
+      [input.reason, at, reservation.id],
+    );
+    if (claimed.changes === 0) return false;
+    await db.run(
+      `UPDATE spend_ledger
+          SET held_micros = held_micros - ?, generation = generation + 1, updated_at = ?
+        WHERE id = ?`,
+      [reservation.reservedMicros, at, reservation.ledgerId],
+    );
+    return true;
+  });
 }
 
 /**
