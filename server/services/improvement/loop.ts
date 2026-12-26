@@ -254,7 +254,11 @@ async function register(weakness: Weakness, now: Date, report: ImprovementTickRe
     const since = now.getTime() - Date.parse(latest.updatedAt);
     const host = latest.decision === 'COMBINED' && latest.combinedIntoId ? await getCandidate(latest.combinedIntoId) : null;
     const hostDelivered = Boolean(host && (host.deliveredAt || host.decision));
-    if (!hostDelivered && since < RECUR_AFTER_HOURS * HOUR) return;
+    if (!hostDelivered && since < RECUR_AFTER_HOURS * HOUR) {
+      // An exact failed repair verification already supplies the evidence the ordinary cooldown waits for.
+      const reopened = latest.decision === 'KEPT_NO_EFFECT' && (await executionRepairReceipt(latest, now))?.kind === 'REOPENED';
+      if (!reopened) return;
+    }
     attempt = latest.attempt + 1;
     parentId = latest.id;
   }
@@ -980,8 +984,35 @@ async function submitEngineering(
   return `${submitted.changeRequest.id} → ${started.campaign.id} (${release})`;
 }
 
+interface ExecutionRepairReceipt {
+  id: string;
+  kind: 'VERIFIED' | 'REOPENED';
+  at: string;
+}
+
+async function executionRepairReceipt(candidate: ImprovementCandidate, now: Date): Promise<ExecutionRepairReceipt | null> {
+  if (!candidate.deliveredAt || !candidate.deliveredRef || !candidate.weaknessKey.startsWith('EXECUTION:')) return null;
+  const { operationOfExecutionKey } = await import('../failureMemory/guard.ts');
+  const operation = operationOfExecutionKey(candidate.weaknessKey);
+  if (!operation) return null;
+  // The operation monitor's own receipt is intentionally unscoped. The repair verifier writes a
+  // separate receipt after evaluating that evidence against this delivered candidate.
+  return (await getDb().get<ExecutionRepairReceipt>(
+    `SELECT v.id, v.kind, v.last_at AS at FROM failure_events v
+      WHERE v.kind IN ('VERIFIED', 'REOPENED') AND v.cycle = 'ENGINEERING'
+        AND v.goal_id IS NULL AND v.work_ref = ? AND v.operation = ? AND v.failure_code = ?
+        AND v.last_at >= ? AND v.last_at <= ?
+        AND EXISTS (SELECT 1 FROM failure_events r WHERE r.kind = 'REPAIRED'
+          AND r.work_ref = v.work_ref AND r.operation = v.operation AND r.failure_code = v.failure_code
+          AND r.evidence_ref = ? AND r.last_at >= ? AND r.last_at <= v.last_at)
+      ORDER BY CASE WHEN v.kind = 'REOPENED' THEN 0 ELSE 1 END, v.last_at DESC, v.id
+      LIMIT 1`,
+    [candidate.id, operation, `EXECUTION:${operation}`, candidate.deliveredAt, now.toISOString(), candidate.deliveredRef, candidate.deliveredAt],
+  )) ?? null;
+}
+
 /** Measure after delivery, and decide. */
-async function measureAndDecide(candidate: ImprovementCandidate, now: Date, report: ImprovementTickReport): Promise<void> {
+async function measureAndDecide(candidate: ImprovementCandidate, now: Date, report: ImprovementTickReport, executionVerification: ExecutionRepairReceipt | null): Promise<void> {
   const delivered = Date.parse(candidate.deliveredAt!);
   const to = new Date(Math.min(now.getTime(), delivered + BASELINE_HOURS * HOUR)).toISOString();
   const after = await readMetric(candidate.metric, candidate.deliveredAt!, to);
@@ -998,7 +1029,7 @@ async function measureAndDecide(candidate: ImprovementCandidate, now: Date, repo
   const measured = decideAfterMeasurement({ primary, downstream, hoursSinceDelivery });
   const handedOpenings = await readHandedOpenings(candidate, now);
   const decision = handedOpenings ? judgeHandedOpenings(measured, handedOpenings, hoursSinceDelivery) : measured;
-  const result = { before, beforeDownstream: beforeDown, after, afterDownstream: afterDown, primary, downstream, handedOpenings, at: now.toISOString() };
+  const result = { before, beforeDownstream: beforeDown, after, afterDownstream: afterDown, primary, downstream, handedOpenings, ...(executionVerification ? { executionVerification } : {}), at: now.toISOString() };
   await patchCandidate(candidate.id, { result });
   if (!decision.decision) return;
   // A hand-off to a non-software owner merged nothing, so there is nothing to revert: the decision retires it.
@@ -1391,6 +1422,15 @@ async function advance(candidate: ImprovementCandidate, busyOwners: Set<string>,
   // engineered as one objective, and a variant is released only once the evaluator adopted it.
   const member = experimentMemberOf(candidate);
   if (member && !member.adopted && stage !== 'CLOSED') return null;
+  const executionVerification = candidate.decision ? null : await executionRepairReceipt(candidate, now);
+  if (executionVerification?.kind === 'REOPENED') {
+    const reason = `The operation recurred after this repair, as recorded in ${executionVerification.id}.`;
+    const result = { ...candidate.result, executionVerification };
+    if (!(await decideCandidate(candidate.id, 'KEPT_NO_EFFECT', reason, { result }))) return null;
+    await recordImprovementEvent({ candidateId: candidate.id, kind: 'DECIDED', detail: { decision: 'KEPT_NO_EFFECT', reason, executionVerification } });
+    report.decided.push(`${candidate.weaknessKey} KEPT_NO_EFFECT`);
+    return 'execution repair reopened by its verifier';
+  }
   switch (stage as Stage) {
     case 'DIAGNOSE':
     case 'ENGINEER': {
@@ -1526,7 +1566,8 @@ async function advance(candidate: ImprovementCandidate, busyOwners: Set<string>,
     case 'MEASURING':
       return null;
     case 'DECIDE':
-      await measureAndDecide(candidate, now, report);
+      if (candidate.weaknessKey.startsWith('EXECUTION:') && !executionVerification) return null;
+      await measureAndDecide(candidate, now, report, executionVerification);
       return 'measured';
     case 'CLOSED':
       return null;

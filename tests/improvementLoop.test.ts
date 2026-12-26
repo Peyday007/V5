@@ -17,7 +17,7 @@ import { createLayer } from '../server/repos/layers.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createOrchestration } from '../server/repos/research.ts';
 import { createUser } from '../server/repos/identity.ts';
-import { decideCandidate, getCandidateByKey, listCandidates, listImprovementEvents, patchCandidate } from '../server/repos/improvement.ts';
+import { decideCandidate, getCandidateByKey, listCandidates, listImprovementEvents, patchCandidate, upsertCandidate } from '../server/repos/improvement.ts';
 import {
   alertsDue,
   checkDependencies,
@@ -224,6 +224,42 @@ describe('the loop on real rows', () => {
       await recordBinEvent({ eventType: 'FREE_LANE_ITEM', workloadClass: 'RESEARCH_FRAGMENT', outcome: 'SUBMITTED', reason: 'model a', evidenceClass: 'MEASURED' });
     }
   }
+
+  it('retries an execution repair from its own durable failed verification', async () => {
+    const { recordCoalesced, recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    const operation = 'dispatch_tick_stuck';
+    const key = `EXECUTION:${operation}`;
+    const deliveredAt = new Date(Date.now() - 13 * 3_600_000).toISOString();
+    const { candidate } = await upsertCandidate({
+      weaknessKey: key, kind: 'EXECUTION_DEFECT', title: 'dispatch tick stuck', problem: 'tick did not settle',
+      metric: 'AUTO_RECOVERY_RATE', downstreamMetric: null, ownerComponent: 'server/services/dispatch/',
+      frequency: 1, denominator: 1, scope: 'GENERAL', severity: 'HIGH', evidence: {}, attempt: 1, parentId: null,
+    });
+    await patchCandidate(candidate.id, { deliveredAt, deliveredRef: 'deployed-commit' });
+    const base = { cycle: 'ENGINEERING' as const, entryPoint: 'RECOVERY', operation, failureCode: key };
+    await recordCoalesced('delivered execution repair', { ...base, kind: 'REPAIRED', workRef: candidate.id, evidenceRef: 'deployed-commit' }, deliveredAt);
+    await recordCoalesced('execution recurrence', { ...base, kind: 'INVESTIGATION' }, new Date(Date.now() - 2 * 3_600_000).toISOString());
+    await recordFailureEvent({ ...base, kind: 'REOPENED', workRef: 'unrelated-candidate' });
+
+    await improvementTick(new Date());
+    expect(await getCandidateByKey(key)).toMatchObject({ decision: null, result: null });
+    expect(await getCandidateByKey(`${key}#2`)).toBeNull();
+
+    // The first tick recorded the recurrence against the right repair. A later tick can recover it
+    // after a restart, without relying on the callback that first observed it.
+    await improvementTick(new Date());
+    expect(await getCandidateByKey(key)).toMatchObject({
+      decision: 'KEPT_NO_EFFECT', result: { executionVerification: { kind: 'REOPENED' } },
+    });
+    expect(await getCandidateByKey(`${key}#2`)).toBeNull();
+
+    await improvementTick(new Date());
+    const next = await getCandidateByKey(`${key}#2`);
+    expect(next).toMatchObject({ attempt: 2, parentId: candidate.id });
+    expect(next?.evidence['methodInadequacy']).toMatchObject({ failedAttempts: [1] });
+    await improvementTick(new Date());
+    expect((await listCandidates()).filter((row) => row.weaknessKey.startsWith(key))).toHaveLength(2);
+  });
 
   it('reads the scoreboard from rows, with its denominator', async () => {
     await failures(20, 'model a: no readable source among 6 candidate page(s)', 10);
