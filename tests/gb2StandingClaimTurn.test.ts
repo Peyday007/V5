@@ -1558,7 +1558,7 @@ it.each(['same-fragment replacement', 'direct repair'] as const)('admits a ready
       "UPDATE work_items SET state = 'FAILED', failure_category = 'ATTEMPTS_EXHAUSTED', attempt_count = max_attempts WHERE id = ?",
       [sameFragment!.id],
     );
-    priorClaims = await insertClaims([{
+    await insertClaims([{
       orchestrationId, fragmentId: initial!.fragmentId!, passId: null, passKey: 'TARGETED',
       claim: structure, sourceUrl: url, sourceTitle: 'Fixture text', sourcePublisher: 'Fixture',
       evidenceExcerpt: page, evidenceLocator: 'section 1', evidenceLane: 'demand_signal',
@@ -1566,6 +1566,11 @@ it.each(['same-fragment replacement', 'direct repair'] as const)('admits a ready
       validationDetail: null, sourced: true, accepted: false, contentHash: 'fixture',
     }]);
     await advancePacket(orchestrationId);
+    // Blocking an earlier attempt can explain its unjudged evidence. Preserve
+    // that settled evidence snapshot across preference and the resumed lease.
+    priorClaims = await listClaimsForFragment(initial!.fragmentId!);
+    expect(priorClaims).toHaveLength(1);
+    expect(priorClaims[0]).toMatchObject({ accepted: false });
     const [previous, repair] = await listFragments(orchestrationId);
     expect(previous).toMatchObject({ id: initial!.fragmentId, status: 'BLOCKED' });
     expect(repair).toMatchObject({ attempt: 2, parentFragmentId: previous!.id, fragmentKey: previous!.fragmentKey });
