@@ -37,6 +37,10 @@ on:
         description: 'Optional exact V4 ledger-bound commercial-focus-YYYY-MM-DD.json'
         required: false
         default: ''
+      connector_envelope:
+        description: 'Optional exact retained GB2 connector metadata filename (pinned native CPU prepare only)'
+        required: false
+        default: ''
       recipe:
         description: 'The self-hosted model (server/services/cheap/runpodRestore.ts RECIPES).'
         required: false
@@ -96,14 +100,14 @@ jobs:
           ref: ${{ steps.request.outputs.v4_ref || inputs.v4_ref }}
           path: v4
           persist-credentials: false
-      - name: V4 passes its own tests before anything is rented
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s scripts -p test_gb2_review_gate.py -q
-          test -f v4/experiments/glass_ball/gpu_session.py || { echo "::error::this V4 revision has no gpu_session.py"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/gb2/out" "$RUNNER_TEMP/gb2/prior" "$RUNNER_TEMP/gb2/prepared"
-          docker run --rm --network none -v "$PWD/v4:/v4" -w /v4/experiments/glass_ball python:3.12-slim \
-            python3 -m unittest discover -q
+      - name: Exact retained canonical ledger for native CPU replay
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d' }}
+        uses: actions/checkout@v4
+        with:
+          repository: Peyday007/V4
+          ref: 8f06d62bb15c09ad7eb3f2c299a160a77f8a7e7f
+          path: v4-retained-canonical
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -114,16 +118,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gb2/out" "$RUNNER_TEMP/gb2/prior" "$RUNNER_TEMP/gb2/prepared"
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=gb2-ledger&per_page=100" \
             --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .id // empty')
           if [ -z "$id" ]; then echo "no earlier ledger; V4's committed one is used"; exit 0; fi
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/gb2/prior.zip"
           unzip -qo "$RUNNER_TEMP/gb2/prior.zip" -d "$RUNNER_TEMP/gb2/prior"
           ls -l "$RUNNER_TEMP/gb2/prior"
+      - name: V4 passes its own tests before anything is rented
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p test_gb2_review_gate.py -q
+          test -f v4/experiments/glass_ball/gpu_session.py || { echo "::error::this V4 revision has no gpu_session.py"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/gb2/out" "$RUNNER_TEMP/gb2/prior" "$RUNNER_TEMP/gb2/prepared"
+          test_ledger=/v4/experiments/glass_ball/public-research-state.json
+          if [ -s "$RUNNER_TEMP/gb2/prior/public-research-state.json" ]; then test_ledger=/prior/public-research-state.json; fi
+          docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/v4:/v4" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
+            -e GOAL2_REAL_LEDGER="$test_ledger" -e GOAL4_PREFLIGHT_SOURCE=/v4/experiments/glass_ball/research_preflight.py \
+            -w /v4/experiments/glass_ball python:3.12-slim python3 -m unittest discover -q
       - name: CPU evidence preparation before any GPU is rented
+        id: cpu_preflight
         timeout-minutes: 15
         env:
           FOCUS_FILE: ${{ steps.request.outputs.focus_file || inputs.focus_file }}
+          CONNECTOR_ENVELOPE: ${{ inputs.connector_envelope }}
+          NATIVE_PREPARE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d' }}
         run: |
           set -euo pipefail
           # Search/fetch public sources only. The full untrusted page bodies stay
@@ -134,9 +153,44 @@ jobs:
             [[ "$FOCUS_FILE" =~ ^commercial-focus-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]{2})?\.json$ ]] || { echo "invalid focus filename"; exit 1; }
             focus_args=(--focus "/v4/experiments/glass_ball/$FOCUS_FILE")
           fi
-          docker run --rm -v "$PWD/v4:/v4:ro" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
-            -v "$RUNNER_TEMP/gb2/prepared:/prepared" -w /v4/experiments/glass_ball python:3.12-slim \
-            python3 research_preflight.py --prior /prior --fetch --max-queries 36 --min-prepared 6 --transport-only --output /prepared/preflight.json "${focus_args[@]}" || rc=$?
+          native_mounts=()
+          native_args=()
+          ledger_args=(--prior /prior)
+          min_transport=6
+          if [ "$NATIVE_PREPARE" = true ]; then
+            min_transport=1
+            test "$(git -C v4 rev-parse HEAD)" = a225a7c7784fa7084650105fb1a9371d221d5b0d
+            test -f "$PWD/v4/experiments/glass_ball/exclusive_native_runner.py"
+            umask 077
+            mkdir -m 700 "$RUNNER_TEMP/gb2-native-private-input"
+            native_mounts=(--user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/gb2-native-private-input:/native-inputs")
+            # Replay only the exact already-reviewed source-task envelope.
+            # Default attaches it automatically; no arbitrary candidate input.
+            if [ -n "${CONNECTOR_ENVELOPE:-}" ] && [ "$CONNECTOR_ENVELOPE" != actual-c8-targeted-connector-leads.json ]; then
+              echo "connector envelope differs from exact retained replay"; exit 1
+            fi
+            test "$(git -C v4-retained-canonical rev-parse HEAD)" = 8f06d62bb15c09ad7eb3f2c299a160a77f8a7e7f
+            echo '39adb2854c9aace62eebee483975f1f9cd07c438127942df4fa3066aee10729f  '"$RUNNER_TEMP/gb2/prior.zip" | sha256sum -c -
+            docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 \
+              -v "$PWD/v4:/v4:ro" -v "$PWD/v4-retained-canonical:/canonical:ro" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
+              "${native_mounts[@]}" -w /v4/experiments/glass_ball python:3.12-slim \
+              python3 native_replay_input.py --canonical /canonical/experiments/glass_ball/public-research-state.json \
+                --prior /prior/public-research-state.json --catalog /v4/experiments/glass_ball/research-tick.json \
+                --envelope /v4/experiments/glass_ball/integration_preflight/actual-c8-targeted-connector-leads.json \
+                --output-dir /native-inputs --checkpoint https://github.com/Peyday007/V4/issues/2#issuecomment-8085062905 \
+                --expect-canonical c8b1e083091acb2b3478bd4b2c44308897bedb8f39e3cef348fbd2e994f17efc \
+                --expect-prior d9ebcc1ef4d24c5ef0e6cfee286951bd803155d365cf4398ad7e4bdcd887c295 \
+                --expect-catalog a2b13e227720cdb0a1d18f3c4a21cd518e621d0fe17f70e6ae2565332a490c87 \
+                --expect-envelope 5f165de5c5981a0afebb4fa33531b45b04a6b9a1dcee1af73c70f97f8a6cb167 \
+                --expect-merged d441e9426ddf3850eae5e028229be906720550a04ba2e8b99e64db54d5a98371
+            ledger_args=(--state /native-inputs/merged.json)
+            native_args=(--native-only --effective-ledger-output /native-inputs/ledger.json --connector-envelope /native-inputs/rebound-envelope.json)
+          elif [ -n "${CONNECTOR_ENVELOPE:-}" ]; then
+            echo "connector metadata is allowed only in pinned native CPU prepare"; exit 1
+          fi
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/v4:/v4:ro" -v "$RUNNER_TEMP/gb2/prior:/prior:ro" \
+            -v "$RUNNER_TEMP/gb2/prepared:/prepared" "${native_mounts[@]}" -w /v4/experiments/glass_ball python:3.12-slim \
+            python3 research_preflight.py "${ledger_args[@]}" --fetch --max-queries 36 --min-prepared "$min_transport" --transport-only --output /prepared/preflight.json "${focus_args[@]}" "${native_args[@]}" || rc=$?
           if [ -s "$RUNNER_TEMP/gb2/prepared/preflight.json" ]; then
           python3 - "$RUNNER_TEMP/gb2/prepared/preflight.json" "$RUNNER_TEMP/gb2/out/preflight-summary.json" <<'PYSUMMARY'
           import json, sys
@@ -145,11 +199,59 @@ jobs:
           summary={k:p[k] for k in ('protocol','ledger_fingerprint','query_count','attempted_queries','prepared_candidate_count','question_screened_candidate_count','decision_evidence_readiness','authority')}
           summary['freshly_retrieved_page_count']=len(p['pages'])
           summary['retrieval_error_count']=len(p['retrieval_errors'])
+          if p.get('native_only') is True:
+              names={c['name'] for c in p['candidates'] if c.get('native_decisive_task') and c['native_decisive_task']['scope_status']=='EXACT_RETAINED_FRAME_HYPOTHESIS'}
+              summary['native_only']=True
+              summary['native_selected_task_count']=len(p['native_decisive_source_tasks'])
+              summary['native_scoped_association_count']=sum(r.get('own_question') is True and bool(r.get('decision_target')) and r.get('candidate') in names for r in p['question_screen_receipts'])
+              constraints={c['name'] for c in p['candidates'] if c.get('native_decisive_task') and c['native_decisive_task']['scope_status']=='RETAINED_CONSTRAINT_CONTEXT_HYPOTHESIS'}
+              summary['native_constraint_association_count']=sum(r.get('own_question') is True and r.get('decision_target')=='dimension_legality' and r.get('candidate') in constraints for r in p['question_screen_receipts'])
+              summary['native_acquisition_status']='SCOPED_REVIEW_INPUTS_PRESENT' if summary['native_scoped_association_count'] else ('CONSTRAINT_REVIEW_INPUTS_PRESENT' if summary['native_constraint_association_count'] else 'NO_NATIVE_SCOPED_BODIES_HOLD')
           with open(sys.argv[2],'w') as f:
               json.dump(summary,f,indent=2)
           PYSUMMARY
           fi
+          if [ "$NATIVE_PREPARE" = true ] && [ "$rc" = 0 ]; then
+            frame="$RUNNER_TEMP/gb2-native-framing-request"
+            mkdir -m 700 "$frame"
+            docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 --user "$(id -u):$(id -g)" \
+              -v "$PWD/v4:/v4:ro" -v "$RUNNER_TEMP/gb2-native-private-input:/native-inputs:ro" \
+              -v "$RUNNER_TEMP/gb2/prepared:/prepared:ro" -v "$frame:/frame" \
+              -w /v4/experiments/glass_ball python:3.12-slim \
+              python3 native_frame_packet.py --ledger /native-inputs/ledger.json \
+                --bundle /prepared/preflight.json --catalog /v4/experiments/glass_ball/research-tick.json \
+                --out /frame/request.json
+            mkdir -m 700 "$frame/public"
+            python3 scripts/gb2-native-frame-public.py "$frame/request.json" "$frame/public/request.json"
+            python3 - "$RUNNER_TEMP/gb2/out/preflight-summary.json" "$frame/request.json" <<'PYROUTE'
+          import json, os, sys
+          p=json.load(open(sys.argv[1])); f=json.load(open(sys.argv[2]))
+          assert p.get('native_only') is True and f.get('protocol')=='gb2_native_framing_request_v1'
+          assert f.get('authority')=='FRAMING_HYPOTHESIS_ONLY_NOT_SOURCE_ADMISSION'
+          assert f.get('rental_authorized') is False and f.get('commercial_qualification') is False and f.get('paid_ready')==0
+          assert f.get('ledger_fingerprint')==p['ledger_fingerprint']
+          scoped=p['native_scoped_association_count']>0 or p['native_constraint_association_count']>0
+          frames=len(f['tasks'])
+          p['native_frame_request_count']=frames
+          if not scoped and frames:
+              p['native_acquisition_status']='UNSCOPED_FRAMING_REQUEST_ONLY'
+          with open(sys.argv[1],'w') as out: json.dump(p,out,indent=2)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              out.write('native_scoped='+str(scoped).lower()+'\n')
+              out.write('native_frame_count='+str(frames)+'\n')
+          if not scoped and not frames:
+              raise SystemExit('no scoped evidence or exact framing context; no generic review or rental')
+          PYROUTE
+          fi
           exit "$rc"
+      - name: Export bounded unscoped native framing request (free hypothesis only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d' && steps.cpu_preflight.outputs.native_frame_count != '0' && steps.cpu_preflight.outputs.native_frame_count != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gb2-native-framing-request
+          path: ${{ runner.temp }}/gb2-native-framing-request/public/request.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Check remaining authorized rental budget without touching pods
         if: ${{ success() && (github.event_name == 'push' || inputs.mode != 'prepare') }}
         env:
@@ -163,6 +265,7 @@ jobs:
           [ "$use" -ge 10 ] && [ "$use" -le 180 ] || { echo "minutes must be 10-180"; exit 1; }
           GB2_MINUTES=$((use + 85)) npx tsx scripts/gb2-pod.ts budget
       - name: Export public-safe exact decision packet for independent Codex
+        if: ${{ steps.cpu_preflight.outputs.native_scoped != 'false' }}
         run: |
           set -euo pipefail
           # No raw page body is exported from the protected runner.
@@ -170,13 +273,91 @@ jobs:
             --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
             --request "$RUNNER_TEMP/gb2-independent-request/request.json"
       - uses: actions/upload-artifact@v4
+        if: ${{ steps.cpu_preflight.outputs.native_scoped != 'false' }}
         with:
           name: gb2-codex-review-request
           path: ${{ runner.temp }}/gb2-independent-request/request.json
           if-no-files-found: error
           retention-days: 7
+      - name: Native CPU-only independent source review (no rental authority)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d' && steps.cpu_preflight.outputs.native_scoped == 'true' }}
+        timeout-minutes: 27
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git -C v4 rev-parse HEAD)" = a225a7c7784fa7084650105fb1a9371d221d5b0d
+          python3 scripts/gb2-review-gate.py review-prepare \
+            --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
+            --request "$RUNNER_TEMP/gb2-independent-request/request.json" \
+            --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json" \
+            --summary "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json"
+      - name: Native CPU-only reassert real independent source receipt
+        id: native_readiness
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d' && steps.cpu_preflight.outputs.native_scoped == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 scripts/gb2-review-gate.py assert-prepare \
+            --bundle "$RUNNER_TEMP/gb2/prepared/preflight.json" \
+            --request "$RUNNER_TEMP/gb2-independent-request/request.json" \
+            --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json" \
+            --summary "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json"
+      - name: Prepare native selected tasks from exact protected originals (CPU only)
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d' && steps.native_readiness.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          input="$RUNNER_TEMP/gb2-native-private-input"
+          output="$RUNNER_TEMP/gb2-native-private-output"
+          test "$(git -C v4 rev-parse HEAD)" = a225a7c7784fa7084650105fb1a9371d221d5b0d
+          # Reset only this ephemeral job checkout to the reviewed pin.
+          git -C v4 reset --hard a225a7c7784fa7084650105fb1a9371d221d5b0d >/dev/null
+          git -C v4 clean -ffdx >/dev/null
+          test -z "$(git -C v4 status --porcelain --untracked-files=all)"
+          test -s "$input/ledger.json"
+          mkdir -m 700 "$output"
+          install -m 600 "$RUNNER_TEMP/gb2/prepared/preflight.json" "$input/bundle.json"
+          install -m 600 "$RUNNER_TEMP/gb2-independent-request/request.json" "$input/source_request.json"
+          install -m 600 "$RUNNER_TEMP/gb2-private-review/receipt.json" "$input/private_receipt.json"
+          install -m 600 "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json" "$input/source_summary.json"
+          manifest=$(python3 - "$input" <<'PYMANIFEST'
+          import hashlib,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          roles=('ledger','source_request','source_summary','bundle','private_receipt')
+          artifacts={}
+          for role in roles:
+              with (root/(role+'.json')).open('rb') as f:
+                  artifacts[role]=hashlib.file_digest(f,'sha256').hexdigest()
+          value={'protocol':'gb2_cpu_preflight_free_preparation_inputs_v1','artifacts':artifacts}
+          print(hashlib.sha256((json.dumps(value,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':'))+'\n').encode()).hexdigest())
+          PYMANIFEST
+          )
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD/v4:/v4:ro" -v "$input:/native-inputs:ro" -v "$output:/native-output" \
+            -w /v4/experiments/glass_ball python:3.12-slim \
+            python3 -m exclusive_native_runner --mode prepare --inputs /native-inputs \
+              --private-output-dir /native-output --expect-manifest-sha256 "$manifest" \
+              > "$output/runner-stdout.json" 2> "$output/runner-stderr.log"
+          python3 scripts/gb2-native-prepare-public.py "$input" "$output" "$RUNNER_TEMP/gb2/out/native-preparation-summary.json"
+          # Persist only hash-bound scheduling metadata after the genuine
+          # protected source reassertion; no source body/quote/private receipt.
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/v4:/v4:ro" \
+            -v "$input:/native-inputs:ro" -v "$output:/native-output" \
+            -w /v4/experiments/glass_ball python:3.12-slim \
+            python3 native_review_outcomes.py --ledger /native-inputs/ledger.json \
+              --catalog /v4/experiments/glass_ball/research-tick.json --bundle /native-inputs/bundle.json \
+              --request /native-inputs/source_request.json --summary /native-inputs/source_summary.json \
+              --receipt /native-inputs/private_receipt.json --out /native-output/native-reviewed-dispositions.json
+          python3 scripts/gb2-native-dispositions-public.py "$input" "$output/native-reviewed-dispositions.json" "$RUNNER_TEMP/gb2/out/native-reviewed-disposition-summary.json"
       - name: Independently review the exact GB2 evidence before any rental
         id: independent
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d') }}
         timeout-minutes: 27
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -191,6 +372,7 @@ jobs:
             --summary "$RUNNER_TEMP/gb2/out/independent-preflight-summary.json"
       - name: Confirm exact authenticated review receipt and prepared bundle
         id: readiness
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d') }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -200,6 +382,7 @@ jobs:
             --request "$RUNNER_TEMP/gb2-independent-request/request.json" \
             --receipt "$RUNNER_TEMP/gb2-private-review/receipt.json"
       - name: Check exact reviewed-source routing before rental
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == 'a225a7c7784fa7084650105fb1a9371d221d5b0d') }}
         run: |
           set -euo pipefail
           if [ -f "$PWD/v4/experiments/glass_ball/reviewed_source_priority.py" ]; then
