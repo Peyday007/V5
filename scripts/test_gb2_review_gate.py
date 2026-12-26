@@ -209,6 +209,8 @@ class GateTests(unittest.TestCase):
             with patch.dict(os.environ,env,clear=True):
                 p.write_text(json.dumps({'inputs':valid}))
                 gate.require_native_prepare_context()
+                p.write_text(json.dumps({'inputs':dict(valid,v4_ref=gate.NATIVE_REPLAY_PIN)}))
+                gate.require_native_prepare_context()
                 for change in ({'mode':'research'},{'focus_file':'anything'},{'v4_ref':'a'*40}):
                     p.write_text(json.dumps({'inputs':dict(valid,**change)}))
                     with self.assertRaisesRegex(ValueError,'exact reviewed nonfocused'):
@@ -224,7 +226,7 @@ class GateTests(unittest.TestCase):
         self.assertIn('min_transport=6',cpu)
         self.assertIn('if [ "$NATIVE_PREPARE" = true ]; then',cpu)
         self.assertIn('min_transport=1',cpu)
-        self.assertIn("inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == '"+gate.NATIVE_PREPARE_PIN+"'",cpu)
+        self.assertIn("inputs.mode == 'prepare' && inputs.focus_file == '' && (inputs.v4_ref == '"+gate.NATIVE_PREPARE_PIN+"' || inputs.v4_ref == '"+gate.NATIVE_REPLAY_PIN+"')",cpu)
         self.assertIn('--min-prepared "$min_transport" --transport-only',cpu)
         rent=text.split('      - name: Rent the card',1)[1].split('      - name: GB2 uses it',1)[0]
         self.assertIn("steps.readiness.outcome == 'success'",rent)
@@ -241,6 +243,44 @@ class GateTests(unittest.TestCase):
         self.assertIn('NO_NATIVE_SCOPED_BODIES_HOLD',cpu)
         self.assertIn('native_scoped_association_count',cpu)
         self.assertIn('"${ledger_args[@]}"',cpu)
+
+    def test_exact_successor_replays_authenticated_original_before_transport(self):
+        text=(Path(__file__).parents[1]/'.github/workflows/gb2-research.yml').read_text()
+        auth=text.split('      - name: Authenticate exact original native free run',1)[1].split('      - name: Consume authenticated original native work',1)[0]
+        intake=text.split('      - name: Consume authenticated original native work',1)[1].split('      - name: Persist exact hash-only original work receipt',1)[0]
+        persist=text.split('      - name: Persist exact hash-only original work receipt',1)[1].split('      - name: CPU evidence preparation',1)[0]
+        cpu=text.split('      - name: CPU evidence preparation',1)[1].split('      - name: Export bounded unscoped',1)[0]
+        self.assertIn("inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == '"+gate.NATIVE_REPLAY_PIN+"'",auth)
+        self.assertIn('GITHUB_TOKEN:',auth)
+        self.assertNotIn('docker run',auth)
+        self.assertIn('--run-id 51910002967 --attempt 1',auth)
+        self.assertIn('--approved-producer-sha 70f576278ebde0ad0138f03678efbbcae5cb1e2f',auth)
+        self.assertIn('test "$id" = 17868948686',text)
+        self.assertNotIn('GITHUB_TOKEN',cpu)
+        self.assertIn('docker run --rm --network none',cpu)
+        self.assertIn('--expect-effective-fingerprint 8c30ec3573e16aca5205cf7759ca48d0bce9eaab2bc0800151a9cea8ec410228',intake)
+        self.assertIn('--positive-work-out /native-inputs/replayed/positive-work.json',intake)
+        self.assertLess(intake.index('native_public_replay_runner.py'),intake.index('native_positive_consumer.py'))
+        self.assertLess(text.index('      - name: Persist exact hash-only original work receipt'),text.index('python3 research_preflight.py'))
+        self.assertIn('ledger_args=(--state /native-inputs/replayed/state-after-intake.json)',cpu)
+        self.assertNotIn('ledger_args=(--state /native-inputs/replayed/ledger.json)',cpu)
+        exact="inputs.mode == 'prepare' && inputs.focus_file == '' && inputs.v4_ref == '"+gate.NATIVE_REPLAY_PIN+"'"
+        for step in (intake,persist):
+            self.assertIn(exact,step)
+            self.assertNotIn('GITHUB_TOKEN',step)
+            self.assertNotIn('RUNPOD_API_KEY',step)
+        self.assertIn('--receipt /native-inputs/replayed/positive-consumption-receipt.json',intake)
+        self.assertIn('0b23b8c3d097e8a54aa03eb49abd439b67ca9f401a395b1d615cb6e12a32a819',intake)
+        self.assertIn('0b23b8c3d097e8a54aa03eb49abd439b67ca9f401a395b1d615cb6e12a32a819',cpu)
+        self.assertIn('path: ${{ runner.temp }}/gb2/out/native-positive-consumption-summary.json',persist)
+        self.assertIn('name: gb2-native-positive-consumption-${{ github.run_attempt }}',persist)
+        self.assertIn('if-no-files-found: error',persist)
+        self.assertIn('retention-days: 90',persist)
+        self.assertNotIn('private-intake.json',persist)
+        self.assertNotIn('positive-work.json',persist)
+        self.assertNotIn('state-after-intake.json',persist)
+        self.assertIn('native_args=(--native-only --effective-ledger-output /native-inputs/ledger.json)',cpu)
+        self.assertNotIn('gb2-native-origin',text[text.index('      - name: Every receipt'):])
 
     def test_native_only_review_refuses_broad_or_unscoped_packet(self):
         b=bundle(1)
@@ -374,6 +414,193 @@ class GateTests(unittest.TestCase):
         self.assertNotIn('docker run',text[start:stop])
         self.assertNotIn('RUNPOD_API_KEY',text[start:stop])
         self.assertNotIn('gb2-private-review',text[text.index('      - name: Every receipt'):])
+
+
+# Controlled native replay authentication tests exercise the actual protected
+# implementation with fake fetch/download only. No live review or run authority.
+import hashlib
+import io
+import zipfile
+from datetime import datetime, timezone, timedelta
+
+def _load_replay_module(name,filename):
+    spec=importlib.util.spec_from_file_location(name,Path(__file__).with_name(filename))
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+auth=_load_replay_module('gb2_native_replay_origin','gb2-native-replay-origin.py')
+frame_export=_load_replay_module('gb2_native_frame_public','gb2-native-frame-public.py')
+
+RUN=123456789  # synthetic GitHub run ID only
+SHA='a'*40  # controlled only; no approved or deployed producer claim
+REPLAY_CTX={'GITHUB_RUN_ID':str(RUN),'GITHUB_RUN_ATTEMPT':'1','GITHUB_SHA':SHA}
+START='2026-12-26T05:04:38Z';ISSUED='2026-12-26T05:06:00Z';CREATED='2026-12-26T05:07:00Z';REVIEWED='2026-12-26T05:08:00Z';END='2026-12-26T05:12:01Z'
+NOW=datetime(2026,12,26,6,20,tzinfo=timezone.utc)
+
+def archive(files):
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,'w',compression=zipfile.ZIP_DEFLATED) as z:
+        for name,value in files.items():z.writestr(name,json.dumps(value))
+    return stream.getvalue()
+
+def comment(body,cid):
+    return {'id':cid,'user':{'id':gate.APPROVED_CODEX_ID},'body':json.dumps(body),
+           'issue_url':f'https://api.github.com/repos/{gate.REVIEW_REPO}/issues/{gate.REVIEW_ISSUE}',
+           'created_at':REVIEWED,'updated_at':REVIEWED}
+
+class NativeReplayAuthenticationTests(unittest.TestCase):
+    def setUp(self):
+        prepared=bundle(1)
+        self.request=gate.review_request(prepared,REPLAY_CTX,ISSUED)
+        responses=[]
+        for batch in gate.build_batches(prepared):
+            ds=[]
+            for item in gate.with_controls(batch):
+                control=next((x[-1] for x in gate.CONTROLS if x[0]==item['id']),None)
+                decision=control or 'INSUFFICIENT'
+                ds.append({'id':item['id'],'decision':decision,'quote':item['excerpts'][0] if decision!='INSUFFICIENT' else '',
+                           'reason':'Controlled exact transport only; no commercial finding.'})
+            responses.append({'decisions':ds})
+        self.body={'protocol':gate.REVIEW_PROTOCOL,'context':REPLAY_CTX,'bundle_fingerprint':gate.fingerprint(prepared),
+                   'request_fingerprint':gate.fingerprint(self.request),'responses':responses}
+        self.source_comment=comment(self.body,42)
+        response,identity=gate.comment_response(self.source_comment,self.request)
+        receipt=gate.external_receipt(prepared,self.request,response,identity,REPLAY_CTX)
+        admitted,count=gate.validate_receipt(prepared,receipt,REPLAY_CTX,enforce_minimum=False)
+        self.summary=gate.native_prepare_summary(prepared,receipt,admitted,count)
+        catalog='a'*64
+        self.disposition={'protocol':'gb2_native_reviewed_disposition_summary_v1','authority':'HASH_ONLY_REPLAY_LINK_NOT_QUALIFICATION',
+                          'starting_ledger_sha256':prepared['ledger_fingerprint'],'catalog_sha256':catalog,'compact_private_sha256':'c'*64,
+                          'source_request_fingerprint':gate.fingerprint(self.request),'source_response_fingerprint':gate.fingerprint(self.body),
+                          'source_summary_fingerprint':gate.fingerprint(self.summary),'commercial_qualification':False,'rental_authorized':False,'paid_ready':0}
+        q='Controlled synthetic independent operator receives delivery request.'
+        item={'candidate':'fixture','task_id':'d'*24,'request_fingerprint':'e'*64,'question':'What unit is being sold?',
+              'sources':[{'url':'https://example.org/fixture','kind':'web','body_sha256':hashlib.sha256(q.encode()).hexdigest(),'excerpt':q}]}
+        original={'protocol':frame_export.REQUEST,'authority':'FRAMING_HYPOTHESIS_ONLY_NOT_SOURCE_ADMISSION',
+                  'ledger_fingerprint':prepared['ledger_fingerprint'],'catalog_fingerprint':catalog,'bundle_fingerprint':gate.fingerprint(prepared),
+                  'tasks':[dict(item,id=gate.fingerprint(item))],'instruction':'Controlled fixture only.',
+                  'commercial_qualification':False,'rental_authorized':False,'paid_ready':0}
+        self.frame=frame_export.public_packet(original,REPLAY_CTX,ISSUED)
+        self.frame_body={'protocol':auth.FRAME_EXTERNAL,'context':REPLAY_CTX,'public_request_fingerprint':gate.fingerprint(self.frame),
+                         'response':{'protocol':frame_export.RESPONSE,'request_fingerprint':self.frame['private_request_fingerprint'],
+                                     'decisions':[{'id':original['tasks'][0]['id'],'decision':'INSUFFICIENT','frame':None,'quotes':[],'reason':'Fixture only.'}]}}
+        self.frame_comment=comment(self.frame_body,43)
+        self.pre={'native_only':True,'ledger_fingerprint':prepared['ledger_fingerprint'],'native_scoped_association_count':1,
+                  'native_constraint_association_count':0,'native_frame_request_count':1}
+        self.run={'id':RUN,'run_attempt':1,'head_sha':SHA,'head_branch':'production','event':'workflow_dispatch','workflow_id':auth.WORKFLOW_ID,
+                  'path':auth.WORKFLOW,'repository':{'id':auth.REPO_ID},'head_repository':{'id':auth.REPO_ID},'status':'completed',
+                  'conclusion':'success','run_started_at':START,'updated_at':END}
+        steps=['CPU evidence preparation before any GPU is rented','Every receipt, failures included',
+               'Native CPU-only independent source review (no rental authority)','Native CPU-only reassert real independent source receipt',
+               'Prepare native selected tasks from exact protected originals (CPU only)','Export bounded unscoped native framing request (free hypothesis only)']
+        self.job={'name':'GB2 on a self-hosted model','run_id':RUN,'run_attempt':1,'head_sha':SHA,'status':'completed',
+                  'steps':[{'name':s,'conclusion':'success'} for s in steps]+[{'name':s,'conclusion':'skipped'} for s in ('Rent the card','GB2 uses it','Give the card back')]}
+        self.calls=[];self.comments=[self.source_comment,self.frame_comment];self.direct={42:self.source_comment,43:self.frame_comment}
+        self.refresh()
+
+    def refresh(self):
+        self.archives={1:archive({'preflight-summary.json':self.pre,'independent-preflight-summary.json':self.summary,
+                                  'native-reviewed-disposition-summary.json':self.disposition}),
+                       2:archive({'request.json':self.request}),3:archive({'request.json':self.frame})}
+        self.artifacts=[]
+        for ident,name in ((1,auth.RECEIPTS),(2,auth.SOURCE),(3,auth.FRAME)):
+            raw=self.archives[ident]
+            self.artifacts.append({'id':ident,'name':name,'size_in_bytes':len(raw),'expired':False,'created_at':CREATED,
+                                   'expires_at':'2027-01-02T05:07:00Z','digest':'sha256:'+hashlib.sha256(raw).hexdigest(),
+                                   'workflow_run':{'id':RUN,'repository_id':auth.REPO_ID,'head_repository_id':auth.REPO_ID,'head_branch':'production','head_sha':SHA}})
+
+    def fetch(self,path,token):
+        self.assertEqual(token,'fixture-only')
+        if path==f'{auth.ROOT}/actions/runs/{RUN}':return self.run
+        if '/attempts/1/jobs?' in path:return {'jobs':[self.job],'total_count':1}
+        if 'artifacts?' in path:return {'artifacts':self.artifacts,'total_count':len(self.artifacts)}
+        if 'comments?' in path:return self.comments
+        if '/issues/comments/' in path:return self.direct[int(path.rsplit('/',1)[1])]
+        raise AssertionError(path)
+
+    def download(self,ident,token):
+        self.assertEqual(token,'fixture-only');self.calls.append(ident)
+        return self.archives[ident]
+
+    def run_auth(self):
+        return auth.authenticate(gate,RUN,1,SHA,'fixture-only',fetch=self.fetch,download=self.download,now=NOW)
+
+    def test_both_exact_lanes_bound_and_each_archive_only_once(self):
+        result=self.run_auth()
+        self.assertEqual(result['source']['response'],self.body)
+        self.assertIs(result['source']['summary']['rental_authorized'],False)
+        self.assertEqual(result['source']['summary']['paid_ready'],0)
+        self.assertEqual(result['frame']['response'],self.frame_body['response'])
+        self.assertEqual(result['frame']['origin']['artifact_id'],3)
+        self.assertEqual(result['frame']['origin']['review_comment_id'],43)
+        self.assertEqual(self.calls,[1,2,3])
+
+    def test_malformed_run_or_paid_execution_cannot_replay(self):
+        for field,value in [('head_sha','b'*40),('run_attempt',2),('head_branch','other'),('workflow_id',1),('status','in_progress'),('event','push')]:
+            with self.subTest(field=field):
+                self.setUp();self.run[field]=value
+                with self.assertRaises(ValueError):self.run_auth()
+        self.setUp();next(s for s in self.job['steps'] if s['name']=='Rent the card')['conclusion']='success'
+        with self.assertRaises(ValueError):self.run_auth()
+
+    def test_unbound_archive_digest_duplicate_stale_missing_lane(self):
+        for kind in ('digest','duplicate','foreign','attempt','missing','expired','expired-time'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                if kind=='digest':self.archives[3]+=b'corruption'
+                if kind=='duplicate':self.artifacts.append(copy.deepcopy(self.artifacts[2]))
+                if kind=='foreign':self.artifacts[1]['workflow_run']['head_sha']='b'*40
+                if kind=='attempt':self.artifacts[2]['created_at']='2026-12-26T05:00:00Z'
+                if kind=='missing':self.artifacts.remove(self.artifacts[2])
+                if kind=='expired':self.artifacts[2]['expired']=True
+                if kind=='expired-time':self.artifacts[2]['expires_at']='2026-12-26T06:00:00Z'
+                with self.assertRaises(ValueError):self.run_auth()
+
+    def test_source_and_frame_comments_must_be_unique_actual_unchanged(self):
+        for kind in ('duplicate-source','duplicate-frame','edited-frame','wrong-reviewer','wrong-source-reviewer','different-frame-request','changed-original','changed-source-original','missing-frame','missing-source'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                if kind=='duplicate-source':self.comments.append(dict(self.source_comment,id=44))
+                if kind=='duplicate-frame':self.comments.append(dict(self.frame_comment,id=44))
+                if kind=='edited-frame':self.frame_comment['updated_at']=END
+                if kind=='wrong-reviewer':self.frame_comment['user']['id']=100
+                if kind=='wrong-source-reviewer':self.source_comment['user']['id']=100
+                if kind=='different-frame-request':
+                    body=copy.deepcopy(self.frame_body);body['public_request_fingerprint']='d'*64;self.frame_comment['body']=json.dumps(body)
+                if kind=='changed-original':self.direct[43]=dict(self.frame_comment,updated_at=END)
+                if kind=='changed-source-original':self.direct[42]=dict(self.source_comment,updated_at=END)
+                if kind=='missing-frame':self.comments=[self.source_comment]
+                if kind=='missing-source':self.comments=[self.frame_comment]
+                with self.assertRaises(ValueError):self.run_auth()
+
+    def test_cross_lane_catalog_and_original_summary_refused(self):
+        for key,value in [('catalog_sha256','f'*64),('source_summary_fingerprint','f'*64),('starting_ledger_sha256','f'*64)]:
+            with self.subTest(key=key):
+                self.setUp();self.disposition[key]=value;self.refresh()
+                with self.assertRaises(ValueError):self.run_auth()
+
+    def test_exact_run_and_artifact_expiry_refused(self):
+        for when in (NOW + timedelta(days=8), datetime(2026,12,26,5,11,tzinfo=timezone.utc)):
+            with self.subTest(when=when), self.assertRaisesRegex(ValueError,'run replay window'):
+                auth.authenticate(gate,RUN,1,SHA,'fixture-only',fetch=self.fetch,download=self.download,now=when)
+
+    def test_each_required_native_step_must_succeed(self):
+        for name in ('CPU evidence preparation before any GPU is rented','Every receipt, failures included',
+                     'Native CPU-only independent source review (no rental authority)',
+                     'Native CPU-only reassert real independent source receipt',
+                     'Prepare native selected tasks from exact protected originals (CPU only)',
+                     'Export bounded unscoped native framing request (free hypothesis only)'):
+            with self.subTest(name=name):
+                self.setUp()
+                next(s for s in self.job['steps'] if s['name']==name)['conclusion']='skipped'
+                with self.assertRaisesRegex(ValueError,'original job step not success'):
+                    self.run_auth()
+
+    def test_original_legacy_run_without_native_step_refused(self):
+        self.job['steps']=[s for s in self.job['steps'] if not s['name'].startswith('Native CPU-only')]
+        with self.assertRaises(ValueError):self.run_auth()
+
 
 if __name__=='__main__':unittest.main()
 
