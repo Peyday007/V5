@@ -46,6 +46,7 @@ export interface LaneRun {
   status: string;
   conclusion?: string | null;
   head_branch?: string | null;
+  run_attempt?: number;
   head_sha: string;
 }
 
@@ -255,6 +256,57 @@ export async function readDeployOnPush(get: GitHubGet, repo: string, branch: str
   return deployOnPush({ branch, tip, runs });
 }
 
+export type ReleaseReceipt = {
+  status: 'released' | 'pending' | 'failed' | 'unverified';
+  mergeSha: string;
+  markedSha: string | null;
+  runId?: number;
+  runAttempt?: number;
+  match?: 'exact' | 'descendant';
+};
+
+/** Read the protected deployment receipt for a merged PR without taking any release action. */
+export async function readReleaseReceipt(get: GitHubGet, repo: string, branch: string, number: string): Promise<ReleaseReceipt> {
+  if (!/^[1-9][0-9]*$/.test(number)) throw new Error('Pass a pull request number to --verify-pr.');
+  const read = (path: string) => get(`/repos/${repo}/${path}`);
+  const pr = await read(`pulls/${number}`) as { merged?: boolean; merge_commit_sha?: string; base?: { ref?: string } } | null;
+  const mergeSha = pr?.merge_commit_sha;
+  if (!pr?.merged || pr.base?.ref !== branch || !mergeSha || !/^[a-f0-9]{40}$/.test(mergeSha)) {
+    throw new Error('No merged pull request into the canonical branch was verified.');
+  }
+  const readMarker = async (): Promise<string | null> => {
+    const marker = await read(`git/ref/tags/deployed/${encodeURIComponent(branch)}`) as { object?: { type?: string; sha?: string } } | null;
+    const sha = marker?.object?.sha;
+    return marker?.object?.type === 'commit' && sha && /^[a-f0-9]{40}$/.test(sha) ? sha : null;
+  };
+  const markedSha = await readMarker();
+  const base = { mergeSha, markedSha };
+  if (markedSha) {
+    const comparison = markedSha === mergeSha ? 'identical'
+      : (await read(`compare/${mergeSha}...${markedSha}`) as { status?: string } | null)?.status;
+    if (comparison === 'identical' || comparison === 'ahead') {
+      const listing = await read(`actions/workflows/deploy.yml/runs?branch=${encodeURIComponent(branch)}&head_sha=${markedSha}&per_page=20`) as { workflow_runs?: LaneRun[] } | null;
+      for (const run of listing?.workflow_runs ?? []) {
+        if (run.head_sha !== markedSha || run.status !== 'completed' || run.conclusion !== 'success'
+          || !run.run_attempt || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) continue;
+        const jobs = await read(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=50`) as { jobs?: LaneJob[] } | null;
+        if (jobs?.jobs && released(jobs.jobs)) {
+          const current = await readMarker();
+          if (current !== markedSha) return { mergeSha, markedSha: current, status: 'unverified' };
+          return { ...base, status: 'released', runId: run.id, runAttempt: run.run_attempt, match: markedSha === mergeSha ? 'exact' : 'descendant' };
+        }
+      }
+    }
+  }
+  const listing = await read(`actions/workflows/deploy.yml/runs?branch=${encodeURIComponent(branch)}&head_sha=${mergeSha}&per_page=20`) as { workflow_runs?: LaneRun[] } | null;
+  const exact = (listing?.workflow_runs ?? []).filter((run) => run.head_sha === mergeSha).sort((a, b) => b.id - a.id)[0];
+  if (exact && exact.status !== 'completed') return { ...base, status: 'pending', runId: exact.id, runAttempt: exact.run_attempt };
+  if (exact && (exact.conclusion === 'failure' || exact.conclusion === 'timed_out')) {
+    return { ...base, status: 'failed', runId: exact.id, runAttempt: exact.run_attempt };
+  }
+  return { ...base, status: 'unverified' };
+}
+
 export const RELEASE_WAIT_MS = 75 * 60 * 1000;
 
 /** Poll until the lane says go, or the bound passes. Fails open: never throws for the API's sake. */
@@ -392,6 +444,15 @@ async function main(): Promise<void> {
   const repo = flag('repo') ?? process.env.GITHUB_REPOSITORY ?? repoFromGit();
   const branch = fs.existsSync('.github/CANONICAL_BRANCH') ? fs.readFileSync('.github/CANONICAL_BRANCH', 'utf8').trim() : 'production';
   const get = cliGet();
+  if (args.includes('--verify-pr')) {
+    if (['--merge-pr', '--once', '--deploy-on-push'].some((option) => args.includes(option))) {
+      throw new Error('Use --verify-pr on its own.');
+    }
+    const result = await readReleaseReceipt(get, repo, branch, flag('verify-pr') ?? '');
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    if (result.status !== 'released') process.exitCode = result.status === 'failed' ? 4 : 3;
+    return;
+  }
   if (args.includes('--merge-pr')) {
     if (args.includes('--once') || args.includes('--deploy-on-push')) throw new Error('Use --merge-pr on its own.');
     await mergeApprovedPr(get, repo, branch, flag('merge-pr') ?? '');
