@@ -193,15 +193,21 @@ export function scanQuestion(input: {
   if (!(input.objective ?? '').trim()) parts.push(STANDING_SCAN_LINE);
   if (input.market || !(input.objective ?? '').trim()) parts.push(marketSentence(input.market?.code ?? null, input.market?.label ?? null));
   const carried = carriedGapsSentence(input.gaps ?? []);
-  if (carried) parts.push(carried);
+  if (carried) {
+    parts.push(
+      carried,
+      'Use relevant sources regardless of publication date to resolve these gaps. State the period each source ' +
+        'establishes and flag any evidence that supersedes it.',
+    );
+  }
   if (input.round > 1) {
     parts.push(
       `Brain has asked this of this subject ${input.round - 1} time` +
         (input.round === 2 ? '' : 's') +
         ` before and filed ${input.foundSoFar} opening` +
-        (input.foundSoFar === 1 ? '' : 's') +
-        '. Report what has been published since, and say so plainly where nothing has.',
+        (input.foundSoFar === 1 ? '' : 's') + '.',
     );
+    if (!carried) parts.push('Report what has been published since, and say so plainly where nothing has.');
   }
   return parts.join(' ');
 }
