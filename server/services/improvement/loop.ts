@@ -256,7 +256,7 @@ async function register(weakness: Weakness, now: Date, report: ImprovementTickRe
     const hostDelivered = Boolean(host && (host.deliveredAt || host.decision));
     if (!hostDelivered && since < RECUR_AFTER_HOURS * HOUR) {
       // An exact failed repair verification already supplies the evidence the ordinary cooldown waits for.
-      const reopened = latest.decision === 'KEPT_NO_EFFECT' && (await executionRepairReceipt(latest, now))?.kind === 'REOPENED';
+      const reopened = isFailedMethod(latest.decision) && (await executionRepairReceipt(latest, now))?.kind === 'REOPENED';
       if (!reopened) return;
     }
     attempt = latest.attempt + 1;
