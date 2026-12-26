@@ -1,0 +1,82 @@
+G3-ADAPT-03j actual-source test receipt (controlled timeline; no real transactions)
+EXACT PARENT a004158d7d89fe751d052f36431b9e87d49eb1b7
+RED
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/89a5d07a9bea/g3-target-asof
+
+ ❯ tests/goal3TargetAsOf.test.ts (3 tests | 2 failed) 325ms
+   × reconstructs only money both occurred and known as of the decision 199ms
+     → expected 1700 to be 300 // Object.is equality
+   × a future settlement cannot activate proof or meet the target early 55ms
+     → expected 1000 to be +0 // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/goal3TargetAsOf.test.ts > reconstructs only money both occurred and known as of the decision
+AssertionError: expected 1700 to be 300 // Object.is equality
+
+- Expected
++ Received
+
+- 300
++ 1700
+
+ ❯ tests/goal3TargetAsOf.test.ts:43:26
+     41| it('reconstructs only money both occurred and known as of the decision…
+     42|  const h=harness(),a=await h.readTarget(h.goal,new Date('2026-12-24T23…
+     43|  expect(a.achievedCents).toBe(300);expect(a.remainingCents).toBe(700);…
+       |                          ^
+     44|  expect(h.sql()).toMatch(/occurred_at <= \?/);expect(h.sql()).toMatch(…
+     45|  const b=await h.readTarget(h.goal,new Date('2026-12-25T23:00:00.000Z'…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/goal3TargetAsOf.test.ts > a future settlement cannot activate proof or meet the target early
+AssertionError: expected 1000 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 1000
+
+ ❯ tests/goal3TargetAsOf.test.ts:53:26
+     51|  const h=harness([row('future','CUSTOMER_PAYMENT',1000,'2026-12-26T00:…
+     52|  const r=await h.readTarget(h.goal,new Date('2026-12-25T00:00:00.000Z'…
+     53|  expect(r.achievedCents).toBe(0);expect(r.proven).toBe(false);expect(r…
+       |                          ^
+     54| });
+     55| it('other current ledger totals retain existing optional unbounded sem…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+   Start at  21:14:38
+   Duration  3.56s (transform 211ms, setup 0ms, collect 2.01s, tests 325ms, environment 0ms, prepare 468ms)
+
+GREEN
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 /workspace/scratch/89a5d07a9bea/g3-target-asof
+
+ ✓ tests/goal3PreProofSpend.test.ts (12 tests) 40ms
+ ✓ tests/goal3CommitmentBudgetBoundary.test.ts (7 tests) 20ms
+ ✓ tests/goal3PublishedContactGate.test.ts (7 tests) 11ms
+ ✓ tests/goal3NewSendBoundary.test.ts (8 tests) 21ms
+ ✓ tests/goal3TargetAsOf.test.ts (3 tests) 310ms
+ ✓ tests/goal3ScopedFundingBasis.test.ts (1 test) 7ms
+
+ Test Files  6 passed (6)
+      Tests  38 passed (38)
+   Start at  21:15:06
+   Duration  3.43s (transform 682ms, setup 0ms, collect 2.30s, tests 409ms, environment 0ms, prepare 120ms)
+
+Exact SQL replay SHA256 8649d161d41fbc681f96ff8d9d021f06b3d815a83f0b6c5029e009eda30003d1
+Actual authorized historical telemetry (not paid outcomes), via GitHub job logs:
+Neighbor Card run 51868623105 job 160360135664 2026-12-26T00:12:56.5261282Z   delivery: 1294 sent, 19 bounced, 13 replied, 448 leads in the campaign (Instantly’s records)
+Expansion run 51862456971 job 160340368516:
+2026-12-25T23:12:40.4004431Z   grant-prospects: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out
+2026-12-25T23:12:40.4005815Z   bid-digest: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out
+2026-12-25T23:12:40.4006509Z   access-audit: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out

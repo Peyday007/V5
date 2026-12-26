@@ -389,6 +389,10 @@ export async function totalsByKind(input: {
   currency?: string;
   /** Count only entries that occurred at or after this instant (a goal's start). */
   since?: string;
+  /** Inclusive decision snapshot: both occurrence and recording must already
+   * have happened. An imported late receipt cannot backfill what Brain knew
+   * at an earlier decision. Uses the ledger's ISO UTC timestamp convention. */
+  asOf?: string;
 }): Promise<Record<CashMoneyKind, number>> {
   const where = ['project_id = ?'];
   const params: SqlParam[] = [input.projectId];
@@ -403,6 +407,10 @@ export async function totalsByKind(input: {
   if (input.since) {
     where.push('occurred_at >= ?');
     params.push(input.since);
+  }
+  if (input.asOf) {
+    where.push('occurred_at <= ?', 'created_at <= ?');
+    params.push(input.asOf, input.asOf);
   }
   const rows = await getDb().all<{ kind: string; total: number }>(
     `SELECT kind, COALESCE(SUM(amount_cents), 0) AS total

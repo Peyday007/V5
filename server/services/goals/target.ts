@@ -199,7 +199,10 @@ export async function readTarget(goal: Workstream, now: Date = new Date()): Prom
   // A monthly run-rate is what the ledger settled over the trailing month, never everything since the target was set.
   const trailing = new Date(now.getTime() - RUN_RATE_DAYS * DAY).toISOString();
   const since = scope.recurring === 'MONTHLY' && trailing > target.setAt ? trailing : target.setAt;
-  const totals = await totalsByKind({ projectId: target.projectId, currency: target.currency, since });
+  // No future occurrence, or receipt recorded after the snapshot, can reduce
+  // remaining work or prove a paid outcome at this decision. A later read
+  // observes delayed receipts without rewriting the earlier knowledge state.
+  const totals = await totalsByKind({ projectId: target.projectId, currency: target.currency, since, asOf: now.toISOString() });
   const t = (kind: string) => Number((totals as Record<string, number>)[kind] ?? 0);
   const refunds = t('REFUND');
   const payments = t('CUSTOMER_PAYMENT');

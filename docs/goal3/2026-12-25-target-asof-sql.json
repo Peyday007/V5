@@ -1,0 +1,35 @@
+{
+  "authority": "CONTROLLED SQL QUERY REPLAY; NOT REAL MARKET OR DB RECEIPTS",
+  "previous_unbounded": {
+    "net": 1700,
+    "totals": {
+      "CUSTOMER_PAYMENT": 1900,
+      "REFUND": 200
+    }
+  },
+  "project_currency_and_since_filtered": true,
+  "sql_template_sha256": "fdeb08eb594676dff4fb45ca38d94d4543d9d47000f8dca7b6e489daae7a23cd",
+  "timeline": {
+    "2026-12-24T23:00:00.000Z": {
+      "net": 300,
+      "totals": {
+        "CUSTOMER_PAYMENT": 500,
+        "REFUND": 200
+      }
+    },
+    "2026-12-25T23:00:00.000Z": {
+      "net": 700,
+      "totals": {
+        "CUSTOMER_PAYMENT": 900,
+        "REFUND": 200
+      }
+    },
+    "2026-12-26T00:00:00.000Z": {
+      "net": 1700,
+      "totals": {
+        "CUSTOMER_PAYMENT": 1900,
+        "REFUND": 200
+      }
+    }
+  }
+}
