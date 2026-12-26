@@ -1413,7 +1413,7 @@ function assignmentOwner(l) {
 function checkpointAssignment(sid, { force = false } = {}) {
   if (process.env.ENGINEERING_TRIAL_CHECKPOINTS !== '1') return '';
   const l = loadLedger(sid);
-  if (!l || (!isOpen(l) && l.status !== 'CANCELLED') || (isScheduledLedger(l) && !l.continuation)) return '';
+  if (!l || (!isOpen(l) && !(force && l.status === 'CANCELLED')) || (isScheduledLedger(l) && !l.continuation)) return '';
   const now = clock();
   if (!force && now - Date.parse(l.checkpoint?.attemptedAt ?? '') < 10 * 60_000) return l.checkpoint.failure ?? '';
   try {
