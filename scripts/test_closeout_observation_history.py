@@ -24,11 +24,13 @@ class HistoryTests(unittest.TestCase):
                 return {"workflow_runs": records * (100 if full_listing else 1)}
             if path.startswith("check-runs/"):
                 job_id = int(path.split("/")[1])
-                return [{"title": "closeout observation", "message": text} for text in lines.get(job_id, [])]
+                return [{"title": "closeout observation", "message": text} if isinstance(text, str) else text
+                        for text in lines.get(job_id, [])]
             fields = path.split("/")
             rid, nth = int(fields[2]), int(fields[4])
             if len(fields) == 5:
-                return {"id": rid, "run_attempt": nth, "status": "completed", "conclusion": "success"}
+                return {"id": rid, "run_attempt": nth, "status": "completed", "conclusion": "success",
+                        "display_title": TITLE, "head_branch": "production", "event": "workflow_dispatch"}
             outcome = outcomes[(rid, nth)]
             return {"jobs": [{"id": rid * 10 + nth, "name": "Read production", "conclusion": "success",
                               "steps": [{"name": "Report", "conclusion": outcome}]}]}
@@ -53,6 +55,18 @@ class HistoryTests(unittest.TestCase):
                                       {(42, 1): "success"}, {421: [self.receipt(42)]}, attempt=2)
         self.assertEqual(run(), (42, 1))
         self.assertFalse(any("/attempts/2" in path for path in requested))
+
+    def test_checks_previous_attempt_even_when_workflow_listing_omits_current_run(self):
+        run, _ = self.fixture([], {(42, 1): "success"}, {421: [self.receipt(42)]}, attempt=2)
+        self.assertEqual(run(), (42, 1))
+
+    def test_only_the_single_dedicated_exact_annotation_is_authority(self):
+        raw_report = {"title": "report 1/1", "message": self.receipt()}
+        for evidence in ([raw_report], [self.receipt(), self.receipt()], [self.receipt() + "\nextra text"]):
+            with self.subTest(evidence=evidence):
+                run, _ = self.fixture([self.record()], {(41, 1): "success"}, {411: evidence})
+                with self.assertRaisesRegex(history.UnreadableHistory, "do not agree"):
+                    run()
 
     def test_allows_retry_after_report_failed_or_was_cancelled_without_a_receipt(self):
         for conclusion in ("failure", "cancelled", "timed_out", "skipped"):

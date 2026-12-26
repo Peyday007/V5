@@ -20,8 +20,15 @@ def valid_key(ref, revision, key):
 
 def receipt_history(get, run_id, run_attempt, key, revision, packet):
     title = f"Closeout report [{key}]"
-    matches = []
-    visited = set()
+    if not 1 <= run_attempt <= 6:
+        raise UnreadableHistory("current run exceeds the attempt history bound")
+    # The current run ID comes from GitHub. Read known previous attempts
+    # independently of the eventually visible workflow listing.
+    matches = [(run_id, attempt) for attempt in range(1, run_attempt)
+               if verified_attempt(get, run_id, attempt, key, revision, packet)]
+    visited = {run_id}
+    # The provider can expire or delete history. This bounded listing reconciles
+    # only retained receipts; it is never proof of permanent dispatch uniqueness.
     for page in range(1, 6):
         listing = get(f"actions/workflows/closeout-report.yml/runs?branch=production&event=workflow_dispatch&per_page=100&page={page}")
         runs = listing["workflow_runs"]
@@ -34,12 +41,12 @@ def receipt_history(get, run_id, run_attempt, key, revision, packet):
             visited.add(rid)
             if run["head_branch"] != "production" or run["event"] != "workflow_dispatch":
                 raise UnreadableHistory("correlated run has unexpected branch or event")
-            if rid != run_id and run["status"] in {"queued", "pending", "requested"}:
+            if run["status"] in {"queued", "pending", "requested"}:
                 continue  # This workflow's existing concurrency group has not let this run execute.
-            if rid != run_id and run["status"] != "completed":
+            if run["status"] != "completed":
                 raise UnreadableHistory("another correlated run may still be executing")
-            attempts = run_attempt - 1 if rid == run_id else run["run_attempt"]
-            if not isinstance(attempts, int) or not 0 <= attempts <= 5:
+            attempts = run["run_attempt"]
+            if not isinstance(attempts, int) or not 1 <= attempts <= 5:
                 raise UnreadableHistory("correlated run exceeds the attempt history bound")
             for attempt in range(1, attempts + 1):
                 if verified_attempt(get, rid, attempt, key, revision, packet):
@@ -56,7 +63,9 @@ def receipt_history(get, run_id, run_attempt, key, revision, packet):
 def verified_attempt(get, run_id, attempt, key, revision, packet):
     base = f"actions/runs/{run_id}/attempts/{attempt}"
     details = get(base)
-    if (details["id"], details["run_attempt"], details["status"]) != (run_id, attempt, "completed"):
+    if ((details["id"], details["run_attempt"], details["status"]) != (run_id, attempt, "completed")
+            or details["display_title"] != f"Closeout report [{key}]"
+            or details["head_branch"] != "production" or details["event"] != "workflow_dispatch"):
         raise UnreadableHistory("attempt is unreadable or incomplete")
     jobs = get(f"{base}/jobs?per_page=100")["jobs"]
     if not jobs and details["conclusion"] in {"cancelled", "startup_failure", "skipped"}:
@@ -78,11 +87,11 @@ def verified_attempt(get, run_id, attempt, key, revision, packet):
     if len(annotations) >= 100:
         raise UnreadableHistory("report annotations exceed the bounded scan")
     expected = f"CLOSEOUT-OBSERVATION: OK key={key} revision={revision} packet={packet} run={run_id} attempt={attempt}"
-    receipt = any(expected in row["message"].splitlines() for row in annotations
-                  if row.get("title") == "closeout observation" or (row.get("title") or "").startswith("report "))
+    marked = [row["message"] for row in annotations if row.get("title") == "closeout observation"]
+    receipt = marked == [expected]
     if conclusion == "success" and receipt:
         return True
-    if conclusion == "success" or receipt:
+    if conclusion == "success" or marked:
         raise UnreadableHistory("report outcome and exact observation receipt do not agree")
     if conclusion not in {"failure", "cancelled", "timed_out"}:
         raise UnreadableHistory("prior report outcome is unknown")
