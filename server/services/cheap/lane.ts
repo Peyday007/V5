@@ -316,11 +316,12 @@ export type Completer = (
   prompt: string,
   /**
    * `json`: ask for a JSON object (`response_format`); a provider that refuses the field is asked once without it.
+   * `strictJson`: do not repeat a rejected JSON request without its response format.
    * `onServed`: reports the route that answered, including the GPU slot fallback.
    * `onReportedModels`: reports candidate model IDs, including conflicting observations.
    * `onCompletionMetadata`: numeric budget and allowlisted finish metadata from an OpenAI-compatible response.
    */
-  options?: { maxTokens?: number; json?: boolean; onServed?: (model: string) => void; onReportedModels?: (models: string[]) => void; onCompletionMetadata?: (metadata: CompletionMetadata) => void },
+  options?: { maxTokens?: number; json?: boolean; strictJson?: boolean; onServed?: (model: string) => void; onReportedModels?: (models: string[]) => void; onCompletionMetadata?: (metadata: CompletionMetadata) => void },
 ) => Promise<string>;
 
 export const httpCompleter: Completer = async (config, model, system, prompt, options) => {
@@ -390,7 +391,7 @@ const openAiCompleter: Completer = async (config, model, system, prompt, options
   });
   let response = await request(!!options?.json);
   // Not every model behind an OpenAI-compatible router takes `response_format`; one that refuses it is asked plainly.
-  if (options?.json && (response.status === 400 || response.status === 422)) {
+  if (options?.json && !options.strictJson && (response.status === 400 || response.status === 422)) {
     await response.body?.cancel().catch(() => undefined);
     response = await request(false);
   }

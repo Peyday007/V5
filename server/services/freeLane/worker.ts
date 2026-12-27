@@ -1069,6 +1069,7 @@ export async function ask(
   options: AskOptions = {},
 ): Promise<Record<string, unknown> | null> {
   let asked = prompt;
+  let strictJson = false;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let text = '';
     const phase = options.standingResearchPhase;
@@ -1086,7 +1087,8 @@ export async function ask(
     };
     try {
       text = await completer({ ...config, timeoutMs: 180_000 }, model, SYSTEM, asked, {
-        maxTokens: 8000, ...(options.json ? { json: true } : {}),
+        maxTokens: 8000, ...(options.json || strictJson ? { json: true } : {}),
+        ...(strictJson ? { strictJson: true } : {}),
         ...(record ? { onCompletionMetadata: (value: CompletionMetadata) => {
           // Multiple adapter callbacks cannot be attributed to one particular
           // response. Leave metadata unknown rather than silently taking the last.
@@ -1136,6 +1138,11 @@ export async function ask(
     if (shape !== 'empty') {
       asked = noJsonRepair(prompt, shape);
     } else if (attempt === 0 && phase === 'standing claims extraction' && metadata?.finishReason === 'length') {
+      // The observed Groq extraction ended empty at 4096 reported tokens after
+      // requesting 8000. Constrain the existing retry to a JSON object without
+      // allowing the adapter to spend another request if the format is refused.
+      strictJson = model === 'groq/openai/gpt-oss-120b' &&
+        metadata.maxTokens === 8000 && metadata.completionTokens === 4096;
       // Keep every numbered source and the original schema. On the existing
       // retry, direct the available output toward the material claims.
       asked = `${prompt}\n\nReturn the JSON object directly without commentary. Prioritize material claims supported by the original sources; omit unsupported claims and keep all original scope, citation and schema requirements.`;

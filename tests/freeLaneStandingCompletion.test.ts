@@ -1,12 +1,43 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ask, chargedFailureDetail, classifyItemFailure, refundedReleasesSoFar, refundsFailure } from '../server/services/freeLane/worker.ts';
-import type { Completer, CompletionMetadata, LaneConfig } from '../server/services/cheap/lane.ts';
+import { httpCompleter, type Completer, type CompletionMetadata, type LaneConfig } from '../server/services/cheap/lane.ts';
 
 const config: LaneConfig = { url: 'http://unused.invalid', key: null, models: ['groq/openai/gpt-oss-120b'], dailyBudget: 1, timeoutMs: 1000 };
 const model = config.models[0]!;
 const phase = 'standing claims extraction' as const;
 
 describe('standing completion facts (controlled transport; no provider)', () => {
+  it.each([200, 400, 422])('constrains only the existing retry after the observed Groq exhaustion (%i)', async (status) => {
+    const source = 'S1.1 The dated announcement is open. S2.3 An independent source confirms the date.';
+    const original = `Brief and full claim schema. ${source.repeat(245)}`;
+    const expected = { claims: [{ source: 1, sentences: [1], evidence_lane: 'demand_signal' }] };
+    const sent: { max_tokens: number; response_format?: unknown; messages: { content: string }[] }[] = [];
+    vi.stubEnv('BRAIN_CHEAP_LLM_WINDOW_TOKENS', '8000');
+    vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => {
+      sent.push(JSON.parse(String(request.body)));
+      if (sent.length === 1) {
+        return Response.json({ choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { completion_tokens: 4096 } });
+      }
+      if (status !== 200) return new Response(null, { status });
+      return Response.json({ choices: [{ message: { content: JSON.stringify(expected) }, finish_reason: 'stop' }] });
+    });
+    try {
+      const result = await ask(httpCompleter, config, model, original, undefined, {
+        standingResearchPhase: phase,
+        onStandingAttempt: () => undefined,
+      });
+      expect(result).toEqual(status === 200 ? expected : null);
+      expect(sent).toHaveLength(2);
+      expect(sent.map((one) => one.max_tokens)).toEqual([8000, 8000]);
+      expect(sent[0]?.response_format).toBeUndefined();
+      expect(sent[1]?.response_format).toEqual({ type: 'json_object' });
+      expect(sent[1]?.messages[1]?.content).toContain(original);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('retains separate metadata for empty then valid, with exactly the old two attempts', async () => {
     const seen: unknown[] = []; const failures: string[] = []; let calls = 0;
     const transport: Completer = async (_c, _m, _s, _p, opts) => {
