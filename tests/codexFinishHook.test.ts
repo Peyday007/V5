@@ -81,13 +81,21 @@ describe('Codex uses the shared finish ledger', () => {
       { type: 'event_msg', timestamp: checked.lastCheck.at, payload: { type: 'user_message', message: assignment } },
     ].map((entry) => JSON.stringify(entry)).join('\n'));
     const store = path.join(root, 'trial');
-    const stop = () => spawnSync(process.execPath, [nativeHook], {
+    const invoke = (hookEvent: string, extra = {}) => spawnSync(process.execPath, [nativeHook], {
       cwd: root,
       encoding: 'utf8',
-      input: JSON.stringify({ hook_event_name: 'Stop', session_id: session, transcript_path: transcript }),
-      env: { ...process.env, FINISH_JOB_ROOT: root, CODEX_THREAD_ID: session, ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_OFFLINE: '1' },
+      input: JSON.stringify({ hook_event_name: hookEvent, session_id: session, transcript_path: transcript, ...extra }),
+      env: { ...process.env, FINISH_JOB_ROOT: root, CODEX_THREAD_ID: session, ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_OFFLINE: '1', ENGINEERING_TRIAL_CHECKPOINTS: '1' },
       timeout: 20_000,
     });
+
+    fs.writeFileSync(path.join(root, '.claude/finish-job', `${session}.json`), JSON.stringify({ ...checked, status: 'ACTIVE' }));
+    expect(invoke('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'git status' } })).toMatchObject({ status: 0, stdout: '{}' });
+    const record = JSON.parse(fs.readFileSync(path.join(store, 'continuations', `${session}.json`), 'utf8'));
+    expect(record).toMatchObject({ origin: session, checkpoint: { owner: [{ text: assignment }] } });
+    expect(fs.existsSync(path.join(store, 'claims'))).toBe(false);
+    fs.writeFileSync(path.join(root, '.claude/finish-job', `${session}.json`), JSON.stringify({ ...ledger(), status: 'DONE' }));
+    const stop = () => invoke('Stop');
 
     expect(stop()).toMatchObject({ status: 0, stdout: '{}' });
     expect(ledger()).toMatchObject({ status: 'DONE', trial: { last: expect.stringMatching(/^captured /) } });

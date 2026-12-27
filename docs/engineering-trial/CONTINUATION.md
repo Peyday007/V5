@@ -12,6 +12,31 @@ session gets two hours from the rejection (the verdict, not the claim) to correc
 session takes the assignment over, holding a six-hour lease that only one session can hold. When that lease lapses,
 another session may take it.
 
+On a carrier launched with `ENGINEERING_TRIAL_CHECKPOINTS=1`, the finish hook can checkpoint the active
+ledger's owner words, requirement IDs and branch revision on its continuation record. The same
+compare-and-set write renews its lease. If the lease expires before any terminal claim, the scheduled carrier can
+take the same assignment and rebuild the ledger from that checkpoint. A newer checkpoint whose owner words or
+requirements differ from an older claim remains unfinished; an unchanged heartbeat does not reopen accepted work.
+The takeover compares the exact selected continuation record and identifies the selected checkpoint version.
+An admitted terminal claim, its readings, and its continuation receipt land in one records-tree commit;
+a competing takeover or changed lease is re-evaluated on every fast-forward retry. An unknown or failed renewal
+refuses side-effecting tools while permitting narrowly allowlisted read-only reconciliation. The next successful
+renewal permits work again. These hooks are controls for cooperative carriers, not a trust boundary against a
+session with unrestricted repository credentials.
+
+**Destination authorization:** the V5 records branch is public. Raw checkpoint words and any terminal claims on a
+checkpointed assignment additionally require `ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT=1` and
+`ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256` on the authorized carrier. The digest is SHA-256 of the UTF-8
+JSON serialization of the array of exact approved owner message texts, in recorded order. A later owner instruction
+changes the digest and is refused until its disclosure is independently authorized. Set these values only when the
+actual owner text and associated claim evidence are approved for public disclosure; the values are not themselves
+owner consent. An isolated `ENGINEERING_TRIAL_STORE` directory is a test store, not a
+shared atomic carrier. A public progress index may point to approved public requirements, but does not authorize
+republishing a private prompt or substitute for the original assignment in independent judgment. If the owner's
+authority is private, leave the raw checkpoint pilot disabled until an explicitly approved public-safe authority
+contract or an authorized private shared CAS destination is available. A checkpoint never enters the judge queue.
+Unpushed work remains local; a resumed carrier must inspect existing branch and forge evidence before repeating it.
+
 The rejection reaches the session that made the claim by itself (`.claude/hooks/finish-job.mjs`, "the correction
 loop"): on its next prompt, tool call or check, the ledger reads the verdict on its own newest claim from the records,
 reopens (even a DONE ledger), re-arms the stop with the judge's findings, and holds each named requirement open until

@@ -17,6 +17,7 @@
  * keeps them in a local directory instead (tests).
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,6 +30,9 @@ export const DATA_BRANCH = 'engineering-trial-records';
 
 // ------------------------------------------------------------------------------------------------ store
 
+type ReadAtBase = (path: string) => string | null;
+type RecordWrites = Record<string, string>;
+
 export interface Store {
   get(p: string): string | null;
   put(p: string, text: string, message: string): void;
@@ -37,24 +41,30 @@ export interface Store {
    * is taken this way: two sessions cannot both find it free).
    */
   update(p: string, message: string, next: (current: string | null) => string | null): boolean;
+  /** Admit and publish a set of records against one exact store snapshot. The callback can be retried. */
+  transaction(message: string, next: (get: ReadAtBase) => RecordWrites | null): boolean;
   list(dir: string): string[];
 }
 
 export function dirStore(base: string): Store {
+  // A local fixture store, not a cross-worker CAS destination.
+  const get = (p: string) => fs.existsSync(path.join(base, p)) ? fs.readFileSync(path.join(base, p), 'utf8') : null;
+  const put = (p: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(base, p)), { recursive: true });
+    fs.writeFileSync(path.join(base, p), text);
+  };
+  const transaction: Store['transaction'] = (_message, next) => {
+    const writes = next(get);
+    if (writes === null) return false;
+    for (const [p, text] of Object.entries(writes)) put(p, text);
+    return true;
+  };
   return {
-    get: (p) => (fs.existsSync(path.join(base, p)) ? fs.readFileSync(path.join(base, p), 'utf8') : null),
-    put: (p, text) => {
-      fs.mkdirSync(path.dirname(path.join(base, p)), { recursive: true });
-      fs.writeFileSync(path.join(base, p), text);
-    },
-    update: (p, _m, next) => {
-      const f = path.join(base, p);
-      const text = next(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
-      if (text === null) return false;
-      fs.mkdirSync(path.dirname(f), { recursive: true });
-      fs.writeFileSync(f, text);
-      return true;
-    },
+    get, put, transaction,
+    update: (p, m, next) => transaction(m, (read) => {
+      const text = next(read(p));
+      return text === null ? null : { [p]: text };
+    }),
     list: (dir) => (fs.existsSync(path.join(base, dir)) ? fs.readdirSync(path.join(base, dir)) : []),
   };
 }
@@ -77,12 +87,21 @@ function ghApiTimed(args: string[], timeout: number, input?: string): { ok: bool
 export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH): Store {
   const g = (args: string[], env: Record<string, string> = {}, input?: string) => {
     const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', input, timeout: 60_000, env: { ...process.env, ...env }, maxBuffer: 32 << 20 });
-    return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
+    return { ok: r.status === 0, code: r.status, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
   };
   const ref = `refs/trial/${branch}`;
-  const fetch = () => {
+  const fetch = (mustKnow = false) => {
     const r = g(['fetch', '-q', '--no-tags', remote, `+refs/heads/${branch}:${ref}`]);
-    return r.ok ? g(['rev-parse', ref]).out : null;
+    if (r.ok) {
+      const resolved = g(['rev-parse', ref]);
+      if (resolved.ok && resolved.out) return resolved.out;
+    }
+    if (!mustKnow) return null;
+    // A disconnected records branch is not an empty branch. Creation is allowed only
+    // when an authenticated remote lookup confirms absence.
+    const absent = g(['ls-remote', '--exit-code', remote, `refs/heads/${branch}`]);
+    if (absent.code === 2) return null;
+    throw new Error('could not establish the current engineering trial records branch');
   };
   let head: string | null | undefined;
   const at = () => (head === undefined ? (head = fetch()) : head);
@@ -99,8 +118,12 @@ export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH):
       const r = g(['show', `${h}:${p}`]);
       return r.ok ? r.out + '\n' : null;
     },
-    put: (p, text, message) => { write(p, message, () => text); },
-    update: (p, message, next) => write(p, message, next),
+    put: (p, text, message) => { write(message, () => ({ [p]: text })); },
+    update: (p, message, next) => write(message, (get) => {
+      const text = next(get(p));
+      return text === null ? null : { [p]: text };
+    }),
+    transaction: write,
     list: (dir) => {
       const h = at();
       if (!h) return [];
@@ -108,35 +131,50 @@ export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH):
       return r.ok ? r.out.split('\n').filter(Boolean) : [];
     },
   };
-  // Every attempt re-reads `p` on the head it builds on, and the push is fast-forward only, so what `next` saw is what
-  // was there when the write landed.
-  function write(p: string, message: string, next: (current: string | null) => string | null): boolean {
-      for (let i = 0; i < 5; i++) {
-        head = fetch();
-        const cur = head ? g(['show', `${head}:${p}`]) : null;
-        const text = next(cur?.ok ? cur.out + '\n' : null);
-        if (text === null) return false;
-        const parent = head ?? root0();
-        const idx = path.join(os.tmpdir(), `trial-index-${process.pid}-${Date.now()}`);
-        const env = { GIT_INDEX_FILE: idx };
-        try {
-          g(['read-tree', parent], env);
-          const blob = g(['hash-object', '-w', '--stdin'], {}, text).out;
-          g(['update-index', '--add', '--cacheinfo', `100644,${blob},${p}`], env);
-          const tree = g(['write-tree'], env).out;
-          const commit = g(['commit-tree', tree, '-p', parent, '-m', message]).out;
-          const pushed = g(['push', '-q', remote, `${commit}:refs/heads/${branch}`]);
-          if (pushed.ok) {
-            head = commit;
-            g(['update-ref', ref, commit]);
-            return true;
-          }
-          if (i === 4) throw new Error(`write ${p} failed: ${pushed.err.slice(0, 300)}`);
-        } finally {
-          fs.rmSync(idx, { force: true });
+  // The callback receives only reads from the exact tree it would modify. A losing
+  // fast-forward re-reads the whole admission predicate on the new base.
+  function write(message: string, next: (get: ReadAtBase) => RecordWrites | null): boolean {
+    const checked = (args: string[], env: Record<string, string> = {}, input?: string) => {
+      const r = g(args, env, input);
+      if (!r.ok) throw new Error(`engineering trial git ${args[0]} failed: ${r.err.slice(0, 200)}`);
+      return r.out;
+    };
+    for (let i = 0; i < 5; i++) {
+      head = fetch(true);
+      const base = head;
+      const get: ReadAtBase = (p) => {
+        if (!base) return null;
+        const r = g(['show', `${base}:${p}`]);
+        if (r.ok) return r.out + '\n';
+        const paths = checked(['ls-tree', '-r', '--name-only', base, '--', p]).split('\n');
+        if (!paths.includes(p)) return null;
+        throw new Error('could not read the selected engineering trial record');
+      };
+      const writes = next(get);
+      if (writes === null) return false;
+      const parent = base ?? root0();
+      const idx = path.join(os.tmpdir(), `trial-index-${process.pid}-${Date.now()}`);
+      const env = { GIT_INDEX_FILE: idx };
+      try {
+        checked(['read-tree', parent], env);
+        for (const [p, text] of Object.entries(writes)) {
+          const blob = checked(['hash-object', '-w', '--stdin'], {}, text);
+          checked(['update-index', '--add', '--cacheinfo', `100644,${blob},${p}`], env);
         }
+        const tree = checked(['write-tree'], env);
+        const commit = checked(['commit-tree', tree, '-p', parent, '-m', message]);
+        const pushed = g(['push', '-q', remote, `${commit}:refs/heads/${branch}`]);
+        if (pushed.ok) {
+          head = commit;
+          g(['update-ref', ref, commit]);
+          return true;
+        }
+        if (i === 4) throw new Error(`write engineering trial records failed: ${pushed.err.slice(0, 300)}`);
+      } finally {
+        fs.rmSync(idx, { force: true });
       }
-      return false;
+    }
+    return false;
   }
 }
 
@@ -318,13 +356,101 @@ export const CONTINUATION_LEASE_MS = 6 * 3_600_000;
 export const CONTINUE_AFTER_MS = 2 * 3_600_000;
 const RESOLVED = new Set(['ACCEPT', 'BLOCKED_LEGITIMATE']);
 
+interface AssignmentCheckpoint {
+  id: string;
+  at: string;
+  owner: ClaimRecord['owner'];
+  requirements: ClaimRecord['requirements'];
+  repo: string | null;
+  branch: string | null;
+  headSha: string | null;
+}
+
 export interface Continuation {
   origin: string;
-  leases: { session: string; at: string; until: string }[];
+  checkpoint?: AssignmentCheckpoint;
+  cancelled?: boolean;
+  terminalClaim?: { id: string; session: string; at: string };
+  leases: { session: string; at: string; until: string; checkpointId?: string; checkpointVersion?: string }[];
 }
 const contPath = (origin: string) => `continuations/${origin}.json`;
+const recordVersion = (record: Continuation | AssignmentCheckpoint | null | undefined) =>
+  record ? createHash('sha256').update(JSON.stringify(record)).digest('hex') : null;
 
-export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string }
+/** New owner intent is unfinished even when an older claim was accepted; a heartbeat is not new intent. */
+export function checkpointSupersedesClaim(checkpoint: AssignmentCheckpoint, claim?: ClaimRecord): boolean {
+  if (!claim) return true;
+  if (!(Date.parse(checkpoint.at) >= Date.parse(claim.claimedAt))) return false;
+  const ownerWords = (owner: ClaimRecord['owner']) => owner.map(({ text }) => text);
+  const requirements = (rows: ClaimRecord['requirements']) => rows.map(({ id, text, source }) => [id, text, source]);
+  return JSON.stringify(ownerWords(checkpoint.owner)) !== JSON.stringify(ownerWords(claim.owner))
+    || JSON.stringify(requirements(checkpoint.requirements)) !== JSON.stringify(requirements(claim.requirements));
+}
+
+function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], git: Parameters<typeof claimFrom>[2] | null, at: string): boolean {
+  const origin = typeof l.continuation?.origin === 'string' ? l.continuation.origin : l.sessionId;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(origin)) return false;
+  const cancelled = l.status === 'CANCELLED';
+  const requirements = l.requirements
+    .filter((r) => String(r.source).startsWith('owner '))
+    .map(({ id, text, source }) => ({ id, text, source }));
+  if (!owner.length || !requirements.length) return false;
+  return s.update(contPath(origin), `engineering trial: checkpoint ${origin}`, (cur) => {
+    const record: Continuation = cur ? JSON.parse(cur) : { origin, leases: [] };
+    const holder = record.leases.at(-1);
+    if (record.cancelled || (holder && holder.session !== l.sessionId)) return null;
+    if (!holder && l.sessionId !== origin) return null;
+    const workingBranch = git?.branch && (git.branch !== git.canonical || !record.checkpoint?.branch);
+    const checkpoint = {
+      id: `${origin}-checkpoint`, at, owner, requirements,
+      repo: git?.repo ?? record.checkpoint?.repo ?? null,
+      branch: workingBranch ? git.branch : record.checkpoint?.branch ?? null,
+      headSha: workingBranch ? git.head : record.checkpoint?.headSha ?? null,
+    };
+    const lease = { ...holder, session: l.sessionId, at: holder?.at ?? at, until: new Date(Date.parse(at) + CONTINUATION_LEASE_MS).toISOString() };
+    const leases = holder ? [...record.leases.slice(0, -1), lease] : [lease];
+    return `${JSON.stringify({ ...record, leases, checkpoint, cancelled }, null, 2)}\n`;
+  });
+}
+
+// Allow a bounded Git push to finish before expiry, in addition to the fast-forward
+// admission fence against a competing takeover. An expired holder must renew first.
+const CLAIM_LEASE_MARGIN_MS = 65_000;
+function claimLeaseAllows(record: Continuation | null, session: string, at: string, checkpointRequired: boolean): boolean {
+  if (!record?.checkpoint) return !checkpointRequired && !record?.cancelled;
+  const holder = record.leases.at(-1);
+  return !record.cancelled && holder?.session === session && Date.parse(holder.until) > Date.parse(at) + CLAIM_LEASE_MARGIN_MS;
+}
+
+/** Publish the claim and its own findings in one tree, conditional on that tree's live assignment lease. */
+export function admitClaim(
+  s: Store, made: ClaimRecord, readings: Reading[], fpId: string | null,
+  now: () => string, checkpointRequired = false, expectedVersion?: string | null, allowCheckpointRaw = true,
+): ClaimRecord | null {
+  const origin = made.continuation?.origin ?? made.sessionId;
+  let admitted: ClaimRecord | null = null;
+  const written = s.transaction(`engineering trial: terminal claim for ${origin}`, (get) => {
+    const raw = get(contPath(origin));
+    const record: Continuation | null = raw ? JSON.parse(raw) : null;
+    if (expectedVersion !== undefined && recordVersion(record) !== expectedVersion) return null;
+    if ((checkpointRequired || record?.checkpoint) && !allowCheckpointRaw) return null;
+    if (!claimLeaseAllows(record, made.sessionId, now(), checkpointRequired)) return null;
+    const claim = fpId && !get(`claims/${fpId}/verdict.json`) ? { ...made, id: fpId } : made;
+    // A retry must not replace evidence already read by an independent judge.
+    if (get(`claims/${claim.id}/verdict.json`)) return null;
+    admitted = claim;
+    return {
+      [claimPath(claim.id)]: `${JSON.stringify(claim, null, 2)}\n`,
+      [`claims/${claim.id}/readings.json`]: `${JSON.stringify(readings, null, 2)}\n`,
+      // A selector observing the old continuation cannot take over after this claim
+      // lands. The existing intake's record-version comparison fences it.
+      ...(record?.checkpoint ? { [contPath(origin)]: `${JSON.stringify({ ...record, terminalClaim: { id: claim.id, session: claim.sessionId, at: claim.claimedAt } }, null, 2)}\n` } : {}),
+    };
+  });
+  return written ? admitted : null;
+}
+
+export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string; recordVersion: string | null }
 
 /**
  * Assignments whose newest judged claim was not accepted. An assignment is its origin session plus every session that
@@ -337,7 +463,7 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     .filter((x): x is { c: ClaimRecord; v: TrialVerdict | null } => !!x.c);
   const conts = s.list('continuations').map((f) => read<Continuation>(s, `continuations/${f}`)).filter((x): x is Continuation => !!x);
   const originOf = new Map<string, string>();
-  for (const k of conts) for (const l of k.leases) originOf.set(l.session, k.origin);
+  for (const k of conts) for (const l of k.leases) if (l.session !== k.origin) originOf.set(l.session, k.origin);
   const groups = new Map<string, typeof claims>();
   for (const x of claims) {
     // A lease session's claim counts toward the assignment it leased only when the claim says it continued that
@@ -347,35 +473,56 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     groups.set(o, [...(groups.get(o) ?? []), x]);
   }
   const out: Unfinished[] = [];
+  for (const record of conts) {
+    const checkpoint = record.checkpoint;
+    const newest = [...(groups.get(record.origin) ?? [])].sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0];
+    if (!checkpoint || record.cancelled || !checkpointSupersedesClaim(checkpoint, newest?.c)) continue;
+    const lease = record.leases.at(-1);
+    const live = lease && Date.parse(lease.until) > nowMs ? lease : null;
+    out.push({
+      origin: record.origin, claimId: checkpoint.id, claimedAt: checkpoint.at, verdict: 'INTERRUPTED',
+      leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null, recordVersion: recordVersion(record),
+    });
+  }
   for (const [origin, xs] of groups) {
+    const record = conts.find((k) => k.origin === origin);
+    if (record?.cancelled) continue;
     const newest = [...xs].sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0]!;
+    if (record?.checkpoint && checkpointSupersedesClaim(record.checkpoint, newest.c)) continue;
     if (!newest.v || RESOLVED.has(newest.v.word)) continue;
     // The window opens at the rejection, not at the claim: a verdict formed hours after its claim (63517c4b-…-1708,
     // claimed 2026-12-03T20:15Z, rejected 12-04T07:29Z) otherwise left its session no window at all.
     const rejectedAt = Math.max(Date.parse(newest.c.claimedAt), Date.parse(newest.v.at ?? '') || 0);
     if (nowMs - rejectedAt < CONTINUE_AFTER_MS) continue;
-    const lease = conts.find((k) => k.origin === origin)?.leases.at(-1) ?? null;
+    const lease = record?.leases.at(-1) ?? null;
     // A lease ends early once its holder has claimed on the assignment: the claim is its turn, and the next fresh
     // session may take over as soon as the claim is judged unaccepted, not when the clock runs out.
-    const claimed = lease && xs.some((x) => x.c.sessionId === lease.session && x.c.continuation?.origin === origin && x.c.claimedAt > lease.at);
+    const claimed = lease && xs.some((x) => x.c.sessionId === lease.session && x.c.continuation?.origin === origin && x.c.claimedAt > lease.at && (!record?.checkpoint || x.c.claimedAt >= record.checkpoint.at));
     const live = lease && !claimed && Date.parse(lease.until) > nowMs ? lease : null;
-    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null , ...(claimed ? { leaseEndedBy: lease!.session } : {}) });
+    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null, recordVersion: recordVersion(record), ...(claimed ? { leaseEndedBy: lease!.session } : {}) });
   }
   return out.sort((a, b) => a.claimedAt.localeCompare(b.claimedAt));
 }
 
 /** Take (or renew) the lease on an assignment. Two sessions cannot both find it free: the write is compare-and-set. */
-export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string): Continuation | null {
+export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string, checkpointId?: string, expectedVersion?: string | null): Continuation | null {
   let taken: Continuation | null = null;
-  s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
-    const k = cur ? (JSON.parse(cur) as Continuation) : { origin, leases: [] };
+  const written = s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
+    const existing: Continuation | null = cur ? JSON.parse(cur) : null;
+    // The selector may have observed a terminal claim ending this holder's lease, before a new
+    // checkpoint renewed the same holder for changed intent. Re-evaluate on a fresh invocation.
+    if (expectedVersion !== undefined && recordVersion(existing) !== expectedVersion) return null;
+    const k: Continuation = existing ?? { origin, leases: [] };
     const last = k.leases.at(-1);
     // A live lease blocks, unless it is the one the caller saw ended by its holder's claim (still the last one).
+    if (k.cancelled) return null;
     if (last && Date.parse(last.until) > nowMs && last.session !== session && last.session !== endedBy) return null;
-    taken = { origin, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString() }] };
+    if (checkpointId && k.checkpoint?.id !== checkpointId) return null;
+    taken = { ...k, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString(), ...(checkpointId && k.checkpoint ? { checkpointId, checkpointVersion: recordVersion(k.checkpoint)! } : {}) }] };
     return `${JSON.stringify(taken, null, 2)}\n`;
   });
-  return taken;
+  // The compare-and-set callback may run again after a losing push. Only a landed update owns the lease.
+  return written ? taken : null;
 }
 
 function flag(argv: string[], name: string): string | undefined {
@@ -426,7 +573,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     if (!c) throw new Error(`no claim ${cid ?? '(none given)'}`);
     return c;
   };
-  if (cmd === 'capture') {
+  if (cmd === 'capture' || cmd === 'checkpoint') {
     const src = flag(argv, 'ledger');
     const l = JSON.parse(fs.readFileSync(src === '-' ? 0 : src!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
     const fp = flag(argv, 'fp');
@@ -436,24 +583,33 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const me = runnerSession();
     if (!me) return { code: 1, out: 'refused: no CLAUDE_CODE_SESSION_ID; a claim is recorded only by the session that made it' };
     if (me !== l.sessionId) return { code: 1, out: `refused: session ${me} cannot record a claim for session ${l.sessionId}` };
+    const publicSafe = !!process.env['ENGINEERING_TRIAL_STORE'] || (
+      process.env['ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT'] === '1' &&
+      process.env['ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256'] === createHash('sha256').update(JSON.stringify(owner.map(({ text }) => text))).digest('hex')
+    );
+    if (cmd === 'checkpoint') {
+      if (!publicSafe) return { code: 1, out: 'checkpoint refused: explicit public-safe assignment authorization is required for the records branch' };
+      const written = writeCheckpoint(s, l, owner, l.git ?? null, now());
+      return written ? { code: 0, out: 'checkpoint saved' } : { code: 1, out: 'checkpoint refused: assignment lease is held elsewhere or cancelled' };
+    }
+    const origin = typeof l.continuation?.origin === 'string' ? l.continuation.origin : l.sessionId;
+    const checkpointRequired = process.env['ENGINEERING_TRIAL_CHECKPOINTS'] === '1';
+    const assignment = read<Continuation>(s, contPath(origin));
+    if ((checkpointRequired || assignment?.checkpoint) && !publicSafe) {
+      return { code: 1, out: 'claim refused: explicit public-safe assignment authorization is required for the records branch' };
+    }
+    if (!claimLeaseAllows(assignment, me, now(), checkpointRequired)) {
+      return { code: 1, out: 'claim refused: assignment lease is absent, expired, held elsewhere or cancelled' };
+    }
     const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
-    // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records. A
-    // fingerprint whose claim was already judged is a re-claim (its ledger lost with a container, or the same rows
-    // claimed again after a rejection): it gets its own id, so it is judged afresh and the verdict is never left
-    // standing beside a claim it did not judge.
+    // Readings use the exact claim's scope, not a later claim's. Neither the claim nor its evidence
+    // is visible until the same-base conditional transaction commits both.
     const fpId = fp ? `${l.sessionId}-${fp.slice(0, 12)}` : null;
-    const c = fpId && !s.get(`claims/${fpId}/verdict.json`) ? { ...made, id: fpId } : made;
-    // Every capture writes the claim and its readings whole, whatever is already at this id: a record the session wrote
-    // ahead of the hook, or between a failed attempt and its retry, never survives one (reviews 3 and 4, 2026-12-03).
-    // The branch's history keeps what was replaced. Readings are taken now, at the claim, so a fix made after it cannot
-    // make a premature claim look met; with none to take, an empty list is written, so no earlier file stands in.
-    const existing = read<ClaimRecord>(s, claimPath(c.id));
-    put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})${existing ? ' (rewritten by the capture)' : ''}`);
-    const claim = c;
-    const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(claim, root, now);
-    const n = readings.length;
-    put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);
-    return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${n} readings)` };
+    const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(made, root, now);
+    const claim = admitClaim(s, made, readings, fpId, now, checkpointRequired,
+      checkpointRequired || assignment?.checkpoint ? recordVersion(assignment) : undefined, publicSafe);
+    if (!claim) return { code: 1, out: 'claim refused: assignment lease or verdict changed before atomic admission' };
+    return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${readings.length} readings)` };
   }
   if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s, Date.parse(now()), runnerSession()), null, 2) };
   if (cmd === 'readings') {
@@ -540,9 +696,9 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
       return { code: 1, out: 'refused: a continuation starts from the scheduled prompt\'s untouched ledger (this session\'s ledger is missing, closed, already worked on, or an owner\'s own assignment)' };
     }
     let lease: Continuation | null;
-    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
-    if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
-    const c = need(u.claimId);
+    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy, u.verdict === 'INTERRUPTED' ? u.claimId : undefined, u.recordVersion); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
+    if (!lease) return { code: 1, out: `${u.origin} changed or was taken by another session first` };
+    const c = u.verdict === 'INTERRUPTED' ? lease.checkpoint! : need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);
     // The ledger is built in the same step as the lease: the session never holds an assignment without its words.
     let built = renewing ? 'kept (renewal)' : 'not built';
@@ -555,8 +711,8 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const owner = path.join(dir, 'owner-words.md');
     fs.writeFileSync(owner, c.owner.map((m) => m.text).join('\n\n'));
     const findings = (v?.findings ?? []).filter((f) => f.status !== 'MET').map((f) => ({ requirementId: f.requirementId, status: f.status, why: f.why }));
-    fs.writeFileSync(path.join(dir, 'judge-findings.json'), `${JSON.stringify({ claimId: c.id, verdict: v?.word, firstDivergence: v?.firstDivergence, findings }, null, 2)}\n`);
-    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo, ledger: built }, null, 2) };
+    fs.writeFileSync(path.join(dir, 'judge-findings.json'), `${JSON.stringify({ claimId: c.id, verdict: v?.word ?? u.verdict, firstDivergence: v?.firstDivergence, findings }, null, 2)}\n`);
+    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word ?? u.verdict, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo, ledger: built }, null, 2) };
   }
   if (cmd === 'score') {
     const rows = s.list('claims').map((cid) => ({ claimId: cid, verdict: read<TrialVerdict>(s, `claims/${cid}/verdict.json`), label: read<OutcomeLabel>(s, `claims/${cid}/label.json`) }));
@@ -566,7 +722,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     // A measurement, not a gate: it exits 0 whatever the conditions say.
     return { code: 0, out: JSON.stringify({ score: scoreTrial(rows), acceptance }, null, 2) };
   }
-  return { code: 2, out: 'usage: npm run trial -- capture|due|readings|packet|verdict|label|score|unfinished|continue (see scripts/engineering-trial.ts)' };
+  return { code: 2, out: 'usage: npm run trial -- capture|checkpoint|due|readings|packet|verdict|label|score|unfinished|continue (see scripts/engineering-trial.ts)' };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
