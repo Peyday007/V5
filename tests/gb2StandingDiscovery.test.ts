@@ -31,7 +31,7 @@ import { createOpportunity, listOpportunities } from '../server/repos/cashPortfo
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, getOrchestration, insertClaims } from '../server/repos/research.ts';
-import { createRequirements, listRequirements, upsertCoverage } from '../server/repos/reconciliation.ts';
+import { createRequirements, listRequirements, overrideCoverage, upsertCoverage } from '../server/repos/reconciliation.ts';
 import { recordEvent } from '../server/repos/events.ts';
 import { listLayers } from '../server/repos/layers.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
@@ -385,7 +385,7 @@ describe('progressive deepening', () => {
     const packet = (await getOrchestration(packetId))!;
     const requirements = await listRequirements(packetId);
     for (const requirement of requirements) {
-      await upsertCoverage({
+      const coverage = await upsertCoverage({
         orchestrationId: packetId,
         requirementId: requirement.id,
         status: 'NOT_REQUIRED',
@@ -395,10 +395,17 @@ describe('progressive deepening', () => {
         confidence: 0,
         needsResearch: false,
       });
+      await overrideCoverage(coverage.id, {
+        status: 'NOT_REQUIRED',
+        note: requirement.statement === demand
+          ? 'Research exhausted after 2 attempt(s): insufficient demand evidence. Recorded as an unresolved gap rather than answered, and the packet is filed without it.'
+          : 'The project owner waived this requirement earlier.',
+        needsResearch: false,
+      });
     }
     await getDb().run(
       "UPDATE research_fragments SET fragment_key = 'market-signal', status = 'BLOCKED', attempt = 2, requirement_ids = ? WHERE orchestration_id = ?",
-      [JSON.stringify([requirements.find((requirement) => requirement.statement === demand)!.id]), packetId],
+      [JSON.stringify(requirements.map((requirement) => requirement.id)), packetId],
     );
     await getDb().run("UPDATE research_orchestrations SET status = 'COMPLETE_WITH_GAPS' WHERE id = ?", [packetId]);
     await recordEvent({

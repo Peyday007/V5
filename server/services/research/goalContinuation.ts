@@ -246,14 +246,17 @@ export async function unresolvedMandatory(
     listRequirements(packetId),
     listCoverage(packetId),
   ]);
-  const latest = new Map<string, string>();
-  for (const row of coverage) latest.set(row.requirementId, row.status);
+  const latest = new Map(coverage.map((row) => [row.requirementId, row]));
   return requirements
     .filter((requirement) => {
       if (requirement.necessity !== 'MANDATORY' || requirement.kind !== 'RESEARCH') return false;
-      const status = latest.get(requirement.id);
-      return status === undefined || !SETTLED_COVERAGE.has(status) ||
-        (status === 'NOT_REQUIRED' && recordedGapIds?.has(requirement.id) === true);
+      const row = latest.get(requirement.id);
+      if (!row || !SETTLED_COVERAGE.has(row.status)) return true;
+      // Historical gap events name the fragment, which can also contain earlier waivers.
+      return row.status === 'NOT_REQUIRED' && recordedGapIds?.has(requirement.id) === true &&
+        row.userOverride?.endsWith(
+          'Recorded as an unresolved gap rather than answered, and the packet is filed without it.',
+        ) === true;
     })
     .map((requirement) => requirement.statement);
 }
