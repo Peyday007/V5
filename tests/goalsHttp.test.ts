@@ -182,7 +182,7 @@ describe('the goals door', () => {
     expect((await call('POST', `/api/goals/${goal.id}/pause`, { reason: 'x' })).status).toBe(404);
   });
 
-  it('reads the owned goal without resolving unrelated work and preserves its global rank and dependency reading', async () => {
+  it('reads the owned goals without resolving unrelated work and preserves global rank and dependency reading', async () => {
     const goal = await goalIn(projectId, 'Owned detail');
     const peer = await goalIn(projectId, 'Same owner cohort');
     const parent = await goalIn(otherProjectId, 'Private prerequisite');
@@ -205,18 +205,33 @@ describe('the goals door', () => {
     await recordWorkstreamEvent({ workstreamId: goal.id, kind: 'TEST', summary: 'An existing history entry.', actorRef: 'test' });
     await recordSnapshot({ workstreamId: goal.id, ownerKey: ownerKeyOf(goal), rank: 1, previousRank: 2, criterion: 'TIE', reason: 'A prior move.' });
 
-    const statements = vi.spyOn(getDb(), 'all');
+    const db = getDb();
+    const originalAll = db.all.bind(db);
+    const statements = vi.spyOn(db, 'all');
     let full;
     let detail;
     try {
-      full = (await assembleGoals({ projectIds: [projectId, readable.id], includeArchived: true, onlyArchivedGoal: goal.id }))
+      const global = (await assembleGoals({ projectIds: null, includeArchived: true, onlyArchivedGoal: goal.id }))
         .goals.find((one) => one.id === goal.id);
-      const priorReads = statements.mock.calls.length;
+      const globalReads = statements.mock.calls.length;
       expect(statements.mock.calls.some(([, params]) => params?.includes(idea.id))).toBe(true);
+
+      // The member's briefing must not depend on unrelated private goals.
+      // A failing foreign read previously made the request fail outright.
+      statements.mockClear();
+      statements.mockImplementation(async (sql, params) => {
+        if (params?.includes(idea.id)) throw new Error('unrelated private goal cannot be read');
+        return originalAll(sql, params);
+      });
+      const briefing = await call('GET', '/api/goals');
+      expect(briefing.status).toBe(200);
+      expect(statements.mock.calls.some(([, params]) => params?.includes(idea.id))).toBe(false);
+      expect(statements.mock.calls.length).toBeLessThan(globalReads);
+      full = briefing.body.goals.find((one: { id: string }) => one.id === goal.id);
+      expect(full.priority).toEqual(global?.priority);
       statements.mockClear();
       detail = await call('GET', `/api/goals/${goal.id}`);
       expect(statements.mock.calls.some(([, params]) => params?.includes(idea.id))).toBe(false);
-      expect(statements.mock.calls.length).toBeLessThan(priorReads);
     } finally {
       statements.mockRestore();
     }
