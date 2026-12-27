@@ -2620,6 +2620,12 @@ describe('resumed research meets the same concurrency ceiling as a launch', () =
    * and live research reached 40 against a `maxConcurrent` of 6.
    */
   async function parkedFleet(count: number, ceiling: number) {
+    // Each fixture gets a new database, but the intent cache can still be warm
+    // from the prior test. Seed verified objectives outside the concurrent
+    // repair transactions, as server boot does.
+    const gate = await import('../server/services/intent/gate.ts');
+    await gate.seedOwnerIntents();
+    expect((await gate.storedIntents(gate.RESEARCH_INTENT)).intents.length).toBeGreaterThan(0);
     const goal = await createGoal({
       projectId,
       ownerUserId: userId,
