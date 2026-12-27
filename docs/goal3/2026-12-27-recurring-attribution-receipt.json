@@ -1,0 +1,33 @@
+{
+  "schema": "goal3_recurring_attribution_receipt_v1",
+  "date": "2026-12-27T21:19Z",
+  "parent": "ffc8ded8945512af6bf9a142a9d4a3363d160edf",
+  "prior_checkpoint": "688619033a7204ef019714b9c24d9ae516e7ef5d",
+  "source_before": "5b9e5a7278ead19f0a927309e13da8d93c32c9a6",
+  "ledger": "5f1af0fef7ab3faed80de97c0dd622ecf37e1fbf",
+  "legacy_invoice_schema": "8134f3cc1c79fb5cb744d771ed2c2c85eaddda0a",
+  "source_after": "286db8c019bc391bc33cfc48dc20f87981f25433",
+  "test_after": "cb2f0c821117e85151f15bb20617662bcf351ae7",
+  "test_type": "controlled actual-source transpile with mocked IO; no actual market transaction",
+  "red": {
+    "passed": 7,
+    "failed": 3,
+    "sha256": "c53adc5fa559d5eb5812393b75837c7976d8ec9c5193e4eeaf5f8b0d42b69683"
+  },
+  "green": {
+    "passed": 14,
+    "failed": 0,
+    "sha256": "ca2fa41ede9ca0da4f16ac57a634bf05c77e080de83a215fb7fcb1397d60f1c5",
+    "command": "node node_modules/vitest/vitest.mjs run tests/goal3TargetAsOf.test.ts tests/goal3MoneyOccurrence.test.ts",
+    "syntax_diagnostics": 0
+  },
+  "observed_real_negative_control": "Neighbor Card run 51868623105, previously verified 1294 sends/19 bounces/13 replies/448 listed leads, no verified recurring cash or contract service period; unchanged proof reused, not fresh observations",
+  "scope": "monthly target only, positive unclassified inflows held for objective credit, actual ledger unchanged; in-window project adverse exposure retained conservatively; ordinary metric unchanged",
+  "limitations": [
+    "cannot certify real recurring receipts until exact authoritative contract/service-period/payment/settlement and liability mapping exists",
+    "no attribution of all current open obligations across window represented by this change",
+    "not full V5 database/typecheck or independent review",
+    "no live adaptation case"
+  ],
+  "next": "wire trustworthy recurring receipt basis if actual typed contract provider evidence exists; otherwise trace unresolved/throw readTarget through execution and revision gates, preserve fail-closed behavior."
+}

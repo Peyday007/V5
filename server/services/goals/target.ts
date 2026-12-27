@@ -57,8 +57,18 @@ export interface TargetReading {
   resources: string | null;
   capitalBeforeProofCents: number | null;
   capitalPerWeekCents: number | null;
-  /** Whether a verified customer payment has arrived since the target was set. */
+  /** Whether a verified customer payment relevant to this target has arrived. */
   proven: boolean;
+  /** Existing money entries do not identify the paid recurring contract and service period.
+   * Until that source is available, monthly progress is a conservative deduction-only
+   * reading, not measured recurring revenue or permission to spend. The unclassified
+   * receipt totals are distinct stages of the same money, never additive. */
+  recurringAttribution?: {
+    status: 'UNRESOLVED';
+    reason: string;
+    unclassifiedCustomerPaymentCents: number;
+    unclassifiedSettlementCents: number;
+  };
   /** What the goal's own words confine its plan to (`goalScope`); absent on a reading built by hand. */
   scope?: GoalScope;
 }
@@ -196,7 +206,7 @@ export async function readTarget(goal: Workstream, now: Date = new Date()): Prom
   const scope = target.capitalCeilingCents === null && (base.capitalStatedCents != null || base.capitalAssumed) && (await capitalRemovedByOwner(goal.id, target.setAt))
     ? { ...base, capitalStatedCents: null, capitalAssumed: null, capitalRemoved: true }
     : base;
-  // A monthly run-rate is what the ledger settled over the trailing month, never everything since the target was set.
+  // A monthly run-rate must be attributed to a recurring contract/period within the trailing month, never everything since the target was set.
   const trailing = new Date(now.getTime() - RUN_RATE_DAYS * DAY).toISOString();
   const since = scope.recurring === 'MONTHLY' && trailing > target.setAt ? trailing : target.setAt;
   // No future occurrence, or receipt recorded after the snapshot, can reduce
@@ -207,27 +217,42 @@ export async function readTarget(goal: Workstream, now: Date = new Date()): Prom
   const refunds = t('REFUND');
   const payments = t('CUSTOMER_PAYMENT');
   const settled = t('SETTLEMENT');
-  const achieved = achievedFrom(target.metric, totals as Record<string, number>);
+  const monthly = scope.recurring === 'MONTHLY';
+  // The existing ledger and invoices carry payment/settlement identity, but no
+  // authoritative link to a recurring contract and earned service period.
+  // Neither payment frequency nor an opportunity's proposed recurring terms
+  // establishes that a particular collected dollar is recurring. Hold ALL
+  // unclassified positive inflow; retain in-window adverse project exposures
+  // conservatively instead of assuming they do not affect the objective.
+  const progressTotals = monthly
+    ? { ...totals, CUSTOMER_PAYMENT: 0, SETTLEMENT: 0 }
+    : totals;
+  const achieved = achievedFrom(target.metric, progressTotals as Record<string, number>);
   const pipeline = Math.max(0, t('PIPELINE_AGREED') - t('PIPELINE_RELEASED'));
   // What the reading says it counts decides what it reports as left out: a customer
   // payment is "not yet settled" only when the metric counts settlements and not payments.
-  const counted = countedKinds(target.metric);
-  const countsPayments = counted.includes('CUSTOMER_PAYMENT');
-  const countsSettlements = counted.includes('SETTLEMENT');
+  const metricKinds = countedKinds(target.metric);
+  const counted = monthly
+    ? metricKinds.filter(kind => kind !== 'CUSTOMER_PAYMENT' && kind !== 'SETTLEMENT')
+    : metricKinds;
+  const countsPayments = metricKinds.includes('CUSTOMER_PAYMENT');
+  const countsSettlements = metricKinds.includes('SETTLEMENT');
   const notCounted = [
     { label: 'agreed but not paid (pipeline)', cents: pipeline },
     ...(!countsPayments && countsSettlements ? [{ label: 'paid but not yet settled', cents: Math.max(0, payments - settled) }] : []),
+    ...(monthly && countsPayments ? [{ label: 'customer payments held pending recurring attribution', cents: payments }] : []),
+    ...(monthly && countsSettlements ? [{ label: 'settlements held pending recurring attribution', cents: settled }] : []),
   ].filter((one) => one.cents > 0);
   return {
     metric: target.metric,
     // A monthly run-rate is not a total: every reader of the label (the plan, status, the operator) says so (2026-11-18).
-    metricLabel: scope.recurring === 'MONTHLY' ? `${GOAL_METRIC_LABEL[target.metric]} a month (a recurring run-rate, counted over the trailing ${RUN_RATE_DAYS} days, to be reached by the deadline)` : GOAL_METRIC_LABEL[target.metric],
+    metricLabel: monthly ? `${GOAL_METRIC_LABEL[target.metric]} a month (recurring run-rate not established; trailing ${RUN_RATE_DAYS} days, unclassified inflows held; conservative exposure only)` : GOAL_METRIC_LABEL[target.metric],
     currency: target.currency,
     projectId: target.projectId,
     targetCents: target.amountCents,
     achievedCents: achieved,
     remainingCents: Math.max(0, target.amountCents - achieved),
-    achieved: achieved >= target.amountCents,
+    achieved: !monthly && achieved >= target.amountCents,
     // Before commercial execution starts the full window remains: planning, engineering and research do not consume it (§119).
     daysLeft: daysLeftOf({ dueAt: goal.dueAt, executionWindowDays: goal.executionWindowDays ?? null, executionStartedAt: goal.executionStartedAt ?? null }, now),
     execution: goal.executionWindowDays ? { windowDays: goal.executionWindowDays, startedAt: goal.executionStartedAt ?? null } : null,
@@ -240,7 +265,13 @@ export async function readTarget(goal: Workstream, now: Date = new Date()): Prom
     // "Little up-front capital" limits what is tied up before money comes in: planned at its assumed figure, flagged on `scope`.
     capitalBeforeProofCents: target.capitalBeforeProofCents ?? scope.capitalAssumed?.cents ?? null,
     capitalPerWeekCents: target.capitalPerWeekCents,
-    proven: payments - refunds > 0,
+    proven: !monthly && payments - refunds > 0,
+    ...(monthly ? { recurringAttribution: {
+      status: 'UNRESOLVED' as const,
+      reason: 'Missing verified recurring contract and service-period attribution for the payment/settlement and related liabilities.',
+      unclassifiedCustomerPaymentCents: payments,
+      unclassifiedSettlementCents: settled,
+    } } : {}),
     scope,
   };
 }

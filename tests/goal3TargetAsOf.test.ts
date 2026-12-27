@@ -96,3 +96,47 @@ it('known corrupt or overflowing amount must not become a zero refund or impreci
   row('b','CUSTOMER_PAYMENT',1,'2026-12-24T13:00:00Z')]);
  await expect(h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'))).rejects.toThrow(/safe integer/);
 });
+
+it('monthly run-rate cannot award unclassified one-off collections or settlements as contracted recurring cash',async()=>{
+ const rows=[row('paid','CUSTOMER_PAYMENT',1500,'2026-12-24T00:00:00Z'),
+  row('settled','SETTLEMENT',1500,'2026-12-24T01:00:00Z')];
+ for(const metric of ['COLLECTED_CASH','SETTLED_CASH','CONTRIBUTION']){
+  const h=harness(rows,true);h.goal.target.metric=metric;
+  const r=await h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'));
+  expect(r.achievedCents).toBe(0);expect(r.remainingCents).toBe(1000);
+  expect(r.achieved).toBe(false);expect(r.proven).toBe(false);
+  expect(r.recurringAttribution).toMatchObject({status:'UNRESOLVED',unclassifiedCustomerPaymentCents:1500,unclassifiedSettlementCents:1500});
+  expect(r.counted).not.toContain('CUSTOMER_PAYMENT');expect(r.counted).not.toContain('SETTLEMENT');
+  expect(r.notCounted.some((n:any)=>n.cents===1500&&/recurring attribution/i.test(n.label))).toBe(true);
+ }
+});
+it('monthly hold retains conservative negative exposure and never implies actual recurring revenue',async()=>{
+ const rows=[row('paid','CUSTOMER_PAYMENT',1500,'2026-12-24T00:00:00Z'),
+  row('settled','SETTLEMENT',1200,'2026-12-24T00:00:00Z'),
+  row('refund','REFUND',100,'2026-12-24T00:00:00Z'),
+  row('cost','COST',50,'2026-12-24T00:00:00Z'),
+  row('open','UNPAID_COMMITMENT',80,'2026-12-24T00:00:00Z'),
+  row('closed','COMMITMENT_RELEASED',30,'2026-12-24T00:00:00Z')];
+ const expected:Record<string,number>={COLLECTED_CASH:-100,SETTLED_CASH:-100,CONTRIBUTION:-200};
+ for(const metric of Object.keys(expected)){
+  const h=harness(rows,true);h.goal.target.metric=metric;
+  const r=await h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'));
+  expect(r.achievedCents).toBe(expected[metric]);expect(r.remainingCents).toBe(1000-expected[metric]);
+  expect(r.recurringAttribution.status).toBe('UNRESOLVED');expect(r.metricLabel).toMatch(/conservative/i);
+ }
+ const ordinary=harness(rows);ordinary.goal.target.metric='CONTRIBUTION';
+ const r=await ordinary.readTarget(ordinary.goal,new Date('2026-12-24T23:00:00Z'));
+ expect(r.achievedCents).toBe(1300);expect(r.proven).toBe(true);expect(r.achieved).toBe(true);
+ expect(r.recurringAttribution).toBeUndefined();
+});
+it('monthly credit is held before and after delayed receipt without widening scope or altering actual cash totals',async()=>{
+ const h=harness(readings,true);
+ const a=await h.readTarget(h.goal,new Date('2026-12-24T23:00:00Z'));
+ const b=await h.readTarget(h.goal,new Date('2026-12-25T23:00:00Z'));
+ expect(a.recurringAttribution.unclassifiedCustomerPaymentCents).toBe(500);
+ expect(b.recurringAttribution.unclassifiedCustomerPaymentCents).toBe(900);
+ expect(a.achievedCents).toBe(-200);expect(b.achievedCents).toBe(-200);
+ expect(a.proven).toBe(false);expect(b.proven).toBe(false);
+ const ledger=await h.totalsByKind({projectId:'p',currency:'USD',since:'2026-12-21T00:00:00.000Z',asOf:'2026-12-25T23:00:00.000Z'});
+ expect(ledger.CUSTOMER_PAYMENT).toBe(900);
+});
