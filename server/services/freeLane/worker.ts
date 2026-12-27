@@ -48,7 +48,7 @@ import { auditAdmission } from '../research/auditAdmission.ts';
 import { liveGoalWorkItemClause } from '../goals/goalWork.ts';
 import { laneFitFailure } from '../research/gate.ts';
 import { fragmentSearchRoom, isEncyclopediaPage, readWithoutAnswerFor, rememberReadWithoutAnswer, webSearch, webSearchRefusing } from '../sources/discover.ts';
-import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
+import { httpCompleter, laneConfig, servedRoute, type Completer, type CompletionMetadata, type LaneConfig } from '../cheap/lane.ts';
 import { concreteReportedModel } from '../cheap/reportedModel.ts';
 import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPaused } from '../cheap/runpod.ts';
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
@@ -1031,13 +1031,36 @@ export function hostClass(url: string): 'official' | 'reference' | 'commercial' 
  * words the next ask from that reason. Either way a reply costs at most the two
  * calls `ask` makes; a shape miss is not a reason for the caller to ask again.
  */
+type StandingResearchPhase = 'standing source discovery' | 'standing claims extraction';
+type StandingCompletionAttempt = {
+  phase: StandingResearchPhase;
+  askAttempt: number;
+  result: 'empty' | 'nonempty' | 'thrown';
+  metadata?: CompletionMetadata;
+};
+const MAX_STANDING_COMPLETION_TRACE = 12;
+
+/** Keep only bounded adapter-reported metadata, never content or an error message. */
+function boundedCompletionMetadata(value: CompletionMetadata): CompletionMetadata | undefined {
+  if (!value || !Number.isSafeInteger(value.maxTokens) || value.maxTokens < 1) return undefined;
+  const result: CompletionMetadata = { maxTokens: value.maxTokens };
+  if (value.finishReason === 'stop' || value.finishReason === 'length' || value.finishReason === 'content_filter' ||
+      value.finishReason === 'tool_calls' || value.finishReason === 'function_call') result.finishReason = value.finishReason;
+  if (typeof value.completionTokens === 'number' && Number.isSafeInteger(value.completionTokens) && value.completionTokens >= 0) {
+    result.completionTokens = value.completionTokens;
+  }
+  return result;
+}
+
 interface AskOptions {
   json?: boolean;
-  standingResearchPhase?: 'standing source discovery' | 'standing claims extraction';
+  standingResearchPhase?: StandingResearchPhase;
+  onStandingAttempt?: (attempt: StandingCompletionAttempt) => void;
   shape?: { miss: (parsed: Record<string, unknown>) => string | null; repair: (why: string) => string };
 }
 
-async function ask(
+/** Exported for bounded, no-network transport regression tests. */
+export async function ask(
   completer: Completer,
   config: LaneConfig,
   model: string,
@@ -1048,9 +1071,31 @@ async function ask(
   let asked = prompt;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let text = '';
+    const phase = options.standingResearchPhase;
+    const record = phase && options.onStandingAttempt;
+    let metadata: CompletionMetadata | undefined;
+    let callbacks = 0;
+    const observe = (result: StandingCompletionAttempt['result']) => {
+      if (record && phase) {
+        try {
+          record({ phase, askAttempt: attempt + 1, result, ...(metadata ? { metadata } : {}) });
+        } catch {
+          // Telemetry must not change the answer, retry, or authority decision.
+        }
+      }
+    };
     try {
-      text = await completer({ ...config, timeoutMs: 180_000 }, model, SYSTEM, asked, { maxTokens: 8000, ...(options.json ? { json: true } : {}) });
+      text = await completer({ ...config, timeoutMs: 180_000 }, model, SYSTEM, asked, {
+        maxTokens: 8000, ...(options.json ? { json: true } : {}),
+        ...(record ? { onCompletionMetadata: (value: CompletionMetadata) => {
+          // Multiple adapter callbacks cannot be attributed to one particular
+          // response. Leave metadata unknown rather than silently taking the last.
+          callbacks += 1;
+          metadata = callbacks === 1 ? boundedCompletionMetadata(value) : undefined;
+        } } : {}),
+      });
     } catch (error) {
+      observe('thrown');
       const message = String((error as { message?: unknown } | null | undefined)?.message ?? error);
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
@@ -1075,6 +1120,7 @@ async function ask(
       onFail(failure);
       continue;
     }
+    observe(text.trim() === '' ? 'empty' : 'nonempty');
     const parsed = firstJson(text);
     if (parsed) {
       // A reply that parsed in the wrong shape spends this loop's next attempt,
@@ -1556,6 +1602,8 @@ interface Ctx {
   searchStarved?: boolean;
   /** What the item used while it ran (itemMeter.ts); recorded on its `FREE_LANE_ITEM` row. */
   usage?: ItemUsage;
+  /** Bounded standing completion diagnostics, scoped to this lease/item. */
+  standingCompletion?: { total: number; calls: Array<StandingCompletionAttempt & { itemCallOrdinal: number }> };
   /**
    * The model this item's calls are asked of, when it is not the worker's own
    * slot: a check rerouted to the lane's alternate model (`checkingRoute`).
@@ -1764,6 +1812,20 @@ export function meteredIo(
       });
       usage.networkBytesIn += utf8Bytes(found);
       return found;
+    },
+  };
+}
+
+/** The phase is explicit; internal metrics do not alter any retry or gate. */
+function standingAskOptions(ctx: Ctx, phase: StandingResearchPhase): AskOptions {
+  return {
+    standingResearchPhase: phase,
+    onStandingAttempt: (attempt) => {
+      const trace = ctx.standingCompletion ??= { total: 0, calls: [] };
+      trace.total += 1;
+      if (trace.calls.length < MAX_STANDING_COMPLETION_TRACE) {
+        trace.calls.push({ ...attempt, itemCallOrdinal: ctx.usage?.modelCalls ?? trace.total });
+      }
     },
   };
 }
@@ -2064,7 +2126,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
       standingDiscoveryOutage = providerOwnCause(why) === 'provider availability';
       if (standingDiscoveryOutage || why.includes('(standing source discovery;')) ctx.why = why;
     } : undefined,
-    standing ? { standingResearchPhase: 'standing source discovery' } : undefined,
+    standing ? standingAskOptions(ctx, 'standing source discovery') : undefined,
   );
   const urlsOf = (answer: Record<string, unknown> | null): string[] =>
     Array.isArray(answer?.['urls']) ? (answer!['urls'] as unknown[]).filter((u): u is string => typeof u === 'string') : [];
@@ -2147,7 +2209,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
         'terms pages and stable pages of trade bodies and regulators that report on it over guessed deep links, and never a ' +
         'home, about, contact, login or search page or an unrelated statistics table, which states no fact about the question. ' +
         'Reply as {"urls":["https://..."]}.',
-      standing ? { standingResearchPhase: 'standing source discovery' } : undefined,
+      standing ? standingAskOptions(ctx, 'standing source discovery') : undefined,
     );
     await open(keep(urlsOf(retry)));
   } else if (readable.length >= 2 && ctx.usage) {
@@ -2188,7 +2250,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     JSON.stringify(lanes.map((l) => l.id)) +
     '; state geography/timeframe limits inside the claim. Include no claim the sources do not support. ' +
     `Reply as {"claims":[...]} where each claim has "source", "sentences" and the fields of: ${JSON.stringify(claimSchema)}`;
-  const answer = await askFor(ctx, prompt, standing ? { standingResearchPhase: 'standing claims extraction' } : undefined);
+  const answer = await askFor(ctx, prompt, standing ? standingAskOptions(ctx, 'standing claims extraction') : undefined);
   const laneIds = new Set(lanes.map((l) => l.id));
   const onlyLane = laneIds.size === 1 ? [...laneIds][0]! : null;
   /*
@@ -4739,6 +4801,7 @@ async function takeOneWith(
       ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}),
       ...(reportedModels.size > 0 ? { reportedModels: [...reportedModels] } : {}),
       ...(ctx.discovery ? { discovery: ctx.discovery } : {}),
+      ...(ctx.standingCompletion ? { standingCompletion: ctx.standingCompletion } : {}),
       ...(standingProducerRoute ? { standingProducerRoute: { ...standingProducerRoute, leaseGeneration: one.leaseGeneration } } : {}),
     },
   });
