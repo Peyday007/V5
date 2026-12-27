@@ -439,13 +439,15 @@ export function releaseFailures(sources: CycleSources, since: string | null, to:
     .sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** The newest successful run of each release workflow on the canonical branch in (since, to]: what closes a failure. */
+/** The newest proven recovery of each release workflow on the canonical branch in (since, to]. */
 export function releaseRecoveries(sources: CycleSources, since: string | null, to: string): ReleaseFailure[] {
   const after = since ? ms(since)! : -Infinity;
   const until = ms(to)!;
   const newest = new Map<string, ReleaseFailure>();
   for (const r of sources.runs) {
     if ((r.name !== 'Deploy' && r.name !== 'Postgres suite') || r.head_branch !== sources.canonicalBranch || r.status !== 'completed' || r.conclusion !== 'success') continue;
+    // A superseded Deploy may be green while its Fly job was skipped.
+    if (r.name === 'Deploy' && !deployFacts(r, sources.jobs[String(r.id)] ?? []).shipped) continue;
     const at = ms(r.updated_at) ?? 0;
     if (at <= after || at > until) continue;
     const prev = newest.get(r.name);
