@@ -1484,13 +1484,17 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
   const orchestrationId = launched.mission!.orchestrationId!;
   const [producerItem] = await listWorkItemsForOrchestration(orchestrationId);
   const reserved = { orchestrationId, bootstrap: producerItem! };
-  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!;
+  const config = { ...laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!, timeoutMs: 30_000 };
   const workers = await ensureFreeWorkers(config);
   const urls = Array.from({ length: 6 }, (_, index) => url.replace('.html', `-${index}.html`));
   const longPage = page + '\n' + scan!.question + '\n' + Array.from({ length: 70 }, (_, index) =>
     `Published industry classification reference ${index}: ${'sectors and classifications with dated published definitions '.repeat(4)}.`).join('\n');
   const prompts: string[] = [];
-  const complete: Completer = async (_config, _route, system, prompt) => {
+  const deadlines: number[] = [];
+  const complete: Completer = async (transport, _route, system, prompt) => {
+    deadlines.push(transport.timeoutMs);
+    expect(transport.runpod).toBeNull();
+    expect(transport.fallbackModel).toBeNull();
     if (!prompt.includes('Extract the material claims')) return JSON.stringify({ urls });
     prompts.push(prompt);
     const estimated = Math.ceil((system.length + prompt.length) / 3) + 64;
@@ -1511,6 +1515,8 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
   });
   expect(result).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id, leaseGeneration: 1 } });
   expect(prompts).toHaveLength(1);
+  expect(deadlines.length).toBeGreaterThanOrEqual(2);
+  expect(deadlines.every((ms) => ms === 180_000)).toBe(true);
   for (const source of urls) expect(prompts[0]).toContain(source);
   const outcome = await getDb().get<{ reason: string }>(
     "SELECT reason FROM bin_events WHERE work_item_id = ? AND event_type = 'FREE_LANE_ITEM'",
@@ -1702,7 +1708,7 @@ it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
     expect(receipt).toMatchObject({ outcome: 'RELEASED_TRANSIENT' });
     expect(receipt?.reason).toContain('(standing source discovery)');
     expect(receipt?.reason).toContain(reason);
-    expect(receipt?.reason).toMatch(/request chars [1-9]\d*; requested output tokens 8000; transport deadline 30000ms; elapsed \d+ms/);
+    expect(receipt?.reason).toMatch(/request chars [1-9]\d*; requested output tokens 8000; transport deadline 180000ms; elapsed \d+ms/);
   },
 );
 
@@ -1759,7 +1765,7 @@ it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
     );
     expect(receipt).toMatchObject({ outcome: 'RELEASED_TRANSIENT' });
     expect(receipt?.reason).toContain(reason);
-    expect(receipt?.reason).toContain(`request chars ${system.length + prompt.length}; requested output tokens 8000; transport deadline 30000ms`);
+    expect(receipt?.reason).toContain(`request chars ${system.length + prompt.length}; requested output tokens 8000; transport deadline 180000ms`);
     expect(receipt?.reason).toMatch(/elapsed \d+ms\) \(standing claims extraction\)$/);
   },
 );
