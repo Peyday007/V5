@@ -50,6 +50,7 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
 
   const neverLeased = read();
   expect(neverLeased).toContain(`producer queue ${bootstrap!.id} QUEUED · queue ready yes`);
+  expect(neverLeased).toContain("producer continuation lineage does not match · recorded parent fragment —");
   expect(neverLeased).toContain(`producer lease ${bootstrap!.id} item generation 0 · item heartbeat — expires —`);
   await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?', ['2999-01-01T00:00:00.000Z', bootstrap!.id]);
   expect(neverLeased).toContain(`verifier lease ${queued!.id} item generation 0 · item heartbeat — expires —
