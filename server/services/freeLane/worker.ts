@@ -4029,13 +4029,16 @@ async function claimStandingBootstrap(askPacket: (packet: string, replacementId?
          JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
          JOIN russell_budget_reservations held ON held.id = m.reservation_id AND held.goal_id = m.goal_id
          -- Ordinary native claims already allow this work under the active grant.
-         -- Give an exhausted producer’s queued SCAN replacement or direct repair
+         -- Give an exhausted producer’s claimable SCAN replacement or direct repair
          -- the same alternating preference after lapse, without changing the
          -- reservation or granting a slot.
          LEFT JOIN work_items replacement ON held.expires_at <= ? AND r.purpose = 'SCAN'
            AND replacement.orchestration_id = m.orchestration_id AND replacement.project_id = r.project_id
-           AND replacement.work_type = 'RESEARCH_FRAGMENT' AND replacement.state = 'QUEUED'
-           AND replacement.available_at <= ? AND replacement.attempt_count < replacement.max_attempts
+           AND replacement.work_type = 'RESEARCH_FRAGMENT'
+           AND replacement.available_at <= ?
+           AND (replacement.state = 'QUEUED'
+             OR (replacement.state = 'LEASED' AND replacement.lease_expires_at <= ?))
+           AND replacement.attempt_count < replacement.max_attempts
            AND ${STANDING_PRODUCER_CONTINUATION_SQL}
         WHERE r.project_id = ? AND r.state = 'OPEN'
           AND ((r.purpose = 'BOOTSTRAP' AND r.node_id IS NULL AND r.bucket_id IS NULL)
@@ -4049,7 +4052,7 @@ async function claimStandingBootstrap(askPacket: (packet: string, replacementId?
                AND work_type = 'RESEARCH_FRAGMENT' AND ${CLAIMABLE_SQL}
           )))
         ORDER BY r.opened_at, r.id, replacement.priority DESC, replacement.available_at, replacement.created_at, replacement.id LIMIT 1`,
-      [now, now, SYSTEM_COMMERCIAL_PROJECT_ID, grant.id, now, now, now],
+      [now, now, now, SYSTEM_COMMERCIAL_PROJECT_ID, grant.id, now, now, now],
     );
     return packet ?? null;
   })().catch(() => {
