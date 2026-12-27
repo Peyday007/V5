@@ -38,7 +38,7 @@ import { auditMatrixVerdict } from '../server/services/research/auditEligibility
 import { reopenProjection } from '../server/services/audit/integrityReaudit.ts';
 import { binForOrchestration } from '../server/repos/bins.ts';
 import { listCoverage, listRequirements } from '../server/repos/reconciliation.ts';
-import { CLAIMABLE_SQL, STANDING_REPLACEMENT_EXHAUSTION_SQL, listWorkItemsForOrchestration, queueNow } from '../server/repos/workQueue.ts';
+import { CLAIMABLE_SQL, STANDING_PRODUCER_CONTINUATION_SQL, STANDING_REPLACEMENT_EXHAUSTION_SQL, listWorkItemsForOrchestration, queueNow } from '../server/repos/workQueue.ts';
 import { listAttempts, operationsForWorkItems } from '../server/repos/idempotency.ts';
 import { objectExists, objectSize, readObject, storageKeyOf } from '../server/services/storage.ts';
 import { getStorage, initStorage } from '../server/services/storage/index.ts';
@@ -88,7 +88,7 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
     item_heartbeat: string | null; item_expires: string | null;
     disposition: string; queue_ready: number; created_at: string; available_at: string;
     fragment_id: string | null; attempt_count: number; max_attempts: number; failure_category: string | null;
-    prior_exhaustion: number;
+    prior_exhaustion: number; continuation_lineage: number; parent_fragment_id: string | null;
     lease_generation: number | null; worker_id: string | null; claimed_at: string | null; last_heartbeat_at: string | null;
     heartbeat_count: number | null; expires_at: string | null; ended_at: string | null; outcome: string | null;
   }>(
@@ -111,7 +111,12 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
      SELECT replacement.*, l.lease_generation, l.worker_id, l.claimed_at, l.last_heartbeat_at,
             l.heartbeat_count, l.expires_at, l.ended_at, l.outcome,
             CASE WHEN replacement.live = 1 AND ${STANDING_REPLACEMENT_EXHAUSTION_SQL}
-                 THEN 1 ELSE 0 END AS prior_exhaustion
+                 THEN 1 ELSE 0 END AS prior_exhaustion,
+            CASE WHEN replacement.live = 1 AND ${STANDING_PRODUCER_CONTINUATION_SQL}
+                 THEN 1 ELSE 0 END AS continuation_lineage,
+            (SELECT f.parent_fragment_id FROM research_fragments f
+              WHERE f.id = replacement.fragment_id AND f.project_id = replacement.project_id
+                AND f.orchestration_id = replacement.orchestration_id) AS parent_fragment_id
        FROM producers replacement LEFT JOIN work_leases l
          ON l.id = (SELECT q.id FROM work_leases q
                      WHERE q.work_item_id = replacement.id AND q.project_id = replacement.project_id
@@ -131,6 +136,8 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
       ` · failure category ${row.failure_category ?? '—'}`);
     if (row.live) {
       console.log(`        same-fragment prior exhausted producer ${row.prior_exhaustion ? 'yes' : 'no'}`);
+      console.log(`        producer continuation lineage ${row.continuation_lineage ? 'matches' : 'does not match'}` +
+        ` · recorded parent fragment ${row.parent_fragment_id ?? '—'}`);
     }
     console.log(`      producer lease ${row.id} item generation ${row.generation}` +
       ` · item heartbeat ${row.item_heartbeat ?? '—'} expires ${row.item_expires ?? '—'}`);
