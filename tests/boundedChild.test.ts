@@ -157,6 +157,24 @@ describe('the goals release check and plan, against children that stand in for t
     expect(resumed.text().trimEnd().split('\n').at(-1)).toBe('GOALS: INTEGRITY FAILED');
   });
 
+  it('publishes a terminal checkpoint within the workflow polling window', async () => {
+    const out = io();
+    const revision = 'a'.repeat(40);
+    const start = 5_000;
+    const clock = vi.fn()
+      .mockReturnValueOnce(start) // Slice starts before goal listing.
+      .mockReturnValueOnce(start + 3 * 60_000)
+      .mockReturnValue(start + 23 * 60_000 + 1);
+
+    expect(await checkGoals([], out, { revision, now: clock })).toBe(false);
+    expect(out.text()).toContain('INTEGRITY g-ok OK');
+    expect(out.text()).not.toContain('INTEGRITY g-oom ERROR');
+    expect(out.text()).toContain(`GOALS_INTEGRITY_CHECKPOINT ${JSON.stringify({
+      revision, ids: ['g-ok', 'g-oom', 'g-after'], results: ['OK'],
+    })}`);
+    expect(out.text().trimEnd().split('\n').at(-1)).toBe('GOALS: INTEGRITY INCOMPLETE');
+  });
+
   it.each(['OK', 'FAILED'] as const)('requires a full manifest and retains %s from a previous slice', async (status) => {
     const revision = 'a'.repeat(40);
     const checkpoint = { revision, ids: ['g-ok', 'g-after'], results: [status] };
