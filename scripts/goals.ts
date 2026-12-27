@@ -18,6 +18,7 @@
  */
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { AFTER_VERDICT_GRACE_MS, failureReason, goalsChildHeapMb, MACHINE_MEMORY_GUARD, runBoundedChild, VERDICT_LINE, type MemoryGuard } from './boundedChild.ts';
 
 /**
@@ -109,6 +110,29 @@ function words(): string[] {
     out.push(argv[i]!);
   }
   return out;
+}
+
+/** The small standing-yield observation uses the same heap and host-memory
+ * guard as full goal checks, but never queues behind their per-goal reads.
+ * Reuse the actual inventory implementation in the child; no second query
+ * implementation or authority. A partial/nonclean child is not an observation.
+ */
+export async function standingYield(io: ReadChildren = spawnedHere(), ms = 120_000): Promise<boolean> {
+  const run = await runBoundedChild({
+    args: [...io.execArgv, io.script, 'inventory', 'standing-yield', '--project', SYSTEM_COMMERCIAL_PROJECT_ID],
+    env: { ...io.env, BRAIN_STANDING_YIELD_CHILD: '1' },
+    ms,
+    heapMb: io.heapMb,
+    memoryGuard: io.memoryGuard,
+  });
+  if (run.verdict !== 'GOALS: OK' || run.exitCode !== 0 || run.signal !== null || run.killed !== null ||
+      run.out.trimEnd().split('\n').filter((line) => line.startsWith('GOALS: ')).length !== 1 ||
+      !run.out.trimEnd().endsWith('\nGOALS: OK')) {
+    io.write(`STANDING-YIELD: FAILED ${failureReason(run, ms, io.heapMb) ?? 'incomplete or unclean inventory read'}\nGOALS: FAILED\n`);
+    return false;
+  }
+  io.write(run.out.trimEnd() + '\n');
+  return true;
 }
 
 /**
@@ -245,6 +269,12 @@ function exitAfterFlush(code: number): void {
 async function main(): Promise<void> {
   const [command, ...rest] = words();
   const inChild = process.env['BRAIN_PLAN_CHILD'] === '1' || Boolean(process.env['BRAIN_CHECK_CHILD']);
+  const args = process.argv.slice(2);
+  if (command === 'inventory' && rest[0] === 'standing-yield' &&
+      args.length === 4 && args[2] === '--project' && args[3] === SYSTEM_COMMERCIAL_PROJECT_ID &&
+      process.env['BRAIN_STANDING_YIELD_CHILD'] !== '1') {
+    return exitAfterFlush((await standingYield()) ? 0 : 1);
+  }
   if (!inChild && command === 'plan') {
     const goalId = rest[0];
     if (!goalId) {
