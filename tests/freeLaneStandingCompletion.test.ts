@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ask, chargedFailureDetail, classifyItemFailure, refundedReleasesSoFar, refundsFailure } from '../server/services/freeLane/worker.ts';
-import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
+import type { Completer, CompletionMetadata, LaneConfig } from '../server/services/cheap/lane.ts';
 
 const config: LaneConfig = { url: 'http://unused.invalid', key: null, models: ['groq/openai/gpt-oss-120b'], dailyBudget: 1, timeoutMs: 1000 };
 const model = config.models[0]!;
@@ -25,6 +25,46 @@ describe('standing completion facts (controlled transport; no provider)', () => 
       { phase, askAttempt: 1, result: 'empty', metadata: { maxTokens: 1500, finishReason: 'length', completionTokens: 1500 } },
       { phase, askAttempt: 2, result: 'nonempty', metadata: { maxTokens: 1500, finishReason: 'stop', completionTokens: 12 } },
     ]);
+  });
+
+  it.each<{
+    label: string;
+    phase?: NonNullable<Parameters<typeof ask>[5]>['standingResearchPhase'];
+    reasons: CompletionMetadata['finishReason'][];
+    retryChanges: boolean;
+    firstThrows?: boolean;
+  }>([
+    { label: 'length', phase, reasons: ['length'], retryChanges: true },
+    { label: 'missing metadata', phase, reasons: [], retryChanges: false },
+    { label: 'ambiguous metadata', phase, reasons: ['length', 'length'], retryChanges: false },
+    { label: 'normal stop', phase, reasons: ['stop'], retryChanges: false },
+    { label: 'transport throw', phase, reasons: ['length'], retryChanges: false, firstThrows: true },
+    { label: 'source discovery', phase: 'standing source discovery' as const, reasons: ['length'], retryChanges: false },
+    { label: 'non-standing', phase: undefined, reasons: ['length'], retryChanges: false },
+  ])('keeps the existing two-call bound with $label', async ({ phase, reasons, retryChanges, firstThrows }) => {
+    const prompts: string[] = [];
+    const original = 'Existing brief and JSON schema. S1.1 Exact source quotation.';
+    const transport: Completer = async (_config, _model, _system, prompt, options) => {
+      prompts.push(prompt);
+      for (const finishReason of reasons) {
+        options?.onCompletionMetadata?.({ maxTokens: 8000, completionTokens: 4096, finishReason });
+      }
+      expect(options?.maxTokens).toBe(8000);
+      if (firstThrows && prompts.length === 1) throw new Error('controlled transport failure');
+      return '';
+    };
+    expect(await ask(transport, config, model, original, undefined, {
+      standingResearchPhase: phase,
+      onStandingAttempt: () => undefined,
+    })).toBeNull();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toBe(original);
+    if (retryChanges) {
+      expect(prompts[1]).toContain(original);
+      expect(prompts[1]).toContain('Return the JSON object directly');
+    } else {
+      expect(prompts[1]).toBe(original);
+    }
   });
 
   it('replays the actual gen9 terminal 0-character outcome without inventing metadata', async () => {

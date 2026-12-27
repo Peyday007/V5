@@ -1133,8 +1133,13 @@ export async function ask(
     }
     const shape = replyShape(text);
     onFail(`no JSON in a ${text.length}-character reply: ${shape}`);
-    // An empty reply says nothing and is asked again as it was; a reply with words is told what was wrong.
-    if (shape !== 'empty') asked = noJsonRepair(prompt, shape);
+    if (shape !== 'empty') {
+      asked = noJsonRepair(prompt, shape);
+    } else if (attempt === 0 && phase === 'standing claims extraction' && metadata?.finishReason === 'length') {
+      // Keep every numbered source and the original schema. On the existing
+      // retry, direct the available output toward the material claims.
+      asked = `${prompt}\n\nReturn the JSON object directly without commentary. Prioritize material claims supported by the original sources; omit unsupported claims and keep all original scope, citation and schema requirements.`;
+    }
   }
   return null;
 }

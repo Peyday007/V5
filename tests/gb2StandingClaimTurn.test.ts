@@ -1753,6 +1753,40 @@ it('extracts and files evidence from keyless search after a standing discovery t
   expect((await listClaimsForFragment(reserved.bootstrap.fragmentId!)).length).toBeGreaterThan(0);
 });
 
+it('submits cited evidence for independent verification after an empty length-limited extraction', async () => {
+  const { reserved } = await claimFixture();
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'length-fixture-a,length-fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const extractionPrompts: string[] = [];
+  const completer: Completer = async (_config, _route, _system, prompt, options) => {
+    if (!prompt.includes('Extract the material claims')) return JSON.stringify({ urls: [url] });
+    extractionPrompts.push(prompt);
+    if (extractionPrompts.length === 1) {
+      options?.onCompletionMetadata?.({ maxTokens: 8000, finishReason: 'length', completionTokens: 4096 });
+      return '';
+    }
+    return JSON.stringify({ claims: [
+      evidence(structure, prompt, 'sub_structure', 'SUB_INDUSTRY', 'manufacturing'),
+      evidence(payment, prompt, 'money_path', 'TRANSACTION_TYPE', 'purchase orders for fabricated components'),
+    ] });
+  };
+  const search = async () => [url];
+  const result = await takeOne({
+    config, workers, worker: workers[0]!, index: 0, completer, fetchSource: readSource, search,
+    systemCommercialIo: { fetchSource: readSource, search },
+  });
+
+  expect(extractionPrompts).toHaveLength(2);
+  expect(extractionPrompts[1]).toContain(extractionPrompts[0]!);
+  expect(extractionPrompts[1]).toContain('Return the JSON object directly');
+  expect(result).toMatchObject({ ok: true, claimed: { workItemId: reserved.bootstrap.id } });
+  const claims = await listClaimsForFragment(reserved.bootstrap.fragmentId!);
+  expect(claims.length).toBeGreaterThan(0);
+  expect(claims.every((claim) => !claim.accepted)).toBe(true);
+  const items = await listWorkItemsForOrchestration(reserved.orchestrationId);
+  expect(items.find((item) => item.workType === 'RESEARCH_VERIFY')).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+});
+
 it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
   'persists the standing extraction transport footprint after %s',
   async (reason) => {
