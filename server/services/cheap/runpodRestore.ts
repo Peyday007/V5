@@ -49,6 +49,8 @@ export interface PodRecipe {
   /** vLLM flags beyond the common ones: parsers, KV dtype, memory. */
   args: string[];
   containerDiskInGb: number;
+  /** Shell run in the container before `vllm serve`, for a model its image cannot serve yet. */
+  prepare?: string;
   /** The GPU memory the recipe needs; a card with less is never asked for. */
   minGpuGb: number;
   /**
@@ -436,6 +438,47 @@ export const RECIPES: Record<string, PodRecipe> = {
   },
 };
 
+/**
+ * GB2's stronger model: Mistral 5 Nano, MoE 95B/6.7B active, ~63 GB of MXFP4. No vLLM release serves it yet. Its maker's
+ * fork is Python only on top of vLLM 5443de9e, so that nightly image takes the fork's `vllm/` files at one pinned commit
+ * (rehearsed on the image without a GPU, 2026-12-24: the config, tokenizer and model classes load). It needs a Hopper
+ * card: the sparse attention keeps an FP8 cache, which an A100 cannot run (AMPERE_GPUS). CUDA 13 image: 13.0 hosts only.
+ */
+const NANO_FORK = '16916ca8d880553d3fa46e40715654c1b6d2f2c3';
+RECIPES['mistral-5-nano-h100'] = {
+  key: 'mistral-5-nano-h100',
+  model: 'mistralai/NemoChonk-Nano-95B-A7B-Preview',
+  served: 'mistralai/NemoChonk-Nano-95B-A7B-Preview',
+  gpus: ['NVIDIA H100 PCIe', 'NVIDIA H100 NVL', 'NVIDIA H100 80GB HBM3'],
+  image: 'vllm/vllm-openai:nightly-5443de9e975463966b139b7d0432f074b3f0cfc2',
+  cuda: ['13.0'],
+  prepare: `set -e
+uv pip install --system --no-deps mistral-common==2.0.0rc1
+python3 - <<'PY'
+import io, os, tarfile, urllib.request, vllm
+rev = '${NANO_FORK}'
+raw = urllib.request.urlopen('https://codeload.github.com/mistral/Mistral5-NemoChonk-Preview/tar.gz/' + rev).read()
+top = 'Mistral5-NemoChonk-Preview-' + rev + '/vllm/'
+with tarfile.open(fileobj=io.BytesIO(raw)) as t:
+    for m in t.getmembers():
+        if m.isfile() and m.name.startswith(top):
+            m.name = m.name[len(top):]
+            t.extract(m, os.path.dirname(vllm.__file__), filter='data')
+PY`,
+  maxModelLen: 131072,
+  args: [
+    '--gpu-memory-utilization', '0.92', '--max-num-seqs', '32',
+    '--tokenizer-mode', 'mistral', '--config-format', 'mistral', '--load-format', 'mistral',
+    '--speculative-config', '{"method":"mtp","num_speculative_tokens":3}',
+    '--limit-mm-per-prompt', '{"image":0}',
+    '--enable-auto-tool-choice', '--tool-call-parser', 'mistral', '--reasoning-parser', 'mistral',
+  ],
+  containerDiskInGb: 250,
+  minGpuGb: 80,
+  clouds: ['COMMUNITY', 'SECURE'],
+  note: 'Mistral 5 Nano 95B/6.7B active on one H100 80 GB: GB2 commercial research (~$2.0-2.9/h)',
+};
+
 /** RunPod's published network-volume rate under 1 TB (docs.runpod.io/accounts-billing/billing, 2026-11-30). */
 export const NETWORK_VOLUME_USD_PER_GB_MONTH = 0.07;
 
@@ -484,6 +527,7 @@ export function podSpec(
   const volume = podVolume(env);
   const served = recipe.key === 'qwen3-4b-legacy' ? model : recipe.served;
   const loaded = recipe.key === 'qwen3-4b-legacy' ? model : recipe.model;
+  const modern = recipe.image !== POD_IMAGE;
   return {
     name,
     cloudType,
@@ -497,9 +541,11 @@ export function podSpec(
     // The 2026 images start with `vllm serve <model>` (their own ENTRYPOINT); the module path the
     // 2025 image needs is deprecated there, and every pod on it crash-looped within seconds
     // (2026-11-16 09:42–10:42: uptime never above 6 s, GPU memory 0%, /v1/models 404 for an hour).
-    dockerEntrypoint: recipe.image === IMAGE_2026 ? ['vllm', 'serve'] : ['python3', '-m', 'vllm.entrypoints.openai.api_server'],
+    dockerEntrypoint: recipe.prepare
+      ? ['bash', '-c', `${recipe.prepare}\nexec vllm serve "$@"`, 'vllm-serve']
+      : modern ? ['vllm', 'serve'] : ['python3', '-m', 'vllm.entrypoints.openai.api_server'],
     dockerStartCmd: [
-      ...(recipe.image === IMAGE_2026 ? [loaded] : ['--model', loaded]), '--served-model-name', served,
+      ...(modern ? [loaded] : ['--model', loaded]), '--served-model-name', served,
       '--host', '0.0.0.0', '--port', '8000',
       '--api-key', apiKey,
       '--max-model-len', String(recipe.maxModelLen),
