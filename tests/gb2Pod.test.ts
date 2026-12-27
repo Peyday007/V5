@@ -4,12 +4,14 @@ import {
   GB2_BUDGET_USD,
   GB2_MAX_USD_PER_HOUR,
   GB2_PREFIX,
+  GB2_RECIPES,
   GB2_SPENT_ELSEWHERE_USD,
+  chosenRecipe,
   refusal,
   spentCeilingUsd,
   type RunRecord,
 } from '../scripts/gb2-pod.ts';
-import { BENCH_PREFIX, POD_NAME, RECIPES } from '../server/services/cheap/runpodRestore.ts';
+import { AMPERE_GPUS, BENCH_PREFIX, POD_NAME, RECIPES, podSpec } from '../server/services/cheap/runpodRestore.ts';
 
 const run = (id: number, from: string, to: string, status = 'completed'): RunRecord => ({
   id,
@@ -51,8 +53,21 @@ describe("GB2's pod and Brain's pods are never confused", () => {
     expect(BENCH_PREFIX.startsWith(GB2_PREFIX)).toBe(false);
     expect(GB2_PREFIX.startsWith(BENCH_PREFIX)).toBe(false);
   });
-  it('defaults to a recipe that exists', () => {
-    expect(Object.keys(RECIPES)).toContain('gpt-oss-120b-a100');
+  it('lets V4 name its model, but only one of those allowed here', () => {
+    for (const key of GB2_RECIPES) expect(Object.keys(RECIPES)).toContain(key);
+    expect(chosenRecipe('', null)).toBe('gpt-oss-120b-a100');
+    expect(chosenRecipe('', 'mistral-5-nano-h100\n')).toBe('mistral-5-nano-h100');
+    expect(chosenRecipe('gpt-oss-120b-a100', 'mistral-5-nano-h100')).toBe('gpt-oss-120b-a100');
+    expect(() => chosenRecipe('', 'gpt-oss-20b')).toThrow(/not a GB2 model/);
+  });
+  it('prepares the image before serving a model it does not know yet', () => {
+    const recipe = RECIPES['mistral-5-nano-h100']!;
+    const spec = podSpec('k', undefined, 'COMMUNITY', recipe, 'gb2-x', {});
+    const [shell, flag, script, zero] = spec['dockerEntrypoint'] as string[];
+    expect([shell, flag, zero]).toEqual(['bash', '-c', 'vllm-serve']);
+    expect(script).toMatch(/^set -e\n[\s\S]*\nPY\nexec vllm serve "\$@"$/);
+    expect((spec['dockerStartCmd'] as string[])[0]).toBe(recipe.model);
+    expect(recipe.gpus.some((g) => AMPERE_GPUS.has(g))).toBe(false);
   });
 });
 
@@ -75,6 +90,10 @@ describe('the workflow', () => {
     expect(backup).toContain('needs: session');
     expect(backup).toContain(cleanupGuard);
     expect(backup).toContain('gb2-pod.ts down');
+  });
+  it('takes its model from the request, else from V4, and rents by hand or by reviewed request only', () => {
+    expect(step('Rent the card')).toContain('GB2_RECIPE_FILE: v4/experiments/glass_ball/recipe.txt');
+    expect(text).not.toMatch(/^ {2}schedule:/m);
   });
   it('runs one at a time and asks for no write permission', () => {
     expect(text).toMatch(/group: gb2-research\n {2}cancel-in-progress: false/);

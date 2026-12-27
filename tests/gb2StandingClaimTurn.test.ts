@@ -14,7 +14,7 @@ import { recordBinEvent } from '../server/repos/bins.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { createFragments, createOrchestration, finishPass, getOrchestration, insertClaims, startPass, updateOrchestration, listClaimsForFragment, listFragments, updateFragment } from '../server/repos/research.ts';
 import { createRun, getRun } from '../server/repos/runs.ts';
-import { claimWork, type ClaimInput, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
+import { STANDING_PRODUCER_CONTINUATION_SQL, STANDING_REPLACEMENT_EXHAUSTION_SQL, claimWork, type ClaimInput, completeWork, enqueueWork, getWorkItem, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
 import { laneConfig, type Completer } from '../server/services/cheap/lane.ts';
 import { ensureFreeWorkers, fragmentsWorkedNow, recordRouteOutcome, resetFreeLaneFitness, resetFreeLaneMemberships, resetRouteHealth, routeHold, ROUTE_FAILURE_LIMIT, standingVerificationRoleWitness, takeOne } from '../server/services/freeLane/worker.ts';
 import { controlStep, startAdaptivePool, standingVerificationObservation, standingVerificationRecoveryExecutors, stopAdaptivePool } from '../server/services/freeLane/capacity.ts';
@@ -1484,13 +1484,17 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
   const orchestrationId = launched.mission!.orchestrationId!;
   const [producerItem] = await listWorkItemsForOrchestration(orchestrationId);
   const reserved = { orchestrationId, bootstrap: producerItem! };
-  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!;
+  const config = { ...laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!, timeoutMs: 30_000 };
   const workers = await ensureFreeWorkers(config);
   const urls = Array.from({ length: 6 }, (_, index) => url.replace('.html', `-${index}.html`));
   const longPage = page + '\n' + scan!.question + '\n' + Array.from({ length: 70 }, (_, index) =>
     `Published industry classification reference ${index}: ${'sectors and classifications with dated published definitions '.repeat(4)}.`).join('\n');
   const prompts: string[] = [];
-  const complete: Completer = async (_config, _route, system, prompt) => {
+  const deadlines: number[] = [];
+  const complete: Completer = async (transport, _route, system, prompt) => {
+    deadlines.push(transport.timeoutMs);
+    expect(transport.runpod).toBeNull();
+    expect(transport.fallbackModel).toBeNull();
     if (!prompt.includes('Extract the material claims')) return JSON.stringify({ urls });
     prompts.push(prompt);
     const estimated = Math.ceil((system.length + prompt.length) / 3) + 64;
@@ -1511,6 +1515,8 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
   });
   expect(result).toMatchObject({ ok: false, claimed: { workItemId: reserved.bootstrap.id, leaseGeneration: 1 } });
   expect(prompts).toHaveLength(1);
+  expect(deadlines.length).toBeGreaterThanOrEqual(2);
+  expect(deadlines.every((ms) => ms === 180_000)).toBe(true);
   for (const source of urls) expect(prompts[0]).toContain(source);
   const outcome = await getDb().get<{ reason: string }>(
     "SELECT reason FROM bin_events WHERE work_item_id = ? AND event_type = 'FREE_LANE_ITEM'",
@@ -1519,11 +1525,13 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
   expect(outcome?.reason).toMatch(/HTTP 413.*standing claims extraction.*[0-9]+ input characters/);
 });
 
-it('admits a ready standing SCAN producer continuation after its mission hold lapses', async () => {
+it.each(['same-fragment replacement', 'direct repair', 'expired direct repair'] as const)('admits a ready standing SCAN %s after its mission hold lapses', async (continuation) => {
   vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
   // Earlier cases advance the shared lookup cooldown with a mocked clock.
   const realTime = Date.now.bind(Date);
-  let offset = 3_600_000;
+  const directRepair = continuation !== 'same-fragment replacement';
+  const expiredRepair = continuation === 'expired direct repair';
+  let offset = (expiredRepair ? 3 : directRepair ? 2 : 1) * 3_600_000;
   vi.spyOn(Date, 'now').mockImplementation(() => realTime() + offset);
   const ordinary = await freshProject();
   const { closeIndustryRound, createNode } = await import('../server/repos/industry.ts');
@@ -1544,25 +1552,88 @@ it('admits a ready standing SCAN producer continuation after its mission hold la
     [initial!.id],
   );
   await advancePacket(orchestrationId);
-  const replacement = (await listWorkItemsForOrchestration(orchestrationId)).find(
+  const sameFragment = (await listWorkItemsForOrchestration(orchestrationId)).find(
     (item) => item.workType === 'RESEARCH_FRAGMENT' && item.fragmentId === initial!.fragmentId && item.state === 'QUEUED',
   );
-  expect(replacement).toBeDefined();
+  expect(sameFragment).toBeDefined();
+  let replacement = sameFragment!;
+  let priorClaims: Awaited<ReturnType<typeof listClaimsForFragment>> = [];
+  if (directRepair) {
+    // Both spent producers belonged to the earlier attempt; the stored but
+    // unaccepted evidence blocks another same-fragment research item. Let
+    // advancePacket mint its ordinary bounded repair, not a fixture row.
+    await getDb().run(
+      "UPDATE work_items SET state = 'FAILED', failure_category = 'ATTEMPTS_EXHAUSTED', attempt_count = max_attempts WHERE id = ?",
+      [sameFragment!.id],
+    );
+    await insertClaims([{
+      orchestrationId, fragmentId: initial!.fragmentId!, passId: null, passKey: 'TARGETED',
+      claim: structure, sourceUrl: url, sourceTitle: 'Fixture text', sourcePublisher: 'Fixture',
+      evidenceExcerpt: page, evidenceLocator: 'section 1', evidenceLane: 'demand_signal',
+      sourceDate: '2026-12-01', retrievedAt: '2026-12-01', confidence: 0.8, validationState: 'SOURCED',
+      validationDetail: null, sourced: true, accepted: false, contentHash: 'fixture',
+    }]);
+    await advancePacket(orchestrationId);
+    // Blocking an earlier attempt can explain its unjudged evidence. Preserve
+    // that settled evidence snapshot across preference and the resumed lease.
+    priorClaims = await listClaimsForFragment(initial!.fragmentId!);
+    expect(priorClaims).toHaveLength(1);
+    expect(priorClaims[0]).toMatchObject({ accepted: false });
+    const [previous, repair] = await listFragments(orchestrationId);
+    expect(previous).toMatchObject({ id: initial!.fragmentId, status: 'BLOCKED' });
+    expect(repair).toMatchObject({ attempt: 2, parentFragmentId: previous!.id, fragmentKey: previous!.fragmentKey });
+    const queued = (await listWorkItemsForOrchestration(orchestrationId)).filter(
+      (item) => item.workType === 'RESEARCH_FRAGMENT' && item.state === 'QUEUED',
+    );
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ fragmentId: repair!.id, attemptCount: 0, leaseGeneration: 0 });
+    replacement = queued[0]!;
 
+    // The exact previous predicate cannot see this ready repair, and unrelated
+    // same-key history is not sufficient: the direct parent must bind it.
+    const matches = async (predicate: string) => Boolean(await getDb().get(
+      `SELECT replacement.id FROM work_items replacement WHERE replacement.id = ? AND ${predicate}`, [replacement.id],
+    ));
+    expect(await matches(STANDING_REPLACEMENT_EXHAUSTION_SQL)).toBe(false);
+    expect(await matches(STANDING_PRODUCER_CONTINUATION_SQL)).toBe(true);
+    await getDb().run('UPDATE research_fragments SET parent_fragment_id = NULL WHERE id = ?', [repair!.id]);
+    expect(await matches(STANDING_PRODUCER_CONTINUATION_SQL)).toBe(false);
+    await getDb().run('UPDATE research_fragments SET parent_fragment_id = ?, fragment_key = ? WHERE id = ?',
+      [previous!.id, 'unrelated-sibling', repair!.id]);
+    expect(await matches(STANDING_PRODUCER_CONTINUATION_SQL)).toBe(false);
+    await getDb().run('UPDATE research_fragments SET fragment_key = ? WHERE id = ?', [previous!.fragmentKey, repair!.id]);
+    expect(await matches(STANDING_PRODUCER_CONTINUATION_SQL)).toBe(true);
+  }
+
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  if (directRepair) {
+    const [lease] = await claimWork({
+      workerId: workers[0]!.workerId, systemCommercialFreeLane: true, orchestrationId,
+      workTypes: ['RESEARCH_FRAGMENT'], scopes: [{ projectId, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes] }],
+    });
+    expect(lease).toMatchObject({ workItemId: replacement.id, leaseGeneration: 1 });
+    if (!expiredRepair) {
+      expect(await releaseWork({ ...lease!, workerId: workers[0]!.workerId }, 'Fixture database checkout timeout'))
+        .toMatchObject({ ok: true });
+      expect(await getWorkItem(replacement.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
+    }
+  }
+  const previousLeases = await listLeases(replacement.id);
   const aged = new Date(Date.now() - 7 * 3_600_000).toISOString();
   await getDb().run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [aged, orchestrationId]);
   await getDb().run('UPDATE work_items SET created_at = ? WHERE orchestration_id = ?', [aged, orchestrationId]);
-  await getDb().run(
-    'UPDATE work_items SET attempt_count = 1, lease_generation = 11 WHERE id = ?', [replacement!.id],
-  );
+  if (continuation === 'same-fragment replacement') {
+    await getDb().run(
+      'UPDATE work_items SET attempt_count = 1, lease_generation = 11 WHERE id = ?', [replacement.id],
+    );
+  }
   await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [aged, reservationId]);
 
   expect(await renewLiveMissionReservations(10)).not.toContain(reservationId);
   expect(await getReservation(reservationId)).toMatchObject({ state: 'HELD', expiresAt: aged });
   expect(await getActiveSystemCommercialDiscoveryGrant(projectId)).toBeTruthy();
 
-  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!;
-  const workers = await ensureFreeWorkers(config);
   const meter = () => standingVerifierTurnReadings().find((entry) => entry.workerIndex === 0 && !entry.spillover)?.producerLookup;
   const enqueueOrdinary = await ordinaryResearch(ordinary.project.id, ordinary.layers[0]!.id);
   const first = await enqueueOrdinary(9);
@@ -1598,12 +1669,29 @@ it('admits a ready standing SCAN producer continuation after its mission hold la
     await occupied;
   }
 
+  if (expiredRepair) {
+    const active = (await getWorkItem(replacement.id))!;
+    expect(active).toMatchObject({ state: 'LEASED', attemptCount: 1, leaseGeneration: 1 });
+    const expiredAt = new Date(realTime() - 1000).toISOString();
+    await getDb().run('UPDATE work_items SET lease_expires_at = ? WHERE id = ?', [expiredAt, replacement.id]);
+    await getDb().run('UPDATE work_leases SET expires_at = ? WHERE work_item_id = ? AND lease_generation = 1',
+      [expiredAt, replacement.id]);
+  }
   offset += 61_000;
   const beforeReopen = meter() ?? { attempts: 0, found: 0 };
   const reopened = await take();
   expect(meter()).toMatchObject({ attempts: beforeReopen.attempts + 1, found: beforeReopen.found + 1 });
-  expect(reopened.claimed).toMatchObject({ workItemId: replacement!.id, leaseGeneration: 12 });
+  expect(reopened.claimed).toMatchObject({ workItemId: replacement.id, leaseGeneration: directRepair ? 2 : 12 });
   expect(await getReservation(reservationId)).toMatchObject({ state: 'HELD', expiresAt: aged });
+  if (directRepair) {
+    expect(await listClaimsForFragment(initial!.fragmentId!)).toEqual(priorClaims);
+    expect(await listClaimsForFragment(replacement.fragmentId!)).toEqual([]);
+    const firstLease = (await listLeases(replacement.id)).filter((lease) => lease.leaseGeneration === 1);
+    if (expiredRepair) expect(firstLease).toMatchObject([{ outcome: 'EXPIRED' }]);
+    else expect(firstLease).toEqual(previousLeases);
+    expect((await listWorkItemsForOrchestration(orchestrationId)).filter((item) => item.fragmentId === replacement.fragmentId))
+      .toHaveLength(1);
+  }
   // The offline failures above must not leave the single fixture route cooling.
   resetRouteHealth();
   expect((await take()).claimed).toMatchObject({ workItemId: next.id });
@@ -1634,7 +1722,7 @@ it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
     expect(receipt).toMatchObject({ outcome: 'RELEASED_TRANSIENT' });
     expect(receipt?.reason).toContain('(standing source discovery)');
     expect(receipt?.reason).toContain(reason);
-    expect(receipt?.reason).toMatch(/request chars [1-9]\d*; requested output tokens 8000; transport deadline 30000ms; elapsed \d+ms/);
+    expect(receipt?.reason).toMatch(/request chars [1-9]\d*; requested output tokens 8000; transport deadline 180000ms; elapsed \d+ms/);
   },
 );
 
@@ -1665,6 +1753,40 @@ it('extracts and files evidence from keyless search after a standing discovery t
   expect((await listClaimsForFragment(reserved.bootstrap.fragmentId!)).length).toBeGreaterThan(0);
 });
 
+it('submits cited evidence for independent verification after an empty length-limited extraction', async () => {
+  const { reserved } = await claimFixture();
+  const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'length-fixture-a,length-fixture-b' })!;
+  const workers = await ensureFreeWorkers(config);
+  const extractionPrompts: string[] = [];
+  const completer: Completer = async (_config, _route, _system, prompt, options) => {
+    if (!prompt.includes('Extract the material claims')) return JSON.stringify({ urls: [url] });
+    extractionPrompts.push(prompt);
+    if (extractionPrompts.length === 1) {
+      options?.onCompletionMetadata?.({ maxTokens: 8000, finishReason: 'length', completionTokens: 4096 });
+      return '';
+    }
+    return JSON.stringify({ claims: [
+      evidence(structure, prompt, 'sub_structure', 'SUB_INDUSTRY', 'manufacturing'),
+      evidence(payment, prompt, 'money_path', 'TRANSACTION_TYPE', 'purchase orders for fabricated components'),
+    ] });
+  };
+  const search = async () => [url];
+  const result = await takeOne({
+    config, workers, worker: workers[0]!, index: 0, completer, fetchSource: readSource, search,
+    systemCommercialIo: { fetchSource: readSource, search },
+  });
+
+  expect(extractionPrompts).toHaveLength(2);
+  expect(extractionPrompts[1]).toContain(extractionPrompts[0]!);
+  expect(extractionPrompts[1]).toContain('Return the JSON object directly');
+  expect(result).toMatchObject({ ok: true, claimed: { workItemId: reserved.bootstrap.id } });
+  const claims = await listClaimsForFragment(reserved.bootstrap.fragmentId!);
+  expect(claims.length).toBeGreaterThan(0);
+  expect(claims.every((claim) => !claim.accepted)).toBe(true);
+  const items = await listWorkItemsForOrchestration(reserved.orchestrationId);
+  expect(items.find((item) => item.workType === 'RESEARCH_VERIFY')).toMatchObject({ state: 'QUEUED', attemptCount: 0 });
+});
+
 it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
   'persists the standing extraction transport footprint after %s',
   async (reason) => {
@@ -1691,7 +1813,7 @@ it.each(['The operation was aborted due to timeout', 'cheap lane HTTP 429'])(
     );
     expect(receipt).toMatchObject({ outcome: 'RELEASED_TRANSIENT' });
     expect(receipt?.reason).toContain(reason);
-    expect(receipt?.reason).toContain(`request chars ${system.length + prompt.length}; requested output tokens 8000; transport deadline 30000ms`);
+    expect(receipt?.reason).toContain(`request chars ${system.length + prompt.length}; requested output tokens 8000; transport deadline 180000ms`);
     expect(receipt?.reason).toMatch(/elapsed \d+ms\) \(standing claims extraction\)$/);
   },
 );
