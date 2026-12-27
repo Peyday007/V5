@@ -43,7 +43,8 @@ import { TERMINAL_ORCHESTRATION } from './outcome.ts';
 import { GoalBudgetExhausted, startPacket } from './startPacket.ts';
 import { binForOrchestration, createBin } from '../../repos/bins.ts';
 import { packetMayHaveAnotherBin } from '../russell/launch.ts';
-import { recordEvent } from '../../repos/events.ts';
+import { listEventsByEntity, recordEvent } from '../../repos/events.ts';
+import { currentFragments, getOrchestration } from '../../repos/research.ts';
 
 /** How many goals one pass looks at. A pass is bounded; the next tick takes the rest. */
 export const MAX_GOALS_PER_PASS = 5;
@@ -237,20 +238,51 @@ async function leftUnresolved(packet: PacketRow): Promise<boolean> {
  * statements: the requirement half of `leftUnresolved`, so the two cannot read
  * a packet differently. A requirement with no coverage row is unresolved.
  */
-export async function unresolvedMandatory(packetId: string): Promise<string[]> {
+export async function unresolvedMandatory(
+  packetId: string,
+  recordedGapIds?: ReadonlySet<string>,
+): Promise<string[]> {
   const [requirements, coverage] = await Promise.all([
     listRequirements(packetId),
     listCoverage(packetId),
   ]);
-  const latest = new Map<string, string>();
-  for (const row of coverage) latest.set(row.requirementId, row.status);
+  const latest = new Map(coverage.map((row) => [row.requirementId, row]));
   return requirements
     .filter((requirement) => {
       if (requirement.necessity !== 'MANDATORY' || requirement.kind !== 'RESEARCH') return false;
-      const status = latest.get(requirement.id);
-      return status === undefined || !SETTLED_COVERAGE.has(status);
+      const row = latest.get(requirement.id);
+      if (!row || !SETTLED_COVERAGE.has(row.status)) return true;
+      // Historical gap events name the fragment, which can also contain earlier waivers.
+      return row.status === 'NOT_REQUIRED' && recordedGapIds?.has(requirement.id) === true &&
+        row.userOverride?.endsWith(
+          'Recorded as an unresolved gap rather than answered, and the packet is filed without it.',
+        ) === true;
     })
     .map((requirement) => requirement.statement);
+}
+
+/**
+ * Filing a gap closes that packet's coverage as NOT_REQUIRED. The recorded
+ * fragment attempt still identifies what a harvested round left unresolved.
+ */
+async function recordedGapRequirements(packetId: string, runId: string): Promise<Set<string>> {
+  const events = await listEventsByEntity('RUN', runId);
+  const recorded = events
+    .filter(({ eventType, payload }) => eventType === 'RESEARCH_COVERAGE_GAP' &&
+      payload.orchestrationId === packetId &&
+      payload.resolution === 'UNRESOLVED_GAP_RECORDED' &&
+      Array.isArray(payload.unresolvedFragments))
+    .flatMap(({ payload }) => payload.unresolvedFragments as unknown[]);
+  if (recorded.length === 0) return new Set();
+
+  const gaps = new Set<string>();
+  for (const fragment of await currentFragments(packetId)) {
+    const filed = recorded.some((entry) => entry && typeof entry === 'object' &&
+      'fragmentKey' in entry && entry.fragmentKey === fragment.fragmentKey &&
+      'attempt' in entry && entry.attempt === fragment.attempt);
+    if (filed) for (const id of fragment.requirementIds) gaps.add(id);
+  }
+  return gaps;
 }
 
 /** At most this many rounds' packets are read for their gaps in one call: bounded, because a tick pays for it. */
@@ -268,12 +300,14 @@ export async function roundGaps(candidateIds: readonly string[]): Promise<Map<st
   const ids = [...new Set(candidateIds)].slice(0, ROUND_GAPS_READ_LIMIT);
   if (ids.length === 0) return out;
   const { missionsForRounds } = await import('../russell/roundMissions.ts');
-  const { getOrchestration } = await import('../../repos/research.ts');
   for (const [candidateId, entry] of await missionsForRounds(ids)) {
     const packetId = entry.orchestrationIds[entry.orchestrationIds.length - 1];
     if (!packetId || entry.outcome !== 'HARVESTED') continue;
-    const gaps = await unresolvedMandatory(packetId);
-    if (gaps.length === 0 && (await getOrchestration(packetId))?.status === 'COMPLETE_WITH_GAPS') {
+    const packet = await getOrchestration(packetId);
+    const filedWithGaps = packet?.status === 'COMPLETE_WITH_GAPS';
+    const recorded = filedWithGaps ? await recordedGapRequirements(packetId, packet.runId) : undefined;
+    const gaps = await unresolvedMandatory(packetId, recorded);
+    if (gaps.length === 0 && filedWithGaps) {
       gaps.push('The last round filed its research with gaps it did not name; establish what it left unanswered first.');
     }
     if (gaps.length > 0) out.set(candidateId, gaps);
