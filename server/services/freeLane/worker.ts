@@ -4521,7 +4521,12 @@ async function takeOneWith(
     completer: (async (_config, model, system, prompt, options) => {
       await checkSystemGrant();
       if (systemCommercialFreeLaneRoute(config, model) !== model) throw new Error('System commercial discovery requires a free model route.');
-      const transport = { ...config, runpod: null, fallbackModel: null };
+      // ask() already supplies the bounded research-call deadline. Keep the trusted
+      // route/config and no-paid-fallback fence, but do not silently replace that
+      // request's timeout with the lane default (the standing extraction then
+      // aborts at 30s even though the ordinary researcher was given 180s).
+      const transport = { ...config, ...(one.workType === 'RESEARCH_FRAGMENT' ? { timeoutMs: _config.timeoutMs } : {}),
+        runpod: null, fallbackModel: null };
       if (one.workType !== 'RESEARCH_FRAGMENT') return input.completer(transport, model, system, prompt, options);
       const sentAt = performance.now();
       try {
