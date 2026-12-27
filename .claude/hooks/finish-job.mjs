@@ -1430,7 +1430,11 @@ function checkpointAssignment(sid, { force = false } = {}) {
   if (trialDestinationMismatch(l)) {
     return 'assignment checkpoint refused: the private destination configured for this assignment is missing or changed';
   }
-  if (process.env.ENGINEERING_TRIAL_CHECKPOINTS !== '1') return '';
+  if (process.env.ENGINEERING_TRIAL_CHECKPOINTS !== '1') {
+    return l?.trialPrivateDestinationId != null && isOpen(l)
+      ? 'assignment checkpoint refused: a private assignment requires checkpoint enforcement'
+      : '';
+  }
   if (!l) return 'assignment checkpoint ledger could not be read';
   if ((!isOpen(l) && !(force && l.status === 'CANCELLED')) || (isScheduledLedger(l) && !l.continuation)) return '';
   const privateTrial = privateTrialConfigured();
