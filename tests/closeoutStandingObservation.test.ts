@@ -17,8 +17,12 @@ const key = createHash('sha256').update(`closeout-standing-yield-v1\n${revision}
 const packet = 'orc_08694634789b4fe28f2a';
 const packetKey = '35e1877a8c21dfd5a7b91205bb42283298bf4243faecf074bdbeb322ddde7f6c';
 const launch = { projectId: project, candidateId: null, slots: null, eligible: false };
-const scan = { round: { id: 'irn_controlled', purpose: 'SCAN', state: 'HARVESTED' }, candidate: null, mission: null, eligible: false };
-const bootstrap = null;
+const scan = { round: { id: 'irn_controlled', purpose: 'SCAN', state: 'HARVESTED', openedAt: '2026-12-14T09:55:40.054Z', nodeId: 'ind_controlled', bucketId: 'quick-new-rule', number: 1 }, candidate: null, mission: null, eligible: false };
+const bootstrap = {
+  round: { id: 'irn_bootstrap', purpose: 'BOOTSTRAP', state: 'HARVESTED', openedAt: '2026-12-14T09:55:40.054Z' },
+  candidate: null,
+  mission: null,
+};
 const standing = [
   `SERVING_REVISION ${revision}`, `GB2 serving revision ${revision}`,
   `GB2_LAUNCH ${JSON.stringify(launch)}`, `GB2_SCAN ${JSON.stringify(scan)}`,
@@ -99,6 +103,13 @@ describe('exact standing-yield read in existing Closeout workflow', () => {
     standing.replace('"eligible":false', '"eligible":{"error":"LAUNCH_ELIGIBILITY_READ_FAILED"}'),
     standing.replace('"candidateId":null', '"candidateId":"rcn_unrelated"'),
     standing.replace('"candidate":null', '"candidate":42'),
+    standing.replace('"number":1', '"number":true'),
+    standing.replace('"mission":null', '"mission":{"id":"rms_missing"}'),
+    standing.replace('"candidate":null', '"candidate":{"id":"rcn_missing","state":"DONE"}'),
+    standing.replace('"nodeId":"ind_controlled"', '"unboundNodeId":"ind_controlled"'),
+    standing.replace('"candidate":null,"mission":null',
+      '"candidate":{"id":"rcn_controlled","state":"DONE","missionSpecPresent":true},' +
+      '"mission":{"id":"rms_controlled","state":"DONE","orchestrationId":"orc_controlled","packet":null}'),
   ])('rejects incomplete, failed or mixed stdout without a correlated receipt', (output) => {
     const result = read({}, output);
     expect(result.status).not.toBe(0);

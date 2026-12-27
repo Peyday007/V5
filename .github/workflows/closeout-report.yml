@@ -355,14 +355,39 @@ jobs:
                       continue
                   if not isinstance(value, dict) or 'error' in value or not isinstance(value.get('round'), dict) or value['round'].get('purpose') != purpose:
                       raise ValueError('invalid ' + purpose + ' reading')
-                  if not isinstance(value['round'].get('id'), str) or not isinstance(value['round'].get('state'), str) or 'candidate' not in value or 'mission' not in value:
+                  round_row = value['round']
+                  if (not all(isinstance(round_row.get(field), str) and round_row[field]
+                              for field in ('id', 'state', 'openedAt')) or
+                          (purpose == 'SCAN' and (
+                              not all(isinstance(round_row.get(field), str) and round_row[field]
+                                      for field in ('nodeId', 'bucketId')) or
+                              type(round_row.get('number')) is not int or round_row['number'] < 1)) or
+                          'candidate' not in value or 'mission' not in value):
                       raise ValueError('missing round lineage')
-                  for field in ('candidate', 'mission'):
-                      member = value[field]
-                      if member is not None and (not isinstance(member, dict) or not isinstance(member.get('id'), str)):
-                          raise ValueError('invalid ' + purpose + ' ' + field)
-                  if purpose == 'SCAN' and type(value.get('eligible')) is not bool:
+                  candidate, mission = value['candidate'], value['mission']
+                  if candidate is not None and (
+                      not isinstance(candidate, dict) or
+                      not all(isinstance(candidate.get(field), str) and candidate[field] for field in ('id', 'state')) or
+                      type(candidate.get('missionSpecPresent')) is not bool
+                  ):
+                      raise ValueError('incomplete ' + purpose + ' candidate')
+                  if mission is not None:
+                      if (candidate is None or not isinstance(mission, dict) or
+                              not all(isinstance(mission.get(field), str) and mission[field] for field in ('id', 'state')) or
+                              'orchestrationId' not in mission or 'packet' not in mission):
+                          raise ValueError('incomplete ' + purpose + ' mission')
+                      orchestration, packet = mission['orchestrationId'], mission['packet']
+                      if orchestration is None:
+                          if packet is not None:
+                              raise ValueError('packet without orchestration')
+                      elif (not isinstance(orchestration, str) or not orchestration or
+                            not isinstance(packet, dict) or not isinstance(packet.get('state'), str) or not packet['state']):
+                          raise ValueError('incomplete orchestration packet')
+                  if purpose == 'SCAN' and (type(value.get('eligible')) is not bool or
+                                            (value['eligible'] and candidate is None)):
                       raise ValueError('incomplete SCAN eligibility reading')
+              if launch['eligible'] and not launch['candidateId']:
+                  raise ValueError('missing eligible bootstrap candidate')
               bootstrap_candidate = bootstrap.get('candidate') if bootstrap is not None else None
               if launch['candidateId'] != (bootstrap_candidate['id'] if bootstrap_candidate is not None else None):
                   raise ValueError('mismatched bootstrap candidate')
