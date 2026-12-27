@@ -222,8 +222,8 @@ export const SAFEGUARDS: Safeguard[] = [
     system: "failure-memory",
     responsibility: "An execution finding closes only on VERIFIED; a delivered repair leaves it open, awaiting verification.",
     file: "server/services/failureMemory/guard.ts",
-    find: "MAX(CASE WHEN kind = 'VERIFIED' THEN last_at END) AS verified",
-    replace: "MAX(CASE WHEN kind IN ('VERIFIED', 'REPAIRED') THEN last_at END) AS verified",
+    find: "MAX(CASE WHEN kind = 'VERIFIED' AND work_ref IS NULL THEN last_at END) AS verified",
+    replace: "MAX(CASE WHEN kind IN ('VERIFIED', 'REPAIRED') AND work_ref IS NULL THEN last_at END) AS verified",
   },
   {
     id: "WATCHDOG-REPAIR-IS-NOT-VERIFIED",

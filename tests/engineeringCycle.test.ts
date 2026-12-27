@@ -183,6 +183,24 @@ describe('a failed release reaches the failure memory (Release 03: engineering f
     await freshProject();
   });
 
+  it('keeps a renewed failure open when an older repair posts its verification receipt', async () => {
+    const { recordFailureEvent, executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { executionFindingState } = await import('../server/services/failureMemory/guard.ts');
+    const operation = 'release:deploy';
+    const base = { cycle: 'ENGINEERING' as const, operation };
+    await recordFailureEvent({ ...base, kind: 'INVESTIGATION', entryPoint: 'MONITORING' });
+    // A concurrent assessment finished examining the earlier repair after the new failure arrived.
+    await recordFailureEvent({ ...base, kind: 'VERIFIED', entryPoint: 'RECOVERY', workRef: 'older-repair' });
+    expect(await executionFindingState(operation)).toMatchObject({ open: true, verifiedAt: null });
+    expect((await executionInvestigations(iso(T0), [operation]))[0]).toMatchObject({
+      closedAt: null, verifiedAt: null, episodesClosed: 0,
+    });
+
+    await recordFailureEvent({ ...base, kind: 'VERIFIED', entryPoint: 'MONITORING', evidenceRef: 'new-successful-run' });
+    expect(await executionFindingState(operation)).toMatchObject({ open: false });
+    expect((await executionInvestigations(iso(T0), [operation]))[0]).toMatchObject({ episodesClosed: 1 });
+  });
+
   it('reports each failed Deploy or full gate on the canonical branch once, through reportFailure; a cancelled or off-branch run is not a failure', async () => {
     const { getDb } = await import('../server/db/database.ts');
     const sources = synthetic(T0, 6, testBound, { failEvery: 2 });
@@ -465,6 +483,34 @@ describe('a failed release is one finding, and a repair of it is verified by the
     expect(second.failuresCleared).toBe(1);
     const verified = await getDb().all<{ work_ref: string | null }>(`SELECT work_ref FROM failure_events WHERE kind = 'VERIFIED' AND operation = 'release:full_gate'`);
     expect(verified).toEqual([{ work_ref: null }]);
+  });
+
+  it('keeps a failed deployment open when a later green run skipped Fly', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const sources = synthetic(T0, 0, testBound);
+    const run = (id: number, conclusion: string, minute: number) => ({
+      id, name: 'Deploy', status: 'completed', conclusion,
+      head_branch: 'production', head_sha: String(id), created_at: iso(T0 + (minute - 1) * MIN),
+      updated_at: iso(T0 + minute * MIN),
+    });
+    const fly = (conclusion: string, minute: number) => [{
+      name: 'Deploy to Fly', conclusion, started_at: iso(T0 + (minute - 1) * MIN), completed_at: iso(T0 + minute * MIN),
+    }];
+    sources.runs.push(run(10, 'failure', 10), run(11, 'success', 20));
+    sources.jobs['11'] = fly('skipped', 20);
+    const first = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(first.failuresReported).toBe(1);
+    expect(first.failuresCleared).toBe(0);
+
+    // A green run with unreadable jobs is also insufficient. The actual successful Fly job clears the finding.
+    sources.runs.push(run(12, 'success', 25), run(13, 'success', 30));
+    sources.jobs['12'] = fly('success', 25);
+    const second = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(second.failuresCleared).toBe(1);
+    const verified = await getDb().all<{ evidence_ref: string }>(
+      "SELECT evidence_ref FROM failure_events WHERE kind = 'VERIFIED' AND operation = 'release:deploy'",
+    );
+    expect(verified).toEqual([{ evidence_ref: `https://github.com/${sources.repository}/actions/runs/12` }]);
   });
 
   it('a run whose report was not recorded is reported by the next reading; a re-run attempt is its own report; a Deploy that failed after its gate went green is the Deploy\'s', async () => {

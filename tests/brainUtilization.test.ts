@@ -3,7 +3,7 @@
  * read from its own scheduler's counts, and capacity left idle beside waiting
  * work is recorded once per window and continued through that pool's own path.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -502,6 +502,88 @@ describe('an execution defect its continuation does not clear is routed to repai
     expect(await verifyExecutionFinding(operation, 'the original tick settled cleanly')).toBe(true);
     const verified = await executionInvestigations(since);
     expect(executionDefectWeaknesses(verified, new Date().toISOString())).toEqual([]);
+  });
+
+  it('recovers a stored delivery without a completed dispatch and records its handoff once', async () => {
+    const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    const { afterExecutionRepairDelivered } = await import('../server/services/failureMemory/guard.ts');
+    const dispatch = await import('../server/services/dispatch/loop.ts');
+    const operation = 'dispatch_tick_stuck';
+    const candidate = { id: 'imp_interrupted', weaknessKey: `EXECUTION:${operation}`, deliveredRef: 'pr:1', deliveredAt: new Date().toISOString() };
+    // The prior session ended after persisting delivery and before making a dispatch pass.
+    await recordFailureEvent({
+      kind: 'REPAIRED', cycle: 'ENGINEERING', entryPoint: 'RECOVERY', operation,
+      failureCode: candidate.weaknessKey, workRef: candidate.id, evidenceRef: candidate.deliveredRef,
+    });
+    const dispatchPass = vi.spyOn(dispatch, 'dispatchTickIfIdle').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    try {
+      expect(await afterExecutionRepairDelivered(candidate)).toMatchObject({ resumed: false });
+      expect(dispatchPass).toHaveBeenCalledTimes(1);
+      expect(await afterExecutionRepairDelivered(candidate)).toMatchObject({ resumed: true });
+      expect(await afterExecutionRepairDelivered(candidate)).toMatchObject({ resumed: false });
+      expect(dispatchPass).toHaveBeenCalledTimes(2);
+      const events = await getDb().all<{ kind: string }>(
+        'SELECT kind FROM failure_events WHERE work_ref = ? ORDER BY kind', [candidate.id],
+      );
+      expect(events).toEqual([{ kind: 'REPAIRED' }, { kind: 'RESUMED' }]);
+    } finally {
+      dispatchPass.mockRestore();
+    }
+  });
+
+  it('retries a legacy busy receipt but preserves a completed legacy handoff', async () => {
+    const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    const { afterExecutionRepairDelivered } = await import('../server/services/failureMemory/guard.ts');
+    const dispatch = await import('../server/services/dispatch/loop.ts');
+    const operation = 'dispatch_tick_stuck';
+    const deliveredAt = new Date().toISOString();
+    const pending = { id: 'imp_legacy_busy', weaknessKey: `EXECUTION:${operation}`, deliveredRef: 'pr:3', deliveredAt };
+    const completed = { ...pending, id: 'imp_legacy_ran', deliveredRef: 'pr:4' };
+    const busyDetail = 'the dispatch loop was already running a pass';
+    const ranDetail = 'a dispatch pass ran after the repair';
+    const base = { cycle: 'ENGINEERING' as const, entryPoint: 'RECOVERY', operation, failureCode: pending.weaknessKey };
+    for (const [candidate, detail] of [[pending, busyDetail], [completed, ranDetail]] as const) {
+      await recordFailureEvent({ ...base, workRef: candidate.id, kind: 'REPAIRED', evidenceRef: candidate.deliveredRef });
+      await recordFailureEvent({ ...base, workRef: candidate.id, kind: 'RESUMED', detail });
+    }
+    const dispatchPass = vi.spyOn(dispatch, 'dispatchTickIfIdle').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    try {
+      expect(await afterExecutionRepairDelivered(completed)).toMatchObject({ resumed: false });
+      expect(dispatchPass).not.toHaveBeenCalled();
+      expect(await afterExecutionRepairDelivered(pending)).toMatchObject({ resumed: false });
+      expect(await afterExecutionRepairDelivered(pending)).toMatchObject({ resumed: true });
+      expect(await afterExecutionRepairDelivered(pending)).toMatchObject({ resumed: false });
+      expect(dispatchPass).toHaveBeenCalledTimes(2);
+      const receipts = await getDb().all<{ kind: string; detail: string | null }>(
+        'SELECT kind, detail FROM failure_events WHERE work_ref = ?',
+        [pending.id],
+      );
+      expect(receipts.filter((receipt) => receipt.kind === 'REPAIRED')).toHaveLength(1);
+      expect(receipts.filter((receipt) => receipt.kind === 'RESUMED').map((receipt) => receipt.detail).sort())
+        .toEqual([ranDetail, busyDetail]);
+    } finally {
+      dispatchPass.mockRestore();
+    }
+  });
+
+  it('writes one delivery and one handoff receipt when two workers see a repair', async () => {
+    const { afterExecutionRepairDelivered } = await import('../server/services/failureMemory/guard.ts');
+    const dispatch = await import('../server/services/dispatch/loop.ts');
+    const candidate = { id: 'imp_concurrent', weaknessKey: 'EXECUTION:dispatch_tick_stuck', deliveredRef: 'pr:2', deliveredAt: new Date().toISOString() };
+    const dispatchPass = vi.spyOn(dispatch, 'dispatchTickIfIdle').mockResolvedValue(true);
+    try {
+      const results = await Promise.all([
+        afterExecutionRepairDelivered(candidate),
+        afterExecutionRepairDelivered(candidate),
+      ]);
+      expect(results.filter((result) => result?.resumed)).toHaveLength(1);
+      const events = await getDb().all<{ kind: string }>(
+        'SELECT kind FROM failure_events WHERE work_ref = ? ORDER BY kind', [candidate.id],
+      );
+      expect(events).toEqual([{ kind: 'REPAIRED' }, { kind: 'RESUMED' }]);
+    } finally {
+      dispatchPass.mockRestore();
+    }
   });
 
   it('reads the rows, and a delivered repair resumes the work, is verified after its watch, or reopens on recurrence', async () => {

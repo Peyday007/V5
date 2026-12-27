@@ -532,6 +532,35 @@ export const CLAIMABLE_SQL = `( (state = 'QUEUED' AND available_at <= ?)
        OR (state = 'LEASED' AND lease_expires_at <= ?) )
       AND attempt_count < max_attempts`;
 
+function standingProducerExhaustionSql(fragmentMatch: string): string {
+  return `EXISTS (
+  SELECT 1 FROM work_items spent
+   WHERE spent.orchestration_id = replacement.orchestration_id AND spent.project_id = replacement.project_id
+     AND (${fragmentMatch}) AND spent.work_type = replacement.work_type
+     AND spent.created_at <= replacement.created_at
+     AND spent.state = 'FAILED' AND spent.failure_category = 'ATTEMPTS_EXHAUSTED'
+     AND spent.attempt_count >= spent.max_attempts
+)`;
+}
+
+/** Whether the `replacement` row continues an exhausted producer on the same fragment. */
+export const STANDING_REPLACEMENT_EXHAUSTION_SQL = standingProducerExhaustionSql('spent.fragment_id = replacement.fragment_id');
+
+/** The existing native preference also reaches the repair minted for that very fragment.
+ * A retry is a new fragment id (retryFragment); the direct parent, stable key and
+ * consecutive attempt bind it to the exhausted producer, not another packet question.
+ */
+export const STANDING_PRODUCER_CONTINUATION_SQL = standingProducerExhaustionSql(`spent.fragment_id = replacement.fragment_id OR EXISTS (
+  SELECT 1 FROM research_fragments repair
+   JOIN research_fragments prior ON prior.id = repair.parent_fragment_id
+      AND prior.orchestration_id = repair.orchestration_id AND prior.project_id = repair.project_id
+      AND prior.layer_id = repair.layer_id AND prior.fragment_key = repair.fragment_key
+      AND prior.attempt + 1 = repair.attempt
+   WHERE repair.id = replacement.fragment_id AND repair.orchestration_id = replacement.orchestration_id
+     AND repair.project_id = replacement.project_id AND repair.status = 'QUEUED'
+     AND prior.id = spent.fragment_id AND prior.status = 'BLOCKED'
+)`);
+
 /** Any prior fragment lease counts, even a refunded one. Only static SQL references are accepted here. */
 export function researchProducerLeaseSql(fragment: '?' | 'work_items.fragment_id'): string {
   return `SELECT 1 FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
