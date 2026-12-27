@@ -41,18 +41,23 @@ export interface FailureEventInput {
 const hourOf = (iso: string) => iso.slice(0, 13);
 const keyId = (key: string) => `fev_${crypto.createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
 
-async function insert(id: string, e: FailureEventInput, occurrences: number, at: string, coalesce: boolean): Promise<void> {
-  await getDb().run(
+async function insert(id: string, e: FailureEventInput, occurrences: number, at: string, mode: 'append' | 'once' | 'count'): Promise<boolean> {
+  const conflict = {
+    append: '',
+    once: 'ON CONFLICT (id) DO NOTHING',
+    count: `ON CONFLICT (id) DO UPDATE SET
+       occurrences = failure_events.occurrences + excluded.occurrences,
+       overhead_ms = failure_events.overhead_ms + excluded.overhead_ms,
+       last_at = CASE WHEN excluded.last_at > failure_events.last_at THEN excluded.last_at ELSE failure_events.last_at END,
+       detail = excluded.detail`,
+  }[mode];
+  const result = await getDb().run(
     `INSERT INTO failure_events
        (id, mechanism_id, observation_ref, kind, cycle, entry_point, check_id, goal_id, project_id, operation, resource_ref,
         failure_code, classification, cause_status, signature, evidence_ref, detail, work_ref, occurrences, overhead_ms,
         first_at, last_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ${coalesce ? `ON CONFLICT (id) DO UPDATE SET
-       occurrences = failure_events.occurrences + excluded.occurrences,
-       overhead_ms = failure_events.overhead_ms + excluded.overhead_ms,
-       last_at = CASE WHEN excluded.last_at > failure_events.last_at THEN excluded.last_at ELSE failure_events.last_at END,
-       detail = excluded.detail` : ''}`,
+     ${conflict}`,
     [
       id, e.mechanismId ?? null, e.observationRef ?? null, e.kind, e.cycle, e.entryPoint, e.checkId ?? null, e.goalId ?? null,
       e.projectId ?? null, e.operation ?? null, e.resourceRef ?? null, e.failureCode ?? null, e.classification ?? null,
@@ -60,13 +65,19 @@ async function insert(id: string, e: FailureEventInput, occurrences: number, at:
       e.workRef ?? null, occurrences, Math.max(0, Math.round(e.overheadMs ?? 0)), at, at, at,
     ],
   );
+  return Number(result.changes ?? 0) > 0;
 }
 
 /** One event, written now. */
 export async function recordFailureEvent(e: FailureEventInput): Promise<string> {
   const id = newId('fev');
-  await insert(id, e, 1, nowIso(), false);
+  await insert(id, e, 1, nowIso(), 'append');
   return id;
+}
+
+/** Record a named transition once, even when two workers observe it concurrently. */
+export async function recordFailureEventOnce(key: string, event: FailureEventInput): Promise<boolean> {
+  return insert(keyId(JSON.stringify(['transition', key])), event, 1, nowIso(), 'once');
 }
 
 /** Whether an event of this kind already names this work for this operation: a per-run record that makes a report safe to repeat. */
@@ -78,7 +89,7 @@ export async function hasFailureEventFor(kind: FailureEventInput['kind'], operat
 /** One event counted into its key's row for this hour (a recurring investigation, a resumption per goal and hour). */
 export async function recordCoalesced(key: string, e: FailureEventInput, at = nowIso()): Promise<string> {
   const id = keyId(`${key}|${hourOf(at)}`);
-  await insert(id, e, 1, at, true);
+  await insert(id, e, 1, at, 'count');
   return id;
 }
 
@@ -118,7 +129,7 @@ async function flushOnce(): Promise<number> {
   let written = 0;
   for (const [key, h] of batch) {
     try {
-      await insert(keyId(key), { ...h.e, overheadMs: h.ms }, h.n, h.at, true);
+      await insert(keyId(key), { ...h.e, overheadMs: h.ms }, h.n, h.at, 'count');
       written += 1;
     } catch {
       const again = held.get(key);
