@@ -439,7 +439,7 @@ export interface ClaimInput {
   credentialId?: string | null;
   /** Server-side free-lane caller only. External connectors cannot claim this project. */
   systemCommercialFreeLane?: true;
-  /** Existing native standing producer preference over one queued continuation. */
+  /** Existing native standing producer preference over one claimable continuation. */
   standingProducerReplacementId?: string;
   /** One filtered native verifier page after a full window of producer-principal refusals. */
   excludeResearchProducer?: boolean;
@@ -643,7 +643,7 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
       params.push(input.orchestrationId);
     }
     if (input.standingProducerReplacementId) {
-      typeClause += " AND id = ? AND project_id = ? AND state = 'QUEUED'";
+      typeClause += " AND id = ? AND project_id = ?";
       params.push(input.standingProducerReplacementId, SYSTEM_COMMERCIAL_PROJECT_ID);
     }
     if (input.bundleKey) {

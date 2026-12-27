@@ -1525,11 +1525,13 @@ it('records the standing SCAN extraction phase without repeating an HTTP 413', a
   expect(outcome?.reason).toMatch(/HTTP 413.*standing claims extraction.*[0-9]+ input characters/);
 });
 
-it.each(['same-fragment replacement', 'direct repair'] as const)('admits a ready standing SCAN %s after its mission hold lapses', async (continuation) => {
+it.each(['same-fragment replacement', 'direct repair', 'expired direct repair'] as const)('admits a ready standing SCAN %s after its mission hold lapses', async (continuation) => {
   vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
   // Earlier cases advance the shared lookup cooldown with a mocked clock.
   const realTime = Date.now.bind(Date);
-  let offset = continuation === 'direct repair' ? 2 * 3_600_000 : 3_600_000;
+  const directRepair = continuation !== 'same-fragment replacement';
+  const expiredRepair = continuation === 'expired direct repair';
+  let offset = (expiredRepair ? 3 : directRepair ? 2 : 1) * 3_600_000;
   vi.spyOn(Date, 'now').mockImplementation(() => realTime() + offset);
   const ordinary = await freshProject();
   const { closeIndustryRound, createNode } = await import('../server/repos/industry.ts');
@@ -1556,7 +1558,7 @@ it.each(['same-fragment replacement', 'direct repair'] as const)('admits a ready
   expect(sameFragment).toBeDefined();
   let replacement = sameFragment!;
   let priorClaims: Awaited<ReturnType<typeof listClaimsForFragment>> = [];
-  if (continuation === 'direct repair') {
+  if (directRepair) {
     // Both spent producers belonged to the earlier attempt; the stored but
     // unaccepted evidence blocks another same-fragment research item. Let
     // advancePacket mint its ordinary bounded repair, not a fixture row.
@@ -1605,15 +1607,17 @@ it.each(['same-fragment replacement', 'direct repair'] as const)('admits a ready
 
   const config = laneConfig({ BRAIN_CHEAP_LLM_URL: 'https://free-fixture.test/v1', BRAIN_CHEAP_LLM_MODELS: 'figure-a,figure-b' })!;
   const workers = await ensureFreeWorkers(config);
-  if (continuation === 'direct repair') {
+  if (directRepair) {
     const [lease] = await claimWork({
       workerId: workers[0]!.workerId, systemCommercialFreeLane: true, orchestrationId,
       workTypes: ['RESEARCH_FRAGMENT'], scopes: [{ projectId, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes] }],
     });
     expect(lease).toMatchObject({ workItemId: replacement.id, leaseGeneration: 1 });
-    expect(await releaseWork({ ...lease!, workerId: workers[0]!.workerId }, 'Fixture database checkout timeout'))
-      .toMatchObject({ ok: true });
-    expect(await getWorkItem(replacement.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
+    if (!expiredRepair) {
+      expect(await releaseWork({ ...lease!, workerId: workers[0]!.workerId }, 'Fixture database checkout timeout'))
+        .toMatchObject({ ok: true });
+      expect(await getWorkItem(replacement.id)).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 1 });
+    }
   }
   const previousLeases = await listLeases(replacement.id);
   const aged = new Date(Date.now() - 7 * 3_600_000).toISOString();
@@ -1665,16 +1669,26 @@ it.each(['same-fragment replacement', 'direct repair'] as const)('admits a ready
     await occupied;
   }
 
+  if (expiredRepair) {
+    const active = (await getWorkItem(replacement.id))!;
+    expect(active).toMatchObject({ state: 'LEASED', attemptCount: 1, leaseGeneration: 1 });
+    const expiredAt = new Date(realTime() - 1000).toISOString();
+    await getDb().run('UPDATE work_items SET lease_expires_at = ? WHERE id = ?', [expiredAt, replacement.id]);
+    await getDb().run('UPDATE work_leases SET expires_at = ? WHERE work_item_id = ? AND lease_generation = 1',
+      [expiredAt, replacement.id]);
+  }
   offset += 61_000;
   const beforeReopen = meter() ?? { attempts: 0, found: 0 };
   const reopened = await take();
   expect(meter()).toMatchObject({ attempts: beforeReopen.attempts + 1, found: beforeReopen.found + 1 });
-  expect(reopened.claimed).toMatchObject({ workItemId: replacement.id, leaseGeneration: continuation === 'direct repair' ? 2 : 12 });
+  expect(reopened.claimed).toMatchObject({ workItemId: replacement.id, leaseGeneration: directRepair ? 2 : 12 });
   expect(await getReservation(reservationId)).toMatchObject({ state: 'HELD', expiresAt: aged });
-  if (continuation === 'direct repair') {
+  if (directRepair) {
     expect(await listClaimsForFragment(initial!.fragmentId!)).toEqual(priorClaims);
     expect(await listClaimsForFragment(replacement.fragmentId!)).toEqual([]);
-    expect((await listLeases(replacement.id)).filter((lease) => lease.leaseGeneration === 1)).toEqual(previousLeases);
+    const firstLease = (await listLeases(replacement.id)).filter((lease) => lease.leaseGeneration === 1);
+    if (expiredRepair) expect(firstLease).toMatchObject([{ outcome: 'EXPIRED' }]);
+    else expect(firstLease).toEqual(previousLeases);
     expect((await listWorkItemsForOrchestration(orchestrationId)).filter((item) => item.fragmentId === replacement.fragmentId))
       .toHaveLength(1);
   }
