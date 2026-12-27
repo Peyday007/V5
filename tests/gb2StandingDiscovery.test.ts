@@ -30,8 +30,9 @@ import { listIndustryRounds } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
-import { createRequirements } from '../server/repos/reconciliation.ts';
+import { createFragments, createOrchestration, getOrchestration, insertClaims } from '../server/repos/research.ts';
+import { createRequirements, listRequirements, upsertCoverage } from '../server/repos/reconciliation.ts';
+import { recordEvent } from '../server/repos/events.ts';
 import { listLayers } from '../server/repos/layers.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
@@ -371,6 +372,57 @@ describe('progressive deepening', () => {
     await answer(round2!.candidateId, { unresolved: gaps });
     await runIndustryKernel(projectId);
     expect(await deepening()).toContain('1 standing follow-up scan(s) harvested in the window, 0 yielding an opening');
+  });
+
+  it('carries a recorded exhausted requirement even when the filed packet closed its coverage', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[2].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.purpose === 'SCAN' && one.nodeId === seed.node.id)!;
+    const demand = 'Find a published request for third-party cold storage that is still open.';
+    const excluded = 'A separately waived research requirement.';
+    const packetId = await answer(scan.candidateId, { unresolved: [demand, excluded] });
+    const packet = (await getOrchestration(packetId))!;
+    const requirements = await listRequirements(packetId);
+    for (const requirement of requirements) {
+      await upsertCoverage({
+        orchestrationId: packetId,
+        requirementId: requirement.id,
+        status: 'NOT_REQUIRED',
+        reasons: [],
+        claimIds: [],
+        documentIds: [],
+        confidence: 0,
+        needsResearch: false,
+      });
+    }
+    await getDb().run(
+      "UPDATE research_fragments SET fragment_key = 'market-signal', status = 'BLOCKED', attempt = 2, requirement_ids = ? WHERE orchestration_id = ?",
+      [JSON.stringify([requirements.find((requirement) => requirement.statement === demand)!.id]), packetId],
+    );
+    await getDb().run("UPDATE research_orchestrations SET status = 'COMPLETE_WITH_GAPS' WHERE id = ?", [packetId]);
+    await recordEvent({
+      projectId,
+      layerId: packet.layerId,
+      entityType: 'RUN',
+      entityId: packet.runId,
+      eventType: 'RESEARCH_COVERAGE_GAP',
+      payload: {
+        orchestrationId: packetId,
+        resolution: 'UNRESOLVED_GAP_RECORDED',
+        unresolvedFragments: [{
+          fragmentKey: 'market-signal', status: 'BLOCKED', attempt: 2, maxRepairs: 2, because: 'REPAIRS_EXHAUSTED',
+        }],
+        requirementsClosed: 1,
+      },
+    });
+
+    const second = await runIndustryKernel(projectId);
+    expect(second.failures ?? []).toEqual([]);
+    const followUp = second.opened.find((one) => one.nodeId === seed.node.id && one.bucketId === scan.bucketId);
+    expect(followUp?.round).toBe(2);
+    expect(followUp?.question).toContain(demand);
+    expect(followUp?.question).not.toContain(excluded);
   });
 
   it('stops carrying a gap after MAX_GAP_ROUNDS askings, and the rule reads only finished rounds', () => {
