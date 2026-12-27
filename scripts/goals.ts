@@ -30,6 +30,9 @@ export const PLAN_TOTAL_MS = 20 * 60_000;
 /** One goal's plan read inside the release check, and the whole check, kept inside goals.yml's 30-minute step. */
 const CHECK_PER_GOAL_MS = 6 * 60_000;
 const CHECK_TOTAL_MS = 26 * 60_000;
+// The detached Goals workflow polls for 27 minutes. Include listing and leave
+// time for child teardown and a final log poll to collect the checkpoint.
+const CHECK_CONTINUATION_MS = 24 * 60_000;
 /** Listing the active targeted goals is one query. */
 const LIST_MS = 3 * 60_000;
 
@@ -149,6 +152,8 @@ export async function checkGoals(
     io.write('GOALS: INTEGRITY INCOMPLETE\n');
     return false;
   }
+  const now = continuation?.now ?? Date.now;
+  const continuationDeadline = continuation ? now() + CHECK_CONTINUATION_MS : null;
   let goalIds = checkpoint?.ids ?? ids;
   if (!checkpoint && goalIds.length === 0) {
     const listed = await runBoundedChild({
@@ -168,8 +173,7 @@ export async function checkGoals(
   let failed = 0;
   let incompleteGoal: string | undefined;
   const results = checkpoint?.results ?? [];
-  const now = continuation?.now ?? Date.now;
-  const deadline = now() + CHECK_TOTAL_MS;
+  const deadline = continuationDeadline ?? now() + CHECK_TOTAL_MS;
   for (const goalId of goalIds.slice(results.length)) {
     const left = deadline - now();
     if (left < 60_000) {
