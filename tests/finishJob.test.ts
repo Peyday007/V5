@@ -798,6 +798,26 @@ describe('a continuation ledger is built from the claim record, not from text th
     expect(cli('init').out).not.toContain('could not read the continuation records');
   });
 
+  it('never adopts a public-origin lease when a private destination is only partially configured', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    env.ENGINEERING_TRIAL_PRIVATE_REPO = 'example/private-trial';
+    expect(cli('init', '--continuation').out).toContain('stale copy');
+    expect(cli('dismiss', '--reason', 'x').out).toContain('not dismissed while a lease is unknown');
+    expect(texts()[0]).toMatch(/^R1 Continuation run/);
+  });
+
+  it('refuses side effects when a private ledger loses its configured destination', () => {
+    assign(TEN_K);
+    const stored = ledger();
+    stored.trialPrivateDestinationId = '123';
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(stored));
+    const result = hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'touch side-effect' } });
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('the private destination configured for this assignment is missing or changed');
+  });
+
   it('refuses a session without a live lease', () => {
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
     setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
