@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ask, chargedFailureDetail, classifyItemFailure, refundedReleasesSoFar, refundsFailure } from '../server/services/freeLane/worker.ts';
-import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
+import type { Completer, CompletionMetadata, LaneConfig } from '../server/services/cheap/lane.ts';
 
 const config: LaneConfig = { url: 'http://unused.invalid', key: null, models: ['groq/openai/gpt-oss-120b'], dailyBudget: 1, timeoutMs: 1000 };
 const model = config.models[0]!;
@@ -27,7 +27,13 @@ describe('standing completion facts (controlled transport; no provider)', () => 
     ]);
   });
 
-  it.each([
+  it.each<{
+    label: string;
+    phase?: NonNullable<Parameters<typeof ask>[5]>['standingResearchPhase'];
+    reasons: CompletionMetadata['finishReason'][];
+    retryChanges: boolean;
+    firstThrows?: boolean;
+  }>([
     { label: 'length', phase, reasons: ['length'], retryChanges: true },
     { label: 'missing metadata', phase, reasons: [], retryChanges: false },
     { label: 'ambiguous metadata', phase, reasons: ['length', 'length'], retryChanges: false },
