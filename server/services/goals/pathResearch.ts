@@ -77,6 +77,11 @@ export interface PriorAttempt {
   method: ResearchMethod;
   /** When its research ended without an answer; null while it runs or if it never ran. */
   endedAt: string | null;
+  /**
+   * Its research ended parked on a person (mission NEEDS_HUMAN): what it lacked — a login, a key, a paid source, a
+   * decision — is something only a person can give, and every such parking is a Needs-You request.
+   */
+  parkedOnPerson?: boolean;
 }
 export interface EvidenceItem {
   id: string;
@@ -102,6 +107,23 @@ export function nextApproach(attempts: readonly PriorAttempt[], evidence: readon
   const tried = RESEARCH_METHODS.filter((m) => onThis.some((a) => a.method === m));
   const last = ended[ended.length - 1];
   const newEvidence = last ? evidence.filter((e) => e.at > last.endedAt).map((e) => e.id) : [];
+  /*
+   * Research that parked on a person is not re-dispatched by another method on the same evidence. Another way of
+   * searching cannot supply what only a person holds, and each re-dispatch parked on a person again: one more Needs-You
+   * request per method per opening (ORIGINATED:UNMET_NEED:field-buyingevidence attempt 2 was REVERTED for exactly that,
+   * owner interventions per day z = 2.09, across 57 openings). The open request stays the person's; the link is asked
+   * again only when new evidence about it arrives, the person's answer included.
+   */
+  const parked = onThis.filter((a) => a.parkedOnPerson);
+  if (parked.length > 0) {
+    return {
+      method: null,
+      digest,
+      tried,
+      newEvidence,
+      why: `its research parked on a person on unchanged evidence (${evidence.length} item(s)); another method would park on a person again, so it is not dispatched until new evidence about this link arrives`,
+    };
+  }
   const method = RESEARCH_METHODS.find((m) => !tried.includes(m)) ?? null;
   const why =
     ended.length === 0
@@ -141,7 +163,7 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
   const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
   for (const n of needs) {
     const ending = await attemptEnding(n.candidate_id);
-    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, parkedOnPerson: ending?.onPerson ?? false, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
   }
   const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
@@ -162,6 +184,33 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
   if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
   return { attempts, evidence };
 }
+
+/**
+ * Where a buyer publishes its need as a formal notice — a prize or challenge competition (15 U.S.C. 3719(f) requires its
+ * notice on a public Government site such as challenge.gov), a contract opportunity (SAM.gov), a state or agency bid
+ * notice — that notice is itself the first-party, dated buying evidence, and it states the deliverable, the award and who
+ * may compete. Production held 57 openings on `buyingEvidence` whose research searched forums and job boards for such a
+ * buyer and ended without a dated sign (ORIGINATED:UNMET_NEED:field-buyingevidence), so the question names the notice
+ * as the first source, and everything a usable notice must carry.
+ */
+export const SOLICITATION_NOTICE_ASK =
+  'Where buyers of this kind publish their need as a formal notice — a prize or challenge competition, a solicitation, tender, ' +
+  'bid or contract opportunity — read the buyer’s own published notice first: it is the dated buying evidence. Record its URL, ' +
+  'its posting date, its response or submission deadline, the specific deliverable it requests, the award, purse or contract ' +
+  'value, and its eligibility rules (who may compete or bid); a need the seller is not eligible to answer is not an accessible one.';
+
+/**
+ * The third asking of `buyingEvidence`. A comparable published case is never a current request — an undated or borrowed
+ * sign is not evidence about now — so instead of comparables the official registries where such needs are posted are
+ * queried for this opening's own deliverable, and an empty result is reported as one.
+ */
+export const SOLICITATION_REGISTRY_METHOD =
+  'Two attempts found no dated sign. Do not answer from comparable cases: a comparable is not a current request. Query the ' +
+  'official registries where buyers of this kind post their needs — challenge.gov for prize competitions, SAM.gov for federal ' +
+  'contract opportunities, the state or agency procurement and bid portals, the buyer’s own published bid or notice pages — for ' +
+  'this opening’s own deliverable, and record each open notice with its URL, posting date, deadline, deliverable, award and ' +
+  'eligibility. Read only what is public without an account, key or payment; a source that needs one is recorded as unread, ' +
+  'never asked of a person. Say plainly if no open, dated notice exists.';
 
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
   /*
@@ -193,7 +242,8 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
       ask:
         'Find a dated public sign that buyers of exactly this kind want it now — a posted request, job or RFQ, a tender, a forum or ' +
         'marketplace post asking for it — quoting it with its source and the date it was published. The date is when the request ' +
-        'was posted, never when the page was last modified or retrieved; an undated sign is not evidence.',
+        'was posted, never when the page was last modified or retrieved; an undated sign is not evidence. ' +
+        SOLICITATION_NOTICE_ASK,
     },
   ],
   SETTLES_IN_TIME: [
@@ -579,7 +629,7 @@ export async function researchGoalPaths(input: {
           ? approach.newEvidence.length
             ? `${nextStep} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
             : nextStep
-          : differentMethod(nextStep, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it');
+          : differentMethod(nextStep, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it', field);
       if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
       if (input.dryRun) {
         note(`${one.title.slice(0, 60)} ${field}: would ask`);
@@ -631,12 +681,14 @@ export async function researchGoalPaths(input: {
  * wrong and turns to other kinds of source; the third answers from comparable
  * published cases. Never the identical search twice.
  */
-export function differentMethod(ask: string, asking: number, previous: string): string {
+export function differentMethod(ask: string, asking: number, previous: string, field?: string): string {
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
   const method =
     asking <= 2
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
-      : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
+      : field === 'buyingEvidence'
+        ? SOLICITATION_REGISTRY_METHOD
+        : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
   return `${ask} An earlier attempt ended without an answer: ${why}. ${method}`;
 }
 
@@ -657,21 +709,21 @@ export async function researchAlive(candidateId: string | null): Promise<boolean
  * a DONE mission whose question is still open, or an idea turned away before any research ran. Null while it runs or
  * if it never started.
  */
-async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; missionDone: boolean } | null> {
+async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; missionDone: boolean; onPerson: boolean } | null> {
   if (!candidateId) return null;
   const candidate = await getCandidate(candidateId);
   if (!candidate) return null;
   const mission = await latestMissionForCandidate(candidateId);
   if (mission) {
-    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', missionDone: true };
+    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', missionDone: true, onPerson: false };
     // A mission parked on a person for a day — the judge asked for more and
     // nothing could be attempted — is as stuck as a failed one.
     if (mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'NEEDS_HUMAN') return null;
-    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, missionDone: false };
+    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, missionDone: false, onPerson: mission.state === 'NEEDS_HUMAN' };
   }
   // No mission: the idea was parked or turned away before any research ran.
   if (candidate.state !== 'PARKED' && candidate.state !== 'REJECTED') return null;
-  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, missionDone: false };
+  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, missionDone: false, onPerson: false };
 }
 
 /**
