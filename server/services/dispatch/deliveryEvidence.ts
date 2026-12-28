@@ -74,7 +74,14 @@ export async function recordDeliveryEvidence(input: {
   pullRequest?: number | null;
   detail?: string | null;
 }): Promise<string | null> {
-  const routineId = await routineForSession(input.sessionRef);
+  return await creditRoutine(await routineForSession(input.sessionRef), input);
+}
+
+/** Write one reading against a Routine already resolved from its session; null (and nothing written) when there is none. */
+async function creditRoutine(
+  routineId: string | null,
+  input: Parameters<typeof recordDeliveryEvidence>[0],
+): Promise<string | null> {
   if (!routineId) return null;
   const wrote = await recordRealDelivery({
     routineId,
@@ -134,6 +141,23 @@ export async function backfillDeliveryEvidence(): Promise<{ examined: number; cr
       )
     ).map((one) => one.bin_id),
   );
+  /*
+   * Each session is resolved to its Routine once per walk, not once per event (EXECUTION:dispatch_tick_stuck, attempt
+   * 3). The skip-set above skips only evidence that was *written*; an event whose session resolves to no Routine writes
+   * nothing, so every boot walks it again — and one worker session reports many units, integrations and deliveries, so
+   * the per-event resolution re-asked `bin_dispatch` the same question for every one of them, on a walk that grows with
+   * the ledger. Resolved here once, a session that answers to nobody costs one statement however many events it made.
+   */
+  const routineBySession = new Map<string, Promise<string | null>>();
+  const resolve = (sessionRef: string | null): Promise<string | null> => {
+    if (!sessionRef) return Promise.resolve(null);
+    let routine = routineBySession.get(sessionRef);
+    if (!routine) {
+      routine = routineForSession(sessionRef);
+      routineBySession.set(sessionRef, routine);
+    }
+    return routine;
+  };
   let credited = 0;
   for (const row of rows) {
     let detail: Record<string, unknown> = {};
@@ -146,7 +170,7 @@ export async function backfillDeliveryEvidence(): Promise<{ examined: number; cr
     const evidenceKey = binId ?? `evt:${row.id}`;
     if (recorded.has(evidenceKey)) continue;
     recorded.add(evidenceKey);
-    const credited1 = await recordDeliveryEvidence({
+    const credited1 = await creditRoutine(await resolve(row.session_id), {
       sessionRef: row.session_id,
       repository: row.repository,
       evidenceKey,

@@ -196,6 +196,12 @@ export function endsBurst(bin: Pick<Bin, 'pinnedRoutineId'>, refusal: RoutingRef
 }
 
 export interface TickResult {
+  /**
+   * The phase in which this tick spent its budget, if it did. Such a tick settled only because it stopped waiting: it
+   * is the recorded stall (`dispatch_tick_stuck`) bounded, not a clean settle, so it reports that defect and never
+   * closes it.
+   */
+  budgetSpentIn?: DispatchTickPhase;
   superseded: number;
   /**
    * Intents whose surface-specific backoff was put back because the fleet changed.
@@ -279,12 +285,241 @@ let lastBrainOnlyPass = 0;
 const MODEL_OUTPUT_PASS_MS = 5 * 60_000;
 let lastModelOutputPass = 0;
 
+/**
+ * A dispatch tick's budget, and the phase it is spending it in (§129, EXECUTION:dispatch_tick_stuck attempt 3).
+ *
+ * The supervisor below (`noteStuckTick`) records a tick that has not settled and, at the hung bound, stops waiting for
+ * it — but stopping waiting is not cancelling: the abandoned tick's await stayed pending, and every recurrence said only
+ * how long the loop was held, never where. 85 recurrences on unchanged input carried no cause. So the tick itself is
+ * budgeted: one `AbortController` per tick, its deadline a `setTimeout` released by `clearTimeout` when the tick settles
+ * (never `AbortSignal.timeout`, whose timer cannot be released), and every phase of the pass runs through `step`, which
+ * names the phase, refuses to start one once the budget is spent, and stops waiting for the one in flight when it is.
+ * The tick then settles at its budget with what it did, its unclaimed intents still PENDING for the next tick, and the
+ * phase that held it written down. The budget sits above production's slowest pass (about a minute) and below
+ * `DISPATCH_TICK_STUCK_MS`, so the stuck/abandon supervision remains the backstop and should never be reached.
+ *
+ * The once-a-minute housekeeping passes do not own the fire path, so each is bounded far tighter
+ * (`DISPATCH_HOUSEKEEPING_PASS_MS`): one that overruns is recorded with its name and left to finish on its own, and the
+ * same pass is not started again while that one is still running — a slow pass can neither hold the tick nor stack.
+ *
+ * Stopping waiting is still not cancelling (attempt 3's review: a `Promise.race`-style bound leaves the losing work
+ * running, holding its connection or lock). So a fire-path phase the budget stopped waiting for is held to the same
+ * rule as an overrun housekeeping pass: it is *detached* — remembered by phase until its own work settles — and no
+ * later tick starts that phase beside it; the later tick settles at that phase at once and says why, instead of
+ * stacking another statement behind the lock the first one waits on. Nothing but the work settling releases a
+ * detached phase: abandoning a tick aborts its budget, it does not forget what is still running. And the work is
+ * handed the tick's signal, so the phases that run in steps (a page of bins, a list of surfaces, a run of sub-passes)
+ * stop at their next checkpoint once it is spent rather than carrying on for a tick nobody is waiting for. A single
+ * database statement cannot be interrupted from here; it is bounded by `statement_timeout`, and it is never repeated
+ * while it runs.
+ */
+export const DISPATCH_TICK_BUDGET_MS = 3 * 60_000;
+export const DISPATCH_HOUSEKEEPING_PASS_MS = 60_000;
+
+export type DispatchTickPhase =
+  | 'idle'
+  | 'brain-only'
+  | 'displaced-work'
+  | 'model-output'
+  | 'activation-fallback'
+  | 'auto-scale'
+  | 'program-unblock'
+  | 'supersede'
+  | 'delivery-proof'
+  | 'delivery-evidence'
+  | 'snapshot'
+  | 'rearm'
+  | 'reopen-no-shows'
+  | 'fleet-health'
+  | 'ensure-intents'
+  | 'burst';
+
+/** The phase the tick holding the loop is in; read by the supervisor so a stall names its cause. */
+let currentPhase: DispatchTickPhase = 'idle';
+/**
+ * Work a tick stopped waiting for that is still running, by phase — a housekeeping pass past its bound, or a fire-path
+ * phase past the budget. Not started again until it settles, and only its settling removes it.
+ */
+const detachedPhases = new Map<DispatchTickPhase, Promise<unknown>>();
+/** Detached work whose refusal has already been recorded, so a long-held phase is one record, not one per tick. */
+const refusalRecorded = new WeakSet<Promise<unknown>>();
+
+function detachPhase(phase: DispatchTickPhase, running: Promise<unknown>): void {
+  detachedPhases.set(phase, running);
+  const release = () => {
+    if (detachedPhases.get(phase) === running) detachedPhases.delete(phase);
+  };
+  running.then(release, release);
+}
+
+/** The phases a tick stopped waiting for whose work has not settled yet, for supervision and tests. */
+export function detachedDispatchPhases(): DispatchTickPhase[] {
+  return [...detachedPhases.keys()];
+}
+
+/** The phase a tick is in now, for supervision and tests. */
+export function dispatchTickPhase(): DispatchTickPhase {
+  return currentPhase;
+}
+
+/** A tick's budget ran out in `phase`: the tick stops there and settles with what it did. */
+export class DispatchTickBudgetSpent extends Error {
+  constructor(
+    readonly phase: DispatchTickPhase,
+    message = `the dispatch tick spent its budget in phase ${phase}`,
+  ) {
+    super(message);
+    this.name = 'DispatchTickBudgetSpent';
+  }
+}
+
+/** `phase` is still running from an earlier tick that stopped waiting for it: this tick does not start it beside it. */
+export class DispatchPhaseStillRunning extends DispatchTickBudgetSpent {
+  constructor(phase: DispatchTickPhase) {
+    super(phase, `the dispatch phase ${phase} is still running from an earlier tick; it was not started beside itself`);
+    this.name = 'DispatchPhaseStillRunning';
+  }
+}
+
+/** A signal that never aborts, for a tick run without a budget. */
+const UNBUDGETED = new AbortController().signal;
+
+interface TickBudget {
+  /**
+   * Run one phase of the tick; throws `DispatchTickBudgetSpent` if the budget is spent before or during it, and
+   * `DispatchPhaseStillRunning` if an earlier tick's run of the same phase has not settled. `work` is handed the tick's
+   * signal and stops at its next checkpoint once it aborts.
+   */
+  step<T>(phase: DispatchTickPhase, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  /** Run one housekeeping pass, bounded on its own; never throws, never holds the tick past its bound. */
+  housekeeping(phase: DispatchTickPhase, work: () => Promise<unknown>): Promise<void>;
+}
+
+/** Wait for `work`, or until `signal` aborts or `boundMs` passes, whichever is first. Timers are always released. */
+function waitBounded<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  boundMs: number | null,
+): Promise<{ settled: true; value: T } | { settled: false }> {
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      finish();
+      resolve({ settled: false });
+    };
+    if (signal?.aborted) {
+      resolve({ settled: false });
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (boundMs !== null) {
+      timer = setTimeout(onAbort, boundMs);
+      timer.unref?.();
+    }
+    work.then(
+      (value) => {
+        finish();
+        resolve({ settled: true, value });
+      },
+      (error: unknown) => {
+        finish();
+        reject(error);
+      },
+    );
+  });
+}
+
+function tickBudget(signal: AbortSignal | undefined, housekeepingPassMs: number): TickBudget {
+  return {
+    async step(phase, work) {
+      currentPhase = phase;
+      if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
+      // The same phase, still running from a tick that stopped waiting for it, is not started beside itself: a second
+      // statement behind the same lock or pool connection is the stall moved, not removed.
+      const inFlight = detachedPhases.get(phase);
+      if (inFlight) {
+        if (!refusalRecorded.has(inFlight)) {
+          refusalRecorded.add(inFlight);
+          void recordBinEvent({
+            eventType: 'DISPATCH_PHASE_STILL_RUNNING',
+            outcome: 'DEFERRED',
+            reason: `the dispatch phase ${phase} is still running from an earlier tick; later ticks settle here until it does`,
+          }).catch(() => undefined);
+        }
+        throw new DispatchPhaseStillRunning(phase);
+      }
+      const running = work(signal ?? UNBUDGETED);
+      const outcome = await waitBounded(running, signal, null);
+      if (!outcome.settled) {
+        detachPhase(phase, running);
+        throw new DispatchTickBudgetSpent(phase);
+      }
+      return outcome.value;
+    },
+    async housekeeping(phase, work) {
+      currentPhase = phase;
+      if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
+      // The same pass, still running from an earlier tick, is not started beside itself.
+      if (detachedPhases.has(phase)) return;
+      const running = work();
+      try {
+        const outcome = await waitBounded(running, signal, housekeepingPassMs);
+        if (outcome.settled) return;
+      } catch (error) {
+        console.warn(`[dispatch] ${phase} pass failed:`, (error as Error)?.message ?? String(error));
+        return;
+      }
+      detachPhase(phase, running);
+      if (signal?.aborted) throw new DispatchTickBudgetSpent(phase);
+      void recordBinEvent({
+        eventType: 'DISPATCH_PHASE_OVERRAN',
+        outcome: 'DETACHED',
+        reason: `the dispatch housekeeping pass ${phase} ran past ${Math.round(housekeepingPassMs / 1000)} s; the tick went on without it`,
+      }).catch(() => undefined);
+    },
+  };
+}
+
 export async function dispatchTick(
-  options: { burst?: number; projectIds?: string[] } = {},
+  options: { burst?: number; projectIds?: string[]; signal?: AbortSignal; housekeepingPassMs?: number } = {},
 ): Promise<TickResult> {
-  // Factory fires this tick, so the burst's research count is not charged for them.
-  let firedFactory = 0;
-  const result: TickResult = {
+  const result: TickResult = emptyTickResult();
+  const budget = tickBudget(options.signal, options.housekeepingPassMs ?? DISPATCH_HOUSEKEEPING_PASS_MS);
+  try {
+    return await dispatchPass(options, result, budget);
+  } catch (error) {
+    if (!(error instanceof DispatchTickBudgetSpent)) throw error;
+    result.budgetSpentIn = error.phase;
+    // A phase still running from an earlier tick was reported when that tick stopped waiting for it, and its refusal is
+    // recorded once; this tick only settles there. It is not a clean settle either: the hang it met is still going on.
+    if (error instanceof DispatchPhaseStillRunning) return result;
+    /*
+     * Spending the budget is the stall the supervisor records, ended sooner — not evidence that it cleared. It is
+     * reported to failure memory under the same operation, with its phase, so a hang that recurs keeps the finding
+     * open and counted instead of being verified closed by the tick that gave up on it.
+     */
+    reportTickDefect(
+      'dispatch_tick_stuck',
+      `A dispatch tick spent its budget without settling, in phase ${error.phase}.`,
+    );
+    await recordBinEvent({
+      eventType: 'DISPATCH_TICK_BUDGET_SPENT',
+      outcome: 'PARTIAL',
+      reason: `a dispatch tick spent its budget in phase ${error.phase}; it settled with its unclaimed intents left for the next tick`,
+      measures: { phase: error.phase, fired: result.fired, failed: result.failed },
+    }).catch(() => undefined);
+    return result;
+  } finally {
+    currentPhase = 'idle';
+  }
+}
+
+function emptyTickResult(): TickResult {
+  return {
     superseded: 0,
     rearmed: 0,
     reopenedNoShows: 0,
@@ -306,6 +541,15 @@ export async function dispatchTick(
     unrouted: {},
     missingSecrets: 0,
   };
+}
+
+async function dispatchPass(
+  options: { burst?: number; projectIds?: string[] },
+  result: TickResult,
+  budget: TickBudget,
+): Promise<TickResult> {
+  // Factory fires this tick, so the burst's research count is not charged for them.
+  let firedFactory = 0;
 
   /*
    * Brain-only mode (§84): tag any live bin that has no purpose and take
@@ -315,24 +559,22 @@ export async function dispatchTick(
    */
   if (Date.now() - lastBrainOnlyPass >= BRAIN_ONLY_PASS_MS) {
     lastBrainOnlyPass = Date.now();
-    try {
+    await budget.housekeeping('brain-only', async () => {
       const { enforceBrainOnly } = await import('../bins/brainOnly.ts');
       await enforceBrainOnly();
-      // §85: displaced research must be progressing on its replacement.
+    });
+    // §85: displaced research must be progressing on its replacement.
+    await budget.housekeeping('displaced-work', async () => {
       const { watchDisplacedWork } = await import('../freeLane/coverage.ts');
       await watchDisplacedWork();
-    } catch (error) {
-      console.warn('[dispatch] brain-only pass failed:', (error as Error).message);
-    }
+    });
     // A model whose answers stopped being usable is an incident, opened and closed from rows.
     if (Date.now() - lastModelOutputPass >= MODEL_OUTPUT_PASS_MS) {
       lastModelOutputPass = Date.now();
-      try {
+      await budget.housekeeping('model-output', async () => {
         const { watchModelOutput } = await import('../freeLane/coverage.ts');
         await watchModelOutput();
-      } catch (error) {
-        console.warn('[dispatch] model-output watch failed:', (error as Error).message);
-      }
+      });
     }
     /*
      * §87's fallback: the improvement pass of the Russell tick evaluates the
@@ -341,12 +583,10 @@ export async function dispatchTick(
      * and runs the improvement pass, so a missed trigger cannot leave the
      * self-improvement process idle. A no-op while the regular pass keeps up.
      */
-    try {
+    await budget.housekeeping('activation-fallback', async () => {
       const { activationFallback } = await import('../improvement/activation.ts');
       await activationFallback();
-    } catch (error) {
-      console.warn('[dispatch] improvement activation fallback failed:', (error as Error).message);
-    }
+    });
     /*
      * Throughput self-correction, each bounded by its own interval: account
      * targets follow the provider's answers (`autoScaleAccounts`, ten minutes),
@@ -354,26 +594,22 @@ export async function dispatchTick(
      * attempts are answered on the approver's standing approval
      * (`unblockApprovedPrograms`, hourly). Neither creates work.
      */
-    try {
+    await budget.housekeeping('auto-scale', async () => {
       const { autoScaleAccounts } = await import('./scaler.ts');
       const scaled = await autoScaleAccounts();
       for (const step of scaled) {
         console.log(`[dispatch] auto-scale ${step.accountId} ${step.from} -> ${step.to}: ${step.reason}`);
       }
-    } catch (error) {
-      console.warn('[dispatch] auto-scale failed:', (error as Error).message);
-    }
-    try {
+    });
+    await budget.housekeeping('program-unblock', async () => {
       const { unblockApprovedPrograms, reconcileBlockedScopes } = await import('../factory/program/unblock.ts');
       const steps = [...(await unblockApprovedPrograms()), ...(await reconcileBlockedScopes())];
       const acted = steps.filter((step) => step.action !== 'SKIP');
       if (acted.length > 0) console.log(`[dispatch] program auto-unblock: ${acted.map((s) => `${s.action} ${s.campaign}`).join('; ')}`);
-    } catch (error) {
-      console.warn('[dispatch] program auto-unblock failed:', (error as Error).message);
-    }
+    });
   }
 
-  result.superseded = await supersedeStaleIntents();
+  result.superseded = await budget.step('supersede', () => supersedeStaleIntents());
 
   /*
    * Settle any finished delivery probe before the snapshot, so a surface that
@@ -381,22 +617,39 @@ export async function dispatchTick(
    * has just failed is not. A failure here never stops dispatch: a probe that
    * cannot be settled now is asked again next tick.
    */
-  try {
-    const { settleDeliveryProofs } = await import('./deliveryProof.ts');
-    await settleDeliveryProofs();
-    // Real deliveries already in the ledger prove their surfaces, once per process.
+  await budget.step('delivery-proof', async () => {
+    try {
+      const { settleDeliveryProofs } = await import('./deliveryProof.ts');
+      await settleDeliveryProofs();
+    } catch (error) {
+      console.warn('[dispatch] delivery proof settlement failed:', (error as Error).message);
+    }
+  });
+
+  /*
+   * Real deliveries already in the ledger prove their surfaces, once per process — as housekeeping, never on the fire
+   * path. This is the cause of the recorded stall (EXECUTION:dispatch_tick_stuck, attempt 3), read from production
+   * rather than guessed: the stalls were measured "after a restart" (execution-reliability WORK-RECORD §13,
+   * `DISPATCH_TICK_STUCK:STALLED=2`; §15, `STALLED=2` in the hour after the 08fbbbb boot), each lasted minutes and then
+   * cleared by itself, and the one long walk that runs only on a process's first tick is this backfill — which
+   * `deliveryEvidence.ts` already records holding the first tick's liveness for eight minutes (Deploy 43193124644).
+   * It was awaited inside `delivery-proof`, so every deploy's first tick held the loop for as long as the walk took; and
+   * under the tick budget the same walk would be detached there, every later tick settling at `delivery-proof` without
+   * firing — the stall hidden, not removed. Here it is a bounded pass: detached by name if it overruns, never started
+   * beside itself, and the tick goes on to fire. Asked every tick, it is a no-op once this process's walk has begun.
+   * The walk itself was made cheaper at the same cause: each session is resolved once per walk, not once per event.
+   */
+  await budget.housekeeping('delivery-evidence', async () => {
     const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
     await backfillDeliveryEvidenceOnce();
-  } catch (error) {
-    console.warn('[dispatch] delivery proof settlement failed:', (error as Error).message);
-  }
+  });
 
   /*
    * The fleet, read once. Above the re-arm rather than below it, because the
    * re-arm now asks a routing question and must ask it against the same numbers
    * the fire will be decided on.
    */
-  const snapshot = await fleetSnapshot();
+  const snapshot = await budget.step('snapshot', () => fleetSnapshot());
   result.missingSecrets = snapshot.missingSecrets.length;
 
   /*
@@ -421,7 +674,7 @@ export async function dispatchTick(
    * admission, where being wrong records something false, and leaves the fire
    * free to be wrong at the cost of one activation.
    */
-  result.rearmed = await rearmSurfaceDeferredIntents({
+  result.rearmed = await budget.step('rearm', () => rearmSurfaceDeferredIntents({
     kinds: OPERATOR_RESOLVED_KINDS,
     routesNow: async (bin) => {
       const decision = routeBin({
@@ -434,7 +687,7 @@ export async function dispatchTick(
       });
       return decision.ok || !waitsForOperator(decision.refusal);
     },
-  });
+  }));
 
   /*
    * Put back a fire nobody answered.
@@ -459,7 +712,7 @@ export async function dispatchTick(
    * running. It used to be the thirty-minute `IN_FLIGHT_WINDOW_MS`, which made
    * every no-show cost half an hour (see `NO_SHOW_WINDOW_MS`).
    */
-  const reopened = await reopenNoShowDispatches(NO_SHOW_WINDOW_MS, 50);
+  const reopened = await budget.step('reopen-no-shows', () => reopenNoShowDispatches(NO_SHOW_WINDOW_MS, 50));
   for (const entry of reopened) {
     if (entry.outcome === 'REOPENED') result.reopenedNoShows += 1;
     else result.abandonedNoShows += 1;
@@ -472,7 +725,7 @@ export async function dispatchTick(
    * it. The surfaces that did not answer have usually been quarantined since,
    * so the revived intent is routed somewhere else, or deferred uncharged.
    */
-  result.revivedAbandoned = (await reviveAbandonedNoShowDispatches(20)).length;
+  result.revivedAbandoned = (await budget.step('reopen-no-shows', () => reviveAbandonedNoShowDispatches(20))).length;
 
   /*
    * And every other abandonment the same way. An intent that ran out of charged
@@ -482,7 +735,7 @@ export async function dispatchTick(
    * while the pass it asked for had nothing to send. Level-driven, not edge-
    * driven: the tick asks of the state it sees, not of the transition it missed.
    */
-  result.revivedStranded = (await rearmStrandedIntents(20)).length;
+  result.revivedStranded = (await budget.step('reopen-no-shows', () => rearmStrandedIntents(20))).length;
 
   /*
    * And a Factory bin still stranded past the re-arm ceiling is resolved by why
@@ -491,132 +744,146 @@ export async function dispatchTick(
    * campaign blocked as NO_ELIGIBLE_REVIEWER; anything else is renewed once a
    * day so the router can place it on a surface that is healthy now.
    */
-  try {
-    const { resolveStrandedFactoryBins } = await import('../factory/stranded.ts');
-    result.resolvedStranded = (await resolveStrandedFactoryBins()).filter((r) => r.action !== 'WAITING_RENEWAL').length;
-  } catch {
-    /* retried on the next tick */
-  }
-
   /*
-   * And a surface that has stopped answering stops being chosen.
-   *
-   * `shouldQuarantine` has stated this fleet's rule since Step 11 — repeated
-   * no-shows take a surface out of routing, because a session that starts and
-   * never arrives is a permission or connector fault that will repeat for ever
-   * at one activation each — and its only caller in the repository was
-   * `fleet scale-advice`, which prints a line. **A mechanism nothing calls is
-   * not a mechanism**, and no surface has ever been quarantined for not
-   * answering.
-   *
-   * Wiring it up as it stood would not have helped, and that is the half only a
-   * pool shows: its input was `fleet_routines.consecutive_no_shows`, which an
-   * arrival clears for every Routine bound to the same worker. A Factory pool
-   * is exactly that arrangement, so one dead account's counter is reset by its
-   * healthy siblings and it is fired at for ever. `unansweredFiresByRoutine`
-   * is the per-surface fact instead, derived from the ledger rows the reopen
-   * above has just written.
-   *
-   * Only no-shows are decided here. A fire the provider *refused* for a reason
-   * that is not a rate limit is quarantined immediately, at the fire, further
-   * down this function — so `consecutiveFailures` is deliberately passed as
-   * zero rather than re-deciding a question that branch has already answered.
-   *
-   * The answering transition is `fleet set-state`, and it is reachable without
-   * touching the database — §24's rule that an escalation needs one.
+   * Fleet health on the tick: stranded Factory bins, no-show quarantine, connector lifecycle, arrival identity and
+   * recovery probes. One budgeted phase, so a statement here that never answers is named rather than anonymous.
    */
-  const newestNoShow =
-    (
-      await getDb().get<{ newest: string | null }>(
-        "SELECT MAX(at) AS newest FROM bin_events WHERE event_type = 'DISPATCH_NO_SHOW'",
-      )
-    )?.newest ?? '';
-  const unansweredDue =
-    !unansweredMark ||
-    unansweredMark.newest !== newestNoShow ||
-    Date.now() - unansweredMark.at >= UNANSWERED_BACKSTOP_MS;
-  const unanswered = unansweredDue ? await unansweredFiresByRoutine() : new Map<string, number>();
-  if (unansweredDue) unansweredMark = { newest: newestNoShow, at: Date.now() };
-  for (const [routineId, count] of unanswered) {
-    const verdict = shouldQuarantine({ consecutiveNoShows: count, consecutiveFailures: 0 });
-    if (!verdict.quarantine) continue;
-    const routine = await getRoutine(routineId);
-    // Guarded on the state that was read, so two ticks produce one move and the
-    // loser is an ordinary outcome rather than an error.
-    if (!routine || routine.state !== 'ENABLED') continue;
-    const moved = await setRoutineState({
-      routineId,
-      from: 'ENABLED',
-      to: 'QUARANTINED',
-      reason: verdict.reason,
-    });
-    if (moved) result.quarantinedForNoShow.push(routineId);
-  }
-
-  /*
-   * The connector lifecycle, on the same tick: attribute OAuth clients and
-   * Routines to their logical connectors from recorded evidence, and put back a
-   * surface whose no-show quarantine was its connector's and whose connector has
-   * since been re-authorized. Both are derivations over rows, so they reach the
-   * connectors that existed before this code did; neither may stop a dispatch.
-   */
-  if (Date.now() - lastConnectorReconcile > CONNECTOR_RECONCILE_EVERY_MS) {
-    lastConnectorReconcile = Date.now();
+  await budget.step('fleet-health', async (signal) => {
     try {
-      await reconcileConnectorBindings();
-      const { clearStaleConnectorBindings } = await import('../fleet/connectorBinding.ts');
-      await clearStaleConnectorBindings();
+      const { resolveStrandedFactoryBins } = await import('../factory/stranded.ts');
+      result.resolvedStranded = (await resolveStrandedFactoryBins()).filter((r) => r.action !== 'WAITING_RENEWAL').length;
+    } catch {
+      /* retried on the next tick */
+    }
+    // Each sub-pass below is a checkpoint: a tick nobody is waiting for any more stops here, not at the end.
+    if (signal.aborted) return;
+
+    /*
+     * And a surface that has stopped answering stops being chosen.
+     *
+     * `shouldQuarantine` has stated this fleet's rule since Step 11 — repeated
+     * no-shows take a surface out of routing, because a session that starts and
+     * never arrives is a permission or connector fault that will repeat for ever
+     * at one activation each — and its only caller in the repository was
+     * `fleet scale-advice`, which prints a line. **A mechanism nothing calls is
+     * not a mechanism**, and no surface has ever been quarantined for not
+     * answering.
+     *
+     * Wiring it up as it stood would not have helped, and that is the half only a
+     * pool shows: its input was `fleet_routines.consecutive_no_shows`, which an
+     * arrival clears for every Routine bound to the same worker. A Factory pool
+     * is exactly that arrangement, so one dead account's counter is reset by its
+     * healthy siblings and it is fired at for ever. `unansweredFiresByRoutine`
+     * is the per-surface fact instead, derived from the ledger rows the reopen
+     * above has just written.
+     *
+     * Only no-shows are decided here. A fire the provider *refused* for a reason
+     * that is not a rate limit is quarantined immediately, at the fire, further
+     * down this function — so `consecutiveFailures` is deliberately passed as
+     * zero rather than re-deciding a question that branch has already answered.
+     *
+     * The answering transition is `fleet set-state`, and it is reachable without
+     * touching the database — §24's rule that an escalation needs one.
+     */
+    const newestNoShow =
+      (
+        await getDb().get<{ newest: string | null }>(
+          "SELECT MAX(at) AS newest FROM bin_events WHERE event_type = 'DISPATCH_NO_SHOW'",
+        )
+      )?.newest ?? '';
+    const unansweredDue =
+      !unansweredMark ||
+      unansweredMark.newest !== newestNoShow ||
+      Date.now() - unansweredMark.at >= UNANSWERED_BACKSTOP_MS;
+    const unanswered = unansweredDue ? await unansweredFiresByRoutine() : new Map<string, number>();
+    if (unansweredDue) unansweredMark = { newest: newestNoShow, at: Date.now() };
+    for (const [routineId, count] of unanswered) {
+      if (signal.aborted) return;
+      const verdict = shouldQuarantine({ consecutiveNoShows: count, consecutiveFailures: 0 });
+      if (!verdict.quarantine) continue;
+      const routine = await getRoutine(routineId);
+      // Guarded on the state that was read, so two ticks produce one move and the
+      // loser is an ordinary outcome rather than an error.
+      if (!routine || routine.state !== 'ENABLED') continue;
+      const moved = await setRoutineState({
+        routineId,
+        from: 'ENABLED',
+        to: 'QUARANTINED',
+        reason: verdict.reason,
+      });
+      if (moved) result.quarantinedForNoShow.push(routineId);
+    }
+    if (signal.aborted) return;
+
+    /*
+     * The connector lifecycle, on the same tick: attribute OAuth clients and
+     * Routines to their logical connectors from recorded evidence, and put back a
+     * surface whose no-show quarantine was its connector's and whose connector has
+     * since been re-authorized. Both are derivations over rows, so they reach the
+     * connectors that existed before this code did; neither may stop a dispatch.
+     */
+    if (Date.now() - lastConnectorReconcile > CONNECTOR_RECONCILE_EVERY_MS) {
+      lastConnectorReconcile = Date.now();
+      try {
+        await reconcileConnectorBindings();
+        const { clearStaleConnectorBindings } = await import('../fleet/connectorBinding.ts');
+        await clearStaleConnectorBindings();
+      } catch {
+        // Evidence, not a precondition. The next pass retries it.
+      }
+    }
+    if (signal.aborted) return;
+    try {
+      result.recoveredAfterReauth = await recoverReauthorizedSurfaces();
+    } catch {
+      result.recoveredAfterReauth = [];
+    }
+    if (signal.aborted) return;
+    /*
+     * Who actually arrived (`services/fleet/arrivalIdentity.ts`): a Routine whose
+     * fired session authenticated as another worker is stopped at the first one,
+     * and comes back by itself once an operator has registered it for the worker
+     * it was proven to run as. Evidence and derivations; neither may stop a
+     * dispatch.
+     */
+    try {
+      const { adoptSwitchedIdentities, quarantineWrongWorkerSurfaces, recoverRebindedSurfaces } = await import(
+        '../fleet/arrivalIdentity.ts'
+      );
+      result.adoptedIdentities = (await adoptSwitchedIdentities()).filter((d) => d.adopted).map((d) => d.routineId);
+      result.quarantinedForWrongWorker = await quarantineWrongWorkerSurfaces();
+      result.recoveredAfterRebind = await recoverRebindedSurfaces();
+    } catch {
+      // The next pass retries it.
+    }
+    if (signal.aborted) return;
+    /*
+     * Recovery probes (`services/fleet/recoveryProbe.ts`): settle any whose
+     * session has arrived or whose window has closed. A probe that proves a
+     * healthy connector lifts the quarantine Brain derived; one that proves
+     * nothing attaches nothing and charges nothing. Cheap when none is live.
+     */
+    try {
+      const { settleRecoveryProbes } = await import('../fleet/recoveryProbe.ts');
+      await settleRecoveryProbes();
     } catch {
       // Evidence, not a precondition. The next pass retries it.
     }
-  }
-  try {
-    result.recoveredAfterReauth = await recoverReauthorizedSurfaces();
-  } catch {
-    result.recoveredAfterReauth = [];
-  }
-  /*
-   * Who actually arrived (`services/fleet/arrivalIdentity.ts`): a Routine whose
-   * fired session authenticated as another worker is stopped at the first one,
-   * and comes back by itself once an operator has registered it for the worker
-   * it was proven to run as. Evidence and derivations; neither may stop a
-   * dispatch.
-   */
-  try {
-    const { adoptSwitchedIdentities, quarantineWrongWorkerSurfaces, recoverRebindedSurfaces } = await import(
-      '../fleet/arrivalIdentity.ts'
-    );
-    result.adoptedIdentities = (await adoptSwitchedIdentities()).filter((d) => d.adopted).map((d) => d.routineId);
-    result.quarantinedForWrongWorker = await quarantineWrongWorkerSurfaces();
-    result.recoveredAfterRebind = await recoverRebindedSurfaces();
-  } catch {
-    // The next pass retries it.
-  }
-  /*
-   * Recovery probes (`services/fleet/recoveryProbe.ts`): settle any whose
-   * session has arrived or whose window has closed. A probe that proves a
-   * healthy connector lifts the quarantine Brain derived; one that proves
-   * nothing attaches nothing and charges nothing. Cheap when none is live.
-   */
-  try {
-    const { settleRecoveryProbes } = await import('../fleet/recoveryProbe.ts');
-    await settleRecoveryProbes();
-  } catch {
-    // Evidence, not a precondition. The next pass retries it.
-  }
-  /*
-   * And a quarantine Brain derived is asked about again by itself, on a
-   * bounded backoff, one probe in the Brain at a time — so a surface that went
-   * quiet for a reason that has since cleared (a Claude-side outage, a usage
-   * limit, a connector the owner already fixed) comes back without anybody
-   * remembering to probe it. `services/fleet/autoRecovery.ts`.
-   */
-  try {
-    const { autoProbeQuarantinedSurfaces } = await import('../fleet/autoRecovery.ts');
-    result.autoProbe = await autoProbeQuarantinedSurfaces();
-  } catch {
-    result.autoProbe = null;
-  }
+    if (signal.aborted) return;
+    /*
+     * And a quarantine Brain derived is asked about again by itself, on a
+     * bounded backoff, one probe in the Brain at a time — so a surface that went
+     * quiet for a reason that has since cleared (a Claude-side outage, a usage
+     * limit, a connector the owner already fixed) comes back without anybody
+     * remembering to probe it. `services/fleet/autoRecovery.ts`.
+     */
+    try {
+      const { autoProbeQuarantinedSurfaces } = await import('../fleet/autoRecovery.ts');
+      result.autoProbe = await autoProbeQuarantinedSurfaces();
+    } catch {
+      result.autoProbe = null;
+    }
+  });
 
   // Ensure intent for everything a worker could be given — which is not the
   // same set as "READY". A bin whose worker died is claimable the moment its
@@ -627,10 +894,13 @@ export async function dispatchTick(
   // advances the generation supersedes this one through the ordinary path.
   // Bins out of attempts are excluded by the same query, because firing at a
   // bin no worker is allowed to take burns an activation for nothing.
-  for (const bin of await listDispatchableBinHeads(200, { onlyWithoutIntent: true })) {
-    if (options.projectIds && !options.projectIds.includes(bin.projectId)) continue;
-    if (await ensureDispatchIntent(bin)) result.intentsCreated += 1;
-  }
+  await budget.step('ensure-intents', async (signal) => {
+    for (const bin of await listDispatchableBinHeads(200, { onlyWithoutIntent: true })) {
+      if (signal.aborted) return;
+      if (options.projectIds && !options.projectIds.includes(bin.projectId)) continue;
+      if (await ensureDispatchIntent(bin)) result.intentsCreated += 1;
+    }
+  });
 
   // Nothing configured is a normal state, not an error: a deployment without a
   // trigger still runs, still accepts workers that arrive by other means, and
@@ -669,7 +939,11 @@ export async function dispatchTick(
   const config = fireConfig();
 
   for (let sent = 0; sent < burst; sent += 1) {
-    const intent = await claimDispatchIntent();
+    /*
+     * The budget is checked before an intent is claimed, never between a claim and its fire: an intent this tick has
+     * not claimed is still PENDING for the next one, and a claimed one is carried to its outcome.
+     */
+    const intent = await budget.step('burst', () => claimDispatchIntent());
     if (!intent) break;
 
     // Re-read the bin between claiming the intent and firing. The supersede
@@ -1195,6 +1469,23 @@ let stuckRecordedFor = 0;
 /** The tick that holds `running`, and whether it has settled (an abandoned tick settling late must not clear another's flag). */
 let current: Promise<unknown> | null = null;
 let currentSettled = true;
+/** The budget of the tick holding the loop: aborted at its deadline, or when the supervisor abandons it. */
+let currentBudget: AbortController | null = null;
+
+/** One tick's budget: an `AbortController` whose deadline timer is released when the tick settles. */
+function startTickBudget(budgetMs: number): { controller: AbortController; release: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1, budgetMs));
+  timer.unref?.();
+  currentBudget = controller;
+  return {
+    controller,
+    release: () => {
+      clearTimeout(timer);
+      if (currentBudget === controller) currentBudget = null;
+    },
+  };
+}
 
 /**
  * How long one tick may hold the loop before its stall is recorded, and before the loop stops waiting for it (§129).
@@ -1219,17 +1510,30 @@ function noteStuckTick(): void {
     void recordBinEvent({
       eventType: 'DISPATCH_TICK_STUCK',
       outcome: 'STALLED',
-      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled`,
+      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled; it is in phase ${currentPhase}`,
     }).catch(() => undefined);
-    reportTickDefect('dispatch_tick_stuck', `A dispatch tick has held the loop ${Math.round(held / 60_000)} min without settling.`);
+    reportTickDefect(
+      'dispatch_tick_stuck',
+      `A dispatch tick has held the loop ${Math.round(held / 60_000)} min without settling, in phase ${currentPhase}.`,
+    );
   }
   if (held >= DISPATCH_TICK_ABANDON_MS) {
     void recordBinEvent({
       eventType: 'DISPATCH_TICK_ABANDONED',
       outcome: 'ABANDONED',
-      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min; the next tick starts`,
+      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min in phase ${currentPhase}; the next tick starts`,
     }).catch(() => undefined);
-    reportTickDefect('dispatch_tick_abandoned', `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned.`);
+    reportTickDefect(
+      'dispatch_tick_abandoned',
+      `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling, in phase ${currentPhase}, and was abandoned.`,
+    );
+    // Abandoning is cancelling where the tick can be cancelled: its budget is aborted, so any phase it reaches if it
+    // ever wakes refuses to start, and the work it handed the signal stops at its next checkpoint. What is still
+    // running is not forgotten: the phase the tick was waiting on is detached by the abort, and it and any overrun
+    // housekeeping pass stay detached until their own work settles, so the next tick never starts one beside itself.
+    currentBudget?.abort();
+    currentBudget = null;
+    currentPhase = 'idle';
     running = false;
   }
 }
@@ -1291,7 +1595,10 @@ function settle(tick: Promise<unknown>): void {
  * dispatcher is a background convenience, not a reason for the Brain to stay
  * alive.
  */
-export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
+export function startDispatcher(
+  intervalMs = DISPATCH_TICK_MS,
+  bounds: { budgetMs?: number; housekeepingPassMs?: number } = {},
+): void {
   if (timer) return;
   timer = setInterval(() => {
     // The next boot reads liveness even if a dispatch pass did not finish. Adapter metrics count writes that fail.
@@ -1302,17 +1609,25 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
     runningSince = Date.now();
     currentSettled = false;
     let failed = false;
-    const tick: Promise<unknown> = withActivity('dispatch:tick', () => dispatchTick())
+    let spentIn: DispatchTickPhase | undefined;
+    const budget = startTickBudget(bounds.budgetMs ?? DISPATCH_TICK_BUDGET_MS);
+    const signal = budget.controller.signal;
+    const tick: Promise<unknown> = withActivity('dispatch:tick', () => dispatchTick({ signal, housekeepingPassMs: bounds.housekeepingPassMs }))
+      .then((result) => {
+        spentIn = result.budgetSpentIn;
+      })
       .catch(async (error: unknown) => {
         failed = true;
         const reason = error instanceof Error ? error.message : String(error);
-        reportTickDefect('dispatch_tick_failed', `A dispatch tick threw: ${reason.slice(0, 400)}`);
+        reportTickDefect('dispatch_tick_failed', `A dispatch tick threw in phase ${currentPhase}: ${reason.slice(0, 400)}`);
         await recordBinEvent({ eventType: 'DISPATCH_TICK_FAILED', outcome: 'ERROR', reason });
       })
       .finally(() => {
         running = false;
-        // Only the tick holding the loop speaks for it: an abandoned tick that wakes late proves nothing.
-        if (!failed && tick === current) resolveTickDefects();
+        budget.release();
+        // Only the tick holding the loop speaks for it: an abandoned tick that wakes late proves nothing, and a tick that
+        // spent its budget settled by giving up, which is the stall itself rather than its clearing.
+        if (!failed && spentIn === undefined && tick === current) resolveTickDefects();
         settle(tick);
         // Supervision reads the database, so it runs when a tick settles, never beside a hung one (§129; 2026-12-02:
         // the coordinator's report-due check stacked statements behind a stuck tick and dispatchTickStuck saw them).
@@ -1352,12 +1667,14 @@ export async function dispatchTickIfIdle(options: Parameters<typeof dispatchTick
   running = true;
   runningSince = Date.now();
   currentSettled = false;
-  const tick = dispatchTick(options);
+  const budget = startTickBudget(DISPATCH_TICK_BUDGET_MS);
+  const tick = dispatchTick({ ...options, signal: options?.signal ?? budget.controller.signal });
   current = tick;
   try {
     await tick;
     return true;
   } finally {
+    budget.release();
     settle(tick);
   }
 }
