@@ -107,6 +107,9 @@ describe('the release checks the plans it released', () => {
     expect(run).toMatch(/nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 sh \/app\/scripts\/goals\.sh \$args > \$log/);
     expect(run).toContain('deadline=$(( $(date +%s) + 27 * 60 ))');
     expect(run).toMatch(/timeout 90 flyctl ssh console --app "\$app" --machine "\$machine" -C "cat \$log"/);
+    expect(run).toContain('GOALS READ LAUNCH: run=%s attempt=%s machine=%s');
+    expect(run).toContain('polls_failed=$(( polls_failed + 1 ))');
+    expect(run).toContain('GOALS READ POLLS: ok=%s failed=%s');
     expect(run).toContain("grep -q '^GOALS: ' goals.txt && break");
     expect(run).toContain('ended=124');
     // The listing after a plan describes the read: its failure is a line, never the verdict (check 45300351663).

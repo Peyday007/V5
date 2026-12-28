@@ -285,19 +285,26 @@ jobs:
               echo "GOALS: FAILED the read could not be started on the machine" | tee goals.txt
               ended=1
             else
+              printf 'GOALS READ LAUNCH: run=%s attempt=%s machine=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$machine"
               deadline=$(( $(date +%s) + 27 * 60 ))
               shown=0
               ended=0
+              polls_ok=0
+              polls_failed=0
               while :; do
                 if timeout 90 flyctl ssh console --app "$app" --machine "$machine" -C "cat $log" > snapshot.txt 2>/dev/null; then
+                  polls_ok=$(( polls_ok + 1 ))
                   tr -d '\r' < snapshot.txt > goals.txt
                   total=$(wc -l < goals.txt)
                   if [ "$total" -gt "$shown" ]; then tail -n "+$((shown + 1))" goals.txt; shown=$total; fi
                   grep -q '^GOALS: ' goals.txt && break
+                else
+                  polls_failed=$(( polls_failed + 1 ))
                 fi
                 if [ "$(date +%s)" -ge "$deadline" ]; then ended=124; break; fi
                 sleep 20
               done
+              printf 'GOALS READ POLLS: ok=%s failed=%s\n' "$polls_ok" "$polls_failed"
             fi
           fi
           set -e
