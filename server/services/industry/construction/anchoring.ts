@@ -83,15 +83,27 @@ export interface SubjectCheck {
 }
 
 export interface AnchoringReport {
-  ok: boolean;
+  /** null is UNKNOWN: not every row could be read (the pool stayed saturated) and no violation was found in what was. */
+  ok: boolean | null;
   detail: string;
   projects: number;
+  /**
+   * Whether every project's rows were read. `live`, `ranked`, `scored` and
+   * `discriminating` count a complete reading only: when it is not complete
+   * they are 0, because no field-wide demonstration exists, and what was judged
+   * before reads stopped is in `judged`. The probe's verdict (`anchoringVerdict`)
+   * reads "nothing demonstrated" as UNKNOWN, so a partial reading can never
+   * become a FAIL by counting the projects it did manage to read.
+   */
+  complete: boolean;
   live: number;
   ranked: number;
   /** Ranked subjects scored above zero by their evidence. */
   scored: number;
   /** Projects whose order the evidence decides (two or more distinct scores); a pass needs at least one. */
   discriminating: number;
+  /** What was judged on rows, complete or not: equal to the counts above when `complete`. */
+  judged: { projects: number; live: number; ranked: number; scored: number; discriminating: number };
   /** Live subjects a person seeded, and those Brain discovered: both are ranked by the same criteria. */
   seeded: number;
   discovered: number;
@@ -231,6 +243,122 @@ async function sourcesUnder(root: string, dir: string, self: string): Promise<Ar
   return out;
 }
 
+/** The repository reads the probe reader makes; a test may substitute them. */
+export interface RowReads {
+  listProjects: () => Promise<Array<{ id: string }>>;
+  listNodes: (projectId: string) => Promise<IndustryNode[]>;
+  listConstraintsForProject: (projectId: string) => Promise<OpportunityConstraint[]>;
+  listProjectConstructionFacts: (projectId: string) => Promise<Fact[]>;
+}
+
+/**
+ * How long the reader waits out database pressure before it says UNKNOWN.
+ *
+ * Episode 1 of this repair gave up after `withPoolRetry`'s three attempts —
+ * about 40 s — and a saturation episode on production lasts longer than that:
+ * the pressure reading itself (§63) does not leave SHEDDING until five
+ * continuous healthy minutes. A reader with less patience than the episode it
+ * meets reports UNKNOWN every time it runs during one, so the probe could pass
+ * only in the gaps. The reader now waits the episode out — without queueing a
+ * checkout while the process reads SHEDDING, and resuming at the project it
+ * stopped on rather than starting again — for up to `budgetMs` in all.
+ */
+export interface PressurePatience {
+  /** Total time, across the whole reading, the reader may spend waiting on pressure. */
+  budgetMs: number;
+  /** The pause between looks at the pressure reading or between failed checkouts. */
+  pauseMs: number;
+  /** Whether the process currently reads SHEDDING; production asks `databasePressure()` (no database touched). */
+  shedding?: () => Promise<boolean> | boolean;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/** Past the pressure reading's own recovery window (5 min) plus the episode before it, measured from 2026-11-30's saturations. */
+export const DEFAULT_PRESSURE_PATIENCE: PressurePatience = { budgetMs: 15 * 60_000, pauseMs: 15_000 };
+
+export interface RowReadOptions {
+  reads?: Partial<RowReads>;
+  /** How a read is retried while the pool is saturated; production uses the operator's `withPoolRetry`. */
+  retry?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** How long to wait out a saturation episode around those retries; `DEFAULT_PRESSURE_PATIENCE` unless a test substitutes one. */
+  patience?: Partial<PressurePatience>;
+  /** The ranker judged on each project's rows; production's `rankSubjectMarkets` unless a test substitutes one. */
+  rank?: SubjectRanker;
+}
+
+const DEFAULT_READS: RowReads = {
+  listProjects: () => listProjects(),
+  listNodes: (projectId) => listNodes(projectId),
+  listConstraintsForProject: (projectId) => listConstraintsForProject(projectId),
+  listProjectConstructionFacts: (projectId) => listProjectConstructionFacts(projectId) as Promise<Fact[]>,
+};
+
+async function defaultRetry<T>(work: () => Promise<T>): Promise<T> {
+  const { withPoolRetry } = await import('../../operator/snapshot.ts');
+  return withPoolRetry(work);
+}
+
+async function processSheds(): Promise<boolean> {
+  const { databasePressure } = await import('../../../db/pressure.ts');
+  return databasePressure().state === 'SHEDDING';
+}
+
+/** The pressure the reader waited out, for the report. */
+interface PressureWait {
+  waitedMs: number;
+  pauses: number;
+}
+
+/**
+ * `retry(work)`, but a saturation episode longer than the retries is waited
+ * out rather than reported: while the process reads SHEDDING no checkout is
+ * queued at all (one more caller in the queue is part of the pressure), and a
+ * read that still fails on pressure is tried again after a pause — until the
+ * reading's shared budget is spent, when the last pressure error is thrown for
+ * the caller to report as UNKNOWN. Any other error is thrown at once.
+ */
+async function patiently<T>(
+  work: () => Promise<T>,
+  retry: <U>(w: () => Promise<U>) => Promise<U>,
+  patience: Required<PressurePatience>,
+  startedAt: number,
+  wait: PressureWait,
+): Promise<T> {
+  const { classifyInfraFailure } = await import('../../../db/infra.ts');
+  const spent = () => patience.now() - startedAt >= patience.budgetMs;
+  const pause = async () => {
+    const before = patience.now();
+    await patience.sleep(patience.pauseMs);
+    wait.waitedMs += patience.now() - before;
+    wait.pauses += 1;
+  };
+  for (;;) {
+    while (!spent() && (await patience.shedding())) await pause();
+    try {
+      return await retry(work);
+    } catch (err) {
+      if (!classifyInfraFailure(err) || spent()) throw err;
+      await pause();
+    }
+  }
+}
+
+/**
+ * A read that still failed on database pressure after its retries is not
+ * evidence the requirement fails (invariant 26), nor evidence against a failure
+ * already demonstrated: it names what went unread so the caller can stop reading
+ * rows while keeping every violation it has. Any other error returns null so the
+ * caller rethrows it.
+ */
+async function pressureNote(err: unknown): Promise<string | null> {
+  const { classifyInfraFailure } = await import('../../../db/infra.ts');
+  const kind = classifyInfraFailure(err);
+  if (!kind) return null;
+  const message = err instanceof Error ? err.message : String(err);
+  return `rows unreadable under database pressure (${kind}): ${message}`;
+}
+
 /**
  * Reads every project's live industry map through the existing repositories
  * and reports whether META-18-1 holds on it. Writes nothing. Holds only when
@@ -238,8 +366,28 @@ async function sourcesUnder(root: string, dir: string, self: string): Promise<Ar
  * the order is label-invariant, seed origin confers no advantage, every place
  * rests on the stated criteria, and no category whitelist exists in source.
  */
-export async function noAnchoringHoldsOnRows(): Promise<AnchoringReport> {
-  const projects = await listProjects();
+export async function noAnchoringHoldsOnRows(options: RowReadOptions = {}): Promise<AnchoringReport> {
+  const reads = { ...DEFAULT_READS, ...(options.reads ?? {}) };
+  const retry = options.retry ?? defaultRetry;
+  const patience: Required<PressurePatience> = {
+    shedding: processSheds,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now(),
+    ...DEFAULT_PRESSURE_PATIENCE,
+    ...(options.patience ?? {}),
+  } as Required<PressurePatience>;
+  const startedAt = patience.now();
+  const wait: PressureWait = { waitedMs: 0, pauses: 0 };
+  const read = <T>(work: () => Promise<T>) => patiently(work, retry, patience, startedAt, wait);
+  let projects: Array<{ id: string }> = [];
+  // Set when rows stopped being readable: what was judged before stays judged.
+  let unread: string | null = null;
+  try {
+    projects = await read(() => reads.listProjects());
+  } catch (err) {
+    unread = await pressureNote(err);
+    if (!unread) throw err;
+  }
   const violations: AnchoringViolation[] = [];
   let live = 0;
   let ranked = 0;
@@ -248,15 +396,33 @@ export async function noAnchoringHoldsOnRows(): Promise<AnchoringReport> {
   let seeded = 0;
   let discovered = 0;
   const score = await defaultScorer();
+  let judgedProjects = 0;
   for (const p of projects) {
-    const [nodes, constraints, recorded] = await Promise.all([listNodes(p.id), listConstraintsForProject(p.id), listProjectConstructionFacts(p.id)]);
+    if (unread) break;
+    // One read at a time, so this reader never holds more than one pool
+    // connection; a saturated pool is retried by the existing owner (§61, §63).
+    // Each read is retried on its own, so a timeout on one never repeats a read
+    // that already succeeded and adds no load to a pool that is already full.
+    let nodes: IndustryNode[];
+    let constraints: OpportunityConstraint[];
+    let recorded: Fact[];
+    try {
+      nodes = await read(() => reads.listNodes(p.id));
+      constraints = await read(() => reads.listConstraintsForProject(p.id));
+      recorded = await read(() => reads.listProjectConstructionFacts(p.id));
+    } catch (err) {
+      unread = await pressureNote(err);
+      if (!unread) throw err;
+      break;
+    }
     for (const n of nodes) if (!n.retiredAt) { if (n.origin === 'SEED') seeded += 1; else discovered += 1; }
-    const check = await checkSubjects(p.id, nodes, constraints, { score, recorded });
+    const check = await checkSubjects(p.id, nodes, constraints, { score, recorded, rank: options.rank });
     live += check.live;
     ranked += check.ranked;
     scored += check.scored;
     if (check.discriminating) discriminating += 1;
     violations.push(...check.violations);
+    judgedProjects += 1;
   }
 
   const self = new URL(import.meta.url).pathname;
@@ -276,17 +442,28 @@ export async function noAnchoringHoldsOnRows(): Promise<AnchoringReport> {
   const counts: Partial<Record<AnchoringViolationKind, number>> = {};
   for (const v of violations) counts[v.kind] = (counts[v.kind] ?? 0) + 1;
   // A pass must demonstrate something: an order the evidence decides somewhere, not only row order.
-  const ok = live > 0 && discriminating > 0 && violations.length === 0 && scanError === null;
+  // A demonstrated violation is a failure whatever went unread; with none found,
+  // unread rows leave the requirement UNKNOWN rather than holding (invariant 26).
+  const ok = violations.length > 0 ? false : unread ? null : live > 0 && discriminating > 0 && scanError === null;
   const detail =
+    (unread ? `${unread}; ${judgedProjects} of ${projects.length} project(s) judged before reads stopped${judgedProjects === 0 ? ' (nothing was judged on rows)' : ''}, after waiting out pressure for ${Math.round(wait.waitedMs / 1000)}s of a ${Math.round(patience.budgetMs / 1000)}s budget; ` : '') +
+    (!unread && wait.pauses > 0 ? `read after waiting out database pressure for ${Math.round(wait.waitedMs / 1000)}s (${wait.pauses} pause(s)); ` : '') +
     `${ranked} of ${live} live subject(s) ranked across ${projects.length} project(s) (${seeded} seeded, ${discovered} discovered); ` +
     `${scored} scored above zero, ${discriminating} project(s) whose order the evidence decides; ` +
     `criteria: ${criteria.join(', ')}; ` +
     (scanError ? `source scan failed: ${scanError}; ` : `${files.length} industry source file(s) scanned, ${whitelists.length} category whitelist(s); `) +
     (violations.length === 0 ? 'order label-invariant and origin-neutral' : `violations: ${Object.entries(counts).map(([k, n]) => `${k}=${n}`).join(', ')} — ${violations.slice(0, 5).map((v) => v.detail).join('; ')}`) +
-    (live === 0
+    (unread
+      ? '; incomplete reading: nothing is demonstrated field-wide until every project is read'
+      : live === 0
       ? '; no live subject to demonstrate on'
       : discriminating === 0
         ? '; vacuous: no project has two subjects its evidence scores differently, so the order is row order and the invariance demonstrates nothing'
         : '');
-  return { ok, detail, projects: projects.length, live, ranked, scored, discriminating, seeded, discovered, criteria, filesScanned: files.length, whitelists, violations };
+  const judged = { projects: judgedProjects, live, ranked, scored, discriminating };
+  // An incomplete reading demonstrates nothing field-wide: its counts are 0, so
+  // every reader of the report, the probe's verdict included, sees UNKNOWN and
+  // never a FAIL made of the projects that happened to be read (invariant 26).
+  const shown = unread ? { live: 0, ranked: 0, scored: 0, discriminating: 0 } : { live, ranked, scored, discriminating };
+  return { ok, detail, projects: projects.length, complete: !unread, ...shown, judged, seeded, discovered, criteria, filesScanned: files.length, whitelists, violations };
 }
