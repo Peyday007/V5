@@ -1,0 +1,30 @@
+{
+  "record": "G3-ADAPT-03n",
+  "parent": "094b7816adf9dd6005759787c7b416e8039bab20",
+  "prior_checkpoint_blob": "acadb74652b0f2a860de90319a29c5402cfae4e1",
+  "v5_serving": "124bbaec940a588f80d72453db2145588361f5eb",
+  "source_blobs": {
+    "server/repos/cashLedger.ts": ["5f1af0fef7ab3faed80de97c0dd622ecf37e1fbf", "1d2886a0dea06f1090c94b9a00dc0c44fb9c5337"],
+    "server/services/goals/target.ts": ["286db8c019bc391bc33cfc48dc20f87981f25433", "7e031540afb5687cfa5621facc8ae7a9fa520348"],
+    "server/services/goals/plan.ts": ["b8097197530059b34d317ee859890a225fd9682a", "420484808d25fcabef661d5cc3cc7be93ebcbc6b"],
+    "tests/goal3TargetAsOf.test.ts": ["db3aa6978ac35226d5d2e533c20d7b6773ef9024", "c4adea2513b55ac94736f81c654b71f689e86e7a"]
+  },
+  "actual_receipts": {
+    "neighbor": {"run":52382979516,"job":162027982373,"conclusion":"failure","result":"SSH remote command exited without exit status or exit signal; no fresh campaign counts","log_sha256":"eae4a6931886e15f0eaa8afb8fd5dae1d608786bcf039662976cd9f4e7ad39ce"},
+    "expansion": {"run":52294979288,"job":161727485685,"conclusion":"success","result":"grant-prospects, bid-digest, access-audit all 0 sends/replies/bounces/opt-outs, status 0, unexposed","log_sha256":"5842102404c9e97911bf7b485a9f0882b8df614aa8ec2091828feb78f8684a5f"},
+    "prior_neighbor_immutable":"1294 sends, 19 bounces, 13 replies, 448 listed campaign leads, not paid or unique cohort evidence"
+  },
+  "controlled_test": {
+    "before": "15/19 pass; 4 fail",
+    "after": "19/19 pass",
+    "red_sha256":"c2e7feb844b0cf6d00e1a5a871b6ef7c94f054187974660120712c415daaa90a",
+    "green_sha256":"beb416c7c038d69626f2bf7f8b0dea7ef4379528444d68e53c3fce18232711c5",
+    "sql_before":"5 ACHIEVED, 2 MISSED; 7 rows for controlled repeated/conflicting outcomes",
+    "sql_after":"3 ACHIEVED, 1 MISSED; 4 nonconflicting unique reading outcomes",
+    "sql_red_sha256":"2a7f846a085e0419c39d8d685a9931b44b8b476ea89b69608c8fdbe864516fc3",
+    "sql_green_sha256":"4e8e55c9dcdae585003bdb75d92a8c1fb87aca49e908468deca7f4519831859c",
+    "command":"vitest run tests/goal3TargetAsOf.test.ts --pool=forks --maxWorkers=1 --no-file-parallelism --cache=false; python docs/goal3/goal3_deadline_outcome_sql_replay.py /path/to/tree",
+    "four_changed_ts_syntax_diagnostics":0
+  },
+  "limitations":"Actual historical late/misclassified payment receipts unavailable. Controlled exact-source function and SQLite query replay, not a full native DB/typecheck or independent challenge. Conflicting immutable reading labels are held out of learning pending reconciliation; late-receipt correction is not a new outcome. Ordinary ongoing ledger retains later cash and liabilities; cross-reading goal attribution and reconciliation remain. No actual execution or spend."
+}

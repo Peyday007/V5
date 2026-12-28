@@ -429,6 +429,8 @@ export async function totalsByKind(input: {
    * have happened. An imported late receipt cannot backfill what Brain knew
    * at an earlier decision. Uses the ledger's ISO UTC timestamp convention. */
   asOf?: string;
+  /** Inclusive occurrence cutoff for a historical objective window, separately from receipt knowledge. */
+  occurredThrough?: string;
 }): Promise<Record<CashMoneyKind, number>> {
   const where = ['project_id = ?'];
   const params: SqlParam[] = [input.projectId];
@@ -440,10 +442,14 @@ export async function totalsByKind(input: {
     where.push('currency = ?');
     params.push(input.currency);
   }
+  if (input.occurredThrough !== undefined && input.asOf === undefined) {
+    throw new Error('An occurrence cutoff requires a valid knowledge timestamp boundary.');
+  }
   if (input.asOf !== undefined) {
     const asOf = canonicalMoneyOccurrence(input.asOf);
     const since = input.since === undefined ? null : canonicalMoneyOccurrence(input.since);
-    if (asOf === null || input.since !== undefined && since === null) {
+    const through = input.occurredThrough === undefined ? asOf : canonicalMoneyOccurrence(input.occurredThrough);
+    if (asOf === null || through === null || through > asOf || input.since !== undefined && since === null) {
       throw new Error('The goal money snapshot has an invalid occurrence timestamp boundary.');
     }
     // Historic append-only rows predate the canonical writer guard. A
@@ -469,7 +475,7 @@ export async function totalsByKind(input: {
         if (knownAt > asOf) continue; // it was not yet available to this decision
         const occurred = canonicalMoneyOccurrence(row.occurred_at);
         if (occurred === null) throw new Error('A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.');
-        if (occurred > asOf || since !== null && occurred < since) continue;
+        if (occurred > through || since !== null && occurred < since) continue;
         const kind = row.kind as CashMoneyKind;
         const rawAmount: unknown = row.amount_cents;
         const amount = typeof rawAmount === 'number' ? rawAmount

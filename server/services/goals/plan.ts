@@ -1649,8 +1649,9 @@ export async function measuredPlanChance(): Promise<PlanReading['measuredChance'
    * record is one of the ways a plan is accepted.
    */
   const rows = await getDb().all<{ kind: string }>(
-    `SELECT o.kind FROM goal_outcomes o JOIN goal_plan_readings r ON r.id = o.reading_id
-      WHERE r.verdict = 'RECOMMENDABLE' OR r.forecast LIKE ?`,
+    `SELECT MIN(o.kind) AS kind FROM goal_outcomes o JOIN goal_plan_readings r ON r.id = o.reading_id
+      WHERE r.verdict = 'RECOMMENDABLE' OR r.forecast LIKE ?
+      GROUP BY o.reading_id HAVING COUNT(DISTINCT o.kind) = 1`,
     ['%"verdict":"QUANTITATIVELY_CONSTRUCTED"%'],
   );
   if (rows.length < RECOMMENDATION_POLICY.minPlanOutcomes) return null;
@@ -6770,24 +6771,30 @@ export function openingsToPursue(reading: Pick<PlanReading, 'acceptance'>, chose
 export async function recordGoalOutcome(goalId: string, now: Date = new Date()): Promise<'ACHIEVED' | 'MISSED' | null> {
   const goal = await getWorkstream(goalId);
   if (!goal?.target) return null;
-  const target = await readTarget(goal, now);
+  const due = goal.dueAt ? Date.parse(goal.dueAt) : null;
+  if (!Number.isFinite(now.getTime()) || due !== null && !Number.isFinite(due)) return null;
+  // Goal-plan learning is about collecting in time. On a later receipt pass,
+  // attribute only occurrences inside the objective window, but retain the
+  // current knowledge cutoff. A delayed timely receipt can change the known
+  // result; cash actually occurring after the deadline cannot.
+  const occurrenceThrough = new Date(due === null ? now.getTime() : Math.min(now.getTime(), due)).toISOString();
+  const target = await readTarget(goal, now, { occurrenceThrough });
   // A deduction-only recurring reading is a spending/progress hold, not a
   // measured recurring outcome. A passed deadline does not resolve missing
   // attribution, and recording MISSED here would teach subsequent plans a
   // fabricated failure. The ordinary deadline/continuation gate stays in force.
   if (!target || target.recurringAttribution?.status === 'UNRESOLVED') return null;
-  const due = goal.dueAt ? Date.parse(goal.dueAt) : null;
-  const kind = target.achieved && (due === null || now.getTime() <= due) ? 'ACHIEVED' : due !== null && now.getTime() > due ? (target.achieved ? 'ACHIEVED' : 'MISSED') : null;
+  const kind = target.achieved ? 'ACHIEVED' : due !== null && now.getTime() > due ? 'MISSED' : null;
   if (!kind) return null;
   const reading = (await getDb().get<{ id: string }>(
     'SELECT id FROM goal_plan_readings WHERE workstream_id = ? AND created_at <= ? ORDER BY created_at DESC, id DESC LIMIT 1',
-    [goal.id, now.toISOString()],
+    [goal.id, occurrenceThrough],
   )) ?? null;
   if (!reading) return null;
   const result = await getDb().run(
     `INSERT INTO goal_outcomes (id, workstream_id, reading_id, kind, achieved_cents, target_cents, detail, observed_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reading_id, kind) DO NOTHING`,
-    [newId('gou'), goal.id, reading.id, kind, target.achievedCents, target.targetCents, JSON.stringify({ metric: target.metric, notCounted: target.notCounted }), now.toISOString()],
+    [newId('gou'), goal.id, reading.id, kind, target.achievedCents, target.targetCents, JSON.stringify({ metric: target.metric, notCounted: target.notCounted, occurrenceThrough, knowledgeAsOf: now.toISOString() }), now.toISOString()],
   );
   return (result.changes ?? 0) > 0 ? kind : null;
 }

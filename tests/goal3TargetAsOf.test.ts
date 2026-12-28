@@ -1,6 +1,6 @@
 /** Actual readTarget and totalsByKind functions transpiled verbatim;
  * controlled timeline / mocked IO. No actual market receipt or database. */
-import { expect,it } from 'vitest';
+import { expect,it,describe } from 'vitest';
 import fs from 'node:fs';
 import ts from 'typescript';
 const source=fs.readFileSync('server/services/goals/target.ts','utf8');
@@ -145,15 +145,15 @@ it('monthly credit is held before and after delayed receipt without widening sco
 const planSource=fs.readFileSync('server/services/goals/plan.ts','utf8');
 const outcomeSource=planSource.slice(planSource.indexOf('export async function recordGoalOutcome('),planSource.indexOf('/** The tick\'s pass:'));
 function outcomeHarness(h:ReturnType<typeof harness>,dueAt:string|null) {
- const inserts:any[]=[];let reads=0;
+ const inserts:any[]=[];const readingArgs:any[]=[];let reads=0;
  const goal={...h.goal,dueAt};
- const db={get:async()=>{reads++;return {id:'controlled-reading'};},run:async(sql:string,args:any[])=>{
+ const db={get:async(_sql:string,args:any[])=>{reads++;readingArgs.push(args);return {id:'controlled-reading'};},run:async(sql:string,args:any[])=>{
   if(!sql.includes('INSERT INTO goal_outcomes'))throw Error('unexpected write');
   if(inserts.some(r=>r[2]===args[2]&&r[3]===args[3]))return {changes:0};
   inserts.push(args);return {changes:1};
  }};
  const recordGoalOutcome=compile(outcomeSource,['getWorkstream','readTarget','getDb','newId'],[async()=>goal,h.readTarget,()=>db,()=> 'controlled-outcome'],'{recordGoalOutcome}').recordGoalOutcome;
- return {recordGoalOutcome,inserts,reads:()=>reads};
+ return {recordGoalOutcome,inserts,readingArgs,reads:()=>reads};
 }
 it('a held recurring attribution is neither an achieved nor a missed learned outcome after the deadline',async()=>{
  for(const metric of ['COLLECTED_CASH','SETTLED_CASH','CONTRIBUTION']){
@@ -181,4 +181,48 @@ it('ordinary completed and expired measured outcomes still record once; unresolv
  expect(await achieved.recordGoalOutcome('g',now)).toBeNull();expect(achieved.inserts).toHaveLength(1);expect(achieved.inserts[0][4]).toBe(1000);
  expect(await missed.recordGoalOutcome('g',now)).toBe('MISSED');expect(missed.inserts[0][4]).toBe(300);
  await expect(malformed.recordGoalOutcome('g',now)).rejects.toThrow(/occurrence timestamp/);expect(malformed.inserts).toEqual([]);
+});
+
+
+describe('goal outcome closes its occurrence window without freezing later receipt knowledge', () => {
+ const due='2026-12-24T23:00:00.000Z', now=new Date('2026-12-26T00:00:00.000Z');
+ it('cash occurring after the deadline is not success in time, even when visible at evaluation', async()=>{
+  const h=harness([row('early','CUSTOMER_PAYMENT',300,'2026-12-24T00:00:00Z'),row('late','CUSTOMER_PAYMENT',800,'2026-12-25T00:00:00Z')]);
+  const o=outcomeHarness(h,due);
+  expect((await h.readTarget(h.goal,now)).achievedCents).toBe(1100); // ongoing cash remains visible
+  expect(await o.recordGoalOutcome('g',now)).toBe('MISSED');
+  expect(o.inserts[0][4]).toBe(300);
+  expect(o.readingArgs[0][1]).toBe(due);
+  expect(JSON.parse(o.inserts[0][6])).toMatchObject({occurrenceThrough:due, knowledgeAsOf:now.toISOString()});
+ });
+ it('a timely receipt learned after deadline still belongs to the deadline outcome; no backdating knowledge',async()=>{
+  const h=harness([row('late-learned','CUSTOMER_PAYMENT',1000,'2026-12-24T22:59:00Z','2026-12-25T12:00:00Z')]);
+  const o=outcomeHarness(h,due);
+  expect(await o.recordGoalOutcome('g',now)).toBe('ACHIEVED');
+  expect(o.inserts[0][4]).toBe(1000);expect(o.readingArgs[0][1]).toBe(due);
+  const detail=JSON.parse(o.inserts[0][6]);expect(detail.knowledgeAsOf).toBe(now.toISOString());expect(detail.occurrenceThrough).toBe(due);
+ });
+ it('exact deadline inclusive but later refund retains its separate actual current exposure',async()=>{
+  const h=harness([row('boundary','CUSTOMER_PAYMENT',1000,due),row('after-refund','REFUND',200,'2026-12-25T00:00:00Z')]);
+  const o=outcomeHarness(h,due);
+  expect(await o.recordGoalOutcome('g',now)).toBe('ACHIEVED');
+  expect(o.inserts[0][4]).toBe(1000);expect((await h.readTarget(h.goal,now)).achievedCents).toBe(800);
+ });
+ it('a late-known but timely refund lowers the in-window outcome rather than being silently ignored',async()=>{
+  const h=harness([row('paid','CUSTOMER_PAYMENT',1000,'2026-12-24T20:00:00Z'),row('timely-refund','REFUND',200,'2026-12-24T22:00:00Z','2026-12-25T12:00:00Z')]);
+  const o=outcomeHarness(h,due);expect(await o.recordGoalOutcome('g',now)).toBe('MISSED');expect(o.inserts[0][4]).toBe(800);
+ });
+ it('retains contradictory immutable labels after a delayed timely receipt; duplicate retries add no row',async()=>{
+  const h=harness([row('timely','CUSTOMER_PAYMENT',1000,'2026-12-24T22:59:00Z','2026-12-25T12:00:00Z')]);
+  const o=outcomeHarness(h,due);
+  expect(await o.recordGoalOutcome('g',new Date('2026-12-25T01:00:00Z'))).toBe('MISSED');
+  expect(await o.recordGoalOutcome('g',now)).toBe('ACHIEVED');
+  expect(await o.recordGoalOutcome('g',now)).toBeNull();
+  expect(o.inserts.map(r=>[r[2],r[3],r[4]])).toEqual([['controlled-reading','MISSED',0],['controlled-reading','ACHIEVED',1000]]);
+ });
+ it('invalid cutoff or cutoff after knowledge cannot remove liabilities',async()=>{
+  const h=harness();
+  for(const x of ['invalid','2026-12-27T00:00:00.000Z']) await expect(h.totalsByKind({projectId:'p',currency:'USD',asOf:now.toISOString(),occurredThrough:x})).rejects.toThrow(/timestamp|boundary/i);
+  await expect(h.totalsByKind({projectId:'p',currency:'USD',occurredThrough:due})).rejects.toThrow(/timestamp|boundary/i);
+ });
 });
