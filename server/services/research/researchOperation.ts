@@ -18,7 +18,7 @@
  */
 import { getDb, type SqlParam } from '../../db/database.ts';
 import { recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
-import { auditSample, reconsiderDeferred, runFunnel, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
+import { advancedOutcome, auditedOutcome, auditSample, reachedPlanning, reconsiderDeferred, runFunnel, type OutcomeOpening, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
 import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
 import { marketCodeIn } from '../../domain/commercialKnowledge.ts';
 
@@ -36,9 +36,6 @@ let lastTickAt = 0;
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
 /** States a discovery is still being worked in. */
 const LIVE = ['DISCOVERED', 'EVIDENCE_CARD', 'READY'];
-/** Reached planning (READY: payer, offer, delivery and exposure credible) or went further into execution. */
-const READY = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
-const ENDED = new Set(['ARCHIVED', 'DECLINED']);
 
 const n = (x: unknown) => Number(x ?? 0) || 0;
 const json = <T>(x: unknown, fallback: T): T => {
@@ -69,12 +66,16 @@ type OpeningRow = OpportunityRow & {
   peakFundingCents: number | null;
   /** The currency its price and costs are stated in: what the unit-economics reading reads figures in. */
   currency: string | null;
+  /** Why it was archived: a superseded scout (`SUPERSEDED_PREFIX`) is not a refutation. */
+  archivedReason: string | null;
+  /** Its origin record (`route:<goalId>:<key>` for a goal's scouted directions and routes). */
+  externalRecordId: string | null;
 };
 
 async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
   const rows = await getDb().all<Record<string, unknown>>(
     `SELECT id, title, state, mechanism, industry, source, source_claim_id, duplicate_of_id, created_at, payer, price_cents, expires_at,
-            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents, currency
+            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents, currency, archived_reason, external_record_id
        FROM cash_opportunities WHERE project_id = ? ORDER BY created_at DESC LIMIT 2000`,
     [projectId],
   );
@@ -99,6 +100,8 @@ async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
     paymentTerms: text(r['payment_terms']),
     peakFundingCents: r['peak_funding_cents'] === null || r['peak_funding_cents'] === undefined ? null : n(r['peak_funding_cents']),
     currency: text(r['currency']),
+    archivedReason: text(r['archived_reason']),
+    externalRecordId: text(r['external_record_id']),
   }));
 }
 
@@ -484,7 +487,7 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
   const sameShape = new Map<string, number>();
   for (const x of openNeeds) sameShape.set(shape(x), (sameShape.get(shape(x)) ?? 0) + 1);
   // Familiar = the mechanism already produced a ready opening here.
-  const provenMechanisms = new Set(opps.filter((o) => READY.has(o.state)).map((o) => o.mechanism ?? ''));
+  const provenMechanisms = new Set(opps.filter((o) => reachedPlanning(o.state)).map((o) => o.mechanism ?? ''));
   // Card fields already established (from a source or by a person): never proposed again.
   // Bounded to this pass's live openings and to the fields a proposal can ask (never the project's whole card history).
   const proposable = Object.keys(PROPOSED_ASKS);
@@ -541,7 +544,7 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
     const b = bounds.get(o.id);
     const value = boundByTarget(b ? { low: b.low, high: b.high } : { low: null, high: o.priceCents }, terms.targetCents);
     const goalFit = await goalFitOf(o, terms);
-    const screened: FunnelCandidate['fit'] = d?.verdict === 'REJECT' ? 'UNFIT' : d?.verdict === 'PRIORITIZE' ? 'FITS' : READY.has(o.state) ? 'FITS' : 'UNKNOWN';
+    const screened: FunnelCandidate['fit'] = d?.verdict === 'REJECT' ? 'UNFIT' : d?.verdict === 'PRIORITIZE' ? 'FITS' : reachedPlanning(o.state) ? 'FITS' : 'UNKNOWN';
     const core = coreOf(o);
     const fit: FunnelCandidate['fit'] = screened === 'UNFIT' || goalFit?.fit === 'UNFIT' || core.losesMoney ? 'UNFIT' : goalFit?.fit === 'STRETCH' ? 'STRETCH' : screened;
     const unfitBecause = d?.verdict === 'REJECT' ? `${d.reason}${d.detail ? `: ${d.detail.slice(0, 160)}` : ''}` : goalFit?.fit === 'UNFIT' ? goalFit.because : core.losesMoney;
@@ -561,7 +564,7 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
      * the funnel proposes the path-research question for it — who pays, what buyers pay, and (only when this goal caps
      * spending) the capital it needs; an advanced proposal is raised through `raiseNeed` by the pass.
      */
-    if (questions.length === 0 && fit !== 'UNFIT' && !READY.has(o.state) && !exhausted) {
+    if (questions.length === 0 && fit !== 'UNFIT' && !reachedPlanning(o.state) && !exhausted) {
       const fields = [!o.payer ? 'payer' : null, value.high === null ? 'revenueRange' : null, terms.totalSpendCapCents !== null && o.peakFundingCents === null ? 'requiredCapital' : null].filter((f): f is string => !!f);
       for (const field of fields) {
         if (established.has(`${o.id}:${field}`) || spentKeys.has(questionKey(o.id, field))) continue;
@@ -595,12 +598,12 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
       value,
       fit,
       unfitBecause,
-      evidence: READY.has(o.state) ? 'STRONG' : o.state === 'EVIDENCE_CARD' ? 'MODERATE' : d?.verdict === 'PRIORITIZE' ? 'WEAK' : 'NONE',
+      evidence: reachedPlanning(o.state) ? 'STRONG' : o.state === 'EVIDENCE_CARD' ? 'MODERATE' : d?.verdict === 'PRIORITIZE' ? 'WEAK' : 'NONE',
       questions,
       closesInDays: closes !== null && Number.isFinite(closes) ? closes : null,
       familiar: provenMechanisms.has(o.mechanism ?? ''),
       method: o.source ?? 'UNKNOWN',
-      stage: READY.has(o.state) ? 'READY_FOR_PLANNING' : o.state === 'EVIDENCE_CARD' ? 'MODELED' : questions.length > 0 ? 'INVESTIGATING' : d ? 'SCREENED' : 'SIGNAL',
+      stage: reachedPlanning(o.state) ? 'READY_FOR_PLANNING' : o.state === 'EVIDENCE_CARD' ? 'MODELED' : questions.length > 0 ? 'INVESTIGATING' : d ? 'SCREENED' : 'SIGNAL',
       core: core.stage,
       ...(exhausted ? { exhausted } : {}),
     } satisfies FunnelCandidate);
@@ -744,12 +747,13 @@ function screeningShare(outcomes: readonly ScreeningOutcome[]): number | null {
 
 /**
  * What became of each discovery a past pass decided about — the measurement screening is judged by. Advanced and
- * now ready: USEFUL. Advanced and ended without reaching planning: WASTED. Audited and now ready: MISSED. Audited
+ * now ready: USEFUL. Advanced and ended without reaching planning: WASTED — except a scouted direction archived as
+ * superseded, whose outcome is that of the routes its research informed (`advancedOutcome`). Audited and now ready: MISSED. Audited
  * and decided again (still rejected) after the audit: CONFIRMED. Anything else: PENDING.
  */
 export function outcomesOf(
   passes: readonly FunnelPassRecord[],
-  opps: ReadonlyArray<Pick<OpportunityRow, 'id' | 'state' | 'source' | 'mechanism'>>,
+  opps: ReadonlyArray<Pick<OpportunityRow, 'id' | 'state' | 'source' | 'mechanism'> & Partial<Pick<OutcomeOpening, 'archivedReason' | 'externalRecordId' | 'createdAt'>>>,
   decisions: readonly DecisionRow[],
   needs: readonly NeedRow[],
   medianMinutes: number | null,
@@ -758,7 +762,7 @@ export function outcomesOf(
   const decided = new Map(decisions.map((d) => [d.opportunityId, d]));
   const answered = new Map<string, number>();
   for (const x of needs) if (x.resolvedAt && x.opportunityId) answered.set(x.opportunityId, (answered.get(x.opportunityId) ?? 0) + 1);
-  const proven = new Set(opps.filter((o) => READY.has(o.state)).map((o) => o.mechanism ?? ''));
+  const proven = new Set(opps.filter((o) => reachedPlanning(o.state)).map((o) => o.mechanism ?? ''));
   const out = new Map<string, ScreeningOutcome>();
   for (const p of [...passes].sort((a, b) => (a.at < b.at ? -1 : 1))) {
     const base = (id: string) => {
@@ -766,15 +770,14 @@ export function outcomesOf(
       return { id, method: o?.source ?? 'UNKNOWN', familiar: proven.has(o?.mechanism ?? ''), researchMinutes: (answered.get(id) ?? 0) * (medianMinutes ?? 0) };
     };
     for (const a of p.advanced) {
-      const o = state.get(a.id);
-      const outcome = o && READY.has(o.state) ? 'USEFUL' : o && ENDED.has(o.state) ? 'WASTED' : 'PENDING';
+      const outcome = advancedOutcome(state.get(a.id), opps);
       out.set(a.id, { ...base(a.id), decision: 'ADVANCE', outcome });
     }
     for (const id of p.ready) out.set(id, { ...base(id), decision: 'READY', outcome: 'USEFUL' });
     for (const id of p.audit) {
       const o = state.get(id);
       const d = decided.get(id);
-      const outcome = o && READY.has(o.state) ? 'MISSED' : d && d.decidedAt > p.at && d.verdict === 'REJECT' ? 'CONFIRMED' : 'PENDING';
+      const outcome = auditedOutcome(o) === 'MISSED' ? 'MISSED' : d && d.decidedAt > p.at && d.verdict === 'REJECT' ? 'CONFIRMED' : 'PENDING';
       out.set(id, { ...base(id), decision: 'REJECT', outcome });
     }
   }
