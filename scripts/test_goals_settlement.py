@@ -1,0 +1,106 @@
+"""Execute the workflow settlement shell against a local Fly CLI stand-in."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MACHINE = "8d99e47ae63de8"
+TARGETS = {
+    "settle-attempt-5": ("52221553896-5", "bf61000c007447271d79affd186e9d24a64faeaa"),
+    "settle-52388957523-attempt-2": ("52388957523-2", "124bbaec940a588f80d72453db2145588361f5eb"),
+}
+
+
+class GoalsSettlementTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.scratch = Path(directory.name)
+        workflow = (ROOT / ".github/workflows/goals.yml").read_text()
+        step = workflow.split("      - name: Read historical Goals settlement\n", 1)[1]
+        script = step.split("      - name:", 1)[0].split("        run: |\n", 1)[1]
+        self.script = textwrap.dedent(script).replace("/tmp/goals-", f"{self.scratch}/goals-")
+        cli = self.scratch / "flyctl"
+        cli.write_text(
+            """#!/bin/bash
+if [[ "$1 $2" == "machine list" ]]; then
+  printf '[{"id":"%s","state":"started"}]\\n' "$LIST_MACHINE"
+  exit
+fi
+[[ "$1 $2 $5 $6 $7" == "ssh console --machine 8d99e47ae63de8 -C" ]] || exit 1
+FLY_MACHINE_ID="$SSH_MACHINE" bash -c "$8"
+"""
+        )
+        cli.chmod(0o700)
+
+    def run_probe(self, selector, **overrides):
+        return subprocess.run(
+            ["bash", "-c", self.script],
+            cwd=ROOT,
+            env={
+                **os.environ,
+                "PATH": f"{self.scratch}:{os.environ['PATH']}",
+                "GITHUB_REF": "refs/heads/production",
+                "SETTLEMENT_COMMAND": selector,
+                "LIST_MACHINE": MACHINE,
+                "SSH_MACHINE": MACHINE,
+                **overrides,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_both_selectors_execute_the_remote_command(self):
+        verdicts = {
+            "GOALS: OK": "TERMINAL_OK",
+            "GOALS: INTEGRITY INCOMPLETE": "TERMINAL_INCOMPLETE",
+            "GOALS: INTEGRITY FAILED": "TERMINAL_FAILED",
+        }
+        for selector, (attempt, revision) in TARGETS.items():
+            log = self.scratch / f"goals-{attempt}.log"
+            for terminal, marker in verdicts.items():
+                with self.subTest(selector=selector, terminal=terminal):
+                    log.write_text(f"SERVING_REVISION {revision}\nprivate fixture\n{terminal}\n")
+                    result = self.run_probe(selector)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, f"GOALS SETTLEMENT: {marker}\n")
+            log.unlink()
+
+    def test_both_selectors_fail_closed(self):
+        for selector, (attempt, revision) in TARGETS.items():
+            log = self.scratch / f"goals-{attempt}.log"
+            cases = (
+                (None, {}),
+                ("SERVING_REVISION wrong\nGOALS: OK\n", {}),
+                (f"SERVING_REVISION {revision}\nprivate fixture\n", {}),
+                (f"SERVING_REVISION {revision}\nGOALS: OK\n", {"SSH_MACHINE": "dead"}),
+                (f"SERVING_REVISION {revision}\nGOALS: OK\n", {"LIST_MACHINE": "dead"}),
+            )
+            for contents, overrides in cases:
+                with self.subTest(selector=selector, contents=contents, overrides=overrides):
+                    if contents is not None:
+                        log.write_text(contents)
+                    result = self.run_probe(selector, **overrides)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "GOALS SETTLEMENT: UNPROVEN\n")
+            log.unlink()
+
+    def test_rejects_unlisted_selector_and_noncanonical_ref(self):
+        for selector, overrides in (
+            ("unlisted", {}),
+            (next(iter(TARGETS)), {"GITHUB_REF": "refs/heads/other"}),
+        ):
+            with self.subTest(selector=selector):
+                result = self.run_probe(selector, **overrides)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

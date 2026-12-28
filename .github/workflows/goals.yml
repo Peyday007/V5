@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: 'show | file | pause | resume | cancel | reinstate | depends | terms | create | target | plan | check | construct | industry | census | report | inventory | settle-attempt-5'
+        description: 'show | file | pause | resume | cancel | reinstate | depends | terms | create | target | plan | check | construct | industry | census | report | inventory | settle-attempt-5 | settle-52388957523-attempt-2'
         required: true
         default: show
       goal:
@@ -87,17 +87,31 @@ jobs:
       - uses: ./.github/actions/await-release
 
       - name: Read historical Goals settlement
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.command == 'settle-attempt-5' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.command == 'settle-attempt-5' || inputs.command == 'settle-52388957523-attempt-2') }}
         timeout-minutes: 3
         env:
+          SETTLEMENT_COMMAND: ${{ inputs.command }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/production
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
           machine=8d99e47ae63de8
-          # This is a candidate from the protected deploy receipt. The old run
-          # did not report a machine. Missing history cannot establish exit.
+          case "$SETTLEMENT_COMMAND" in
+            settle-attempt-5)
+              log=/tmp/goals-52221553896-5.log
+              revision=bf61000c007447271d79affd186e9d24a64faeaa
+              ;;
+            settle-52388957523-attempt-2)
+              log=/tmp/goals-52388957523-2.log
+              revision=124bbaec940a588f80d72453db2145588361f5eb
+              ;;
+            *) exit 1 ;;
+          esac
+          # The older target was a candidate; run 52388957523 attempt 2
+          # recorded this exact machine and revision in its launch receipt:
+          # https://github.com/Peyday007/V5/actions/runs/52388957523/attempts/2
+          # Missing history cannot establish exit.
           if ! timeout 30 flyctl machine list --app "$app" --json 2>/dev/null |
             jq -e --arg machine "$machine" 'any(.[]; .id == $machine and .state == "started")' >/dev/null 2>&1; then
             echo 'GOALS SETTLEMENT: UNPROVEN'
@@ -105,17 +119,15 @@ jobs:
           fi
           # Keep the checkout/run inputs out of the remote shell and return only
           # exact verdict markers. Even SSH errors are withheld from public logs.
-          if ! receipt=$(timeout 90 flyctl ssh console --app "$app" --machine "$machine" -C 'sh -c "
-            test \"\$FLY_MACHINE_ID\" = 8d99e47ae63de8 || exit 1;
-            log=/tmp/goals-52221553896-5.log;
-            test \"\$(head -n 1 \$log)\" = \"SERVING_REVISION bf61000c007447271d79affd186e9d24a64faeaa\" || exit 1;
-            case \"\$(tail -n 1 \$log)\" in
+          remote="sh -c 'test \"\$FLY_MACHINE_ID\" = $machine || exit 1;
+            test \"\$(head -n 1 $log)\" = \"SERVING_REVISION $revision\" || exit 1;
+            case \"\$(tail -n 1 $log)\" in
               \"GOALS: OK\") echo TERMINAL_OK ;;
               \"GOALS: INTEGRITY INCOMPLETE\") echo TERMINAL_INCOMPLETE ;;
               \"GOALS: INTEGRITY FAILED\") echo TERMINAL_FAILED ;;
               *) exit 1 ;;
-            esac
-          "' 2>/dev/null | tr -d '\r'); then
+            esac'"
+          if ! receipt=$(timeout 90 flyctl ssh console --app "$app" --machine "$machine" -C "$remote" 2>/dev/null | tr -d '\r'); then
             echo 'GOALS SETTLEMENT: UNPROVEN'
             exit 1
           fi
@@ -154,7 +166,7 @@ jobs:
           echo "::warning::The app did not mark its boot rebuild finished within 20 minutes; running the check anyway."
 
       - name: Run
-        if: ${{ inputs.command != 'settle-attempt-5' }}
+        if: ${{ inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' }}
         # An SSH session a deploy restarts under hangs until GitHub's six-hour job
         # limit and holds every later read behind it (2026-11-02, twice). admin.yml
         # bounds the same step the same way.
@@ -324,7 +336,7 @@ jobs:
 
       # The output, published as notices, so it can be read without the log.
       - name: Publish the output as annotations
-        if: ${{ always() && inputs.command != 'settle-attempt-5' }}
+        if: ${{ always() && inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' }}
         run: |
           [ -f goals.txt ] || exit 0
           python3 - <<'PY'
@@ -336,7 +348,7 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.command != 'settle-attempt-5' }}
+        if: ${{ always() && inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' }}
         with:
           name: goals
           path: goals.txt
