@@ -25,7 +25,7 @@ import type { CashOpportunity, IndustryNode } from '../../../domain/types.ts';
 import { constructBusinesses, positionKey, type Business } from './businesses.ts';
 import { solveEconomics, type BusinessEconomics } from './economics.ts';
 import { viabilityRank } from './strategy.ts';
-import { commercialRoles, type CommercialRole } from './roles.ts';
+import { rolesForFlow, type CommercialRole } from './roles.ts';
 import { opportunityField, type FieldInput, type OpportunitySeed } from './origins.ts';
 import type { assembleEvidence as assembleEvidenceFn, evidenceFromMap } from './service.ts';
 
@@ -86,46 +86,132 @@ export interface OpenWorldReading {
 
 const ACCOUNTS = 3;
 
-function bestBusinessFor(role: CommercialRole, segmentId: string | null, businesses: Business[], evidence: IndustryEvidence): { business: Business; econ: BusinessEconomics } | null {
-  const keys = new Set(role.positions.map((p) => positionKey(p.position)));
-  let best: { business: Business; econ: BusinessEconomics } | null = null;
-  for (const b of businesses) {
-    if (b.excluded || !keys.has(positionKey(b.position))) continue;
-    // A flow's role is paid by that flow's payer, when the evidence names one.
-    if (segmentId !== null && b.segment.actorId !== segmentId) continue;
-    const econ = solveEconomics(b, evidence, { accounts: ACCOUNTS });
-    if (!best) {
-      best = { business: b, econ };
-      continue;
-    }
-    const r = viabilityRank(econ) - viabilityRank(best.econ);
-    const better = r < 0 || (r === 0 && (econ.mid?.contribution ?? -Infinity) > (best.econ.mid?.contribution ?? -Infinity));
-    if (better) best = { business: b, econ };
+/** The longest a reading holds the process before other work gets a turn (`cash/construct.ts` slices construction the same way). */
+const SLICE_MS = 25;
+
+const yieldToLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** A reading in small steps: one segment's businesses, one business solved, or one flow's roles each. */
+type Steps<T> = Generator<void, T, void>;
+
+/** Run every step now, for callers that are themselves synchronous. */
+function runNow<T>(steps: Steps<T>): T {
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
   }
-  return best;
 }
 
+/** Run the steps in slices of `SLICE_MS`, letting whatever else is queued run between them. */
+async function runInSlices<T>(steps: Steps<T>): Promise<T> {
+  let started = performance.now();
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+    if (performance.now() - started >= SLICE_MS) {
+      await yieldToLoop();
+      started = performance.now();
+    }
+  }
+}
+
+type Evaluated = { business: Business; econ: BusinessEconomics };
+
 /**
- * Roles on every flow that no held record represents, each constructed and
- * evaluated. Pure: same evidence and records, same reading.
+ * The best business for a set of positions, optionally for one payer. The
+ * businesses are filed once by position and payer, so a role looks up only the
+ * ones that can express it instead of scanning them all for every role on
+ * every flow — a cost that grew with flows times segments. The same positions
+ * and payer have the same answer on every flow, so it is found once.
  */
-export function openWorld(evidence: IndustryEvidence, held: HeldRecords, seeds: OpportunitySeed[] = []): OpenWorldReading {
-  const sets = commercialRoles(evidence);
-  const businesses = constructBusinesses(evidence);
+class BusinessIndex {
+  readonly #byPosition = new Map<string, { at: number; business: Business }[]>();
+  readonly #byPayer = new Map<string, { at: number; business: Business }[]>();
+  readonly #solved = new Map<Business, BusinessEconomics>();
+  readonly #best = new Map<string, Evaluated | null>();
+  readonly #evidence: IndustryEvidence;
+
+  constructor(evidence: IndustryEvidence, businesses: readonly Business[]) {
+    this.#evidence = evidence;
+    businesses.forEach((business, at) => {
+      if (business.excluded) return;
+      const key = positionKey(business.position);
+      push(this.#byPosition, key, { at, business });
+      push(this.#byPayer, JSON.stringify([key, business.segment.actorId]), { at, business });
+    });
+  }
+
+  /** A business's economics depend on it and the evidence, never on the role or flow asking: solved once. */
+  #solve(b: Business): BusinessEconomics {
+    let econ = this.#solved.get(b);
+    if (!econ) {
+      econ = solveEconomics(b, this.#evidence, { accounts: ACCOUNTS });
+      this.#solved.set(b, econ);
+    }
+    return econ;
+  }
+
+  *best(role: CommercialRole, segmentId: string | null): Steps<Evaluated | null> {
+    const keys = [...new Set(role.positions.map((p) => positionKey(p.position)))].sort();
+    const asked = JSON.stringify([segmentId, keys]);
+    const known = this.#best.get(asked);
+    if (known !== undefined) return known;
+    // A flow's role is paid by that flow's payer, when the evidence names one.
+    const candidates = keys.flatMap((k) => (segmentId === null ? this.#byPosition.get(k) : this.#byPayer.get(JSON.stringify([k, segmentId]))) ?? []);
+    // In construction order: of two equal businesses the first constructed is kept.
+    candidates.sort((a, b) => a.at - b.at);
+    let best: Evaluated | null = null;
+    for (const { business } of candidates) {
+      const econ = this.#solve(business);
+      const r = best ? viabilityRank(econ) - viabilityRank(best.econ) : -1;
+      if (!best || r < 0 || (r === 0 && (econ.mid?.contribution ?? -Infinity) > (best.econ.mid?.contribution ?? -Infinity))) best = { business, econ };
+      yield;
+    }
+    this.#best.set(asked, best);
+    return best;
+  }
+}
+
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const held = map.get(key);
+  if (held) held.push(value);
+  else map.set(key, [value]);
+}
+
+function* openWorldSteps(evidence: IndustryEvidence, held: HeldRecords, seeds: OpportunitySeed[]): Steps<OpenWorldReading> {
+  // One segment at a time, in order: the same list `constructBusinesses(evidence)` returns whole.
+  const businesses: Business[] = [];
+  for (const segment of evidence.segments) {
+    for (const b of constructBusinesses({ ...evidence, segments: [segment] })) businesses.push(b);
+    yield;
+  }
+  const index = new BusinessIndex(evidence, businesses);
   const industry = evidence.industry.toLowerCase();
-  const touching = seeds.filter((s) => (s.category ?? '').toLowerCase().includes(industry) || s.prompt.toLowerCase().includes(industry));
+  const touching = seeds
+    .filter((s) => (s.category ?? '').toLowerCase().includes(industry) || s.prompt.toLowerCase().includes(industry))
+    .map((s) => ({ key: s.key, origin: s.origin }));
+  // Whether a record names a role depends on its label alone, and the labels repeat on every flow.
+  const named = new Map<string, boolean>();
   const representedRoles: string[] = [];
   const arrangements: OpenArrangement[] = [];
   let considered = 0;
-  for (const set of sets) {
+  for (const [i, flow] of evidence.flows.entries()) {
+    const set = rolesForFlow(evidence, flow, i);
+    yield;
     for (const role of set.roles) {
       considered += 1;
-      if (represented(role, held)) {
+      let isHeld = named.get(role.label);
+      if (isHeld === undefined) {
+        isHeld = represented(role, held);
+        named.set(role.label, isHeld);
+        yield;
+      }
+      if (isHeld) {
         representedRoles.push(role.key);
         continue;
       }
       if (role.occupiable.answer === 'NO') continue;
-      const found = bestBusinessFor(role, set.segmentId, businesses, evidence);
+      const found = yield* index.best(role, set.segmentId);
       if (!found) continue;
       arrangements.push({
         flowKey: set.flowKey,
@@ -140,12 +226,23 @@ export function openWorld(evidence: IndustryEvidence, held: HeldRecords, seeds: 
         midWorkingCapital: found.econ.mid?.workingCapital ?? null,
         midWorkers: found.econ.mid?.workers ?? null,
         unpriced: found.econ.unpriced,
-        seeds: touching.map((s) => ({ key: s.key, origin: s.origin })),
+        seeds: touching,
       });
     }
   }
+  yield;
   arrangements.sort((a, b) => a.rank - b.rank || (b.midContribution ?? -Infinity) - (a.midContribution ?? -Infinity) || a.roleId.localeCompare(b.roleId));
-  return { industry: evidence.industry, flows: sets.length, rolesConsidered: considered, representedRoles, arrangements };
+  return { industry: evidence.industry, flows: evidence.flows.length, rolesConsidered: considered, representedRoles, arrangements };
+}
+
+/**
+ * Roles on every flow that no held record represents, each constructed and
+ * evaluated. Pure: same evidence and records, same reading. Synchronous, so it
+ * holds the process for the whole reading; an async caller uses
+ * `inSlices.openWorld`, which reads the same.
+ */
+export function openWorld(evidence: IndustryEvidence, held: HeldRecords, seeds: OpportunitySeed[] = []): OpenWorldReading {
+  return runNow(openWorldSteps(evidence, held, seeds));
 }
 
 /* ------------------------------------------------------------- adaptation */
@@ -195,8 +292,11 @@ function signature(r: OpenWorldReading): string {
 /** Whether, and how, the evaluation moved when an observed input changed. */
 export function adaptation(before: OpenWorldReading, after: OpenWorldReading): { changed: boolean; detail: string } {
   const changed = signature(before) !== signature(after);
+  // One arrangement per role on a flow, so each is looked up rather than searched for.
+  const id = (a: OpenArrangement) => JSON.stringify([a.flowKey, a.roleId]);
+  const was = new Map(before.arrangements.map((a) => [id(a), a]));
   const moved = after.arrangements.filter((a) => {
-    const b = before.arrangements.find((x) => x.roleId === a.roleId && x.flowKey === a.flowKey);
+    const b = was.get(id(a));
     return !b || figures(b) !== figures(a);
   });
   return { changed, detail: changed ? `${moved.length} arrangement(s) re-evaluated` : 'no arrangement moved' };
@@ -212,6 +312,35 @@ export function observedInputOf(key: FactKey): ObservedInput | null {
   return null;
 }
 
+interface RecordedInput {
+  text: string;
+  industry: string;
+  map: ReturnType<typeof evidenceFromMap>;
+  recorded: Fact[];
+}
+
+export interface RecordedAdaptation {
+  before: OpenWorldReading;
+  after: OpenWorldReading;
+  observed: Fact[];
+  inputs: ObservedInput[];
+  changed: boolean;
+  detail: string;
+}
+
+function* adaptationSteps(input: RecordedInput, assemble: typeof assembleEvidenceFn, held: HeldRecords, seeds: OpportunitySeed[]): Steps<RecordedAdaptation> {
+  const observed = input.recorded.filter((f) => OBSERVED_KEYS.has(f.key));
+  const rest = input.recorded.filter((f) => !OBSERVED_KEYS.has(f.key));
+  const common = { text: input.text, industry: input.industry, geography: null, map: input.map };
+  const before = yield* openWorldSteps(assemble({ ...common, recorded: rest }), held, seeds);
+  yield;
+  const after = observed.length ? yield* openWorldSteps(assemble({ ...common, recorded: input.recorded }), held, seeds) : before;
+  yield;
+  const inputs = [...new Set(observed.map((f) => observedInputOf(f.key)).filter((x): x is ObservedInput => x !== null))].sort();
+  const moved = observed.length ? adaptation(before, after) : { changed: false, detail: 'no observed cash, demand, price, capacity or financing row recorded' };
+  return { before, after, observed, inputs, changed: moved.changed, detail: moved.detail };
+}
+
 /**
  * How a subject's evaluation reacts to what was actually recorded: the reading
  * without the recorded cash, demand, price, capacity and financing facts, and
@@ -219,21 +348,21 @@ export function observedInputOf(key: FactKey): ObservedInput | null {
  * scaled or overlaid; a subject with no such row recorded has no adaptation to
  * show, and says so. Pure.
  */
-export function adaptationToRecorded(
-  input: { text: string; industry: string; map: ReturnType<typeof evidenceFromMap>; recorded: Fact[] },
-  assemble: typeof assembleEvidenceFn,
-  held: HeldRecords,
-  seeds: OpportunitySeed[] = [],
-): { before: OpenWorldReading; after: OpenWorldReading; observed: Fact[]; inputs: ObservedInput[]; changed: boolean; detail: string } {
-  const observed = input.recorded.filter((f) => OBSERVED_KEYS.has(f.key));
-  const rest = input.recorded.filter((f) => !OBSERVED_KEYS.has(f.key));
-  const common = { text: input.text, industry: input.industry, geography: null, map: input.map };
-  const before = openWorld(assemble({ ...common, recorded: rest }), held, seeds);
-  const after = observed.length ? openWorld(assemble({ ...common, recorded: input.recorded }), held, seeds) : before;
-  const inputs = [...new Set(observed.map((f) => observedInputOf(f.key)).filter((x): x is ObservedInput => x !== null))].sort();
-  const moved = observed.length ? adaptation(before, after) : { changed: false, detail: 'no observed cash, demand, price, capacity or financing row recorded' };
-  return { before, after, observed, inputs, changed: moved.changed, detail: moved.detail };
+export function adaptationToRecorded(input: RecordedInput, assemble: typeof assembleEvidenceFn, held: HeldRecords, seeds: OpportunitySeed[] = []): RecordedAdaptation {
+  return runNow(adaptationSteps(input, assemble, held, seeds));
 }
+
+/**
+ * The same two readings for async callers, handing the process back every
+ * `SLICE_MS`. Held whole, a large subject outlasted the pool's 10 s checkout
+ * timeout, and callers waiting for a connection failed.
+ */
+export const inSlices = {
+  openWorld: (evidence: IndustryEvidence, held: HeldRecords, seeds: OpportunitySeed[] = []): Promise<OpenWorldReading> =>
+    runInSlices(openWorldSteps(evidence, held, seeds)),
+  adaptationToRecorded: (input: RecordedInput, assemble: typeof assembleEvidenceFn, held: HeldRecords, seeds: OpportunitySeed[] = []): Promise<RecordedAdaptation> =>
+    runInSlices(adaptationSteps(input, assemble, held, seeds)),
+};
 
 /* ------------------------------------------------------------------ the probe */
 
@@ -264,12 +393,11 @@ export async function openWorldHoldsOnRows(): Promise<{ ok: boolean; detail: str
   let example = '';
   let adaptedExample = '';
   for (const { project_id: projectId } of projects) {
-    const [nodes, constraints, opportunities, goals] = await Promise.all([
-      listNodes(projectId),
-      listConstraintsForProject(projectId),
-      listOpportunities({ projectId }),
-      listWorkstreams({ projectIds: [projectId] }),
-    ]);
+    // One read at a time: a check shares the pool with the work it is checking.
+    const nodes = await listNodes(projectId);
+    const constraints = await listConstraintsForProject(projectId);
+    const opportunities = await listOpportunities({ projectId });
+    const goals = await listWorkstreams({ projectIds: [projectId] });
     const held = heldFromRows(nodes, opportunities);
     const field: FieldInput = { nodes, opportunities, goals: [], constraints };
     const seeds = opportunityField(field);
@@ -285,8 +413,9 @@ export async function openWorldHoldsOnRows(): Promise<{ ok: boolean; detail: str
     for (const root of nodes.filter((n) => n.parentId === null && !n.retiredAt)) {
       const map = evidenceFromMap(subtreeFor(nodes, root.name), constraints);
       if (map.flows.length === 0) continue;
+      await yieldToLoop();
       const recorded = goalSubjects.filter((g) => g.roots.has(root.id)).flatMap((g) => g.recorded);
-      const reacted = adaptationToRecorded({ text: root.name, industry: root.name, map, recorded }, assembleEvidence, held, seeds);
+      const reacted = await inSlices.adaptationToRecorded({ text: root.name, industry: root.name, map, recorded }, assembleEvidence, held, seeds);
       const reading = reacted.after;
       if (reading.arrangements.length === 0) continue;
       subjects += 1;
@@ -387,8 +516,9 @@ export async function openWorldLensSeedsFor(input: {
   for (const root of input.nodes.filter((n) => n.parentId === null && !n.retiredAt)) {
     const map = fromMap(subtreeFor(input.nodes, root.name), input.constraints);
     if (map.flows.length === 0) continue;
+    await yieldToLoop();
     const evidence = assembleEvidence({ text: root.name, industry: root.name, geography: null, map, recorded: [] });
-    out.push(...openWorldLensSeeds(root.name, openWorld(evidence, held, input.seeds ?? [])));
+    out.push(...openWorldLensSeeds(root.name, await inSlices.openWorld(evidence, held, input.seeds ?? [])));
   }
   return out;
 }
