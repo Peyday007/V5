@@ -307,6 +307,7 @@ export interface CompletionMetadata {
   maxTokens: number;
   finishReason?: 'stop' | 'length' | 'content_filter' | 'tool_calls' | 'function_call';
   completionTokens?: number;
+  wireResponseFormat?: 'plain' | 'json_object';
 }
 
 export type Completer = (
@@ -389,11 +390,13 @@ const openAiCompleter: Completer = async (config, model, system, prompt, options
     }),
     signal: AbortSignal.timeout(Math.max(1, config.timeoutMs - (Date.now() - started))),
   });
-  let response = await request(!!options?.json);
+  let requestsJson = !!options?.json;
+  let response = await request(requestsJson);
   // Not every model behind an OpenAI-compatible router takes `response_format`; one that refuses it is asked plainly.
   if (options?.json && !options.strictJson && (response.status === 400 || response.status === 422)) {
     await response.body?.cancel().catch(() => undefined);
-    response = await request(false);
+    requestsJson = false;
+    response = await request(requestsJson);
   }
   if (!response.ok) throw new Error(`cheap lane HTTP ${response.status}`);
   const body = (await response.json()) as {
@@ -412,7 +415,7 @@ const openAiCompleter: Completer = async (config, model, system, prompt, options
   if (options?.onCompletionMetadata) {
     const finishReason = body.choices?.[0]?.finish_reason;
     const completionTokens = body.usage?.completion_tokens;
-    const metadata: CompletionMetadata = { maxTokens };
+    const metadata: CompletionMetadata = { maxTokens, wireResponseFormat: requestsJson ? 'json_object' : 'plain' };
     if (finishReason === 'stop' || finishReason === 'length' || finishReason === 'content_filter' ||
         finishReason === 'tool_calls' || finishReason === 'function_call') metadata.finishReason = finishReason;
     if (typeof completionTokens === 'number' && Number.isSafeInteger(completionTokens) && completionTokens >= 0) {

@@ -11,6 +11,7 @@ describe('standing completion facts (controlled transport; no provider)', () => 
     const source = 'S1.1 The dated announcement is open. S2.3 An independent source confirms the date.';
     const original = `Brief and full claim schema. ${source.repeat(245)}`;
     const expected = { claims: [{ source: 1, sentences: [1], evidence_lane: 'demand_signal' }] };
+    const wireFormats: unknown[] = [];
     const sent: { max_tokens: number; response_format?: unknown; messages: { content: string }[] }[] = [];
     vi.stubEnv('BRAIN_CHEAP_LLM_WINDOW_TOKENS', '8000');
     vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => {
@@ -24,10 +25,11 @@ describe('standing completion facts (controlled transport; no provider)', () => 
     try {
       const result = await ask(httpCompleter, config, model, original, undefined, {
         standingResearchPhase: phase,
-        onStandingAttempt: () => undefined,
+        onStandingAttempt: (attempt) => wireFormats.push(attempt.metadata?.wireResponseFormat),
       });
       expect(result).toEqual(status === 200 ? expected : null);
       expect(sent).toHaveLength(2);
+      expect(wireFormats).toEqual(['plain', status === 200 ? 'json_object' : undefined]);
       expect(sent.map((one) => one.max_tokens)).toEqual([8000, 8000]);
       expect(sent[0]?.response_format).toBeUndefined();
       expect(sent[1]?.response_format).toEqual({ type: 'json_object' });
