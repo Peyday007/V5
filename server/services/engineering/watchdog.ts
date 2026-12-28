@@ -596,6 +596,20 @@ const DISPATCH_ALIVE_BOUND_MS = 5 * 60_000;
  * runs every boot-time pass — production 2026-12-02 01:43Z→02:01Z took 18 min, which a 15-min bound read as a stall.
  */
 const RUSSELL_ALIVE_BOUND_MS = 30 * 60_000;
+
+/**
+ * A stale Russell reading names the first blocked transition (M-MISLEADING-DIAGNOSIS), read from this process's own
+ * tick: the awaited pass it is stuck inside, or that this instance holds no tick at all. Without it the same
+ * "no Russell tick" text recurred unchanged and every repair attempt repeated a guess.
+ */
+async function russellHangDiagnosis(): Promise<string> {
+  const { russellTickReading } = await import('../planning/planningMeter.ts');
+  const tick = russellTickReading();
+  if (!tick) return 'no tick held by this instance';
+  if (!tick.awaiting) return `tick ${tick.generation} held, awaiting no pass`;
+  const { pass, phase, elapsedMs } = tick.awaiting;
+  return `tick ${tick.generation} awaiting pass ${pass}${phase === undefined ? '' : ` phase ${phase}`} for ${Math.round(elapsedMs / 60_000)} min`;
+}
 /**
  * The planning continuation's bound: the goal-plan pass's boot grace (10 min) plus one full pass (its 30-min limit)
  * plus one continuation interval (5 min). A contracted live goal with no `continue_planning` check for longer has lost
@@ -766,7 +780,9 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const problems = [
     lag(dispatchAliveAt) > DISPATCH_ALIVE_BOUND_MS ? `no dispatch liveness since ${dispatchAliveAt ?? 'ever'}` : '',
     own?.at && lag(own.at) > DISPATCH_ALIVE_BOUND_MS ? `this instance's dispatch liveness stopped at ${own.at}` : '',
-    lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS ? `no Russell tick started or finished since ${russellLastRanAt ?? 'ever'}` : '',
+    lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS
+      ? `no Russell tick started or finished since ${russellLastRanAt ?? 'ever'}; ${await russellHangDiagnosis()}`
+      : '',
   ].filter(Boolean);
 
   const ownerInterventions: ExecutionLifecycle['ownerInterventions'] = [];
