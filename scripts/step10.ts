@@ -834,6 +834,9 @@ function standingCompletionSummary(value: unknown): unknown {
       if (meta.finishReason === 'stop' || meta.finishReason === 'length' || meta.finishReason === 'content_filter' ||
           meta.finishReason === 'tool_calls' || meta.finishReason === 'function_call') metadata.finishReason = meta.finishReason;
       if (integer(meta.completionTokens) && meta.completionTokens >= 0) metadata.completionTokens = meta.completionTokens;
+      if (meta.wireResponseFormat === 'plain' || meta.wireResponseFormat === 'json_object') {
+        metadata.wireResponseFormat = meta.wireResponseFormat;
+      }
       safe.metadata = metadata;
     }
     calls.push(safe);

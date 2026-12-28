@@ -1044,6 +1044,9 @@ const MAX_STANDING_COMPLETION_TRACE = 12;
 function boundedCompletionMetadata(value: CompletionMetadata): CompletionMetadata | undefined {
   if (!value || !Number.isSafeInteger(value.maxTokens) || value.maxTokens < 1) return undefined;
   const result: CompletionMetadata = { maxTokens: value.maxTokens };
+  if (value.wireResponseFormat === 'plain' || value.wireResponseFormat === 'json_object') {
+    result.wireResponseFormat = value.wireResponseFormat;
+  }
   if (value.finishReason === 'stop' || value.finishReason === 'length' || value.finishReason === 'content_filter' ||
       value.finishReason === 'tool_calls' || value.finishReason === 'function_call') result.finishReason = value.finishReason;
   if (typeof value.completionTokens === 'number' && Number.isSafeInteger(value.completionTokens) && value.completionTokens >= 0) {
