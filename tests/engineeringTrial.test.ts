@@ -925,6 +925,7 @@ describe('checkpointed terminal admission and ownership failure', () => {
       git('remote', 'add', 'origin', remote); git('commit', '--allow-empty', '-m', 'fixture');
       fs.mkdirSync(path.join(work, 'scripts'));
       fs.copyFileSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+      fs.copyFileSync(path.join(__dirname, '../scripts/engineering-trial-destination.mjs'), path.join(work, 'scripts/engineering-trial-destination.mjs'));
       fs.symlinkSync(path.join(__dirname, '../server'), path.join(work, 'server'), 'dir');
       fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'), 'dir');
       fs.writeFileSync(transcript, [
@@ -1036,6 +1037,7 @@ describe('the finish hook records each distinct DONE claim, without changing the
     sh('git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base');
     // The trial script and its domain, as this checkout has them.
     fs.cpSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+    fs.cpSync(path.join(__dirname, '../scripts/engineering-trial-destination.mjs'), path.join(work, 'scripts/engineering-trial-destination.mjs'));
     fs.mkdirSync(path.join(work, 'server/domain'), { recursive: true });
     for (const m of ['engineeringTrial.ts', 'instructionFidelity.ts']) fs.cpSync(path.join(__dirname, '../server/domain', m), path.join(work, 'server/domain', m));
     fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'));
@@ -1079,6 +1081,7 @@ describe('rejected work returns to the session that made the claim, is re-claime
     delete env['FINISH_JOB_NOW'];
     spawnSync('bash', ['-c', 'git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base'], { cwd: work, env });
     fs.cpSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+    fs.cpSync(path.join(__dirname, '../scripts/engineering-trial-destination.mjs'), path.join(work, 'scripts/engineering-trial-destination.mjs'));
     fs.mkdirSync(path.join(work, 'server/domain'), { recursive: true });
     for (const m of ['engineeringTrial.ts', 'instructionFidelity.ts']) fs.cpSync(path.join(__dirname, '../server/domain', m), path.join(work, 'server/domain', m));
     fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'));

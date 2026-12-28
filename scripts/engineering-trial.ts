@@ -13,15 +13,16 @@
  *   unfinished                                        assignments whose newest judged claim was not accepted
  *   continue [<origin>]                               lease the oldest unowned one; write out its owner words and judge findings
  *
- * Records live on the data branch `engineering-trial-records` of the canonical repository, written through the
- * GitHub contents API, so they outlive the container and no workflow runs on them. ENGINEERING_TRIAL_STORE=<dir>
- * keeps them in a local directory instead (tests).
+ * Records live on the data branch `engineering-trial-records`. ENGINEERING_TRIAL_PRIVATE_REPO and
+ * ENGINEERING_TRIAL_PRIVATE_REPO_ID select a verified private Git repository. ENGINEERING_TRIAL_STORE
+ * keeps records in a local directory for tests.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PRIVATE_TRIAL_REMOTE, privateTrialGitArgs, verifyPrivateTrialDestination } from './engineering-trial-destination.mjs';
 import {
   ADJUDICATION_DELAY_MS, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance,
   type ClaimRecord, type Finding, type LabelFinding, type OutcomeLabel, type Reading, type TrialVerdict,
@@ -85,12 +86,23 @@ function ghApiTimed(args: string[], timeout: number, input?: string): { ok: bool
  * a git push is not. Each write fetches the branch, adds one file to its tree in a private index, and pushes a
  * fast-forward commit; a push another writer beat is retried on the new head. Nothing touches the working tree.
  */
-export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH, strictReads = false): Store {
+type PrivateDestination = NonNullable<ReturnType<typeof verifyPrivateTrialDestination>>;
+
+export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH, strictReads = false, destination?: PrivateDestination): Store {
   const g = (args: string[], env: Record<string, string> = {}, input?: string) => {
-    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', input, timeout: 60_000, env: { ...process.env, ...env }, maxBuffer: 32 << 20 });
+    let route: string[] = [];
+    const [command] = args;
+    if (destination && (command === 'fetch' || command === 'ls-remote' || command === 'push')) {
+      const current = verifyPrivateTrialDestination(root);
+      if (!current || current.repo !== destination.repo || current.id !== destination.id) {
+        throw new Error('private trial destination changed during the operation');
+      }
+      route = privateTrialGitArgs(root, current);
+    }
+    const r = spawnSync('git', [...route, ...args], { cwd: root, encoding: 'utf8', input, timeout: 60_000, env: { ...process.env, ...env }, maxBuffer: 32 << 20 });
     return { ok: r.status === 0, code: r.status, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
   };
-  const ref = `refs/trial/${branch}`;
+  const ref = destination ? `refs/trial/private/${destination.id}/${branch}` : `refs/trial/${branch}`;
   const fetch = (mustKnow = false) => {
     const r = g(['fetch', '-q', '--no-tags', remote, `+refs/heads/${branch}:${ref}`]);
     if (r.ok) {
@@ -106,8 +118,8 @@ export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH, 
   };
   let head: string | null | undefined;
   const at = () => {
-    if (head === undefined) head = fetch();
-    if (!head && strictReads) throw new Error('could not read the engineering trial records branch');
+    if (head === undefined) head = fetch(!!destination);
+    if (!head && strictReads && !destination) throw new Error('could not read the engineering trial records branch');
     return head;
   };
   const root0 = () => {
@@ -190,7 +202,8 @@ function repoOf(root: string): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-export function storeFor(root: string, strictReads = false): Store {
+export function storeFor(root: string, strictReads = false, destination = verifyPrivateTrialDestination(root)): Store {
+  if (destination) return gitStore(root, PRIVATE_TRIAL_REMOTE, DATA_BRANCH, true, destination);
   if (process.env['ENGINEERING_TRIAL_STORE']) return dirStore(process.env['ENGINEERING_TRIAL_STORE']);
   const repo = repoOf(root);
   if (!repo) throw new Error('no repository: set FINISH_JOB_REPO or ENGINEERING_TRIAL_STORE');
@@ -212,6 +225,7 @@ interface LedgerLike {
   autoMarks?: Record<string, { block?: { code: string; detail: string } | null }>;
   lastCheck?: { word: string; rows: { id: string; status: string; detail: string }[] } | null;
   continuation?: { origin?: unknown; claimId?: unknown } | null;
+  trialPrivateDestinationId?: string;
 }
 
 /** The claim a finish check just made, as the trial records it. */
@@ -627,7 +641,8 @@ export function freshScheduledLedger(l: SessionLedger | null): boolean {
 
 export function main(argv: string[], root = process.cwd(), now = () => new Date().toISOString()): { code: number; out: string } {
   const [cmd, id] = argv;
-  const s = storeFor(root, cmd === 'status');
+  const destination = verifyPrivateTrialDestination(root);
+  const s = storeFor(root, cmd === 'status', destination);
   const notClaimant = (c: ClaimRecord) => {
     const me = runnerSession();
     if (!me) return 'refused: no CLAUDE_CODE_SESSION_ID — the judging session must be identifiable';
@@ -644,6 +659,9 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
   if (cmd === 'capture' || cmd === 'checkpoint') {
     const src = flag(argv, 'ledger');
     const l = JSON.parse(fs.readFileSync(src === '-' ? 0 : src!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
+    if (l.trialPrivateDestinationId !== undefined && l.trialPrivateDestinationId !== destination?.id) {
+      return { code: 1, out: 'refused: the ledger is bound to a different private trial destination' };
+    }
     const fp = flag(argv, 'fp');
     const owner = l.owner ?? [];
     if (!owner.length) return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
@@ -651,19 +669,19 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const me = runnerSession();
     if (!me) return { code: 1, out: 'refused: no CLAUDE_CODE_SESSION_ID; a claim is recorded only by the session that made it' };
     if (me !== l.sessionId) return { code: 1, out: `refused: session ${me} cannot record a claim for session ${l.sessionId}` };
-    const publicSafe = !!process.env['ENGINEERING_TRIAL_STORE'] || (
+    const recordAuthorized = !!destination || !!process.env['ENGINEERING_TRIAL_STORE'] || (
       process.env['ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT'] === '1' &&
       process.env['ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256'] === createHash('sha256').update(JSON.stringify(owner.map(({ text }) => text))).digest('hex')
     );
     if (cmd === 'checkpoint') {
-      if (!publicSafe) return { code: 1, out: 'checkpoint refused: explicit public-safe assignment authorization is required for the records branch' };
+      if (!recordAuthorized) return { code: 1, out: 'checkpoint refused: explicit public-safe assignment authorization is required for the records branch' };
       const written = writeCheckpoint(s, l, owner, l.git ?? null, now());
       return written ? { code: 0, out: 'checkpoint saved' } : { code: 1, out: 'checkpoint refused: assignment lease is held elsewhere or cancelled' };
     }
     const origin = typeof l.continuation?.origin === 'string' ? l.continuation.origin : l.sessionId;
     const checkpointRequired = process.env['ENGINEERING_TRIAL_CHECKPOINTS'] === '1';
     const assignment = read<Continuation>(s, contPath(origin));
-    if ((checkpointRequired || assignment?.checkpoint) && !publicSafe) {
+    if ((checkpointRequired || assignment?.checkpoint) && !recordAuthorized) {
       return { code: 1, out: 'claim refused: explicit public-safe assignment authorization is required for the records branch' };
     }
     if (!claimLeaseAllows(assignment, me, now(), checkpointRequired)) {
@@ -675,7 +693,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const fpId = fp ? `${l.sessionId}-${fp.slice(0, 12)}` : null;
     const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(made, root, now);
     const claim = admitClaim(s, made, readings, fpId, now, checkpointRequired,
-      checkpointRequired || assignment?.checkpoint ? recordVersion(assignment) : undefined, publicSafe);
+      checkpointRequired || assignment?.checkpoint ? recordVersion(assignment) : undefined, recordAuthorized);
     if (!claim) return { code: 1, out: 'claim refused: assignment lease or verdict changed before atomic admission' };
     return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${readings.length} readings)` };
   }
