@@ -109,7 +109,8 @@ jobs:
             *) exit 1 ;;
           esac
           # The older target was a candidate; run 52388957523 attempt 2
-          # recorded this exact machine in its launch receipt.
+          # recorded this exact machine and revision in its launch receipt:
+          # https://github.com/Peyday007/V5/actions/runs/52388957523/attempts/2
           # Missing history cannot establish exit.
           if ! timeout 30 flyctl machine list --app "$app" --json 2>/dev/null |
             jq -e --arg machine "$machine" 'any(.[]; .id == $machine and .state == "started")' >/dev/null 2>&1; then
