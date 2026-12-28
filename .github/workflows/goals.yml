@@ -234,12 +234,14 @@ jobs:
             # Production 2026-11-23 (runs 45177420065, 45287862602): the session
             # ended "remote command exited without exit status or exit signal"
             # mid-read twice in a day, and each read ended with no verdict.
+            # The detached log is local to the machine selected for launch.
             log="/tmp/goals-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
             started=$(timeout 120 flyctl ssh console --app "$app" \
-              -C "sh -c '$integrity_env nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 sh /app/scripts/goals.sh $args > $log 2>&1 < /dev/null & echo READ_STARTED'" \
+              -C "sh -c 'case \$FLY_MACHINE_ID in \"\"|*[!a-f0-9]*) exit 1;; esac; $integrity_env nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 sh /app/scripts/goals.sh $args > $log 2>&1 < /dev/null & echo READ_STARTED \$FLY_MACHINE_ID'" \
               2>&1 | tr -d '\r' || true)
             : > goals.txt
-            if ! printf '%s\n' "$started" | grep -q '^READ_STARTED'; then
+            machine=$(printf '%s\n' "$started" | sed -n 's/^READ_STARTED \([a-f0-9][a-f0-9]*\)$/\1/p')
+            if ! [[ "$machine" =~ ^[a-f0-9]+$ ]]; then
               printf '%s\n' "$started"
               echo "GOALS: FAILED the read could not be started on the machine" | tee goals.txt
               ended=1
@@ -248,7 +250,7 @@ jobs:
               shown=0
               ended=0
               while :; do
-                if timeout 90 flyctl ssh console --app "$app" -C "cat $log" > snapshot.txt 2>/dev/null; then
+                if timeout 90 flyctl ssh console --app "$app" --machine "$machine" -C "cat $log" > snapshot.txt 2>/dev/null; then
                   tr -d '\r' < snapshot.txt > goals.txt
                   total=$(wc -l < goals.txt)
                   if [ "$total" -gt "$shown" ]; then tail -n "+$((shown + 1))" goals.txt; shown=$total; fi
