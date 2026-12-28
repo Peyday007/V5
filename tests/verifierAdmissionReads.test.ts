@@ -11,7 +11,7 @@ import { freshProject, type TestProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration } from '../server/repos/research.ts';
-import { claimWork, enqueueWork } from '../server/repos/workQueue.ts';
+import { claimWork, enqueueWork, releaseWork } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { resetKnownResearchers, verifierAdmission } from '../server/services/research/auditAdmission.ts';
 import type { ExecutorLineage } from '../server/services/research/auditEligibility.ts';
@@ -30,7 +30,7 @@ beforeEach(async () => {
   other = await make('other');
 });
 
-async function verificationOf(researcher: string): Promise<WorkItemRow> {
+async function verificationOf(researcher: string, refund = false): Promise<WorkItemRow> {
   const layerId = (await play.layerByName('Monetization Logic')).id;
   const run = await createRun({ projectId: play.project.id, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'p' });
   const orchestration = await createOrchestration({ projectId: play.project.id, layerId, runId: run.id, title: 'Wage', assignment: 'wage', provider: 'WORKER', autoApprove: false });
@@ -45,6 +45,10 @@ async function verificationOf(researcher: string): Promise<WorkItemRow> {
   await enqueueWork({ projectId: play.project.id, workType: 'RESEARCH_FRAGMENT', payload: def.validate({}), requiredScopes: def.requiredScopes, orchestrationId: orchestration.id, fragmentId: fragment!.id, createdByType: 'SYSTEM' });
   const leased = await claimWork({ workerId: researcher, scopes: [{ projectId: play.project.id, scopes: [...def.requiredScopes] }], workTypes: ['RESEARCH_FRAGMENT'], limit: 1 });
   expect(leased).toHaveLength(1);
+  if (refund) {
+    expect(await releaseWork({ ...leased[0]!, workerId: researcher }, 'Foreground producer returned its lease'))
+      .toMatchObject({ ok: true, item: { attemptCount: 0 } });
+  }
   const verify = await enqueueWork({ projectId: play.project.id, workType: 'RESEARCH_VERIFY', payload: {}, requiredScopes: ['queue:claim'], orchestrationId: orchestration.id, fragmentId: fragment!.id, createdByType: 'SYSTEM' });
   return (await getDb().get<WorkItemRow>('SELECT * FROM work_items WHERE id = ?', [verify.id]))!;
 }
@@ -80,6 +84,13 @@ describe('verifierAdmission reads a refusal once', () => {
     expect(repeated).toBe(0);
     // The refusal is the researcher's alone: another worker is still admitted to the same verification.
     expect((await verifierAdmission(as(other), item)).ok).toBe(true);
+  });
+
+  it('only refuses the producer even after their only research lease is refunded', async () => {
+    const item = await verificationOf(researcher, true);
+    expect(await verifierAdmission(as(researcher), item))
+      .toMatchObject({ ok: false, reason: expect.stringMatching(/^NOT_INDEPENDENT/) });
+    expect(await verifierAdmission(as(other), item)).toMatchObject({ ok: true });
   });
 
   it('never keeps an admission: a worker that leases the fragment later is refused at once', async () => {

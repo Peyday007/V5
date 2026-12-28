@@ -23,6 +23,7 @@ import { getWorker } from '../../repos/identity.ts';
 import type { FleetRoutine } from '../../domain/types.ts';
 import { passesInCurrentRound } from './auditRound.ts';
 import { parseJson } from '../../repos/util.ts';
+import { researchProducerLeaseSql } from '../../repos/workQueue.ts';
 import { AUDIT_ROLES, type AuditRole } from '../queue/workTypes.ts';
 import { auditEligibility, type ExecutorLineage } from './auditEligibility.ts';
 import {
@@ -215,13 +216,8 @@ export async function verifierAdmission(
   if (!item.fragment_id) return { ok: true };
   const key = `${executor.workerId}|${item.fragment_id}`;
   if (!knownResearchers.has(key)) {
-    const researchers = await getDb().all<{ worker_id: string }>(
-      `SELECT DISTINCT l.worker_id AS worker_id
-         FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
-        WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT'`,
-      [item.fragment_id],
-    );
-    if (!researchers.some((row) => row.worker_id === executor.workerId)) return { ok: true };
+    const researchLeases = await getDb().all(researchProducerLeaseSql('?'), [item.fragment_id, executor.workerId]);
+    if (researchLeases.length === 0) return { ok: true };
     if (knownResearchers.size >= KNOWN_RESEARCHERS_MAX) knownResearchers.clear();
     knownResearchers.add(key);
   }

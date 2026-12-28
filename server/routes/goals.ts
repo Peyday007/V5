@@ -83,6 +83,7 @@ goalsRouter.get(
       projectIds: await readableProjectIds(principal),
       includeArchived: true,
       onlyArchivedGoal: goal.id,
+      onlyGoal: goal.id,
     });
     const view = snapshot.goals.find((one) => one.id === goal.id);
     if (!view) throw notFound(MISSING);

@@ -11,18 +11,20 @@
  * - The whole-economy question and a subject's decomposition come back after
  *   their cool-offs.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
-import { getProject } from '../server/repos/projects.ts';
+import { createProject, getProject } from '../server/repos/projects.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { getCandidate, listCandidates } from '../server/repos/russellCandidates.ts';
 import { activate, setLifecycle, launchableUnderCashMode } from '../server/services/cash/lifecycle.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
-import { deepeningSignals, runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
+import { deepeningSignals, mayRunStandingIndustry, runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
+import { getActiveSystemCommercialDiscoveryGrant, provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import {
   allocate,
   BOOTSTRAP_REFRESH_MS,
@@ -36,7 +38,7 @@ import { BARREN_WATCH_MS, standingOf } from '../server/services/industry/verdict
 import { bootstrapQuestion, mapQuestion, STANDING_CONTEXT_LINE } from '../server/services/industry/questions.ts';
 import { coverageOf, type GraphSnapshot } from '../server/services/industry/graph.ts';
 import { roleIdOfBucket } from '../server/services/industry/expand.ts';
-import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
+import { ROUND_COOL_OFF_MS, SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import type { IndustryNode, IndustryNodeKind, IndustryRound } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -70,6 +72,47 @@ async function standingGrant(): Promise<string> {
 }
 
 describe('the map grows with no sprint, under the standing authority', () => {
+  const genericGrant = (projectId: string) =>
+    createGoal({
+      projectId,
+      ownerUserId: userId,
+      createdByUserId: userId,
+      name: 'Standing commercial discovery',
+      allowedWork: ['RESEARCH'],
+      maxMissions: 0,
+      maxFragments: 0,
+      maxConcurrent: 1,
+      maxProbes: 0,
+      workPolicy: 'UNCAPPED',
+    });
+
+  it('refuses to run the dedicated economy map under generic standing research', async () => {
+    const reserved = await createProject({ name: 'Standing commercial research', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, SYSTEM_COMMERCIAL_PROJECT_ID);
+    const grant = await genericGrant(reserved.id);
+    await seedSubject({ projectId: reserved.id, name: 'Commercial laundry services', actorRef: userId });
+
+    expect((await runIndustryKernel(reserved.id)).opened).toHaveLength(0);
+    expect(await mayRunStandingIndustry(reserved.id, false, grant)).toBe(false);
+  });
+
+  it('opens its neutral bootstrap under the exact system grant with newer and older generic grants present', async () => {
+    vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+    try {
+      const projectId = SYSTEM_COMMERCIAL_PROJECT_ID;
+      await createProject({ name: 'Standing commercial research', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, projectId);
+      await genericGrant(projectId);
+      expect(await provisionSystemCommercialDiscoveryAuthority()).toMatchObject({ projectId, created: true });
+      const generic = await genericGrant(projectId);
+      const system = await getActiveSystemCommercialDiscoveryGrant(projectId);
+      expect(system).not.toBeNull();
+      expect(await mayRunStandingIndustry(projectId, true, generic)).toBe(false);
+      expect(await mayRunStandingIndustry(projectId, true, system!)).toBe(true);
+      expect((await runIndustryKernel(projectId)).opened).toMatchObject([{ purpose: 'BOOTSTRAP' }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reads only standing scan history for goal-free follow-up and yield', async () => {
     const subject = node('ind_subject', 'Commercial laundry services');
     const standingBucket = SEARCH_BUCKETS[0]!.id;
@@ -121,6 +164,26 @@ describe('the map grows with no sprint, under the standing authority', () => {
     expect(await revokeGoal({ goalId: grantId, actorUserId: userId, reason: 'stop mapping' })).toBe(true);
     const refused = await compileMission({ candidate: candidates[0]!, project, archive: { claimsConsidered: 0, contradicting: [] } });
     expect(refused.ok).toBe(false);
+  });
+
+  it('gives standing scans a lane for a sourced fulfiller without requiring a cash goal', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: 'Commercial laundry in Germany', actorRef: userId });
+    const pass = await runIndustryKernel(projectId);
+    const scan = pass.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id);
+    expect(pass.basis).toBe('STANDING');
+    expect(scan).toBeDefined();
+    const candidate = (await getCandidate(scan!.candidateId))!;
+    const project = (await getProject(projectId))!;
+    const compiled = await compileMission({ candidate, project, archive: { claimsConsidered: 0, contradicting: [] } });
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) throw new Error(compiled.reason);
+    expect(compiled.mission.envelopeId).toBe('RUSSELL_CASH_DISCOVERY_V1');
+    expect(compiled.mission.fragments[0]!.requiredEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'demand_signal', necessity: 'REQUIRED' }),
+      expect.objectContaining({ id: 'economics', necessity: 'CONDITIONAL' }),
+      expect.objectContaining({ id: 'route_fulfiller', necessity: 'CONDITIONAL' }),
+    ]));
   });
 
   it('stops when the person revokes the standing grant', async () => {
@@ -384,6 +447,19 @@ function firstUnaskedBucket(snapshot: GraphSnapshot): string {
 }
 
 describe('cool-off re-admission (W-3)', () => {
+  it.each(['ABANDONED', 'HARVESTED'] as const)('retries an empty %s bootstrap after the discovery cooldown', (state) => {
+    const rounds = [round({ purpose: 'BOOTSTRAP', state, found: 0 })];
+    const plan = (elapsed: number, standing = true) => allocate({
+      snapshot: snapshotOf([], rounds, at(elapsed)), slots: 1, capitalDecomposed: new Set(), purposes: STANDING_PURPOSES, standing,
+    });
+
+    expect(plan(ROUND_COOL_OFF_MS - 1).asks).toHaveLength(0);
+    expect(plan(ROUND_COOL_OFF_MS, false).asks).toHaveLength(0);
+    const asks = plan(ROUND_COOL_OFF_MS).asks;
+    expect(asks).toMatchObject([{ purpose: 'BOOTSTRAP', round: 2, retriesBootstrap: true }]);
+    expect(bootstrapQuestion(null, asks[0]!.round, asks[0]!.retriesBootstrap)).toBe(bootstrapQuestion(null, 1));
+  });
+
   it('asks the whole-economy question again only past its refresh', () => {
     const rounds = [round({ purpose: 'BOOTSTRAP', found: 5 })];
     const early = allocate({ snapshot: snapshotOf([], rounds, at(10 * DAY)), slots: 4, capitalDecomposed: new Set() });

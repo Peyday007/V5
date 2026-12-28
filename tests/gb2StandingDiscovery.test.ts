@@ -18,7 +18,7 @@
  *
  * Three industries in three markets: Germany, Texas, Kenya.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -30,14 +30,16 @@ import { listIndustryRounds } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
-import { createRequirements } from '../server/repos/reconciliation.ts';
+import { createFragments, createOrchestration, getOrchestration, insertClaims } from '../server/repos/research.ts';
+import { createRequirements, listRequirements, overrideCoverage, upsertCoverage } from '../server/repos/reconciliation.ts';
+import { recordEvent } from '../server/repos/events.ts';
 import { listLayers } from '../server/repos/layers.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
-import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
+import { runDiscovery, SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
+import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
 import { carriedGaps, carriedGapsSentence, deepens, MAX_GAP_ROUNDS } from '../server/domain/discoveryDeepening.ts';
@@ -234,9 +236,102 @@ describe('standing discovery with no goal and no sprint', () => {
     expect(deeper!.why).toMatch(/deepened before new ground/);
   });
 
+  it('retains the subject and complete yield of a scan that exceeds one harvest pass', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id)!;
+    await answer(scan.candidateId, {
+      openings: Array.from({ length: 11 }, (_, index) => ({
+        claim: `Hotels pay ${index + 10} EUR per kg for outsourced linen under annual contract ${index}.`,
+        url: `https://buyer-${index}.example.test/linen`,
+        population: seed.node.name,
+      })),
+    });
+
+    const capped = await runIndustryKernel(projectId);
+    expect(capped.failures ?? []).toEqual([]);
+    expect(capped.harvested).toBe(10);
+    const remainder = await runIndustryKernel(projectId);
+    expect(remainder.failures ?? []).toEqual([]);
+    expect(remainder.harvested).toBe(1);
+    const filed = await listOpportunities({ projectId });
+    expect(filed).toHaveLength(11);
+    expect(filed.map((opening) => opening.industryNodeId)).toEqual(Array(11).fill(seed.node.id));
+    const settled = (await listIndustryRounds(projectId)).find((round) => round.candidateId === scan.candidateId);
+    expect(settled).toMatchObject({ state: 'HARVESTED', found: 11 });
+  });
+
+  it('files a finished scan behind a full window of market statistics', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id)!;
+    await answer(scan.candidateId, {
+      openings: [
+        ...Array.from({ length: 40 }, (_, index) => ({
+          claim: `The commercial laundry market is worth ${index + 10} billion EUR.`,
+          url: `https://statistics.example.test/market-${index}`,
+          population: seed.node.name,
+        })),
+        {
+          claim: 'Hotels contract for outsourced laundry weekly at 900 EUR a month.',
+          url: 'https://buyer.example.test/laundry',
+          population: seed.node.name,
+        },
+      ],
+    });
+
+    const pass = await runIndustryKernel(projectId);
+    expect(pass.failures ?? []).toEqual([]);
+    expect(pass.harvested).toBe(1);
+    expect(await listOpportunities({ projectId })).toMatchObject([{ industryNodeId: seed.node.id }]);
+    const settled = (await listIndustryRounds(projectId)).find((round) => round.candidateId === scan.candidateId);
+    expect(settled).toMatchObject({ state: 'HARVESTED', found: 1 });
+  });
+
   it('files nothing with neither a sprint row nor a live standing grant', async () => {
     const { harvest } = await import('../server/services/cash/discovery.ts');
     expect(await harvest({ projectId })).toEqual([]);
+  });
+});
+
+describe('standing discovery with sprint history', () => {
+  it('files a standing scan independently of a wound-down sprint', async () => {
+    expect((await activate({
+      projectId,
+      ownerUserId: userId,
+      actorUserId: userId,
+      objective: 'Maximize usable cash over the next few weeks.',
+    })).ok).toBe(true);
+    await setLifecycle({ projectId, to: 'WINDING_DOWN', actorUserId: userId, reason: 'The sprint is ending' });
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.nodeId === seed.node.id && one.purpose === 'SCAN')!;
+    expect(first.basis).toBe('STANDING');
+    expect(scan).toBeDefined();
+    const orchestrationId = await answer(scan.candidateId, {
+      openings: [{
+        claim: 'Hotels in Germany pay 1.10 EUR per kg for outsourced linen, re-tendered every year.',
+        url: `https://buyers.example.test/${seq}/standing-linen`,
+        population: SUBJECTS[0].name,
+      }],
+    });
+
+    // The coordinator runs this filing pass before it runs the industry kernel.
+    const filed = await runDiscovery(projectId, { sweep: false });
+    expect(filed.harvested).toHaveLength(1);
+    expect(filed.harvested[0]!.opportunity).toMatchObject({
+      cashModeId: null,
+      ownerUserId: userId,
+      industryNodeId: seed.node.id,
+      orchestrationId,
+    });
+
+    const next = await runIndustryKernel(projectId);
+    expect(next.opened.find((one) => one.nodeId === seed.node.id && one.purpose === 'SCAN')?.why)
+      .toMatch(/deepened before new ground/);
   });
 });
 
@@ -277,6 +372,64 @@ describe('progressive deepening', () => {
     await answer(round2!.candidateId, { unresolved: gaps });
     await runIndustryKernel(projectId);
     expect(await deepening()).toContain('1 standing follow-up scan(s) harvested in the window, 0 yielding an opening');
+  });
+
+  it('carries a recorded exhausted requirement even when the filed packet closed its coverage', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[2].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.purpose === 'SCAN' && one.nodeId === seed.node.id)!;
+    const demand = 'Find a published request for third-party cold storage that is still open.';
+    const excluded = 'A separately waived research requirement.';
+    const packetId = await answer(scan.candidateId, { unresolved: [demand, excluded] });
+    const packet = (await getOrchestration(packetId))!;
+    const requirements = await listRequirements(packetId);
+    for (const requirement of requirements) {
+      const coverage = await upsertCoverage({
+        orchestrationId: packetId,
+        requirementId: requirement.id,
+        status: 'NOT_REQUIRED',
+        reasons: [],
+        claimIds: [],
+        documentIds: [],
+        confidence: 0,
+        needsResearch: false,
+      });
+      await overrideCoverage(coverage.id, {
+        status: 'NOT_REQUIRED',
+        note: requirement.statement === demand
+          ? 'Research exhausted after 2 attempt(s): insufficient demand evidence. Recorded as an unresolved gap rather than answered, and the packet is filed without it.'
+          : 'The project owner waived this requirement earlier.',
+        needsResearch: false,
+      });
+    }
+    await getDb().run(
+      "UPDATE research_fragments SET fragment_key = 'market-signal', status = 'BLOCKED', attempt = 2, requirement_ids = ? WHERE orchestration_id = ?",
+      [JSON.stringify(requirements.map((requirement) => requirement.id)), packetId],
+    );
+    await getDb().run("UPDATE research_orchestrations SET status = 'COMPLETE_WITH_GAPS' WHERE id = ?", [packetId]);
+    await recordEvent({
+      projectId,
+      layerId: packet.layerId,
+      entityType: 'RUN',
+      entityId: packet.runId,
+      eventType: 'RESEARCH_COVERAGE_GAP',
+      payload: {
+        orchestrationId: packetId,
+        resolution: 'UNRESOLVED_GAP_RECORDED',
+        unresolvedFragments: [{
+          fragmentKey: 'market-signal', status: 'BLOCKED', attempt: 2, maxRepairs: 2, because: 'REPAIRS_EXHAUSTED',
+        }],
+        requirementsClosed: 1,
+      },
+    });
+
+    const second = await runIndustryKernel(projectId);
+    expect(second.failures ?? []).toEqual([]);
+    const followUp = second.opened.find((one) => one.nodeId === seed.node.id && one.bucketId === scan.bucketId);
+    expect(followUp?.round).toBe(2);
+    expect(followUp?.question).toContain(demand);
+    expect(followUp?.question).not.toContain(excluded);
   });
 
   it('stops carrying a gap after MAX_GAP_ROUNDS askings, and the rule reads only finished rounds', () => {
@@ -395,6 +548,33 @@ describe('goals inventory', () => {
     expect(text).toContain(seed.market);
     expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
     expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
+  });
+
+  it('only reads inventory facts for fresh distinct openings in their own project', async () => {
+    const { recordCardFact } = await import('../server/repos/cashCardFacts.ts');
+    const opening = (title: string) => createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title, mechanism: 'SERVICE' as never, currency: 'USD' });
+    const fresh = await opening('Fresh inventory opening');
+    const duplicate = await opening('Duplicate inventory opening');
+    const old = await opening('Old inventory opening');
+    const db = getDb();
+    await db.run('UPDATE cash_opportunities SET duplicate_of_id = ? WHERE id = ?', [fresh.id, duplicate.id]);
+    await db.run('UPDATE cash_opportunities SET created_at = ? WHERE id = ?', ['2000-01-01T00:00:00.000Z', old.id]);
+    for (const one of [fresh, duplicate, old]) {
+      for (const [field, value] of [['payer', 'Buyers'], ['price', '$100'], ['fulfillment', 'Fulfiller'], ['costs', '$120']]) {
+        await recordCardFact({ projectId, opportunityId: one.id, field: field!, kind: 'EVIDENCE', value: value!, decidedBy: 'BRAIN' });
+      }
+    }
+
+    const all = vi.spyOn(db, 'all');
+    try {
+      const lines = await inventoryLines({ days: 7 });
+      expect(lines.join('\n')).toContain('X4 verification: 1 of 1 opening(s)');
+      expect(lines.join('\n')).toContain('0 opening(s) priced from a total or census figure; 1 with cost at or above price');
+      const reads = all.mock.calls.filter(([sql]) => String(sql).includes('FROM cash_card_facts'));
+      expect(reads).toEqual([[expect.stringContaining('WHERE project_id = ? AND opportunity_id IN (?)'), [projectId, fresh.id]]]);
+    } finally {
+      all.mockRestore();
+    }
   });
 
   it('measures rank correlation exactly', () => {

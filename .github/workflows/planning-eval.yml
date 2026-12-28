@@ -63,7 +63,7 @@ jobs:
           E_OBJECTIVE: ${{ inputs.objective_b64 }}
           E_BATCH: ${{ inputs.batch_b64 }}
         run: |
-          set -eu
+          set -euo pipefail
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
           case "$E_COMMAND" in create|read|update|stall|retire|trace|probe|questions|items|focus|unfocus|judging|launching|judge-one|judge-pass) ;; *) echo "::error::Refusing '$E_COMMAND'."; exit 1 ;; esac
           for value in "$E_RUN" "$E_CASE" "$E_GOAL"; do
@@ -88,12 +88,14 @@ jobs:
           fi
           echo "planningEval $E_COMMAND run=$E_RUN case=$E_CASE goal=$E_GOAL"
 
-          script_b64=$(base64 -w0 scripts/planningEval.ts)
+          # Keep the carried script below the single-argument limit. Use the image's Node to decode it.
+          script_b64=$(gzip -9c scripts/planningEval.ts | base64 -w0)
+          decode='require(\"node:fs\").writeFileSync(process.argv[2], require(\"node:zlib\").gunzipSync(Buffer.from(process.argv[1], \"base64\")))'
           file="scripts/.planning-eval-${GITHUB_RUN_ID}.ts"
           log="/tmp/planning-eval-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
           # Detached on the machine, polled from here: a dropped SSH session costs a poll, not the run.
           started=$(timeout 120 flyctl ssh console --app "$app" \
-            -C "sh -c 'cd /app && echo $script_b64 | base64 -d > $file && nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 BRAIN_DATABASE_CONNECT_TIMEOUT_MS=120000 nice -n 10 node --max-old-space-size=1024 --import tsx $file $args > $log 2>&1 < /dev/null & echo EVAL_STARTED'" \
+            -C "sh -c 'cd /app && node -e \"$decode\" $script_b64 $file && { nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 BRAIN_DATABASE_CONNECT_TIMEOUT_MS=120000 nice -n 10 node --max-old-space-size=1024 --import tsx $file $args > $log 2>&1 < /dev/null & echo EVAL_STARTED; }'" \
             2>&1 | tr -d '\r' || true)
           : > eval.txt
           if ! printf '%s\n' "$started" | grep -q '^EVAL_STARTED'; then

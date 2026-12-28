@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** Every file the hooks import, transitively (a test checks that nothing they import lies outside it). */
-export const CLOSURE = ['.claude/hooks', 'scripts/merge-judge.mjs', 'server/domain/deadlinePlan.ts', 'server/domain/ownerAsk.ts'];
+export const CLOSURE = ['.claude/hooks', 'scripts/merge-judge.mjs', 'scripts/engineering-trial-destination.mjs', 'server/domain/deadlinePlan.ts', 'server/domain/ownerAsk.ts'];
 
 /** Set in the canonical copy's environment, so it never delegates again. */
 export const RUNNING_CANONICAL = 'BRAIN_HOOKS_CANONICAL';

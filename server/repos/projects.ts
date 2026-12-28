@@ -42,11 +42,11 @@ export interface CreateProjectInput {
   purpose?: ProjectPurpose;
 }
 
-export async function createProject(input: CreateProjectInput): Promise<Project> {
+export async function createProject(input: CreateProjectInput, fixedId?: string): Promise<Project> {
   const db = getDb();
   const ts = nowIso();
   const row: ProjectRow = {
-    id: newId('prj'),
+    id: fixedId ?? newId('prj'),
     slug: input.slug ?? slugify(input.name),
     name: input.name,
     description: input.description ?? null,

@@ -12,7 +12,7 @@
  * needs from it is that it exists, so a hold it left behind is released. The
  * assertion is about statements rather than the clock, so it holds anywhere.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser, createWorker, grantMembership, setWorkerStatus } from '../server/repos/identity.ts';
@@ -136,6 +136,78 @@ describe('a goals tick', () => {
     expect(report.released).toContainEqual({ binId: bin.id, goalId: goal.id, why: 'the goal is archived' });
     const events = await listWorkstreamEvents(goal.id, 20);
     expect(events.some((one) => one.kind === 'GOAL_WORK_RELEASED')).toBe(true);
+  });
+
+  it('batches no-op priority checks across goals without recording moves that did not occur', async () => {
+    const fixture = [];
+    for (let index = 0; index < 12; index++) fixture.push(await goalWithWork(`Priority fixture ${index}`));
+    await advanceGoals();
+    const original = await Promise.all(fixture.map(({ bin }) => getBin(bin.id)));
+
+    const db = getDb();
+    const run = vi.spyOn(db, 'run');
+    const all = vi.spyOn(db, 'all');
+    try {
+      const next = await advanceGoals();
+      expect(next.reprioritized).toEqual([]);
+      expect(await Promise.all(fixture.map(({ bin }) => getBin(bin.id)))).toEqual(original);
+      const writes = [...run.mock.calls, ...all.mock.calls].filter(([sql]) => /UPDATE bins SET priority/.test(sql));
+      // At most nine priority groups, with this fixture small enough for one batch per group.
+      expect(writes).toHaveLength(new Set(original.map((bin) => bin?.priority)).size);
+      expect(writes.length).toBeLessThan(fixture.length);
+    } finally {
+      run.mockRestore();
+      all.mockRestore();
+    }
+  });
+
+  it('reports and audits actual priority changes, omitting bins moved to foreground or terminal during the tick', async () => {
+    const fixtures: Awaited<ReturnType<typeof goalWithWork>>[] = [];
+    for (let index = 0; index < 5; index++) fixtures.push(await goalWithWork(`Guard fixture ${index}`));
+    const db = getDb();
+    const setUnranked = async () => {
+      for (const { bin } of fixtures) await db.run('UPDATE bins SET priority = 0 WHERE id = ?', [bin.id]);
+    };
+    await setUnranked();
+    const baseline = await advanceGoals();
+    expect(baseline.reprioritized).toHaveLength(fixtures.length);
+    const [foreground, terminal] = baseline.reprioritized;
+    const eventCounts = new Map<string, number>();
+    for (const { goal } of fixtures) {
+      const events = await listWorkstreamEvents(goal.id);
+      eventCounts.set(goal.id, events.filter((event) => event.kind === 'GOAL_CAPACITY_ALLOCATED').length);
+    }
+
+    await setUnranked();
+    const originalAll = db.all.bind(db);
+    let changedDuringTick = false;
+    const all = vi.spyOn(db, 'all').mockImplementation(async (sql, params) => {
+      if (!changedDuringTick && sql.includes('UPDATE bins SET priority')) {
+        changedDuringTick = true;
+        await db.run('UPDATE bins SET priority = 9 WHERE id = ?', [foreground!.binId]);
+        await db.run("UPDATE bins SET state = 'COMPLETE' WHERE id = ?", [terminal!.binId]);
+      }
+      return originalAll(sql, params);
+    });
+    try {
+      const report = await advanceGoals();
+      expect(changedDuringTick).toBe(true);
+      expect(report.reprioritized).toEqual(baseline.reprioritized.slice(2));
+      expect(await getBin(foreground!.binId)).toMatchObject({ priority: 9 });
+      expect(await getBin(terminal!.binId)).toMatchObject({ priority: 0, state: 'COMPLETE' });
+
+      for (const change of baseline.reprioritized) {
+        const moved = report.reprioritized.some(({ binId }) => binId === change.binId);
+        const events = (await listWorkstreamEvents(change.goalId)).filter((event) => event.kind === 'GOAL_CAPACITY_ALLOCATED');
+        expect(events).toHaveLength(eventCounts.get(change.goalId)! + Number(moved));
+        if (moved) {
+          expect(events[0]?.detail).toMatchObject({ bins: [change.binId] });
+          expect(await getBin(change.binId)).toMatchObject({ priority: change.priority });
+        }
+      }
+    } finally {
+      all.mockRestore();
+    }
   });
 
   it('reads the fleet once per tick, however many goals are blocked on it', async () => {

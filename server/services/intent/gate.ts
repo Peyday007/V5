@@ -45,8 +45,8 @@ let cache: { at: number; intents: OwnerIntent[] } | null = null;
 const CACHE_MS = 30_000;
 
 /** Every stored intent version whose chain verifies. A broken chain is reported and excluded: it governs nothing. */
-export async function storedIntents(): Promise<{ intents: OwnerIntent[]; broken: { intentId: string; version: number; reason: string }[] }> {
-  const all = await listIntents();
+export async function storedIntents(intentId?: string): Promise<{ intents: OwnerIntent[]; broken: { intentId: string; version: number; reason: string }[] }> {
+  const all = await listIntents(intentId);
   const ids = [...new Set(all.map((i) => i.intentId))];
   const intents: OwnerIntent[] = [];
   const broken: { intentId: string; version: number; reason: string }[] = [];

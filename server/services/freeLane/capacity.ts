@@ -25,6 +25,9 @@
 import { availableParallelism } from 'node:os';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { getDb } from '../../db/database.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { CONNECTOR_SCOPES } from '../../domain/types.ts';
+import { getMembership } from '../../repos/identity.ts';
 import { recordBinEvent } from '../../repos/bins.ts';
 import { databasePoolReadings } from '../../db/database.ts';
 import { longestCheckoutSince, recentInfraFailures } from '../../db/infra.ts';
@@ -39,12 +42,18 @@ import { setSearchEventRecorder } from '../sources/discover.ts';
 import { firecrawlSearch, FIRECRAWL_PROVIDER_ID, KEYED_SEARCH_PROVIDERS, seedKeyedSearchUsage } from '../sources/keyedSearch.ts';
 import { FIRECRAWL_SCRAPE_COST, FIRECRAWL_SCRAPE_EVENT } from '../sources/firecrawl.ts';
 import {
+  cancelStandingFragmentOpportunity,
   closeFiledFreeLaneBins,
   coolingForEveryModel,
   ensureFreeWorkers,
   takeOne,
   discoverCandidates,
   freeLaneSkips,
+  runpodEligibleFreeLaneLeases,
+  standingVerificationRoleWitness,
+  useStandingFragmentOpportunity,
+  type StandingVerificationFragmentCapacity,
+  type StandingVerificationRoleRefusal,
   type FreeWorker,
 } from './worker.ts';
 
@@ -555,23 +564,29 @@ async function windowFor(model: string, now = Date.now()): Promise<Window> {
 
 /** Free-lane jobs queued and claimable now. */
 export async function waitingNow(options: { includeImprovement?: boolean } = {}): Promise<number> {
-  const row = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM work_items w
+  return (await freeLaneDemand(options)).total;
+}
+
+/** The paid pod may respond only to demand eligible for that provider. */
+export async function freeLaneDemand(options: { includeImprovement?: boolean } = {}): Promise<{ total: number; runpod: number }> {
+  const row = await getDb().get<{ n: number | string; runpod: number | string | null }>(
+    `SELECT COUNT(*) AS n, SUM(CASE WHEN w.project_id <> ? THEN 1 ELSE 0 END) AS runpod FROM work_items w
       WHERE w.state = 'QUEUED' AND w.available_at <= ? AND w.attempt_count < w.max_attempts
         AND w.work_type IN ('RESEARCH_PLAN', 'RESEARCH_FRAGMENT', 'RESEARCH_VERIFY', 'RESEARCH_SYNTHESIZE', 'RESEARCH_AUDIT')
         AND EXISTS (SELECT 1 FROM bins b
                      WHERE (b.id = w.bin_id OR (b.orchestration_id IS NOT NULL AND b.orchestration_id = w.orchestration_id))
                        AND b.purpose IN ('PLAY_RESEARCH', 'GRUNT'))`,
-    [new Date().toISOString()],
+    [SYSTEM_COMMERCIAL_PROJECT_ID, new Date().toISOString()],
   );
-  const commercial = Number(row?.n ?? 0);
+  const commercial = { total: Number(row?.n ?? 0), runpod: Number(row?.runpod ?? 0) };
   if (options.includeImprovement === false) return commercial;
   // §87: Brain research the free lane may take while its activation is ACTIVE, up to the lease cap.
   const { improvementResearchActive, improvementResearchWaiting } = await import('../improvement/activation.ts');
   if (!(await improvementResearchActive())) return commercial;
   const { IMPROVEMENT_RESEARCH_SLOT_CAP } = await import('../../domain/improvement.ts');
   const ours = { n: await improvementResearchWaiting() };
-  return commercial + Math.min(IMPROVEMENT_RESEARCH_SLOT_CAP, Number(ours?.n ?? 0));
+  const improvement = Math.min(IMPROVEMENT_RESEARCH_SLOT_CAP, Number(ours?.n ?? 0));
+  return { total: commercial.total + improvement, runpod: commercial.runpod + improvement };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -657,9 +672,12 @@ const sleep = (ms: number): Promise<void> =>
 
 /** One slot: take jobs until the pool's target no longer includes it. */
 async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<void> {
+  // An idle timer can wake after a stop and start have installed a new pool.
+  const openedGeneration = generation;
+  const current = () => !stopped && generation === openedGeneration;
   pool.running += 1;
   try {
-    while (!stopped && k < pool.target) {
+    while (current() && k < pool.target) {
       const base = {
         workers: workersCache,
         worker: pool.worker,
@@ -676,13 +694,13 @@ async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<voi
       try {
         result = await takeOne(base);
         // Nothing for this model's own roles: take the other model's, so idle capacity is used.
-        if (!result.claimed) result = await takeOne({ ...base, spillover: true });
+        if (!result.claimed && current()) result = await takeOne({ ...base, spillover: true });
       } catch (error) {
         console.warn('[free-lane] slot failed:', (error as Error).message);
       } finally {
         pool.busy -= 1;
       }
-      if (!result.claimed) await sleep(IDLE_SLEEP_MS);
+      if (!result.claimed && current()) await sleep(IDLE_SLEEP_MS);
     }
   } finally {
     pool.running -= 1;
@@ -754,14 +772,14 @@ export function gpuStep(input: { readings: GpuReading[]; target: number; settled
 /** Allocation fingerprints already applied, per model; backed by the FREE_LANE_CAPACITY rows across a restart. */
 const appliedGrants = new Map<string, string>();
 
-async function grantAlreadyApplied(model: string, fingerprint: string): Promise<boolean> {
+async function grantAlreadyApplied(model: string, fingerprint: string, gen: number): Promise<boolean> {
   if (appliedGrants.get(model) === fingerprint) return true;
   const row = await getDb().get<{ n: number | string }>(
     `SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND workload_class = ? AND reason LIKE ?`,
     [model, `%(allocation ${fingerprint})%`],
   );
   const seen = Number(row?.n ?? 0) > 0;
-  if (seen) appliedGrants.set(model, fingerprint);
+  if (seen && gen === generation) appliedGrants.set(model, fingerprint);
   return seen;
 }
 
@@ -784,12 +802,35 @@ export function lastControlReading(): ControlReading | null {
   return lastReading;
 }
 
+let controlFlight: { generation: number; promise: Promise<ControlReading | null> } | null = null;
+
 /** One control step: measure, decide each model's target, persist, and resize the pool. */
-export async function controlStep(): Promise<ControlReading | null> {
+export function controlStep(): Promise<ControlReading | null> {
+  const gen = generation;
+  if (controlFlight?.generation === gen) return controlFlight.promise;
+
+  // The timer and watchdog share a step. A restart waits for a previous
+  // generation's entered writes to finish before reading the saved targets.
+  const previous = controlFlight?.promise;
+  const work = previous
+    ? previous.catch(() => null).then(() => runControlStep(gen))
+    : runControlStep(gen);
+  const promise = work.finally(() => {
+    if (controlFlight?.promise === promise) controlFlight = null;
+  });
+  controlFlight = { generation: gen, promise };
+  return promise;
+}
+
+async function runControlStep(gen: number): Promise<ControlReading | null> {
+  if (gen !== generation) return null;
   const config = poolOptions.config ?? laneConfig();
   if (!config) return null;
-  const gen = generation;
-  if (workersCache.length === 0) workersCache = await ensureFreeWorkers(config);
+  if (workersCache.length === 0) {
+    const workers = await ensureFreeWorkers(config);
+    if (gen !== generation) return null;
+    workersCache = workers;
+  }
   const persisted = new Map((await readCapacity()).map((r) => [r.model, r]));
   // A step still awaiting the database when the lane stopped (a deploy's shutdown, a restart) would otherwise
   // re-create the pools `stopAdaptivePool` cleared, from the previous run's saved row, and the next start — which
@@ -803,28 +844,35 @@ export async function controlStep(): Promise<ControlReading | null> {
       pools.set(worker.model, { worker, index, target, stableHigh: saved?.stableHigh ?? 1, running: 0, busy: 0, peakBusy: 0, since: Date.now() });
     }
   }
-  const waiting = await waitingNow();
+  const demand = await freeLaneDemand();
+  if (gen !== generation) return null;
+  const waiting = demand.total;
   const pressure = poolOptions.pressure ? poolOptions.pressure() : readPressure();
   const reading: ControlReading = { waiting, pressure, models: [] };
   // One read of the recorded measurement per step, shared by every model's growth gate.
   const { gateGrowth, readStageCapacity } = await import('./stageCapacity.ts');
   const stages = await (poolOptions.stageReading ?? (() => readStageCapacity()))().catch(() => null);
+  if (gen !== generation) return null;
   const grants = poolOptions.grants ? await poolOptions.grants() : await pendingGrants();
+  if (gen !== generation) return null;
   for (const pool of pools.values()) {
     const gpu = config.runpod && isRunpodSlot(pool.worker.model);
     const window = gpu ? gpuWindow(await windowFor(pool.worker.model)) : await windowFor(pool.worker.model);
+    if (gen !== generation) return null;
     const peak = Math.max(pool.peakBusy, pool.busy);
     let gpuInput: { current: GpuReading | null; readings: GpuReading[]; floor: number } | null = null;
     if (gpu) {
       // Throughput is what the GPU slot is judged on: items it had accepted in the window, at a target held through it.
       const accepted = (await windowFor(pool.worker.model)).ok;
+      if (gen !== generation) return null;
       const step = gpuStep({ readings: gpuReadings.get(pool.worker.model) ?? [], target: pool.target, settledSince: pool.since, meanMs: runpodLatency(WINDOW_MS), accepted, now: Date.now() });
       gpuReadings.set(pool.worker.model, step.readings);
       gpuInput = { ...step, floor: gpuFloor(servedSequences(pool.worker.model)) };
     }
     let decision = decideTarget({ target: pool.target, active: peak, waiting, window, pressure, gpu: gpuInput, ...(gpu ? { ceiling: gpuCeiling(process.env, servedSequences(pool.worker.model)) } : {}) });
     const offered = grants.find((g) => g.model === pool.worker.model) ?? null;
-    const grant = offered && !(await grantAlreadyApplied(pool.worker.model, offered.fingerprint)) ? offered : null;
+    const grant = offered && !(await grantAlreadyApplied(pool.worker.model, offered.fingerprint, gen)) ? offered : null;
+    if (gen !== generation) return null;
     const granted = applyGrant({ target: pool.target, stableHigh: pool.stableHigh, decision, grant, ...(gpu ? { ceiling: gpuCeiling(process.env, servedSequences(pool.worker.model)) } : {}) });
     decision = granted.decision;
     /*
@@ -890,9 +938,11 @@ export async function controlStep(): Promise<ControlReading | null> {
         evidenceClass: 'MEASURED',
       });
     }
+    // Drain the capacity write paired with an entered event before a restart can read it.
     if (decision.target !== pool.target) pool.since = Date.now();
     pool.target = decision.target;
     if (!holding) await writeCapacity(pool.worker.model, pool.target, pool.stableHigh, decision.reason);
+    if (gen !== generation) return null;
     fill(pool, config, holding ? START_TARGET : pool.target);
     reading.models.push({
       model: pool.worker.model,
@@ -905,11 +955,11 @@ export async function controlStep(): Promise<ControlReading | null> {
       reason: decision.reason,
     });
   }
-  // The pod's power follows the same reading: stopped when nothing is left, started when work arrives.
+  // The dedicated project cannot start, restart, replace or keep the paid pod running.
   if (config.runpod) {
-    const inFlight = [...pools.values()].reduce((sum, p) => sum + p.busy, 0);
+    const inFlight = runpodEligibleFreeLaneLeases();
     // An item every model is waiting out keeps nothing busy: the pod is not kept on for it.
-    const takeable = Math.max(0, waiting - coolingForEveryModel([...pools.values()].map((p) => p.worker.model)));
+    const takeable = Math.max(0, demand.runpod - coolingForEveryModel([...pools.values()].map((p) => p.worker.model)));
     void superviseRunpodPod({ waiting: takeable, inFlight }).catch(() => undefined);
   }
   // Work waits and no slot holds any: say why the lane declined what it was offered (rule 9).
@@ -924,6 +974,7 @@ export async function controlStep(): Promise<ControlReading | null> {
       evidenceClass: 'MEASURED',
     }).catch(() => undefined);
   }
+  if (gen !== generation) return null;
   try {
     await closeFiledFreeLaneBins();
   } catch (error) {
@@ -937,6 +988,81 @@ export async function controlStep(): Promise<ControlReading | null> {
 /** Whether this process's pool is running (the activation's recovery restarts one that is not). */
 export function adaptivePoolRunning(): boolean {
   return controlTimer !== null;
+}
+
+/** The current adaptive pool's scoped structural verdict for a fresh attempt. */
+type StandingVerificationObservation = {
+  at: string;
+  outcome: StandingVerificationRoleRefusal | 'POOL_UNAVAILABLE' | 'CONFIG_MISMATCH' | 'SLOTS_INACTIVE' | 'PAIR_READY' |
+    'PROJECT_MEMBERSHIP_NOT_ACTIVE' | 'PROJECT_MEMBERSHIP_READ_FAILED';
+  /** Exact process-local values at a capacity refusal, not a live pool counter. */
+  fragmentCapacity?: StandingVerificationFragmentCapacity;
+};
+
+let lastStandingVerificationObservation: StandingVerificationObservation | null = null;
+
+export function standingVerificationObservation(): StandingVerificationObservation | null {
+  return lastStandingVerificationObservation;
+}
+
+export type StandingRecoveryOpportunity = <T>(
+  passCurrent: () => boolean,
+  attempt: (mayBegin: () => boolean) => Promise<T>,
+) => Promise<T | null>;
+
+export async function standingVerificationRecoveryExecutors(
+  projectId: string,
+  options: { confirmStalledMemberships?: boolean; onFragmentCapacity?: (offer: StandingRecoveryOpportunity) => void } = {},
+): Promise<{ researcherWorkerId: string; verifierWorkerId: string } | null> {
+  const observe = (outcome: StandingVerificationObservation['outcome'], fragmentCapacity?: StandingVerificationFragmentCapacity) => {
+    if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+      lastStandingVerificationObservation = {
+        at: new Date().toISOString(), outcome, ...(fragmentCapacity ? { fragmentCapacity } : {}),
+      };
+    }
+    return null;
+  };
+  if (stopped || !adaptivePoolRunning() || workersCache.length !== 2) return observe('POOL_UNAVAILABLE');
+  const config = poolOptions.config ?? laneConfig();
+  if (!config || config.models.length !== workersCache.length) return observe('CONFIG_MISMATCH');
+  const workers = workersCache;
+  const observedGeneration = generation;
+  const active = () => !stopped && adaptivePoolRunning() && generation === observedGeneration &&
+    workers === workersCache && workers.every((worker, index) => {
+      const pool = pools.get(worker.model);
+      return config.models[index] === worker.model && pool?.worker.workerId === worker.workerId &&
+        pool.target > 0 && pool.running > 0;
+    });
+  if (!active()) return observe('SLOTS_INACTIVE');
+  const roleReading: { refusal?: StandingVerificationRoleRefusal } = {};
+  const refuse = (reason: StandingVerificationRoleRefusal, fragmentCapacity?: StandingVerificationFragmentCapacity) => {
+    roleReading.refusal = reason;
+    observe(reason, fragmentCapacity);
+  };
+  let pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), refuse);
+  // A native worker may stay on one answer longer than the claim cache lives.
+  // For an already-selected stalled hold, read only the two exact memberships.
+  // This does not provision, warm the ordinary claim cache or call a provider.
+  if (!pair && options.confirmStalledMemberships && projectId === SYSTEM_COMMERCIAL_PROJECT_ID &&
+      roleReading.refusal === 'PROJECT_MEMBERSHIP_NOT_CACHED') {
+    const memberships = await Promise.all(workers.map((worker) => getMembership(projectId, 'WORKER', worker.workerId)))
+      .catch(() => null);
+    if (!memberships) return observe('PROJECT_MEMBERSHIP_READ_FAILED');
+    if (!memberships.every((membership) => membership?.active &&
+        CONNECTOR_SCOPES.every((scope) => membership.scopes.includes(scope)))) {
+      return observe('PROJECT_MEMBERSHIP_NOT_ACTIVE');
+    }
+    if (!active()) return observe('SLOTS_INACTIVE');
+    pair = standingVerificationRoleWitness(projectId, workers, config, Date.now(), refuse, workers.map((worker) => worker.workerId));
+  }
+  if (pair) observe('PAIR_READY');
+  else if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID && options.confirmStalledMemberships &&
+      roleReading.refusal === 'FRAGMENT_CAPACITY') {
+    // Yield no more than one existing idle retry interval in this pool generation.
+    options.onFragmentCapacity?.((passCurrent, attempt) =>
+      useStandingFragmentOpportunity(() => active() && passCurrent(), IDLE_SLEEP_MS, attempt));
+  }
+  return pair;
 }
 
 /**
@@ -972,6 +1098,7 @@ async function seedKeyedSearchCeilings(): Promise<void> {
 /** Start the adaptive pool. Off when no free model is configured. */
 export function startAdaptivePool(options: PoolOptions = {}, intervalMs = CONTROL_MS): void {
   if (controlTimer) return;
+  generation += 1;
   poolOptions = options;
   stopped = false;
   poolStartedAt = options.startedAt ?? (options.pressure ? 0 : Date.now());
@@ -999,6 +1126,7 @@ export function startAdaptivePool(options: PoolOptions = {}, intervalMs = CONTRO
 
 export function stopAdaptivePool(): void {
   stopped = true;
+  cancelStandingFragmentOpportunity();
   generation += 1;
   if (controlTimer) clearInterval(controlTimer);
   controlTimer = null;

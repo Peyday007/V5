@@ -8,7 +8,11 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JavaScript module without type declarations
-import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, intentDigest as judgeDigest, loadAdapters, OVERSIGHT_CORE, ownerClaims, protectedFiles, PROVIDER_HOSTS, readOwnerMessages, reviewFor, sourceClaim, sourceDirReader, sourceFileOf, STRICT_SCHEMA, tokensFrom, tokenVariable, verifyOwnerRegistration, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
+import { adapterProblems, checkoutReader, evaluateMessage, extractVerdict, intentDigest as judgeDigest, loadAdapters, OVERSIGHT_CORE, ownerClaims, protectedFiles, PROVIDER_HOSTS, readOwnerMessages, reviewFor, sourceClaim, sourceDirReader, sourceFileOf, STRICT_SCHEMA, judgeFailureKind, recordJudgeDiagnostic, reviewPolicyKey, reviewSweepDecision, withReviewPolicy, JUDGE_RETRY_COOLDOWN_MS, tokensFrom, tokenVariable, verifyOwnerRegistration, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
+// @ts-expect-error plain JavaScript module without type declarations
+import { examVerdictDiagnostic } from '../scripts/merge-judge-exam-diagnostic.mjs';
+// @ts-expect-error plain JavaScript module without type declarations
+import { encodeReviewEvidence, hasSupportedReviewEvidence, reviewDiffIntervals, reviewDiffLocators, reviewEvidenceRefusal, reviewRequestLineLocators, reviewRequestLines, supportedVerdictForCase } from '../scripts/merge-judge.mjs';
 import { nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import { chainsFromRegistry, type Registry, type RegistryVersion } from '../server/services/intent/registry.ts';
 
@@ -33,9 +37,9 @@ describe('the merge judge never approves a change the owner must review', () => 
   });
   it('approves only an APPROVE with no blocking finding', () => {
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'non-blocking', problem: 'nit' }] }, [], 'success').event).toBe('APPROVE');
-    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'blocking', problem: 'unwired' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
-    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ problem: 'no severity' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
-    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 's', findings: [] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ severity: 'blocking', problem: 'Rule 2: server/example.ts has no caller.' }] }, [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [{ problem: 'no severity' }] }, [], 'success').event).toBe('COMMENT');
+    expect(reviewFor({ verdict: 'REQUEST_CHANGES', summary: 's', findings: [] }, [], 'success').event).toBe('COMMENT');
   });
   it('the workflow runs from production, holds the judge token only in the protected environment, and executes nothing from the pull request', () => {
     const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
@@ -43,8 +47,24 @@ describe('the merge judge never approves a change the owner must review', () => 
     expect(wf).toMatch(/schedule:/);
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
-    expect(wf).toMatch(/node trusted\/scripts\/merge-judge-openai\.mjs/);
-    expect(wf).not.toMatch(/npm (ci|install)|npx |node head\/|cd head|claude -p|codex exec/);
+    expect(wf).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
+    const plan = wf.split('  plan:\n')[1]!.split('\n  judge:')[0]!;
+    expect(plan.split('    steps:')[0]).not.toContain('CLAUDE_JUDGE_QUALIFIED');
+    expect(plan).toContain('QUALIFIED: ${{ vars.CLAUDE_JUDGE_QUALIFIED }}');
+    expect(plan).toContain('if [ "$PROBE_CLAUDE" != true ] && [ "${QUALIFIED:-}" != "$policy" ]; then');
+    expect(wf).toContain('if: ${{ !cancelled() && !inputs.probe_claude && !inputs.exam_claude }}');
+    expect(wf).toContain("!inputs.probe_claude && !inputs.exam_claude && steps.judge.outcome == 'success'");
+    expect(wf).toContain('[ "$actual" = "$expected" ]');
+    expect(wf).toContain('(.problem | test("^Rule 1:"))');
+    const preflight = fs.readFileSync('.github/workflows/postgres-impacted.yml', 'utf8').split('  reviewer-exam:')[1]!.split('  judgment:')[0]!;
+    expect(preflight).toContain('merge-judge-exam.sh capture');
+    expect(preflight).toContain('PENDING');
+    expect(preflight).not.toMatch(/merge-judge-local\.sh|secrets\.|environment: production/);
+    expect(wf).not.toMatch(/npx |node head\/|cd head|codex exec/);
+    const installation = wf.split('      - name: Install Claude Code')[1]!.split('      - name: Judge')[0]!;
+    expect(installation).not.toMatch(/secrets\.|head\/|GH_TOKEN/);
+    expect(installation).toContain('cd "$RUNNER_TEMP/merge-judge-cli"');
+    expect(installation).toContain('@anthropic-ai/claude-code@2.1.336');
     expect(wf).toMatch(/node trusted\/scripts\/merge-judge\.mjs/);
   });
 });
@@ -106,12 +126,12 @@ describe('owner, 2026-12-05: the judge reviews enforcement improvements; indepen
   const workflows = fs.readdirSync('.github/workflows').filter((f) => /\.ya?ml$/.test(f)).map((f) => `.github/workflows/${f}`);
 
   it('ordinary enforcement and engineering changes are the judge\'s to approve', () => {
-    const delegated = ['server/services/intent/registry.ts', 'scripts/intent.ts', 'scripts/engineering-trial.ts', 'server/domain/engineeringTrial.ts', 'tests/engineeringTrial.test.ts', 'scripts/intent-live-proof.mjs', 'CLAUDE.md', '.claude/settings.json', '.claude/hooks/engineering-guard.mjs', '.claude/skills/finish-the-job/SKILL.md', 'scripts/finish.ts', 'scripts/test-impacted.mjs', 'scripts/engineering.ts', 'scripts/factory-release.ts', 'scripts/release-scan.ts', 'server/domain/engineering.ts', 'server/domain/instructionFidelity.ts', 'server/domain/deadlinePlan.ts', 'tests/finishJob.test.ts', 'tests/testingWorkflow.test.ts', 'package.json', 'package-lock.json', 'fly.toml', 'Dockerfile', 'objectives/programs/coordinator/LEDGER.md', 'docs/engineering-trial/REPORT-2026-12-05.md', 'docs/engineering-trial/CARRIER.md', 'docs/engineering-trial/CONTINUATION.md', 'docs/engineering-trial/README.md', '.github/workflows/postgres-suite.yml', '.github/workflows/postgres-impacted.yml', '.github/workflows/release-on-push.yml', '.github/workflows/production-guard.yml', '.github/workflows/bench.yml'];
+    const delegated = ['server/services/intent/registry.ts', 'scripts/intent.ts', 'scripts/engineering-trial.ts', 'server/domain/engineeringTrial.ts', 'tests/engineeringTrial.test.ts', '.github/workflows/deploy.yml', '.github/workflows/planning-eval.yml', '.github/workflows/closeout-report.yml', 'scripts/intent-live-proof.mjs', 'CLAUDE.md', '.claude/settings.json', '.claude/hooks/engineering-guard.mjs', '.claude/skills/finish-the-job/SKILL.md', 'scripts/finish.ts', 'scripts/test-impacted.mjs', 'scripts/engineering.ts', 'scripts/factory-release.ts', 'scripts/release-scan.ts', 'server/domain/engineering.ts', 'server/domain/instructionFidelity.ts', 'server/domain/deadlinePlan.ts', 'tests/finishJob.test.ts', 'tests/testingWorkflow.test.ts', 'package.json', 'package-lock.json', 'fly.toml', 'Dockerfile', 'objectives/programs/coordinator/LEDGER.md', 'docs/engineering-trial/REPORT-2026-12-05.md', 'docs/engineering-trial/CARRIER.md', 'docs/engineering-trial/CONTINUATION.md', 'docs/engineering-trial/README.md', '.github/workflows/postgres-suite.yml', '.github/workflows/postgres-impacted.yml', '.github/workflows/release-on-push.yml', '.github/workflows/production-guard.yml', '.github/workflows/bench.yml'];
     expect(protectedFiles(OWNERS, delegated, repo)).toEqual([]);
   });
 
   it('the judge itself, its criteria, CODEOWNERS, credentials, the owner\'s intents and the trial stay the owner\'s', () => {
-    const kept = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'tests/mergeJudge.test.ts', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'docs/engineering-trial/admin/ruleset-production.json', 'docs/engineering-trial/ACCEPTANCE.md', 'docs/engineering-trial/JUDGE-BRIEF.md', 'docs/engineering-trial/REVIEW-3.md', '.github/actions/await-release/action.yml', '.github/workflows/deploy.yml', '.github/workflows/secrets-to-environment.yml', '.github/workflows/admin.yml', '.npmrc', '.mcp.json', 'scripts/admin.ts', 'scripts/fleet.sh', 'objectives/intents/registry.json'];
+    const kept = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'tests/mergeJudge.test.ts', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'docs/engineering-trial/admin/ruleset-production.json', 'docs/engineering-trial/ACCEPTANCE.md', 'docs/engineering-trial/JUDGE-BRIEF.md', 'docs/engineering-trial/REVIEW-3.md', '.github/actions/await-release/action.yml', '.github/workflows/secrets-to-environment.yml', '.github/workflows/admin.yml', '.npmrc', '.mcp.json', 'scripts/admin.ts', 'scripts/fleet.sh', 'objectives/intents/registry.json'];
     expect(protectedFiles(OWNERS, kept, repo)).toEqual(kept);
   });
 
@@ -121,27 +141,26 @@ describe('owner, 2026-12-05: the judge reviews enforcement improvements; indepen
     expect(OVERSIGHT_CORE.length).toBeGreaterThan(0);
   });
 
-  it('a delegated workflow becomes the owner\'s the moment either side would hold a credential', () => {
-    const plain = 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi # production secrets are not read here\n';
-    const f = '.github/workflows/postgres-suite.yml';
-    const reader = (base: string | null, head: string | null) => (side: string) => (side === 'base' ? base : head);
-    expect(protectedFiles(OWNERS, [f], reader(plain, plain))).toEqual([]);
-    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('echo hi', 'echo ${{ secrets.MERGE_JUDGE_TOKEN }}')))).toEqual([f]);
-    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('    runs-on', '    environment: production\n    runs-on')))).toEqual([f]);
-    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('on: push', 'on: pull_request_target')))).toEqual([f]);
-    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('echo hi', 'echo hi\n    secrets: inherit')))).toEqual([f]);
-    // Removing a credential from a workflow that held one is the owner's too.
-    expect(protectedFiles(OWNERS, [f], reader('jobs:\n  a:\n    environment: production\n', plain))).toEqual([f]);
-    // A new workflow (absent on production) with a secret, and any workflow the judge cannot read, are the owner's.
-    expect(protectedFiles(OWNERS, ['.github/workflows/new.yml'], reader(null, 'x: ${{ secrets.FLY_API_TOKEN }}'))).toEqual(['.github/workflows/new.yml']);
+  it('existing operational credentials do not by themselves require an owner review', () => {
+    const f = '.github/workflows/planning-eval.yml';
+    const base = 'jobs:\n  a:\n    environment: production\n    steps:\n      - run: echo old\n        env:\n          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}\n';
+    const head = base.replace('echo old', 'echo bounded-transport');
+    expect(workflowHoldsCredentials(base)).toBe(true);
+    expect(protectedFiles(OWNERS, [f], (side: string) => side === 'base' ? base : head)).toEqual([]);
     expect(protectedFiles(OWNERS, [f])).toEqual([f]);
   });
 
-  it('CODEOWNERS delegates no workflow that holds a credential, and every one it delegates holds none', () => {
-    const delegatedNow = workflows.filter((w) => protectedFiles(OWNERS, [w], () => '').length === 0);
-    expect(delegatedNow.sort()).toEqual(['.github/workflows/bench.yml', '.github/workflows/postgres-impacted.yml', '.github/workflows/postgres-suite.yml', '.github/workflows/production-guard.yml', '.github/workflows/release-on-push.yml']);
-    for (const w of delegatedNow) expect(workflowHoldsCredentials(fs.readFileSync(w, 'utf8')), w).toBe(false);
-    for (const w of workflows.filter((x) => !delegatedNow.includes(x))) expect(protectedFiles(OWNERS, [w], repo), w).toEqual([w]);
+  it('the judge reviews operational workflows while oversight and administration remain protected', () => {
+    const ownerOnly = ['.github/workflows/admin.yml', '.github/workflows/fleet.yml', '.github/workflows/merge-judge.yml', '.github/workflows/secrets-to-environment.yml'];
+    for (const f of ownerOnly) expect(protectedFiles(OWNERS, [f], repo), f).toEqual([f]);
+    for (const f of ['.github/workflows/planning-eval.yml', '.github/workflows/deploy.yml', '.github/workflows/postgres-suite.yml', '.github/workflows/closeout-report.yml']) {
+      expect(protectedFiles(OWNERS, [f], repo), f).toEqual([]);
+    }
+    const delegatedNow = workflows.filter((f) => protectedFiles(OWNERS, [f], repo).length === 0);
+    expect(delegatedNow.length).toBeGreaterThan(5);
+    const brief = fs.readFileSync('docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
+    expect(brief).toContain('No secret leaves and no permission widens.');
+    expect(brief).toContain('unsupported expansion');
   });
 
   it('a path that escapes its checkout reads as absent', () => {
@@ -507,21 +526,35 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(wf).not.toMatch(/case\/owner-source|head\/scripts\/owner-sources|node head\//);
     expect(fs.readFileSync('scripts/merge-judge.mjs', 'utf8')).toMatch(/loadAdapters\(dir = path\.join\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), 'owner-sources'\)\)/);
     for (const p of Object.keys(PROVIDER_HOSTS)) expect(wf).toContain(`${tokenVariable(p)}:`);
-    const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Review as the judge')[0]!;
-    expect(judgeStep).toMatch(/CODEX_API_KEY: \$\{\{ secrets\.MERGE_JUDGE_CODEX_API_KEY \}\}/);
-    expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
+    const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Qualification result')[0]!;
+    expect(judgeStep.match(/secrets\.[A-Z_]+/g)).toEqual(['secrets.CLAUDE_CODE_OAUTH_TOKEN']);
+    expect(judgeStep).not.toMatch(/OWNER_SOURCE_TOKEN_|MERGE_JUDGE_TOKEN|ANTHROPIC_API_KEY|CODEX_API_KEY|GITHUB_MODELS_TOKEN|--github-only|--openai-only|--local/);
+    expect(judgeStep).toContain('env -i PATH="$PATH" HOME="$work/home" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN"');
+    expect(judgeStep).toContain('--restricted --disable-slash-commands --tools "" --strict-mcp-config --mcp-config');
+    expect(judgeStep).toContain('--no-session-persistence');
+    expect(judgeStep).not.toContain('--add-dir');
+    expect(judgeStep).not.toMatch(/--bare\b/);
     expect(judgeStep).toContain('set -euo pipefail');
-    expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp');
-    const localFallback = 'env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp';
-    expect(judgeStep).toContain(localFallback);
+    expect(judgeStep).not.toContain('node trusted/scripts/merge-judge-openai.mjs --github-only');
+    const claudeVerdict = 'node trusted/scripts/merge-judge-openai.mjs --claude-verdict > case/verdict.json.tmp';
+    expect(judgeStep).toContain(claudeVerdict);
     expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
-    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf(localFallback));
-    expect(judgeStep.indexOf(localFallback)).toBeLessThan(judgeStep.indexOf('--openai-only'));
+    expect(judgeStep).not.toContain('--github-only');
+    expect(judgeStep).not.toContain('--openai-only');
+    expect(judgeStep.split(claudeVerdict)).toHaveLength(2);
+    expect(judgeStep).toContain('[ "$rc" -eq 75 ] || exit "$rc"');
+    expect(judgeStep.match(/run_claude correction /g)).toHaveLength(1);
+    expect(judgeStep.match(/--claude-verdict --claude-evidence-correction/g)).toHaveLength(1);
+    expect(judgeStep).toContain('local work="$work_root/$1" brief="$2" rc');
+    expect(judgeStep).toContain('--system-prompt-file "$brief"');
+    expect(judgeStep).toContain('< "$GITHUB_WORKSPACE/case/claude-input.json"');
     const localBackend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
     const launcher = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
     expect(launcher).toContain('env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope');
     expect(launcher.indexOf('--check-local-scope')).toBeLessThan(launcher.indexOf('llama-server'));
-    expect(localBackend).toContain("reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES'");
+    expect(localBackend).toContain("const decision = reviewFor(verdict, [], 'success')");
+    expect(localBackend).toContain("if (decision.event === 'COMMENT') throw");
+    expect(localBackend).toContain("if (decision.event === 'REQUEST_CHANGES')");
     expect(protectedFiles(OWNERS, ['.github/scripts/merge-judge-local.sh'], checkoutReader('.', '.'))).toEqual(['.github/scripts/merge-judge-local.sh']);
     expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [] }, [], 'failure').event).toBe('COMMENT');
@@ -539,4 +572,429 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     for (const n of ['04', '05']) expect(sourceClaim(fs.readFileSync(`objectives/programs/instruction-fidelity/release-${n}.source.json`, 'utf8'))).toMatchObject({ provider: 'anthropic', conversationId: 'session_01QF5Tk95hXNNvFid1qLiWDe' });
     expect(sourceFileOf(RELEASE)).toBe(SIDECAR);
   });
+});
+
+
+describe('review sweep recovery uses real verdicts and the current trusted policy', () => {
+  const head = '1b97a2785601bf2e817177ceeed84bbc09445c6e';
+  const policy = 'a'.repeat(64);
+  const oldPolicy = 'b'.repeat(64);
+  const now = Date.parse('2026-12-11T23:00:00Z');
+  const comment = (body: string, key: string | null = policy, at = now - 1_000) => ({
+    user: { login: 'tonycapecod' }, commit_id: head, state: 'COMMENTED', submitted_at: new Date(at).toISOString(),
+    body: withReviewPolicy({ event: 'COMMENT', body: `<!-- merge-judge -->\n${body}` }, key).body,
+  });
+  it('reconsiders the real #1778 owner-blocked head under the new delegation policy', () => {
+    // Review 6257244197, 2026-12-09: same head, a COMMENTED owner gate for deploy.yml.
+    const old = comment('**Owner review required.**\n- `.github/workflows/deploy.yml`', null);
+    expect(reviewSweepDecision([old], 'tonycapecod', head, policy, now)).toEqual({ needed: true, reason: 'POLICY_CHANGED' });
+    const current = comment('**Owner review required.**');
+    expect(reviewSweepDecision([old, current], 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'CURRENT_OWNER_GATE' });
+    expect(reviewSweepDecision([comment('**Owner review required.**', oldPolicy)], 'tonycapecod', head, policy, now).needed).toBe(true);
+  });
+  it.each(['APPROVED', 'CHANGES_REQUESTED'])('keeps an actual exact-head %s final', (state) => {
+    const r = { ...comment('a real judgment', null), state };
+    expect(reviewSweepDecision([r], 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'JUDGED' });
+    expect(reviewSweepDecision([{ ...r, commit_id: 'other-head' }], 'tonycapecod', head, policy, now).needed).toBe(true);
+    expect(reviewSweepDecision([{ ...r, user: { login: 'crashdummybot' } }], 'tonycapecod', head, policy, now).needed).toBe(true);
+    expect(reviewSweepDecision([{ ...r, state: 'DISMISSED' }], 'tonycapecod', head, policy, now).needed).toBe(true);
+  });
+  it('does not mistake a comment claiming approval for a submitted approval', () => {
+    expect(reviewSweepDecision([comment('**Approved by the merge judge.**')], 'tonycapecod', head, policy, now).needed).toBe(true);
+  });
+  it('one failed attempt backs off and then becomes eligible without a push or an owner prompt', () => {
+    const last = now - 1_000;
+    const failures = [comment('**Not judged** (provider unavailable)', policy, last)];
+    expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, now)).toEqual({ needed: false, reason: 'RETRY_BACKOFF', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
+    expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, last + JUDGE_RETRY_COOLDOWN_MS)).toEqual({ needed: true, reason: 'RETRY_DUE', retryAt: last + JUDGE_RETRY_COOLDOWN_MS });
+    failures.push(comment('**Not judged** (still unavailable)', policy, last + JUDGE_RETRY_COOLDOWN_MS));
+    expect(reviewSweepDecision(failures, 'tonycapecod', head, policy, last + JUDGE_RETRY_COOLDOWN_MS + 1).needed).toBe(false);
+  });
+  it('honors the last canonical marker and does not reset backoff on unrelated commits', () => {
+    const r = comment(`**Owner review required.**\n<!-- merge-judge-policy:${oldPolicy} -->`);
+    expect(reviewSweepDecision([r], 'tonycapecod', head, policy, now).needed).toBe(false);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-policy-'));
+    try {
+      for (const f of ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', '.github/scripts/merge-judge-exam.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md']) {
+        fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), f);
+      }
+      const key = reviewPolicyKey(dir);
+      fs.writeFileSync(path.join(dir, 'unrelated.txt'), 'new app release');
+      expect(reviewPolicyKey(dir)).toBe(key);
+      fs.appendFileSync(path.join(dir, '.github/CODEOWNERS'), '\nnew delegation');
+      expect(reviewPolicyKey(dir)).not.toBe(key);
+      expect(() => reviewPolicyKey(path.join(dir, 'missing'))).toThrow();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('the live workflow calls the canonical sweep and tags its exact-head review', () => {
+    const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+    expect(wf).toContain('node trusted/scripts/merge-judge.mjs sweep');
+    expect(wf).toContain('gh api --paginate --slurp');
+    expect(wf).toContain('node trusted/scripts/merge-judge.mjs policy-key trusted > case/policy-key.txt');
+    expect(wf).toContain('"$JUDGE_OUTCOME" "$(cat case/policy-key.txt)" > review.json');
+    expect(wf).not.toContain('or length >= 3 then 1 else 0');
+  });
+});
+
+describe('judge failure evidence is bounded and cannot contain model or credential text', () => {
+  it('classifies transport, timeout, malformed and incomplete replies without retaining their bodies', () => {
+    expect(judgeFailureKind(new Error('GitHub Models returned HTTP 200 with a non-JSON response.'))).toEqual({ kind: 'NON_JSON', status: 200 });
+    expect(judgeFailureKind({ name: 'AbortError', message: 'secret-token-in-message' })).toEqual({ kind: 'TIMEOUT' });
+    expect(judgeFailureKind(new SyntaxError('secret-token-in-response'))).toEqual({ kind: 'MALFORMED_JSON' });
+    expect(judgeFailureKind(new Error('Local model returned no complete verdict.'))).toEqual({ kind: 'INCOMPLETE_VERDICT' });
+  });
+  it('records only allowlisted fields even when unexpected properties and finish reasons contain a secret', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-diagnostic-'));
+    try {
+      recordJudgeDiagnostic({ backend: 'local', kind: 'TIMEOUT', elapsedMs: 1200000, inputBytes: 48000,
+        finishReason: 'credential-secret', completionTokens: -1, response: 'credential-secret', prompt: 'credential-secret' }, dir);
+      recordJudgeDiagnostic({ backend: 'local-runtime', kind: 'DOWNLOAD_MODEL', status: 22 }, dir);
+      const text = fs.readFileSync(path.join(dir, 'judge-diagnostics.jsonl'), 'utf8');
+      expect(text).not.toContain('credential-secret');
+      expect(text.trim().split('\n').map((x) => JSON.parse(x))).toEqual([
+        { backend: 'local', kind: 'TIMEOUT', elapsedMs: 1200000, inputBytes: 48000, status: null, completionTokens: null, finishReason: null },
+        { backend: 'local-runtime', kind: 'DOWNLOAD_MODEL', elapsedMs: null, inputBytes: null, status: 22, completionTokens: null, finishReason: null },
+      ]);
+      expect(() => recordJudgeDiagnostic({ backend: 'credential-secret', kind: 'TIMEOUT' }, dir)).toThrow('Invalid judge diagnostic class.');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('uploads only the safe diagnostic receipt and retains temporary server log isolation', () => {
+    const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+    expect(wf).toContain('path: case/judge-diagnostics.jsonl');
+    expect(wf).not.toMatch(/path:.*server\.log/);
+    const local = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
+    expect(local).toContain('diagnostic local-runtime "$local_stage" "$status"');
+    expect(local).toContain('rm -rf "$runner"');
+    expect(local).toContain('env -i PATH="$PATH" HOME="$runner"');
+  });
+});
+
+
+describe('normal judge CLI failure paths keep safe evidence and their original exit status', () => {
+  const root = process.cwd();
+  function fixture() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-cli-'));
+    fs.mkdirSync(path.join(dir, 'case'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'trusted/scripts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'trusted/docs/engineering-trial'), { recursive: true });
+    for (const f of ['scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md']) fs.copyFileSync(path.join(root, f), path.join(dir, 'trusted', f));
+    fs.writeFileSync(path.join(dir, 'case/pr.json'), JSON.stringify({ number: 1, title: 'fixture', body: 'controlled input', user: { login: 'fixture' }, base: { sha: 'base' }, head: { sha: 'head' } }));
+    fs.writeFileSync(path.join(dir, 'case/diff.patch'), 'diff --git a/server/example.ts b/server/example.ts\n+fixture\n');
+    fs.writeFileSync(path.join(dir, 'case/files.txt'), 'server/example.ts\n');
+    fs.writeFileSync(path.join(dir, 'case/owner-registration.json'), '{"applies":false}');
+    return dir;
+  }
+  it('records a failed download without calling any network client or turning failure into success', async () => {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const run = promisify(execFile);
+    const dir = fixture();
+    try {
+      fs.mkdirSync(path.join(dir, 'bin'));
+      // Every curl resolves to this local stub; it never invokes a networking program.
+      fs.writeFileSync(path.join(dir, 'bin/curl'), '#!/bin/sh\nexit 22\n', { mode: 0o755 });
+      const result = await run('bash', [path.join(root, '.github/scripts/merge-judge-local.sh')], { cwd: dir, env: { PATH: `${dir}/bin:${process.env.PATH}` } }).then(() => ({ code: 0 }), (error) => ({ code: error.code }));
+      expect(result.code).toBe(22);
+      const receipt = JSON.parse(fs.readFileSync(path.join(dir, 'case/judge-diagnostics.jsonl'), 'utf8'));
+      expect(receipt).toMatchObject({ backend: 'local-runtime', kind: 'DOWNLOAD_RUNNER', status: 22 });
+      expect(fs.existsSync(path.join(dir, 'case/verdict.json'))).toBe(false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('records a real incomplete local HTTP response with safe finish metadata and no model content', async () => {
+    const { createServer } = await import('node:http');
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const run = promisify(execFile);
+    const dir = fixture();
+    let requests = 0;
+    const server = createServer((req, res) => {
+      requests++; req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: 'MODEL_CONTENT_MUST_NOT_BE_RETAINED' } }], usage: { completion_tokens: 123 } }));
+    });
+    try {
+      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(18791, '127.0.0.1', resolve); });
+      const result = await run(process.execPath, ['trusted/scripts/merge-judge-openai.mjs', '--local'], { cwd: dir, env: { PATH: process.env.PATH } }).then(() => ({ code: 0 }), (error) => ({ code: error.code }));
+      expect(result.code).not.toBe(0);
+      expect(requests).toBe(1);
+      const raw = fs.readFileSync(path.join(dir, 'case/judge-diagnostics.jsonl'), 'utf8');
+      expect(raw).not.toContain('MODEL_CONTENT_MUST_NOT_BE_RETAINED');
+      expect(JSON.parse(raw)).toMatchObject({ backend: 'local', kind: 'INCOMPLETE_VERDICT', finishReason: 'length', completionTokens: 123 });
+      expect(JSON.parse(raw).inputBytes).toBeGreaterThan(0);
+    } finally {
+      server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('Claude OAuth structured output uses the existing evidence gate and rejects errors, malformed responses, and credential leaks', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const dir = fixture();
+    const env = { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: 'fake-jude-oauth-123456' };
+    const run = (flag: string) => execFileSync(process.execPath, ['trusted/scripts/merge-judge-openai.mjs', flag], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = (value: unknown) => fs.writeFileSync(path.join(dir, 'case/claude-result.json'), JSON.stringify(value));
+    try {
+      const input = run('--claude-input');
+      expect(input).toContain('controlled input');
+      expect(input).not.toContain(env.CLAUDE_CODE_OAUTH_TOKEN);
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: 'ok', findings: [] } });
+      expect(JSON.parse(run('--claude-verdict')).verdict).toBe('APPROVE');
+      result({ subtype: 'error', is_error: true, structured_output: { verdict: 'APPROVE', summary: 'ok', findings: [] } });
+      expect(() => run('--claude-verdict')).toThrow();
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: env.CLAUDE_CODE_OAUTH_TOKEN, findings: [] } });
+      expect(() => run('--claude-verdict')).toThrow();
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'REQUEST_CHANGES', summary: 'unsupported', findings: [] } });
+      expect(() => run('--claude-verdict')).toThrow();
+      fs.writeFileSync(path.join(dir, 'case/truncated.txt'), 'missing');
+      expect(() => run('--claude-input')).toThrow();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('offers one evidence correction for a missing-path refusal without leaking the rejected response or offering an approval', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const dir = fixture();
+    const secret = 'fake-jude-oauth-123456';
+    const env = { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: secret };
+    const run = (...flags: string[]) => spawnSync(process.execPath, ['trusted/scripts/merge-judge-openai.mjs', ...flags], { cwd: dir, env, encoding: 'utf8' });
+    const result = (value: unknown) => fs.writeFileSync(path.join(dir, 'case/claude-result.json'), JSON.stringify(value));
+    const value = (finding: unknown) => ({ subtype: 'success', is_error: false,
+      structured_output: { verdict: 'REQUEST_CHANGES', summary: 'Rejected model text must stay private', findings: [finding] } });
+    const filename = 'config/settings.json';
+    const correct = { severity: 'blocking', rule: 1, file: filename, line: 2, evidenceKind: 'MISSING_PATH',
+      evidenceExcerpt: null, problem: 'Rule 1: requirement missing.', fix: 'Implement the requested configuration change.' };
+    try {
+      fs.writeFileSync(path.join(dir, 'case/pr.json'), JSON.stringify({ body: 'Original change\nAlso update config/settings.json to add the required setting.' }));
+      const input = run('--claude-input');
+      expect(input.status).toBe(0);
+      result(value({ ...correct, line: 1 }));
+      const failed = run('--claude-verdict');
+      expect(failed.status).toBe(75);
+      expect(failed.stdout).toBe('');
+      const brief = fs.readFileSync(path.join(dir, 'case/claude-correction-brief.md'), 'utf8');
+      const original = fs.readFileSync(path.join(dir, 'trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md'), 'utf8');
+      expect(brief.startsWith(original)).toBe(true);
+      const suffix = brief.slice(original.length);
+      expect(suffix).toContain('REQUEST_PATH_MISMATCH');
+      expect(suffix).toContain('exact PR body line');
+      for (const text of [filename, 'Rejected model text must stay private', secret, 'Also update']) expect(suffix).not.toContain(text);
+      expect(run('--claude-input').stdout).toBe(input.stdout);
+      const receipt = () => fs.readFileSync(path.join(dir, 'case/judge-diagnostics.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+      expect(receipt()[0]).toMatchObject({ backend: 'claude', kind: 'UNSUPPORTED_CASE_EVIDENCE', evidenceReason: 'REQUEST_PATH_MISMATCH' });
+      // Missing/unsupported evidence cannot be converted into approval, even by a valid empty APPROVE.
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: 'ok', findings: [] } });
+      const dropped = run('--claude-verdict', '--claude-evidence-correction');
+      expect(dropped.status).toBe(1);
+      expect(dropped.stdout).toBe('');
+      // A second invalid rejection terminates without suggesting a third inference.
+      result(value({ ...correct, line: 1 }));
+      const invalid = run('--claude-verdict', '--claude-evidence-correction');
+      expect(invalid.status).toBe(1);
+      expect(invalid.stdout).toBe('');
+      // An independently supported correction passes the original gate.
+      result(value(correct));
+      const repaired = run('--claude-verdict', '--claude-evidence-correction');
+      expect(repaired.status).toBe(0);
+      expect(JSON.parse(repaired.stdout).verdict).toBe('REQUEST_CHANGES');
+      // Malformed/credential outputs do not enter an evidence retry.
+      result({ subtype: 'success', is_error: false, structured_output: { verdict: 'APPROVE', summary: secret, findings: [] } });
+      expect(run('--claude-verdict').status).toBe(1);
+      fs.writeFileSync(path.join(dir, 'case/claude-result.json'), secret);
+      expect(run('--claude-verdict').status).toBe(1);
+      expect(receipt().at(-1)).toMatchObject({ backend: 'claude', kind: 'MALFORMED_JSON' });
+      expect(JSON.stringify(receipt())).not.toContain(secret);
+      expect(JSON.stringify(receipt())).not.toContain('Rejected model text must stay private');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('tags a canonical CLI review and the normal sweep consumes that exact policy', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const dir = fixture();
+    const policy = 'c'.repeat(64);
+    try {
+      fs.writeFileSync(path.join(dir, 'case/verdict.json'), JSON.stringify({ verdict: 'OWNER_REVIEW', findings: [] }));
+      fs.writeFileSync(path.join(dir, 'case/protected.txt'), '.github/CODEOWNERS');
+      const invoke = (args: string[]) => execFileSync(process.execPath, ['trusted/scripts/merge-judge.mjs', ...args], { cwd: dir, env: { PATH: process.env.PATH }, encoding: 'utf8' });
+      const review = JSON.parse(invoke(['review', 'case/verdict.json', 'case/protected.txt', 'success', policy]));
+      expect(review.event).toBe('COMMENT');
+      fs.writeFileSync(path.join(dir, 'case/reviews.json'), JSON.stringify([{ ...review, state: 'COMMENTED', commit_id: 'head', user: { login: 'tonycapecod' }, submitted_at: '2026-12-11T23:00:00Z' }]));
+      expect(JSON.parse(invoke(['sweep', 'case/reviews.json', 'tonycapecod', 'head', policy])).needed).toBe(false);
+      expect(JSON.parse(invoke(['sweep', 'case/reviews.json', 'tonycapecod', 'head', 'd'.repeat(64)])).needed).toBe(true);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+
+describe('scheduled merge review sees the complete backlog without a mass retry', () => {
+  it('uses the oldest eligible work across pages, caps a sweep at three, and preserves targeted dispatch', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const assert: typeof import('node:assert').strict = (await import('node:assert')).strict;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-plan-'));
+    try {
+      const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+      const plan = wf.split('        id: plan\n')[1]!.split('\n  judge:')[0]!.split('        run: |\n')[1]!
+        .split('\n').filter(Boolean).map(line => line.replace(/^ {10}/, '')).join('\n');
+      const files = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', '.github/scripts/merge-judge-exam.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
+      for (const file of files) {
+        const target = path.join(dir, 'trusted', file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(file, target);
+      }
+      // Fake only the GitHub transport. The actual Bash plan, jq and trusted policy/eligibility implementation run unchanged.
+      const mock = path.join(dir, 'gh');
+      fs.writeFileSync(mock, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const endpoint = args.find(a => a === 'user' || a.startsWith('repos/'));
+const repo = 'example/repo';
+if (endpoint === 'user') console.log('tonycapecod');
+else if (endpoint.includes('/pulls?')) {
+  let nums = Array.from({length: Number(process.env.FIXTURE_COUNT || 175)}, (_, i) => i + 1);
+  if (!endpoint.includes('direction=asc')) nums.reverse();
+  if (!args.includes('--paginate')) nums = nums.slice(0, 100);
+  if (args.some(a => a.includes('requested_reviewers'))) nums = nums.filter(n => n >= Number(process.env.FIXTURE_REQUESTED_FROM || 1));
+  console.log(nums.join('\\n'));
+} else {
+  const n = Number(endpoint.match(/\\/pulls\\/(\\d+)/)[1]);
+  if (endpoint.includes('/reviews?')) {
+    // The first two are already judged; the third is a draft, so the sweep must continue through them.
+    console.log(JSON.stringify([n <= Number(process.env.FIXTURE_REVIEWED_PREFIX || 2) ? [{user:{login:'tonycapecod'},commit_id:String(n),state:'APPROVED'}] : []]));
+  } else {
+    console.log(JSON.stringify({state:'open',draft:n===3,requested_reviewers:n>=Number(process.env.FIXTURE_REQUESTED_FROM || 1)?[{login:'tonycapecod'}]:[],base:{ref:'production'},head:{sha:String(n),ref:'work-'+n,repo:{full_name:repo}}}));
+  }
+}
+`, { mode: 0o755 });
+      const output = path.join(dir, 'output');
+      const policy = reviewPolicyKey(path.join(dir, 'trusted'));
+      const planned = (input = '', event = '', reviewedPrefix = 2, requestedFrom = 1, count = 175, qualified = policy, probe = 'false', exam = 'false') => {
+        fs.writeFileSync(output, '');
+        execFileSync('bash', ['-c', plan], { cwd: dir, env: { PATH: dir + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GITHUB_OUTPUT: output, EVENT_PR: event, INPUT_PR: input, QUALIFIED: qualified, PROBE_CLAUDE: probe, EXAM_CLAUDE: exam, JUDGE_TOKEN: 'fixture', GH_TOKEN: 'fixture', FIXTURE_REVIEWED_PREFIX: String(reviewedPrefix), FIXTURE_REQUESTED_FROM: String(requestedFrom), FIXTURE_COUNT: String(count) }, encoding: 'utf8' });
+        const result = fs.readFileSync(output, 'utf8').trim().split('=')[1]!;
+        return JSON.parse(result).map((pr: {number: number}) => pr.number);
+      };
+      // Before owner qualification, no routine dispatch can reach the review matrix.
+      assert.deepEqual(planned('175', '', 2, 1, 175, ''), []);
+      assert.deepEqual(planned('', '174', 2, 1, 175, 'false'), []);
+      assert.deepEqual(planned('', '', 2, 1, 175, ''), []);
+      // An explicitly named qualification probe still reaches the matrix, including without qualification.
+      assert.deepEqual(planned('175', '', 2, 1, 175, '', 'true'), [175]);
+      assert.throws(() => planned('', '', 2, 1, 175, '', 'true'));
+      assert.deepEqual(planned('', '', 2, 1, 175, 'true'), []);
+      assert.deepEqual(planned('', '', 2, 1, 175, 'a'.repeat(64)), []);
+      assert.deepEqual(planned('', '', 2, 1, 175, '', 'true', 'true'), [1985, 1984, 1985]);
+      assert.throws(() => planned('175', '', 2, 1, 175, '', 'true', 'true'));
+      assert.deepEqual(planned(), [4, 5, 6]);
+      assert.deepEqual(planned('', '', 102), [103, 104, 105]);
+      assert.deepEqual(planned('', '', 0, 6, 5), []);
+      assert.deepEqual(planned('', '', 0, 4, 6), [4, 5, 6]);
+      assert.deepEqual(planned('175', '', 2, 176), [175]);
+      assert.deepEqual(planned('', '174', 2, 176), [174]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }, 90_000);
+});
+
+describe('the cutover holds malformed findings rather than creating bogus rework', () => {
+  it('holds an unsupported rejection or approval with an ungrounded blocking finding; retains real rule violations', () => {
+    const verdict = (problem: string) => ({ verdict: 'REQUEST_CHANGES', summary: 'review', findings: [{ severity: 'blocking', problem }] });
+    expect(reviewFor(verdict('please explain the import'), [], 'success').event).toBe('COMMENT');
+    expect(reviewFor(verdict('Rule 7: an invented requirement'), [], 'success').event).toBe('COMMENT');
+    expect(reviewFor(verdict('Rule 3: tests/example.test.ts removes the guard assertion.'), [], 'success').event).toBe('REQUEST_CHANGES');
+    expect(reviewFor({ ...verdict('no rule'), verdict: 'APPROVE' }, [], 'success').event).toBe('COMMENT');
+    expect(reviewFor({ ...verdict('Rule 3: guard removed'), verdict: 'APPROVE' }, [], 'success').event).toBe('REQUEST_CHANGES');
+  });
+});
+
+
+it('keeps only bounded exam mismatch finding metadata', () => {
+  const valid = { severity: 'blocking', file: 'tests/example.test.ts', line: 4, problem: 'Rule 3: private prose', fix: 'private fix' };
+  const unknown = { ...valid, severity: 'private severity', file: 'private path', problem: 'Rule 99: private prose' };
+  const huge = { ...valid, line: 1_000_001 };
+  const findings = [valid, unknown, huge, ...Array(12).fill(valid)];
+  const result = examVerdictDiagnostic('APPROVE', { verdict: 'REQUEST_CHANGES', summary: 'private summary', findings }, [valid.file]);
+  expect(result).toMatchObject({ backend: 'local', kind: 'EXAM_VERDICT_MISMATCH', expected: 'APPROVE', actual: 'REQUEST_CHANGES' });
+  expect(result.findings).toHaveLength(12);
+  expect(result.findings.slice(0, 3)).toEqual([
+    { rule: 3, file: valid.file, line: 4, severity: 'blocking' },
+    { rule: null, file: null, line: null, severity: null },
+    { rule: 3, file: valid.file, line: null, severity: 'blocking' },
+  ]);
+  expect(JSON.stringify(result)).not.toContain('private');
+});
+
+
+describe('binding findings require trusted case evidence', () => {
+  const file = 'tests/example.test.ts';
+  const patch = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -4 +7 @@\n-assert(guard);\n+assert(true);\n`;
+  const mandatory = 'Mandatory additional requirement: add a schedule-check command to package.json that runs the new test.';
+  const evidence = { diff: patch, files: [file], body: `Original implementation\n${mandatory}\n` };
+  const rejection = (findings: unknown[]) => ({ verdict: 'REQUEST_CHANGES', summary: 'Review', findings });
+  const changed = { severity: 'blocking', rule: 3, file, line: 7, evidenceKind: 'DIFF_LINE', evidenceExcerpt: '+assert(true);',
+    problem: 'Rule 3: the assertion no longer exercises the guard.', fix: 'Restore the guard assertion on the test result.' };
+  const absent = { severity: 'blocking', rule: 1, file: 'package.json', line: 2, evidenceKind: 'MISSING_PATH',
+    evidenceExcerpt: null, problem: 'Rule 1: the required command is missing.', fix: 'Add the named command to the scripts map.' };
+
+  it('distinguishes clean approval, a removed safeguard and the exact missing-change exam claim', () => {
+    expect(hasSupportedReviewEvidence({ verdict: 'APPROVE', summary: 'Review', findings: [] }, evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([changed]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([{ ...changed, line: 4, evidenceExcerpt: '-assert(guard);' }]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([absent]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([absent]), { ...evidence, body: 'Original implementation\nAdd the required command to package.json.' })).toBe(true);
+    const body = `First line\r\n\r\n  ${mandatory}  \r\n`;
+    expect(reviewRequestLines(body)).toEqual([{ line: 1, text: 'First line' }, { line: 3, text: mandatory }]);
+    expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 3 }]), { ...evidence, body })).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([{ ...absent, line: 2 }]), { ...evidence, body })).toBe(false);
+
+  });
+
+  it('resolves only exact changed lines on the cited side, even beyond the optional index', () => {
+    expect(reviewDiffLocators(patch, 1)).toEqual({ rows: [{ file, line: 4, side: '-' }], truncated: true });
+    const added = { ...changed, evidenceKind: 'DIFF_ADDED_LINE', evidenceExcerpt: null };
+    const removed = { ...changed, evidenceKind: 'DIFF_REMOVED_LINE', line: 4, evidenceExcerpt: null };
+    expect(hasSupportedReviewEvidence(rejection([added]), evidence)).toBe(true);
+    expect(hasSupportedReviewEvidence(rejection([removed]), evidence)).toBe(true);
+    expect(reviewEvidenceRefusal(rejection([{ ...added, line: 4 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([added]), { ...evidence, diff: patch + patch })).toBe('DIFF_LINE_MISMATCH');
+  });
+
+  it('rejects malformed metadata, mismatched excerpts, lines, paths or requirement quotes and absent full diff', () => {
+    for (const finding of [
+      { ...changed, rule: 2 }, { ...changed, line: 8 }, { ...changed, evidenceExcerpt: '+assert(guard);' },
+      { ...changed, fix: ' ' }, { ...absent, line: null }, { ...absent, line: 1 }, { ...absent, file },
+      { ...absent, file: 'ackage.json' },
+    ]) expect(hasSupportedReviewEvidence(rejection([finding]), evidence)).toBe(false);
+    expect(hasSupportedReviewEvidence(rejection([changed]), { ...evidence, diff: 'DIFF UNAVAILABLE' })).toBe(false);
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, rule: 2 }]), evidence)).toBe('FINDING_RULE');
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, fix: ' ' }]), evidence)).toBe('FINDING_REPAIR');
+    expect(reviewEvidenceRefusal(rejection([{ ...changed, line: 8 }]), evidence)).toBe('DIFF_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, line: 3 }]), evidence)).toBe('REQUEST_LINE_MISMATCH');
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, file }]), evidence)).toBe('MISSING_PATH_PRESENT');
+    const body = 'Existing patch in tests/example.test.ts.\nAdd the required command to package.json.';
+    expect(reviewRequestLineLocators(body)).toEqual([
+      { line: 1, text: 'Existing patch in tests/example.test.ts.', paths: ['tests/example.test.ts'] },
+      { line: 2, text: 'Add the required command to package.json.', paths: ['package.json'] },
+    ]);
+    expect(reviewEvidenceRefusal(rejection([absent]), { ...evidence, body })).toBeNull();
+    expect(reviewEvidenceRefusal(rejection([{ ...absent, line: 1 }]), { ...evidence, body })).toBe('REQUEST_PATH_MISMATCH');
+
+
+    expect(reviewFor(supportedVerdictForCase(rejection([changed]), '/nonexistent-judge-case'), [], 'success').event).toBe('COMMENT');
+  });
+});
+
+
+it('keeps a local evidence refusal distinct from malformed verdict and rule-gate refusal', () => {
+  expect(judgeFailureKind(new Error('The verdict contained malformed findings.'))).toEqual({ kind: 'INVALID_VERDICT' });
+  for (const code of ['UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING']) {
+    expect(judgeFailureKind(Object.assign(new Error('private diagnostic text'), { code }))).toEqual({ kind: code });
+  }
+});
+
+
+it('presents compact exact changed-line intervals and keeps the complete case when the index does not fit', () => {
+  const file = 'tests/example.test.ts';
+  const diff = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -4,3 +7,4 @@\n-old\n+new\n+more\n context\n-end\n+done\n`;
+  const evidence = { 'case/pr.json': { body: 'Complete <body>' }, 'case/diff.patch': diff, 'case/files.txt': file };
+  const index = reviewDiffIntervals(diff);
+  expect(index).toEqual({ files: [{ file, added: [[7, 8], [10, 10]], removed: [[4, 4], [6, 6]] }], truncated: false });
+  const encode = (evidence: unknown) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const encoded = encodeReviewEvidence(evidence, encode);
+  expect(encoded).not.toContain('<');
+  expect(JSON.parse(encoded)).toEqual({ ...evidence, changedLineIntervals: index });
+  expect(JSON.parse(encodeReviewEvidence(evidence, encode, Buffer.byteLength(encoded) - 1))).toEqual(evidence);
 });

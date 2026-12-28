@@ -851,6 +851,32 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
     expect((await getDb().all("SELECT kind FROM workstream_events WHERE workstream_id = ? AND kind = 'GOAL_SALE_PURSUED'", [id]))).toHaveLength(1);
   });
 
+  it('traces the completed cash pathway inputs and evaluation in order', async () => {
+    await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0 });
+    const goalId = await goal(1_000_000);
+    vi.stubEnv('BRAIN_PLAN_TRACE', '1');
+    const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await readGoalPlan({ goalId, evaluations: 2_000 })).not.toBeNull();
+      const labels = output.mock.calls.flatMap(([line]) => {
+        const match = typeof line === 'string' ? /^  trace plan \+\d+ms \(\d+ms\) (.+)$/.exec(line) : null;
+        return match ? [match[1]] : [];
+      });
+      const start = labels.indexOf('strategies and market tests');
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(labels.slice(start, start + 5)).toEqual([
+        'strategies and market tests',
+        'pathway research rounds read',
+        'pathway permissions read',
+        'pathway capabilities read',
+        'pathways',
+      ]);
+    } finally {
+      output.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('researches demand, price and market size for an opening while it is being sold, without holding the sale', async () => {
     const o = await oneOff({ title: 'Arrange a load for a shipper', priceCents: 40_000, capitalCents: 0 });
     const id = await goal(1_000_000);

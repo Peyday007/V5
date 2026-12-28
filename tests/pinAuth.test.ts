@@ -36,6 +36,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pickPort } from './helpers/ports.ts';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable } from 'node:stream';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,7 +113,7 @@ async function startServer(): Promise<void> {
   server = spawn(
     process.execPath,
     [
-      path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+      '--import', 'tsx',
       path.join(REPO_ROOT, 'server', 'index.ts'),
     ],
     {
@@ -149,9 +150,28 @@ async function startServer(): Promise<void> {
 }
 
 async function stopServer(): Promise<void> {
-  server?.kill('SIGTERM');
-  server = null;
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  const stopping = server;
+  if (!stopping) return;
+  if (stopping.exitCode !== null || stopping.signalCode !== null) {
+    server = null;
+    return;
+  }
+  // This is the server process itself. Its files must be closed before a
+  // restart test opens the same SQLite database, or teardown removes them.
+  const closed = once(stopping, 'close');
+  let forced = false;
+  const deadline = setTimeout(() => {
+    forced = true;
+    stopping.kill('SIGKILL');
+  }, 10_000);
+  try {
+    stopping.kill('SIGTERM');
+    await closed;
+    if (forced) throw new Error(`PIN test server did not shut down within 10 seconds:\n${serverLog}`);
+  } finally {
+    clearTimeout(deadline);
+    server = null;
+  }
 }
 
 function pinSignIn(identity: string, pin: string): Promise<Result<{ user?: { id: string } }>> {

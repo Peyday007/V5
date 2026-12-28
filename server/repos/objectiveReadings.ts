@@ -84,6 +84,16 @@ export async function getObjectiveReadingByKey(goalId: string, readingKey: strin
   return row ? mapReading(row) : null;
 }
 
+/** Read one stored objective artifact in the authorized goal's project. */
+export async function getProjectObjectiveReading(projectId: string, goalId: string, readingId: string): Promise<ObjectiveReadingRecord | null> {
+  const row = await getDb().get<GoalObjectiveReadingRow>(
+    `SELECT r.* FROM goal_objective_readings r JOIN workstreams w ON w.id = r.workstream_id
+      WHERE w.project_id = ? AND r.workstream_id = ? AND r.id = ?`,
+    [projectId, goalId, readingId],
+  );
+  return row ? mapReading(row) : null;
+}
+
 /**
  * The reading that answers a key: the newest of the key's own row and its re-reads (`<key>~<n>`), and how many there
  * are. A DEGRADED reading is a failure to read, never a plan, so `planObjective` reads its key again under the next
@@ -105,4 +115,25 @@ export async function latestObjectiveReading(goalId: string): Promise<ObjectiveR
     [goalId],
   );
   return row ? mapReading(row) : null;
+}
+
+export type ObjectiveTurnReading = Pick<ObjectiveReadingRecord, 'inputsDigest' | 'verdict' | 'strategies' | 'decision' | 'createdAt'>;
+
+/** At most one latest reading per already bounded list of workstreams. */
+export async function latestObjectiveTurnReadings(goalIds: readonly string[]): Promise<Map<string, ObjectiveTurnReading>> {
+  if (goalIds.length === 0) return new Map();
+  const rows = await getDb().all<Pick<GoalObjectiveReadingRow, 'workstream_id' | 'inputs_digest' | 'verdict' | 'strategies' | 'decision' | 'created_at'>>(
+    `SELECT r.workstream_id, r.inputs_digest, r.verdict, r.strategies, r.decision, r.created_at
+       FROM workstreams w JOIN goal_objective_readings r ON r.id = (
+         SELECT previous.id FROM goal_objective_readings previous WHERE previous.workstream_id = w.id
+          ORDER BY previous.created_at DESC, previous.id DESC LIMIT 1
+       )
+      WHERE w.id IN (${goalIds.map(() => '?').join(',')})`,
+    [...goalIds],
+  );
+  return new Map(rows.map((row) => [row.workstream_id, {
+    inputsDigest: row.inputs_digest, verdict: row.verdict as ObjectiveVerdict,
+    strategies: parseJson<unknown[]>(row.strategies, []), decision: parseJson<Record<string, unknown>>(row.decision, {}),
+    createdAt: row.created_at,
+  }]));
 }

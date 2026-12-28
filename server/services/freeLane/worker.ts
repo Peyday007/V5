@@ -34,8 +34,10 @@ import { getDb } from '../../db/database.ts';
 import { CONNECTOR_SCOPES, type ClaimedWork, type Principal, type WorkItemRow } from '../../domain/types.ts';
 import { findingTakesQualifier, isStructuralFinding } from '../../domain/industry.ts';
 import { isBrainProject } from '../../domain/binPurpose.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { createWorker, getWorkerByName, grantMembership, listMembershipsForPrincipal } from '../../repos/identity.ts';
-import { CLAIMABLE_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
+import { CLAIMABLE_SQL, STANDING_PRODUCER_CONTINUATION_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
+import { getMissionByOrchestration } from '../../repos/russellMissions.ts';
 import { completeUnleasedBin, getBin, recordBinEvent } from '../../repos/bins.ts';
 import { itemMeters, utf8Bytes, type ItemUsage } from './itemMeter.ts';
 import { evaluateContract } from '../bins/contracts.ts';
@@ -46,11 +48,14 @@ import { auditAdmission } from '../research/auditAdmission.ts';
 import { liveGoalWorkItemClause } from '../goals/goalWork.ts';
 import { laneFitFailure } from '../research/gate.ts';
 import { fragmentSearchRoom, isEncyclopediaPage, readWithoutAnswerFor, rememberReadWithoutAnswer, webSearch, webSearchRefusing } from '../sources/discover.ts';
-import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
+import { httpCompleter, laneConfig, servedRoute, type Completer, type CompletionMetadata, type LaneConfig } from '../cheap/lane.ts';
+import { concreteReportedModel } from '../cheap/reportedModel.ts';
 import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPaused } from '../cheap/runpod.ts';
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
 import { readSourceSaved } from '../sources/snapshots.ts';
 import { redactCredentials } from '../effects/failureDetail.ts';
+import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
+import { systemCommercialDiscoveryEnabled } from '../industry/systemCommercialControl.ts';
 
 /** The research work types the free lane answers, and the tool that answers each. */
 export const FREE_LANE_WORK_TYPES = [
@@ -480,9 +485,8 @@ function workerFor(workers: FreeWorker[], item: Pick<WorkItemRow, 'work_type' | 
  * moving to the other slot did the same with the GPU answering.
  *
  * So independence is decided on models, not slots: the model that will answer
- * the checker (`servedRoute`) against the models recorded as having answered
- * the item that produced what it checks (`servedBy` on that item's
- * FREE_LANE_ITEM row). When they are the same, the check goes to the lane's
+ * the checker (`servedRoute`) against the routes and reported models on the
+ * producer's FREE_LANE_ITEM row. When they are the same, the check goes to the lane's
  * alternate free model if one is configured and not itself a producer, and
  * otherwise waits, named, for a model that is different. A producer recorded
  * before the lane said who answered is the slot or its fallback — unknown, and
@@ -505,31 +509,43 @@ function producedKey(workType: string, fragmentId: string | null, orchestrationI
 }
 
 /**
- * The models a producing item's FREE_LANE_ITEM row says answered it. Pure.
+ * The routes and reported models on a producing item's FREE_LANE_ITEM row. Pure.
  * A row from before `servedBy` was recorded names only its slot; on the GPU
  * slot that was the GPU or its fallback, and both are counted.
  */
 export function producersOfRow(reason: string | null, measures: unknown, fallbackModel: string | null): Set<string> | null {
-  const served = (measures && typeof measures === 'object' ? (measures as Record<string, unknown>)['servedBy'] : null) as unknown;
-  if (Array.isArray(served)) {
-    const models = served.filter((one): one is string => typeof one === 'string' && one.length > 0);
-    if (models.length > 0) return new Set(models);
+  const receipt = measures && typeof measures === 'object' ? measures as Record<string, unknown> : {};
+  const served = receipt['servedBy'];
+  const models = Array.isArray(served) ? served.filter((one): one is string => typeof one === 'string' && one.length > 0) : [];
+  if (models.length === 0) {
+    const slot = /^model ([^:]+)/.exec(reason ?? '')?.[1]?.trim();
+    if (slot) {
+      models.push(slot);
+      if (isRunpodSlot(slot) && fallbackModel) models.push(fallbackModel);
+    }
   }
-  const slot = /^model ([^:]+)/.exec(reason ?? '')?.[1]?.trim();
-  if (!slot) return null;
-  return isRunpodSlot(slot) && fallbackModel ? new Set([slot, fallbackModel]) : new Set([slot]);
+  const reported = receipt['reportedModels'];
+  if (Array.isArray(reported)) {
+    for (const name of reported) {
+      const concrete = concreteReportedModel(name);
+      if (concrete) models.push(concrete);
+    }
+  }
+  return models.length > 0 ? new Set(models) : null;
 }
 
 /** How far back producing items' rows are read; a check of something older reads no free-lane producer. */
 export const PROVENANCE_WINDOW_MS = 7 * 86_400_000;
 const PROVENANCE_TTL_MS = 5 * 60_000;
 let provenance: { at: number; byKey: Map<string, Set<string>> } | null = null;
+let provenanceRefresh: Promise<void> | null = null;
 /** Producing items this process submitted since the last read, so a fresh fragment's check sees it at once. */
 const producedHere = new Map<string, Set<string>>();
 
 /** Tests: forget what was read about producers. */
 export function resetProvenance(): void {
   provenance = null;
+  provenanceRefresh = null;
   producedHere.clear();
 }
 
@@ -548,30 +564,46 @@ export async function producerModels(
   const key = producedKey(item.work_type, item.fragment_id ?? null, item.orchestration_id ?? null);
   if (!key) return null;
   if (!provenance || now - provenance.at >= PROVENANCE_TTL_MS) {
-    const rows = await getDb().all<{ work_type: string; fragment_id: string | null; orchestration_id: string | null; reason: string | null; measures: string | null }>(
-      `SELECT w.work_type, w.fragment_id, w.orchestration_id, e.reason, e.measures FROM bin_events e
-         JOIN work_items w ON w.id = e.work_item_id
-        WHERE e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' AND e.at >= ?
-          AND w.work_type IN ('RESEARCH_FRAGMENT', 'RESEARCH_SYNTHESIZE')`,
-      [new Date(now - PROVENANCE_WINDOW_MS).toISOString()],
-    );
-    const byKey = new Map<string, Set<string>>();
-    for (const row of rows) {
-      const rowKey = producedKey(row.work_type, row.fragment_id, row.orchestration_id);
-      if (!rowKey) continue;
-      let measures: unknown = null;
-      try {
-        measures = row.measures ? JSON.parse(row.measures) : null;
-      } catch {
-        measures = null;
-      }
-      const models = producersOfRow(row.reason, measures, config.fallbackModel ?? null);
-      if (models) addTo(byKey, rowKey, models);
+    if (!provenanceRefresh) {
+      const refresh = (async () => {
+        const rows = await getDb().all<{ work_type: string; fragment_id: string | null; orchestration_id: string | null; reason: string | null; measures: string | null }>(
+          `SELECT w.work_type, w.fragment_id, w.orchestration_id, e.reason, e.measures FROM bin_events e
+             JOIN work_items w ON w.id = e.work_item_id
+            WHERE e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' AND e.at >= ?
+              AND w.work_type IN ('RESEARCH_FRAGMENT', 'RESEARCH_SYNTHESIZE')`,
+          [new Date(now - PROVENANCE_WINDOW_MS).toISOString()],
+        );
+        const byKey = new Map<string, Set<string>>();
+        for (const row of rows) {
+          const rowKey = producedKey(row.work_type, row.fragment_id, row.orchestration_id);
+          if (!rowKey) continue;
+          let measures: unknown = null;
+          try {
+            measures = row.measures ? JSON.parse(row.measures) : null;
+          } catch {
+            measures = null;
+          }
+          const models = producersOfRow(row.reason, measures, config.fallbackModel ?? null);
+          if (models) addTo(byKey, rowKey, models);
+        }
+        return byKey;
+      })().then((byKey) => {
+        if (provenanceRefresh !== refresh) return;
+        provenance = { at: now, byKey };
+        // The outcome write can lag a local submission. Retire only local
+        // entries whose models are all confirmed in the refreshed receipts.
+        for (const [localKey, models] of producedHere) {
+          const confirmed = byKey.get(localKey);
+          if (confirmed && [...models].every((model) => confirmed.has(model))) producedHere.delete(localKey);
+        }
+      }).finally(() => {
+        if (provenanceRefresh === refresh) provenanceRefresh = null;
+      });
+      provenanceRefresh = refresh;
     }
-    provenance = { at: now, byKey };
-    producedHere.clear();
+    await provenanceRefresh;
   }
-  const read = provenance.byKey.get(key);
+  const read = provenance?.byKey.get(key);
   const here = producedHere.get(key);
   if (!read && !here) return null;
   return new Set([...(read ?? []), ...(here ?? [])]);
@@ -999,12 +1031,39 @@ export function hostClass(url: string): 'official' | 'reference' | 'commercial' 
  * words the next ask from that reason. Either way a reply costs at most the two
  * calls `ask` makes; a shape miss is not a reason for the caller to ask again.
  */
+type StandingResearchPhase = 'standing source discovery' | 'standing claims extraction';
+type StandingCompletionAttempt = {
+  phase: StandingResearchPhase;
+  askAttempt: number;
+  result: 'empty' | 'nonempty' | 'thrown';
+  metadata?: CompletionMetadata;
+};
+const MAX_STANDING_COMPLETION_TRACE = 12;
+
+/** Keep only bounded adapter-reported metadata, never content or an error message. */
+function boundedCompletionMetadata(value: CompletionMetadata): CompletionMetadata | undefined {
+  if (!value || !Number.isSafeInteger(value.maxTokens) || value.maxTokens < 1) return undefined;
+  const result: CompletionMetadata = { maxTokens: value.maxTokens };
+  if (value.wireResponseFormat === 'plain' || value.wireResponseFormat === 'json_object') {
+    result.wireResponseFormat = value.wireResponseFormat;
+  }
+  if (value.finishReason === 'stop' || value.finishReason === 'length' || value.finishReason === 'content_filter' ||
+      value.finishReason === 'tool_calls' || value.finishReason === 'function_call') result.finishReason = value.finishReason;
+  if (typeof value.completionTokens === 'number' && Number.isSafeInteger(value.completionTokens) && value.completionTokens >= 0) {
+    result.completionTokens = value.completionTokens;
+  }
+  return result;
+}
+
 interface AskOptions {
   json?: boolean;
+  standingResearchPhase?: StandingResearchPhase;
+  onStandingAttempt?: (attempt: StandingCompletionAttempt) => void;
   shape?: { miss: (parsed: Record<string, unknown>) => string | null; repair: (why: string) => string };
 }
 
-async function ask(
+/** Exported for bounded, no-network transport regression tests. */
+export async function ask(
   completer: Completer,
   config: LaneConfig,
   model: string,
@@ -1013,18 +1072,60 @@ async function ask(
   options: AskOptions = {},
 ): Promise<Record<string, unknown> | null> {
   let asked = prompt;
+  let strictJson = false;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let text = '';
+    const phase = options.standingResearchPhase;
+    const record = phase && options.onStandingAttempt;
+    let metadata: CompletionMetadata | undefined;
+    let callbacks = 0;
+    const observe = (result: StandingCompletionAttempt['result']) => {
+      if (record && phase) {
+        try {
+          record({ phase, askAttempt: attempt + 1, result, ...(metadata ? { metadata } : {}) });
+        } catch {
+          // Telemetry must not change the answer, retry, or authority decision.
+        }
+      }
+    };
     try {
-      text = await completer({ ...config, timeoutMs: 180_000 }, model, SYSTEM, asked, { maxTokens: 8000, ...(options.json ? { json: true } : {}) });
+      text = await completer({ ...config, timeoutMs: 180_000 }, model, SYSTEM, asked, {
+        maxTokens: 8000, ...(options.json || strictJson ? { json: true } : {}),
+        ...(strictJson ? { strictJson: true } : {}),
+        ...(record ? { onCompletionMetadata: (value: CompletionMetadata) => {
+          // Multiple adapter callbacks cannot be attributed to one particular
+          // response. Leave metadata unknown rather than silently taking the last.
+          callbacks += 1;
+          metadata = callbacks === 1 ? boundedCompletionMetadata(value) : undefined;
+        } } : {}),
+      });
     } catch (error) {
-      const message = String((error as Error).message ?? error);
+      observe('thrown');
+      const message = String((error as { message?: unknown } | null | undefined)?.message ?? error);
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
       // calls are failing, that is the cause, and the reason says so.
-      onFail(modelCallFailure(message, gpuDown(model)));
+      if (options.standingResearchPhase && /^cheap lane HTTP 413\b/.test(message)) {
+        const characters = SYSTEM.length + asked.length;
+        // The provider refused the request size. Repeating the same brief
+        // cannot help, and cutting its evidence would change what was asked.
+        onFail(modelCallFailure(
+          `${message} (${options.standingResearchPhase}; ${characters} input characters; 8000 requested completion tokens before fitting)`,
+          gpuDown(model),
+        ));
+        return null;
+      }
+      const failure = modelCallFailure(message, gpuDown(model));
+      if (options.standingResearchPhase && providerOwnCause(failure) === 'provider availability') {
+        // Let the existing lease refund and route cooldown see an outage
+        // before spending another full deadline on the same route and input.
+        onFail(modelCallFailure(`${message} (${options.standingResearchPhase})`, gpuDown(model)));
+        return null;
+      }
+      onFail(failure);
       continue;
     }
+    observe(text.trim() === '' ? 'empty' : 'nonempty');
     const parsed = firstJson(text);
     if (parsed) {
       // A reply that parsed in the wrong shape spends this loop's next attempt,
@@ -1037,8 +1138,18 @@ async function ask(
     }
     const shape = replyShape(text);
     onFail(`no JSON in a ${text.length}-character reply: ${shape}`);
-    // An empty reply says nothing and is asked again as it was; a reply with words is told what was wrong.
-    if (shape !== 'empty') asked = noJsonRepair(prompt, shape);
+    if (shape !== 'empty') {
+      asked = noJsonRepair(prompt, shape);
+    } else if (attempt === 0 && phase === 'standing claims extraction' && metadata?.finishReason === 'length') {
+      // The observed Groq extraction ended empty at 4096 reported tokens after
+      // requesting 8000. Constrain the existing retry to a JSON object without
+      // allowing the adapter to spend another request if the format is refused.
+      strictJson = model === 'groq/openai/gpt-oss-120b' &&
+        metadata.maxTokens === 8000 && metadata.completionTokens === 4096;
+      // Keep every numbered source and the original schema. On the existing
+      // retry, direct the available output toward the material claims.
+      asked = `${prompt}\n\nReturn the JSON object directly without commentary. Prioritize material claims supported by the original sources; omit unsupported claims and keep all original scope, citation and schema requirements.`;
+    }
   }
   return null;
 }
@@ -1418,8 +1529,11 @@ export function citationFailure(claim: Record<string, unknown>, numbered: { url:
  * remembered, and remembered deep links were the largest cause of "no
  * readable source" (most 404s on official sites had never existed).
  */
-export async function discoverCandidates(query: string): Promise<string[]> {
-  const [web, wiki] = await Promise.all([webSearch(query), wikipediaCandidates(query)]);
+export async function discoverCandidates(query: string, options: { keyless?: boolean } = {}): Promise<string[]> {
+  const [web, wiki] = await Promise.all([
+    webSearch(query, options.keyless ? { env: {} } : {}),
+    wikipediaCandidates(query),
+  ]);
   return [...web.slice(0, 6), ...wiki];
 }
 
@@ -1503,6 +1617,8 @@ interface Ctx {
   searchStarved?: boolean;
   /** What the item used while it ran (itemMeter.ts); recorded on its `FREE_LANE_ITEM` row. */
   usage?: ItemUsage;
+  /** Bounded standing completion diagnostics, scoped to this lease/item. */
+  standingCompletion?: { total: number; calls: Array<StandingCompletionAttempt & { itemCallOrdinal: number }> };
   /**
    * The model this item's calls are asked of, when it is not the worker's own
    * slot: a check rerouted to the lane's alternate model (`checkingRoute`).
@@ -1559,6 +1675,11 @@ export function heldFreeLaneLeases(): { workItemId: string; leaseGeneration: num
     leaseGeneration: held.ctx.claimed.leaseGeneration,
     touched: held.touched,
   }));
+}
+
+/** Only actual held ordinary work may keep the shared paid pod running. */
+export function runpodEligibleFreeLaneLeases(): number {
+  return [...heldLeases.values()].filter(({ ctx }) => ctx.claimed.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID).length;
 }
 
 /**
@@ -1660,26 +1781,35 @@ export function meteredIo(
   usage: ItemUsage,
   io: { completer: Completer; fetchSource: (url: string) => Promise<SourceFetch>; search: (query: string) => Promise<string[]> },
   /**
-   * Told the model that actually answered each call — the route's own report, or
-   * the model asked when a completer does not report. It may throw, and the
-   * answer is then not the item's (`servedGuard`).
+   * Told the served route and adapter-reported concrete models after each
+   * call. The guard may discard an answer without changing its usage meter.
    */
-  onServed?: (model: string) => void,
+  onServed?: (route: string, reportedModels: readonly string[]) => void,
 ): { completer: Completer; fetchSource: (url: string) => Promise<SourceFetch>; search: (query: string) => Promise<string[]> } {
   return {
     completer: (async (config, model, system, prompt, options) => {
       usage.modelCalls += 1;
       usage.networkBytesOut += utf8Bytes(system) + utf8Bytes(prompt);
       let served: string | null = null;
+      const reported = new Set<string>();
       const text = await io.completer(config, model, system, prompt, {
         ...options,
         onServed: (one) => {
           served = one;
           options?.onServed?.(one);
         },
+        onReportedModels: (models) => {
+          for (const name of models) {
+            const concrete = concreteReportedModel(name);
+            if (concrete) reported.add(concrete);
+          }
+          options?.onReportedModels?.(models);
+        },
       });
       usage.networkBytesIn += utf8Bytes(text);
-      onServed?.(served ?? model);
+      // Reject outside the transport so an independence refusal cannot be
+      // mistaken for provider failure or trigger a transport fallback.
+      onServed?.(served ?? model, [...reported]);
       return text;
     }) as Completer,
     fetchSource: async (url) => {
@@ -1697,6 +1827,20 @@ export function meteredIo(
       });
       usage.networkBytesIn += utf8Bytes(found);
       return found;
+    },
+  };
+}
+
+/** The phase is explicit; internal metrics do not alter any retry or gate. */
+function standingAskOptions(ctx: Ctx, phase: StandingResearchPhase): AskOptions {
+  return {
+    standingResearchPhase: phase,
+    onStandingAttempt: (attempt) => {
+      const trace = ctx.standingCompletion ??= { total: 0, calls: [] };
+      trace.total += 1;
+      if (trace.calls.length < MAX_STANDING_COMPLETION_TRACE) {
+        trace.calls.push({ ...attempt, itemCallOrdinal: ctx.usage?.modelCalls ?? trace.total });
+      }
     },
   };
 }
@@ -1951,6 +2095,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     description: lane.description,
   }));
   const question = String(frag['question'] ?? '');
+  const standing = ctx.claimed.projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
   // The packet's assignment repeats the question for a one-fragment packet (every goal and constructed
   // round), doubling a brief a small model must read; it is sent only when it says something else.
   const packetText = String((assignment['orchestration'] as Record<string, unknown> | undefined)?.['assignment'] ?? '');
@@ -1979,6 +2124,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     return hosts.length > 0 ? `Brain cannot reach these hosts at all, so name no page on them: ${JSON.stringify(hosts)}. ` : '';
   };
   // 1. Candidates: the model names primary pages it knows; Wikipedia's search adds up to three. Brain opens them all.
+  let standingDiscoveryOutage = false;
   const plan = await ask(
     ctx.completer,
     ctx.config,
@@ -1991,6 +2137,11 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
       'states the asked fact (a named company\'s own pricing, rates or terms page) over its home, about or contact page. ' +
       unreachableNote() +
       'Reply as {"urls":["https://..."],"searches":["two or three short web search phrases, under ten words each, naming the subject the question is about and the fact it asks (a price, rate, term or count)"]}.',
+    standing ? (why) => {
+      standingDiscoveryOutage = providerOwnCause(why) === 'provider availability';
+      if (standingDiscoveryOutage || why.includes('(standing source discovery;')) ctx.why = why;
+    } : undefined,
+    standing ? standingAskOptions(ctx, 'standing source discovery') : undefined,
   );
   const urlsOf = (answer: Record<string, unknown> | null): string[] =>
     Array.isArray(answer?.['urls']) ? (answer!['urls'] as unknown[]).filter((u): u is string => typeof u === 'string') : [];
@@ -2064,7 +2215,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
   const fromSearch = new Set(searched);
   await open(keep([...searched, ...urlsOf(plan)]));
   // A second round: show the model what Brain could not open and ask for other pages.
-  if (readable.length < 2) {
+  if (readable.length < 2 && !standingDiscoveryOutage) {
     const retry = await askFor(
       ctx,
       `Research brief:\n${JSON.stringify(brief, null, 1)}\n\nBrain could not open these pages (missing, blocked or ` +
@@ -2073,9 +2224,10 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
         'terms pages and stable pages of trade bodies and regulators that report on it over guessed deep links, and never a ' +
         'home, about, contact, login or search page or an unrelated statistics table, which states no fact about the question. ' +
         'Reply as {"urls":["https://..."]}.',
+      standing ? standingAskOptions(ctx, 'standing source discovery') : undefined,
     );
     await open(keep(urlsOf(retry)));
-  } else if (ctx.usage) {
+  } else if (readable.length >= 2 && ctx.usage) {
     // Enough pages were read on the first round, so the second round's model call was not needed.
     ctx.usage.modelCallsAvoided += 1;
   }
@@ -2113,7 +2265,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     JSON.stringify(lanes.map((l) => l.id)) +
     '; state geography/timeframe limits inside the claim. Include no claim the sources do not support. ' +
     `Reply as {"claims":[...]} where each claim has "source", "sentences" and the fields of: ${JSON.stringify(claimSchema)}`;
-  const answer = await askFor(ctx, prompt);
+  const answer = await askFor(ctx, prompt, standing ? standingAskOptions(ctx, 'standing claims extraction') : undefined);
   const laneIds = new Set(lanes.map((l) => l.id));
   const onlyLane = laneIds.size === 1 ? [...laneIds][0]! : null;
   /*
@@ -2218,7 +2370,8 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
   else if (/: 0 claim\(s\) offered/.test(ctx.why)) {
     // The model read these pages and listed nothing: the next attempt at this question opens others (§15).
     rememberReadWithoutAnswer(question, readable.flatMap((one) => [one.asked, one.url]));
-    ctx.searchStarved = webSearchRefusing() && !readable.some((one) => fromSearch.has(one.asked) && !isEncyclopediaPage(one.asked));
+    ctx.searchStarved = webSearchRefusing(ctx.claimed.projectId === SYSTEM_COMMERCIAL_PROJECT_ID ? {} : undefined) &&
+      !readable.some((one) => fromSearch.has(one.asked) && !isEncyclopediaPage(one.asked));
   }
   return ok;
 }
@@ -2900,6 +3053,9 @@ export function notTheAnswer(reason: string): boolean {
 }
 
 let fitness: { at: number; unfit: Set<string> } | null = null;
+function cachedModelFitness(at: number): Set<string> | null {
+  return fitness && at - fitness.at < 5 * 60_000 ? fitness.unfit : null;
+}
 /** Tests: forget the cached fitness reading. */
 export function resetFreeLaneFitness(): void {
   fitness = null;
@@ -2909,7 +3065,8 @@ export function resetFreeLaneFitness(): void {
   failedBy.clear();
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
-  if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
+  const cached = cachedModelFitness(now);
+  if (cached) return cached;
   const rows = await answerRows(now);
   // The RunPod slot is its own model only while the GPU is answering.
   const alias: Record<string, string> = {};
@@ -3196,15 +3353,21 @@ async function allocatedPackets(projectIds: string[], types: readonly string[], 
 }
 
 /** Memberships, read at most once a minute per worker rather than once per job. */
+const FREE_LANE_SCOPE_REFRESH_MS = 60_000;
 const membershipCache = new Map<string, { at: number; projects: string[] }>();
 
 /** Forget the memberships read, so the next job re-reads and re-grants them (the activation's recovery). */
 export function resetFreeLaneMemberships(): void {
   membershipCache.clear();
 }
-async function projectsFor(worker: FreeWorker): Promise<string[]> {
+/** Use the same still-current worker scope read as the native claim path. */
+function cachedWorkerProjects(worker: FreeWorker, at: number): string[] | null {
   const cached = membershipCache.get(worker.workerId);
-  if (cached && Date.now() - cached.at < 60_000) return cached.projects;
+  return cached && at - cached.at < FREE_LANE_SCOPE_REFRESH_MS ? cached.projects : null;
+}
+async function projectsFor(worker: FreeWorker): Promise<string[]> {
+  const cached = cachedWorkerProjects(worker, Date.now());
+  if (cached) return cached;
   const projects = await ensureMemberships(worker);
   membershipCache.set(worker.workerId, { at: Date.now(), projects });
   return projects;
@@ -3222,6 +3385,8 @@ export interface TakeInput {
   spillover?: boolean;
   /** How often the held lease is renewed while the item is worked. Tests shorten it. */
   heartbeatMs?: number;
+  /** Source-reader seams, for testing the system discovery lane without going on the network. */
+  systemCommercialIo?: Pick<TakeInput, 'fetchSource' | 'search'>;
 }
 
 /**
@@ -3318,6 +3483,142 @@ export const PROVIDER_BUSY = /\b(?:HTTP (?:408|409|425|429|5\d\d)|timed? ?out|ti
 const skipTally = new Map<string, number>();
 export function freeLaneSkips(): Record<string, number> {
   return Object.fromEntries([...skipTally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10));
+}
+
+type StandingVerifierAdmissionRefusal =
+  | 'SEARCH_CAPACITY'
+  | 'STANDING_ROOM_HELD'
+  | 'NO_PRODUCER_ROLE'
+  | 'OTHER_ROLE'
+  | 'NO_AUTHORIZED_ROUTE'
+  | 'NO_INDEPENDENT_MODEL'
+  | 'INDEPENDENT_ALTERNATE_HELD'
+  | 'ROUTE_HELD_OR_COOLING'
+  | 'MODEL_FITNESS'
+  | 'PREVIOUS_MODEL_FAILURE'
+  | 'NOT_FREE_LANE_WORK'
+  | 'PRODUCER_PRINCIPAL'
+  | 'STANDING_AUTHORITY_UNAVAILABLE';
+
+type StandingVerifierAdmissionDecision =
+  | { stage: 'OFFERED' | 'PASSED_ADMISSION' }
+  | { stage: 'REFUSED'; reason: StandingVerifierAdmissionRefusal };
+
+type StandingVerifierAdmissionReading = StandingVerifierAdmissionDecision & {
+  workItemId: string;
+  leaseGeneration: number;
+  workerId: string;
+  spillover: boolean;
+  at: string;
+  route?: string;
+};
+
+// Latest native observation per standing verifier and worker, so one slot cannot hide the other.
+// Absence can mean the item never reached admission, eviction, or process restart.
+const STANDING_VERIFIER_READING_LIMIT = 32;
+const standingVerifierReadings = new Map<string, StandingVerifierAdmissionReading>();
+
+const standingProducerReadings = new Map<string, StandingVerifierAdmissionReading>();
+
+function noteStandingAdmission(
+  readings: Map<string, StandingVerifierAdmissionReading>, item: WorkItemRow, workerId: string, spillover: boolean, decision: StandingVerifierAdmissionDecision, route?: string,
+): void {
+  const key = `${item.id}|${workerId}`;
+  if ((readings.get(key)?.leaseGeneration ?? -1) > item.lease_generation) return;
+  readings.delete(key);
+  readings.set(key, {
+    ...decision, workItemId: item.id, leaseGeneration: item.lease_generation,
+    workerId, spillover, route, at: new Date().toISOString(),
+  });
+  if (readings.size > STANDING_VERIFIER_READING_LIMIT) {
+    const oldest = readings.keys().next();
+    if (!oldest.done) readings.delete(oldest.value);
+  }
+}
+
+export function standingVerifierAdmissionReadings(): StandingVerifierAdmissionReading[] {
+  return [...standingVerifierReadings.values()].reverse();
+}
+
+export function standingProducerAdmissionReadings(): StandingVerifierAdmissionReading[] {
+  return [...standingProducerReadings.values()].reverse();
+}
+
+// Four process-lifetime entries: each native worker's own and spillover turn.
+// The latest turn may be in flight; cumulative counts also capture overlapping turns.
+type VerifierTurnStage = 'SCOPE' | 'FITNESS' | 'WAITING_TYPES' | 'ALLOCATION' | 'ASK' | 'FINISHED';
+interface VerifierTurn {
+  at: string;
+  stage: VerifierTurnStage;
+  standingScope: boolean | null;
+  waitingVerifyPriority: number | null;
+  canAskVerify: boolean | null;
+  askedVerify: boolean;
+  claimedType: string | null;
+}
+interface VerifierTurnMeter {
+  workerIndex: number;
+  spillover: boolean;
+  turns: number;
+  verifyScans: number;
+  verifyScansCompleted: number;
+  standingScopedVerifyScans: number;
+  filteredVerifyScans: number;
+  standingOnlyVerifyScans: number;
+  standingOnlyVerifyReads: { cacheMiss: number; empty: number; rows: number; transientFailure: number };
+  verifierOffers: number;
+  standingVerifierOffers: number;
+  // Turn-wide readings. No exact-item conclusion follows from an absent witness.
+  producerTurns: number;
+  producerScans: number;
+  producerLookup: { attempts: number; found: number; empty: number; noGrant: number; error: number; timeout: number };
+  lastProducerCapacityRefusal: { at: string; fragmentsInFlight: number; ordinaryLimit: number | 'unbounded'; keylessLimit?: number } | null;
+  producerTurnsWithoutReadyType: number;
+  producerTurnsWithoutSearchRoom: number;
+  producerTurnsWithStandingRoomHeld: number;
+  otherClaimsBeforeVerify: number;
+  failuresBeforeVerify: number;
+  lastFailureBeforeVerify: VerifierTurnStage | null;
+  latest: VerifierTurn;
+}
+const verifierTurnMeters = new Map<number, VerifierTurnMeter>();
+
+function startVerifierTurn(input: TakeInput): { meter: VerifierTurnMeter; turn: VerifierTurn } | undefined {
+  const workerIndex = input.index;
+  if (workerIndex !== 0 && workerIndex !== 1) return undefined;
+  const spillover = input.spillover === true;
+  const key = workerIndex * 2 + Number(spillover);
+  const turn: VerifierTurn = {
+    at: new Date().toISOString(),
+    stage: 'SCOPE',
+    standingScope: null,
+    waitingVerifyPriority: null,
+    canAskVerify: null,
+    askedVerify: false,
+    claimedType: null,
+  };
+  const meter = verifierTurnMeters.get(key) ?? {
+    workerIndex, spillover, turns: 0, verifyScans: 0, verifyScansCompleted: 0,
+    standingScopedVerifyScans: 0, filteredVerifyScans: 0, standingOnlyVerifyScans: 0,
+    standingOnlyVerifyReads: { cacheMiss: 0, empty: 0, rows: 0, transientFailure: 0 }, verifierOffers: 0, standingVerifierOffers: 0,
+    producerLookup: { attempts: 0, found: 0, empty: 0, noGrant: 0, error: 0, timeout: 0 },
+    lastProducerCapacityRefusal: null,
+    producerTurns: 0, producerScans: 0, producerTurnsWithoutReadyType: 0, producerTurnsWithoutSearchRoom: 0, producerTurnsWithStandingRoomHeld: 0,
+    otherClaimsBeforeVerify: 0, failuresBeforeVerify: 0, lastFailureBeforeVerify: null, latest: turn,
+  };
+  meter.turns += 1;
+  meter.latest = turn;
+  verifierTurnMeters.set(key, meter);
+  return { meter, turn };
+}
+
+export function standingVerifierTurnReadings(): VerifierTurnMeter[] {
+  return [...verifierTurnMeters.values()].map((meter) => ({
+    ...meter,
+    standingOnlyVerifyReads: { ...meter.standingOnlyVerifyReads },
+    producerLookup: { ...meter.producerLookup },
+    latest: { ...meter.latest },
+  }));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -3621,6 +3922,57 @@ export function fragmentAdmissible(inFlight: number, room: number): boolean {
   return inFlight < room;
 }
 
+/** A stopped scheduler cannot keep ordinary fragment admission paused. */
+let standingFragmentOpportunity: { active: () => boolean; changed: () => void } | undefined;
+let ordinaryFragmentTurnUntil = 0;
+
+export function cancelStandingFragmentOpportunity(): void {
+  const previous = standingFragmentOpportunity;
+  standingFragmentOpportunity = undefined;
+  ordinaryFragmentTurnUntil = 0;
+  previous?.changed();
+}
+
+/** Offer free room once to an already-running exact recovery. No fragment is leased here. */
+export async function useStandingFragmentOpportunity<T>(
+  poolCurrent: () => boolean,
+  waitMs: number,
+  attempt: (mayBegin: () => boolean) => Promise<T>,
+): Promise<T | null> {
+  const now = performance.now();
+  if (standingFragmentOpportunity || now < ordinaryFragmentTurnUntil ||
+      !poolCurrent() || !systemCommercialDiscoveryEnabled()) return null;
+  const end = now + waitMs;
+  let wake!: () => void;
+  const ready = new Promise<void>((resolve) => { wake = resolve; });
+  const hold = {
+    active: () => standingFragmentOpportunity === hold && performance.now() < end &&
+      poolCurrent() && systemCommercialDiscoveryEnabled(),
+    changed: () => {
+      if (!hold.active() || fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom({}))) wake();
+    },
+  };
+  const finish = () => {
+    if (standingFragmentOpportunity !== hold) return;
+    standingFragmentOpportunity = undefined;
+    // Let ordinary fragments see at least one retry interval between offers.
+    ordinaryFragmentTurnUntil = performance.now() + waitMs;
+    hold.changed();
+  };
+  standingFragmentOpportunity = hold;
+  const timer = setTimeout(finish, waitMs);
+  timer.unref?.();
+  try {
+    hold.changed();
+    await ready;
+    if (!hold.active()) return null;
+    return await attempt(hold.active);
+  } finally {
+    clearTimeout(timer);
+    finish();
+  }
+}
+
 /** One claim's reservation of a fragment's place under `fragmentSearchRoom`. */
 interface FragmentSlot {
   held: boolean;
@@ -3630,22 +3982,222 @@ function releaseFragmentSlot(slot: FragmentSlot): void {
   if (!slot.held) return;
   slot.held = false;
   fragmentsInFlight = Math.max(0, fragmentsInFlight - 1);
+  standingFragmentOpportunity?.changed();
 }
 
 export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const slot: FragmentSlot = { held: false };
+  const reading = startVerifierTurn(input);
   try {
-    return await takeOneWith(input, slot);
+    const result = await takeOneWith(input, slot, reading);
+    if (reading) reading.turn.stage = 'FINISHED';
+    return result;
+  } catch (error) {
+    if (reading && !reading.turn.askedVerify && !reading.turn.claimedType) {
+      reading.meter.failuresBeforeVerify += 1;
+      reading.meter.lastFailureBeforeVerify = reading.turn.stage;
+    }
+    throw error;
   } finally {
     releaseFragmentSlot(slot);
   }
 }
 
-async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
+/** Use the existing free switchboard, including its separate checker when configured. */
+export function systemCommercialFreeLaneRoute(config: LaneConfig, model: string): string | null {
+  if (config.runpod && config.url === config.runpod.url) return null;
+  const route = isRunpodSlot(model) ? config.alternateModel ?? config.fallbackModel : model;
+  if (!route || isRunpodSlot(route)) return null;
+  return config.models.includes(route) || route === config.alternateModel || route === config.fallbackModel ? route : null;
+}
+
+function standingCommercialRoles(workers: readonly FreeWorker[], config: LaneConfig) {
+  const [researcher, verifier] = workers;
+  if (!researcher || !verifier || researcher.workerId === verifier.workerId) return null;
+  const researchRoute = systemCommercialFreeLaneRoute(config, researcher.model);
+  const verifyRoute = systemCommercialFreeLaneRoute(config, verifier.model);
+  if (!researchRoute || !verifyRoute || researchRoute === verifyRoute) return null;
+  return { researcher, verifier, researchRoute, verifyRoute };
+}
+
+/**
+ * Whether the actual native workers have a configured independent path for a
+ * fresh reserved fragment. Reuse current native scope and fitness observations.
+ * This reads no providers and never grants scope or spends a route probe.
+ */
+export type StandingVerificationRoleRefusal =
+  'SCOPE_OR_STOP' | 'INDEPENDENT_ROUTES_UNAVAILABLE' | 'FITNESS_NOT_CACHED' |
+  'PROJECT_MEMBERSHIP_NOT_CACHED' | 'ROUTE_HELD' | 'FRAGMENT_CAPACITY' | 'VERIFIER_PROBE_NOT_DUE';
+
+export interface StandingVerificationFragmentCapacity {
+  reservedFragments: number;
+  keylessFragmentLimit: number;
+}
+
+export function standingVerificationRoleWitness(
+  projectId: string,
+  workers: readonly FreeWorker[],
+  config: LaneConfig,
+  at = Date.now(),
+  onRefusal?: (reason: StandingVerificationRoleRefusal, fragmentCapacity?: StandingVerificationFragmentCapacity) => void,
+  confirmedProjectWorkers: readonly string[] = [],
+): { researcherWorkerId: string; verifierWorkerId: string } | null {
+  const refuse = (reason: StandingVerificationRoleRefusal) => {
+    onRefusal?.(reason);
+    return null;
+  };
+  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || !systemCommercialDiscoveryEnabled()) return refuse('SCOPE_OR_STOP');
+  const roles = standingCommercialRoles(workers, config);
+  const unfit = cachedModelFitness(at);
+  if (!roles) return refuse('INDEPENDENT_ROUTES_UNAVAILABLE');
+  if (!unfit) return refuse('FITNESS_NOT_CACHED');
+  const { researcher, verifier, researchRoute, verifyRoute } = roles;
+  const hasProject = (worker: FreeWorker) => confirmedProjectWorkers.includes(worker.workerId) ||
+    cachedWorkerProjects(worker, at)?.includes(projectId);
+  if (!hasProject(researcher) || !hasProject(verifier)) return refuse('PROJECT_MEMBERSHIP_NOT_CACHED');
+  const hold = (model: string) => routeHold(model, at);
+  if (hold(researchRoute) || hold(verifyRoute)) return refuse('ROUTE_HELD');
+  const reservedFragments = fragmentsInFlight;
+  const keylessFragmentLimit = fragmentSearchRoom({});
+  if (!fragmentAdmissible(reservedFragments, keylessFragmentLimit)) {
+    onRefusal?.('FRAGMENT_CAPACITY', { reservedFragments, keylessFragmentLimit });
+    return null;
+  }
+  const verifyType = 'RESEARCH_VERIFY';
+  if (heldBackFor(verifyRoute, verifyType, [researchRoute, verifyRoute], unfit, hold) &&
+      !pairProbeDue(verifyRoute, verifyType, at)) return refuse('VERIFIER_PROBE_NOT_DUE');
+  return { researcherWorkerId: researcher.workerId, verifierWorkerId: verifier.workerId };
+}
+
+async function systemCommercialWorkGrant(orchestrationId: string | null): Promise<string | null> {
+  if (!orchestrationId) return null;
+  const mission = await getMissionByOrchestration(orchestrationId);
+  if (!mission?.goalId || mission.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return null;
+  if (mission.state === 'DONE' || mission.state === 'FAILED' || mission.state === 'CANCELLED') return null;
+  return await isSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID, mission.goalId) ? mission.goalId : null;
+}
+
+const STANDING_BOOTSTRAP_LOOKUP_MS = 1_000;
+let standingBootstrapRead: Promise<{ id: string; replacement_id?: string | null } | null> | null = null;
+let ordinaryAfterBootstrap = false;
+let nextStandingBootstrapLookupAt = 0;
+
+/** The timed lookup never claims; only its caller can pass the packet to the normal claim path. */
+async function claimStandingBootstrap(askPacket: (packet: string, replacementId?: string) => Promise<ClaimedWork | undefined>,
+    meter?: VerifierTurnMeter): Promise<ClaimedWork | undefined> {
+  if (ordinaryAfterBootstrap) {
+    ordinaryAfterBootstrap = false;
+    return undefined;
+  }
+  if (standingBootstrapRead || Date.now() < nextStandingBootstrapLookupAt) return undefined;
+
+  if (meter) meter.producerLookup.attempts += 1;
+  let miss: 'empty' | 'noGrant' | 'error' = 'empty';
+  const read = (async () => {
+    const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
+    if (!grant) {
+      miss = 'noGrant';
+      return null;
+    }
+    const now = queueNow();
+    const packet = await getDb().get<{ id: string; replacement_id?: string | null }>(
+      `SELECT m.orchestration_id AS id, replacement.id AS replacement_id
+         FROM industry_rounds r
+         JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
+         JOIN russell_budget_reservations held ON held.id = m.reservation_id AND held.goal_id = m.goal_id
+         -- Ordinary native claims already allow this work under the active grant.
+         -- Give an exhausted producer’s claimable SCAN replacement or direct repair
+         -- the same alternating preference after lapse, without changing the
+         -- reservation or granting a slot.
+         LEFT JOIN work_items replacement ON held.expires_at <= ? AND r.purpose = 'SCAN'
+           AND replacement.orchestration_id = m.orchestration_id AND replacement.project_id = r.project_id
+           AND replacement.work_type = 'RESEARCH_FRAGMENT'
+           AND replacement.available_at <= ?
+           AND (replacement.state = 'QUEUED'
+             OR (replacement.state = 'LEASED' AND replacement.lease_expires_at <= ?))
+           AND replacement.attempt_count < replacement.max_attempts
+           AND ${STANDING_PRODUCER_CONTINUATION_SQL}
+        WHERE r.project_id = ? AND r.state = 'OPEN'
+          AND ((r.purpose = 'BOOTSTRAP' AND r.node_id IS NULL AND r.bucket_id IS NULL)
+            OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
+          AND r.opportunity_id IS NULL AND r.cash_mode_id IS NULL
+          AND m.goal_id = ? AND m.state IN ('PLANNED', 'LAUNCHING', 'RUNNING')
+          AND held.kind = 'MISSION' AND held.state = 'HELD'
+          AND (replacement.id IS NOT NULL OR (held.expires_at > ? AND EXISTS (
+            SELECT 1 FROM work_items
+             WHERE project_id = r.project_id AND orchestration_id = m.orchestration_id
+               AND work_type = 'RESEARCH_FRAGMENT' AND ${CLAIMABLE_SQL}
+          )))
+        ORDER BY r.opened_at, r.id, replacement.priority DESC, replacement.available_at, replacement.created_at, replacement.id LIMIT 1`,
+      [now, now, now, SYSTEM_COMMERCIAL_PROJECT_ID, grant.id, now, now, now],
+    );
+    return packet ?? null;
+  })().catch(() => {
+    miss = 'error';
+    return null;
+  });
+
+  standingBootstrapRead = read;
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve(null);
+    }, STANDING_BOOTSTRAP_LOOKUP_MS);
+    timer.unref?.();
+  });
+  const packet = await Promise.race([read, deadline]);
+  clearTimeout(timer);
+  try {
+    if (meter) meter.producerLookup[expired ? 'timeout' : packet === null ? miss : 'found'] += 1;
+    if (packet === null) {
+      // Share the scope refresh cadence for misses only. No approval is carried to a later turn.
+      nextStandingBootstrapLookupAt = Date.now() + FREE_LANE_SCOPE_REFRESH_MS;
+      return undefined;
+    }
+    ordinaryAfterBootstrap = true;
+    return await askPacket(packet.id, packet.replacement_id ?? undefined);
+  } finally {
+    // Other slots can work ordinary items, but do not overlap the scoped offer or its timed-out read.
+    if (expired) void read.then(() => { standingBootstrapRead = null; });
+    else standingBootstrapRead = null;
+  }
+}
+
+// Reuse one bounded standing verifier page for preferred and spillover turns.
+// Concurrent slots share the scope-refresh cadence per native worker.
+const standingVerifierFallbacks = new Map<number, { workerId: string; nextAt: number; active: boolean }>();
+
+// A preference needs an ordinary verifier claim since the last preference.
+let ordinaryVerifierCredit: string | null = null;
+
+async function offerStandingVerifier(
+  index: number, workerId: string, offer: () => Promise<ClaimedWork | undefined>,
+): Promise<ClaimedWork | undefined> {
+  if (index !== 0 && index !== 1) return undefined;
+  const now = performance.now();
+  const prior = standingVerifierFallbacks.get(index);
+  if (prior?.workerId === workerId && (prior.active || now < prior.nextAt)) return undefined;
+  const current = { workerId, nextAt: now + FREE_LANE_SCOPE_REFRESH_MS, active: true };
+  standingVerifierFallbacks.set(index, current);
+  try {
+    return await offer();
+  } finally {
+    current.active = false;
+  }
+}
+
+const SYSTEM_COMMERCIAL_WORK_STOPPED = 'System commercial discovery authority ended before the next provider action.';
+
+async function takeOneWith(
+  input: TakeInput, fragmentSlot: FragmentSlot, reading: ReturnType<typeof startVerifierTurn>,
+): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
   const projectIds = await projectsFor(worker);
+  if (reading) reading.turn.standingScope = projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID);
   if (projectIds.length === 0) return { claimed: null, ok: false, ms: 0 };
   let session = '';
   let one: ClaimedWork | undefined;
@@ -3654,12 +4206,43 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   // Per admitted item: what produced it (fragment, packet), where a check is asked, and its producers' models.
   const lineage = new Map<string, { fragmentId: string | null; orchestrationId: string | null }>();
   const routes = new Map<string, string>();
+  // Retain the route decision for the item actually leased, on its existing outcome row.
+  const standingProducerRoutes = new Map<string, {
+    preferred: string; alternate: string | null; selected: string; reason: string;
+  }>();
+  const systemCommercialGrants = new Map<string, string>();
   const producersOf = new Map<string, ReadonlySet<string>>();
-  const unfit = await unfitNow(workers.map((w) => w.model), Date.now(), config.fallbackModel ?? null);
+  const workerModels = workers.map((w) => w.model);
+  const freeModels = [...new Set(workerModels.flatMap((model) => systemCommercialFreeLaneRoute(config, model) ?? []))];
+  // A refunded lease still excludes its worker from verifying this fragment.
+  const standingRoles = standingCommercialRoles(workers, config);
+  const canResearchStanding = standingRoles?.researcher.workerId === worker.workerId;
+  if (reading) reading.turn.stage = 'FITNESS';
+  const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
-  const admit = async (item: WorkItemRow) => {
+  const standingScope = scopes.find(({ projectId }) => projectId === SYSTEM_COMMERCIAL_PROJECT_ID);
+  const admit = async (item: WorkItemRow, noteProducerRefusal: () => void) => {
+    const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
+    const standingVerifier = systemCommercial && item.work_type === 'RESEARCH_VERIFY';
+    const standingCheck = systemCommercial && checkingRole(item);
+    const standingFragment = systemCommercial && item.work_type === 'RESEARCH_FRAGMENT';
+    if (reading && item.work_type === 'RESEARCH_VERIFY') {
+      reading.meter.verifierOffers += 1;
+      if (standingVerifier) reading.meter.standingVerifierOffers += 1;
+    }
+    const observe = (decision: StandingVerifierAdmissionDecision, route?: string) => {
+      if (standingVerifier || standingFragment) {
+        noteStandingAdmission(standingVerifier ? standingVerifierReadings : standingProducerReadings,
+          item, worker.workerId, input.spillover === true, decision, route);
+      }
+    };
+    const refuse = (reason: string, witness: StandingVerifierAdmissionRefusal, route?: string) => {
+      observe({ stage: 'REFUSED', reason: witness }, route);
+      return { ok: false as const, reason };
+    };
+    observe({ stage: 'OFFERED' });
     if (!input.spillover && workerFor(workers, item) !== index) {
-      return { ok: false, reason: 'the other free worker takes this role' };
+      return refuse('the other free worker takes this role', 'OTHER_ROLE');
     }
     /*
      * A fragment is started only while web search can feed it. Production, 24 h
@@ -3668,17 +4251,18 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * refusing, each was claimed, cost its model calls and two refused searches,
      * found nothing ("no readable source … none from web search", or "0
      * claim(s) offered" over encyclopedia pages), was refunded and was claimed
-     * again by the next free slot. The place is reserved here, before any
-     * await, so concurrent claims cannot all pass one reading.
+     * again by the next free slot. Refuse cheaply here when full. Reserve only
+     * after the remaining admission checks, immediately before the queue CAS.
      */
-    if (item.work_type === 'RESEARCH_FRAGMENT' && !fragmentSlot.held) {
-      if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom())) return { ok: false, reason: SEARCH_CANNOT_FEED };
-      fragmentSlot.held = true;
-      fragmentsInFlight += 1;
+    const preferredRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
+    if (!preferredRoute) return refuse('no authorized free model route for system commercial discovery', 'NO_AUTHORIZED_ROUTE');
+    const isFragment = item.work_type === 'RESEARCH_FRAGMENT';
+    if (standingFragment && !canResearchStanding) {
+      return refuse('standing research requires a reserved independent free verifier', 'NO_PRODUCER_ROLE');
     }
-    if ((cooldown.get(cooldownKey(worker.model, item.id)) ?? 0) > Date.now()) return { ok: false, reason: 'cooling down after a provider failure' };
-    const held = routeHold(worker.model);
-    if (held) return { ok: false, reason: held };
+    if (isFragment && !fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
+      return refuse(SEARCH_CANNOT_FEED, 'SEARCH_CAPACITY');
+    }
     /*
      * Another model takes this item only if it could take it now: its route not
      * held AND the item not cooling down for it. Production, 2026-11-16 19:50–20:09Z:
@@ -3688,9 +4272,75 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      */
     const otherHold = (model: string): string | null =>
       routeHold(model) ?? ((cooldown.get(cooldownKey(model, item.id)) ?? 0) > Date.now() ? 'cooling down after a provider failure' : null);
-    const pairProbe = heldBackFor(worker.model, item.work_type, workers.map((w) => w.model), unfit, otherHold);
-    if (pairProbe && !pairProbeDue(worker.model, item.work_type)) {
-      return { ok: false, reason: 'this model’s answers for this kind of work are rejected; another model takes it' };
+    let defaultRoute = preferredRoute;
+    const standingVerifyRoute = standingRoles?.verifyRoute;
+    if (standingFragment) {
+      let reason: string;
+      if (!standingVerifyRoute) reason = 'NO_INDEPENDENT_ROUTE';
+      else if (routeHold(preferredRoute)) reason = 'PREFERRED_CHECKER_ROUTE_HELD';
+      else if (unfit.has(`${preferredRoute}|RESEARCH_VERIFY`)) reason = 'PREFERRED_CHECKER_UNFIT';
+      else if (unfit.has(`${standingVerifyRoute}|RESEARCH_FRAGMENT`)) reason = 'ALTERNATE_PRODUCER_UNFIT';
+      else if (otherHold(standingVerifyRoute)) reason = 'ALTERNATE_HELD_OR_COOLING';
+      else if (routeCooled.has(cooldownKey(standingVerifyRoute, item.id))) reason = 'ALTERNATE_PROVIDER_FAILURE_MEMORY';
+      else {
+        const preferredFailure = otherHold(preferredRoute) ? 'PREFERRED_COOLING'
+          : routeCooled.has(cooldownKey(preferredRoute, item.id)) ? 'PREFERRED_PROVIDER_FAILURE_MEMORY'
+          : await failedHereBefore(item.id, preferredRoute) ? 'PREFERRED_PREVIOUS_ITEM_FAILURE' : null;
+        if (!preferredFailure) reason = 'PREFERRED_NO_ITEM_FAILURE';
+        else if (await failedHereBefore(item.id, standingVerifyRoute)) reason = 'ALTERNATE_PREVIOUS_ITEM_FAILURE';
+        else {
+          // A provider failure remains relevant after its timer ends, until the
+          // route actually recovers. Keep the principal and independence checks.
+          defaultRoute = standingVerifyRoute;
+          reason = preferredFailure;
+        }
+      }
+      standingProducerRoutes.set(item.id, { preferred: preferredRoute, alternate: standingVerifyRoute ?? null, selected: defaultRoute, reason });
+    }
+    const resolveCheckingRoute = async () => {
+      const producers = await producerModels(item, config);
+      /*
+       * With no configured alternate, the lane's other model is one when it did not produce what this checks.
+       * Since `verifierAdmission`, the worker that researched a fragment may not check it, so a fragment the GPU
+       * slot's worker found while its fallback answered can only be checked by the other worker — and that worker's
+       * own model is the producer. Routing that check to the GPU, when the GPU itself answers, keeps both the
+       * principal and the model different from the producer's; without it the check waited for a routine.
+       */
+      const alternate = systemCommercial
+        ? [config.alternateModel, ...config.models.map((model) => systemCommercialFreeLaneRoute(config, model))]
+          .find((model): model is string => Boolean(model && !isRunpodSlot(model) && model !== defaultRoute && !producers?.has(model))) ?? null
+        : config.alternateModel ??
+          config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
+          null;
+      const alternateHeld = alternate !== null && routeHold(alternate) !== null;
+      const decided = checkingRoute({
+        slot: defaultRoute,
+        served: systemCommercial ? defaultRoute : servedRoute(config, worker.model).model,
+        producers,
+        alternate,
+        alternateHeld,
+      });
+      if (!('held' in decided) && producers) producersOf.set(item.id, producers);
+      return { ...decided, alternate, alternateHeld };
+    };
+    if (standingCheck) {
+      // Gate the actual independent route. The default may have produced the
+      // fragment or synthesis, and the replacement may be cooling for this item.
+      const decided = await resolveCheckingRoute();
+      if ('held' in decided) {
+        return refuse(decided.held, decided.alternateHeld ? 'INDEPENDENT_ALTERNATE_HELD' : 'NO_INDEPENDENT_MODEL', decided.alternate ?? undefined);
+      }
+      defaultRoute = decided.route;
+    }
+    const held = otherHold(defaultRoute);
+    if (held) return refuse(held, 'ROUTE_HELD_OR_COOLING', defaultRoute);
+    // The verifier cannot take this fragment, so there is no peer slot to defer to.
+    const eligibleModels = standingFragment ? [defaultRoute] : systemCommercial ? freeModels : workerModels;
+    const knownProducers = standingCheck ? producersOf.get(item.id) : undefined;
+    const eligibleRoutes = knownProducers ? eligibleModels.filter((model) => !knownProducers.has(model)) : eligibleModels;
+    const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleRoutes, unfit, otherHold);
+    if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
+      return refuse('this model’s answers for this kind of work are rejected; another model takes it', 'MODEL_FITNESS', defaultRoute);
     }
     /*
      * An item this model already failed goes to another model next, when one
@@ -3700,9 +4350,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * attempts, while gpt-oss had submitted no plan in 24 hours and the other
      * model was free. A retry on the model that just failed is not a repair (§15).
      */
-    if (await failedHereBefore(item.id, worker.model)) {
-      const other = workers.some((w) => w.model !== worker.model && otherHold(w.model) === null);
-      if (other) return { ok: false, reason: 'this model already failed this item; another model takes the next attempt' };
+    if (await failedHereBefore(item.id, defaultRoute)) {
+      const other = eligibleRoutes.some((model) => model !== defaultRoute && otherHold(model) === null);
+      if (other) return refuse('this model already failed this item; another model takes the next attempt', 'PREVIOUS_MODEL_FAILURE', defaultRoute);
     }
     /*
      * A spent synthesis Brain reissued goes to a surface that has not failed
@@ -3712,62 +4362,83 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * routine serving the packet's bin is the other surface, or this one
      * takes it rather than nobody.
      */
-    if (item.work_type === 'RESEARCH_SYNTHESIZE' && workers.some((w) => w.model !== worker.model)) {
+    if (item.work_type === 'RESEARCH_SYNTHESIZE' && eligibleModels.some((model) => model !== defaultRoute)) {
       const { synthesisSurfacesToAvoid } = await import('../research/synthesisRecovery.ts');
       const avoid = await synthesisSurfacesToAvoid(item);
-      if (avoid.has(worker.model) && workers.some((w) => !avoid.has(w.model))) {
+      if (avoid.has(defaultRoute) && eligibleModels.some((model) => !avoid.has(model))) {
         return { ok: false, reason: 'this model already failed this packet’s synthesis; another surface takes the reissue' };
       }
     }
-    if (!(await freeLaneAdmits(item))) return { ok: false, reason: 'not free-lane work' };
-    // A check is answered by a model that did not produce what it checks — the model that answers, not the slot's label.
-    if (config.models.length >= 2 && checkingRole(item)) {
-      const producers = await producerModels(item, config);
-      /*
-       * With no configured alternate, the lane's other model is one when it did not produce what this checks.
-       * Since `verifierAdmission`, the worker that researched a fragment may not check it, so a fragment the GPU
-       * slot's worker found while its fallback answered can only be checked by the other worker — and that worker's
-       * own model is the producer. Routing that check to the GPU, when the GPU itself answers, keeps both the
-       * principal and the model different from the producer's; without it the check waited for a routine.
-       */
-      const alternate =
-        config.alternateModel ??
-        config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
-        null;
-      const decided = checkingRoute({
-        slot: worker.model,
-        served: servedRoute(config, worker.model).model,
-        producers,
-        alternate,
-        alternateHeld: alternate !== null && routeHold(alternate) !== null,
-      });
+    if (!(await freeLaneAdmits(item))) return refuse('not free-lane work', 'NOT_FREE_LANE_WORK', defaultRoute);
+    let route = defaultRoute;
+    if (!standingCheck && config.models.length >= 2 && checkingRole(item)) {
+      const decided = await resolveCheckingRoute();
       if ('held' in decided) return { ok: false, reason: decided.held };
-      if (decided.route !== worker.model) routes.set(item.id, decided.route);
-      else routes.delete(item.id);
-      if (producers) producersOf.set(item.id, producers);
+      route = decided.route;
     }
+    if (route !== worker.model) routes.set(item.id, route);
+    else routes.delete(item.id);
     lineage.set(item.id, { fragmentId: item.fragment_id ?? null, orchestrationId: item.orchestration_id ?? null });
     const owner = await owningBin(item);
     if (owner) owners.set(item.id, owner.binId);
     session = sessionFor(worker, item);
     const admitted = await auditAdmission({ workerId: worker.workerId, routineId: null, accountId: null, sessionRef: session })(item);
+    if (!admitted.ok && item.work_type === 'RESEARCH_VERIFY') {
+      noteProducerRefusal();
+      observe({ stage: 'REFUSED', reason: 'PRODUCER_PRINCIPAL' }, route);
+    }
+    if (admitted.ok && systemCommercial) {
+      const grantId = await systemCommercialWorkGrant(item.orchestration_id);
+      if (!grantId) return refuse(SYSTEM_COMMERCIAL_WORK_STOPPED, 'STANDING_AUTHORITY_UNAVAILABLE', route);
+      systemCommercialGrants.set(item.id, grantId);
+    }
     // Only an item that passed every filter spends a held route's re-probe slot.
     if (admitted.ok) {
-      takeRouteProbe(worker.model);
-      if (pairProbe) takePairProbe(worker.model, item.work_type);
+      // Refused candidates must not reserve capacity through the ranked scan.
+      // Recheck after the awaited rules and reserve before the queue CAS so
+      // concurrent claimants cannot all use the same remaining search room.
+      if (isFragment) {
+        if (standingFragmentOpportunity?.active()) return refuse(SEARCH_CANNOT_FEED, 'STANDING_ROOM_HELD');
+        if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) {
+          return refuse(SEARCH_CANNOT_FEED, 'SEARCH_CAPACITY');
+        }
+        fragmentSlot.held = true;
+        fragmentsInFlight += 1;
+      }
+      takeRouteProbe(defaultRoute);
+      if (pairProbe) takePairProbe(defaultRoute, item.work_type);
+      observe({ stage: 'PASSED_ADMISSION' }, route);
     }
     return admitted;
   };
-  const ask = async (types: FreeLaneWorkType[], orchestrationId: string | null): Promise<ClaimedWork | undefined> => {
+  const ask = async (
+    types: FreeLaneWorkType[], orchestrationId: string | null, standingMode?: 'spillover' | 'preferred', replacementId?: string,
+  ): Promise<ClaimedWork | undefined> => {
+    const standingOnly = standingMode !== undefined;
     let declined = 0;
-    const claimed = await claimWork({
+    let producerRefusals = 0;
+    const noteProducerRefusal = () => { producerRefusals += 1; };
+    const claim = (excludeResearchProducer: boolean) => claimWork({
       workerId: worker.workerId,
-      scopes,
+      systemCommercialFreeLane: true,
+      scopes: standingOnly && standingScope ? [standingScope] : scopes,
       workTypes: [...types],
       orchestrationId,
+      standingProducerReplacementId: replacementId,
       limit: 1,
       leaseMs: LEASE_MS,
-      admit,
+      excludeResearchProducer,
+      ...(standingOnly ? {
+        standingVerifierFallback: true,
+        onStandingVerifierRead: (outcome) => {
+          if (reading) reading.meter.standingOnlyVerifyReads[outcome] += 1;
+        },
+      } : {}),
+      ...(standingMode === 'preferred' ? { onStandingVerifierTransientReadFailure: () => {
+        if (reading) reading.meter.standingOnlyVerifyReads.transientFailure += 1;
+      } } : {}),
+      admit: (item) => admit(item, noteProducerRefusal),
+      onClaimLost: () => releaseFragmentSlot(fragmentSlot),
       onSkip: (_item, reason) => {
         declined += 1;
         // Per model: 453,012 "answers … rejected" declines (2026-11-16 20:07Z) did not say whose.
@@ -3775,7 +4446,33 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
       },
     });
-    if (claimed[0]) return claimed[0];
+    const scan = async (excludeResearchProducer = false) => {
+      const verifying = types.includes('RESEARCH_VERIFY');
+      if (reading && standingScope && canResearchStanding && types.includes('RESEARCH_FRAGMENT')) reading.meter.producerScans += 1;
+      if (reading) {
+        reading.turn.stage = 'ASK';
+        if (verifying) {
+          reading.turn.askedVerify = true;
+          reading.meter.verifyScans += 1;
+          if (reading.turn.standingScope) reading.meter.standingScopedVerifyScans += 1;
+          if (excludeResearchProducer) reading.meter.filteredVerifyScans += 1;
+          if (standingOnly) reading.meter.standingOnlyVerifyScans += 1;
+        }
+      }
+      const result = await claim(excludeResearchProducer);
+      if (reading && verifying) reading.meter.verifyScansCompleted += 1;
+      return result;
+    };
+    const [claimed] = await scan(standingOnly);
+    if (claimed || standingOnly) return claimed;
+    // A full window of immutable lineage refusals can hide a verifier across
+    // every ordinary packet fallback. Repeat the same rank over eligible
+    // principals once, only for that saturated class and worker.
+    if (orchestrationId === null && types.length === 1 && types[0] === 'RESEARCH_VERIFY' &&
+        producerRefusals === CLAIM_WINDOW && declined === CLAIM_WINDOW) {
+      const [independent] = await scan(true);
+      if (independent) return independent;
+    }
     // A window the lane declined end to end may hide claimable rows of the same
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
@@ -3788,21 +4485,52 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     return undefined;
   };
   // Only types that have claimable rows are asked for: each ask is a bounded scan.
+  if (reading) reading.turn.stage = 'WAITING_TYPES';
   const waiting = await waitingTypes(projectIds);
+  if (reading) {
+    reading.turn.waitingVerifyPriority = waiting.get('RESEARCH_VERIFY') ?? null;
+    reading.turn.stage = 'ALLOCATION';
+  }
   // Under a research allocation that steps a purpose, the packets are asked in
   // the order it gives before the ordinary priority scan, so the decision moves
   // the free lane's compute and not only bins (RES-07, review F1).
   const shifts = await researchShiftsInForce();
   // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
-  const fragmentsFed = fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
+  const standingRoomHeld = standingFragmentOpportunity?.active() === true;
+  const ordinaryLimit = standingRoomHeld ? null : fragmentSearchRoom();
+  const fragmentsFed = ordinaryLimit !== null && fragmentAdmissible(fragmentsInFlight, ordinaryLimit);
   if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
     const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
     skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
   }
+  if (reading && standingScope && canResearchStanding) {
+    reading.meter.producerTurns += 1;
+    if (!waiting.has('RESEARCH_FRAGMENT')) reading.meter.producerTurnsWithoutReadyType += 1;
+    else if (standingRoomHeld) reading.meter.producerTurnsWithStandingRoomHeld += 1;
+    else if (!fragmentsFed && ordinaryLimit !== null) {
+      reading.meter.producerTurnsWithoutSearchRoom += 1;
+      reading.meter.lastProducerCapacityRefusal = { at: reading.turn.at, fragmentsInFlight, ordinaryLimit };
+    }
+  }
   const asks = claimAsks(workers, index, input.spillover)
     .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
     .filter((types) => types.length > 0);
-  for (const types of asksByPriority(asks, waiting)) {
+  if (reading) reading.turn.canAskVerify = asks.some((types) => types.includes('RESEARCH_VERIFY'));
+  if (canResearchStanding && systemCommercialDiscoveryEnabled() && projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID) &&
+      waiting.has('RESEARCH_FRAGMENT') && asks.some((types) => types.includes('RESEARCH_FRAGMENT'))) {
+    const keylessLimit = fragmentSearchRoom({});
+    if (fragmentAdmissible(fragmentsInFlight, keylessLimit)) {
+      one = await claimStandingBootstrap((packet, replacementId) => ask(['RESEARCH_FRAGMENT'], packet, undefined, replacementId), reading?.meter);
+    } else if (reading) {
+      reading.meter.lastProducerCapacityRefusal = {
+        at: reading.turn.at, fragmentsInFlight,
+        ordinaryLimit: ordinaryLimit === null || !Number.isFinite(ordinaryLimit) ? 'unbounded' : ordinaryLimit,
+        keylessLimit,
+      };
+    }
+  }
+
+  for (const types of one ? [] : asksByPriority(asks, waiting)) {
     if (shifts) {
       for (const id of await allocatedPackets(projectIds, types, shifts)) {
         one = await ask(types, id);
@@ -3810,10 +4538,41 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       }
       if (one) break;
     }
+    const nativeVerifier = !input.spillover && index === 1 &&
+      standingRoles?.verifier.workerId === worker.workerId && types[0] === 'RESEARCH_VERIFY';
+    const mayPreferStanding = nativeVerifier && standingScope && systemCommercialDiscoveryEnabled();
+    if (nativeVerifier && !mayPreferStanding) ordinaryVerifierCredit = null;
+    if (mayPreferStanding && ordinaryVerifierCredit === worker.workerId) {
+      one = await offerStandingVerifier(index, worker.workerId, async () => {
+        ordinaryVerifierCredit = null;
+        try {
+          return await ask(types, null, 'preferred');
+        } finally {
+          // An ordinary claim from a concurrent slot during this offer does
+          // not use up the ordinary turn due after the standing offer.
+          if (ordinaryVerifierCredit === worker.workerId) ordinaryVerifierCredit = null;
+        }
+      });
+      if (one) break;
+    }
     one = await ask(types, null);
+    if (one && mayPreferStanding && one.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) {
+      ordinaryVerifierCredit = worker.workerId;
+    }
     if (one) break;
   }
+  // Normal turns and every allocated, ranked and packet ask on spillover get
+  // their existing opportunity before this standing-only fallback.
+  if (!one && input.spillover && standingScope && waiting.has('RESEARCH_VERIFY') && systemCommercialDiscoveryEnabled()) {
+    one = await offerStandingVerifier(index, worker.workerId, () => ask(['RESEARCH_VERIFY'], null, 'spillover'));
+  }
   if (!one) return { claimed: null, ok: false, ms: 0 };
+  if (reading) {
+    reading.turn.claimedType = one.workType;
+    if (reading.turn.canAskVerify && reading.turn.waitingVerifyPriority !== null && !reading.turn.askedVerify) {
+      reading.meter.otherClaimsBeforeVerify += 1;
+    }
+  }
   // The reservation was for a fragment; another kind of item does not hold it while it is worked.
   if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(fragmentSlot);
   const started = Date.now();
@@ -3821,11 +4580,66 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const usage = itemMeters.open(meterKey);
   const route = routes.get(one.workItemId) ?? worker.model;
   const producers = producersOf.get(one.workItemId) ?? null;
+  const projectId = one.projectId;
+  const systemCommercial = projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
+  const failureModel = systemCommercial ? route : worker.model;
+  const systemGrant = systemCommercialGrants.get(one.workItemId);
+  let systemStopped = false;
+  const checkSystemGrant = async () => {
+    if (!systemGrant || !(await isSystemCommercialDiscoveryGrant(projectId, systemGrant))) {
+      systemStopped = true;
+      throw new Error(SYSTEM_COMMERCIAL_WORK_STOPPED);
+    }
+  };
+  const sourceIo = input.systemCommercialIo ?? {
+    fetchSource: (url: string) => readSourceSaved(url, {
+      caller: 'free-lane-system-commercial', deps: { browser: null, firecrawl: null, search: null, discover: null },
+    }),
+    search: (query: string) => discoverCandidates(query, { keyless: true }),
+  };
+  const providerIo = systemCommercial ? {
+    completer: (async (_config, model, system, prompt, options) => {
+      await checkSystemGrant();
+      if (systemCommercialFreeLaneRoute(config, model) !== model) throw new Error('System commercial discovery requires a free model route.');
+      // ask() already supplies the bounded research-call deadline. Keep the trusted
+      // route/config and no-paid-fallback fence, but do not silently replace that
+      // request's timeout with the lane default (the standing extraction then
+      // aborts at 30s even though the ordinary researcher was given 180s).
+      const transport = { ...config, ...(one.workType === 'RESEARCH_FRAGMENT' ? { timeoutMs: _config.timeoutMs } : {}),
+        runpod: null, fallbackModel: null };
+      if (one.workType !== 'RESEARCH_FRAGMENT') return input.completer(transport, model, system, prompt, options);
+      const sentAt = performance.now();
+      try {
+        return await input.completer(transport, model, system, prompt, options);
+      } catch (error) {
+        const reason = String((error as { message?: unknown } | null | undefined)?.message ?? error);
+        if (classifyRouteFailure(reason) !== 'provider availability') throw error;
+        const elapsedMs = Math.round(performance.now() - sentAt);
+        const requestedOutputTokens = options?.maxTokens ?? 2_000;
+        throw new Error(
+          `${reason} (request chars ${system.length + prompt.length}; requested output tokens ${requestedOutputTokens}; ` +
+          `transport deadline ${transport.timeoutMs}ms; elapsed ${elapsedMs}ms)`,
+          { cause: error },
+        );
+      }
+    }) as Completer,
+    fetchSource: async (url: string) => {
+      await checkSystemGrant();
+      return sourceIo.fetchSource(url);
+    },
+    search: async (query: string) => {
+      await checkSystemGrant();
+      return sourceIo.search(query);
+    },
+  } : { completer: input.completer, fetchSource: input.fetchSource, search: input.search };
   // Who actually answered each call, for the item's row; a producer answering a check voids that answer.
   const servedBy = new Set<string>();
-  const io = meteredIo(usage, { completer: input.completer, fetchSource: input.fetchSource, search: input.search }, (model) => {
-    servedBy.add(model);
-    if (producers?.has(model)) throw new Error(`independence lost: answered by ${model}, a model that produced what this checks`);
+  const reportedModels = new Set<string>();
+  const io = meteredIo(usage, providerIo, (served, reported) => {
+    servedBy.add(served);
+    for (const model of reported) reportedModels.add(model);
+    const match = producers && [served, ...reported].find((model) => producers.has(model));
+    if (match) throw new Error(`independence lost: answered by ${match}, a model that produced what this checks`);
   });
   const ctx: Ctx = {
     worker,
@@ -3877,6 +4691,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     itemMeters.close(meterKey);
     return { claimed: one, ok: false, ms: Date.now() - started };
   }
+  if (systemStopped && !held.touched) {
+    await handBack(held, SYSTEM_COMMERCIAL_WORK_STOPPED);
+    itemMeters.close(meterKey);
+    return { claimed: one, ok: false, ms: Date.now() - started };
+  }
   ctx.held = undefined;
   /*
    * A verification the model answered in words, and answered again in words when
@@ -3894,11 +4713,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     why: ctx.why,
     workType: one.workType,
     touched: held.touched,
-    webSearchRefusing: webSearchRefusing(),
+    webSearchRefusing: webSearchRefusing(systemCommercial ? {} : undefined),
     searchStarved: ctx.searchStarved === true,
   });
   if (answeredWithoutJson) {
-    const key = cooldownKey(worker.model, one.workItemId);
+    const key = cooldownKey(failureModel, one.workItemId);
     cooldown.set(key, Date.now() + 60 * 60_000);
     // The item's own answer, not a route outage: a later success on the route does not end it.
     routeCooled.delete(key);
@@ -3939,7 +4758,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     transientStrikes.delete(one.workItemId);
     if (routeOpen) clearRouteCooldowns(route);
     const produced = lineage.get(one.workItemId);
-    if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, servedBy);
+    if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, [...servedBy, ...reportedModels]);
   } else if (refund) {
     /*
      * The model or its provider failed, not the work: hand the item back with
@@ -3950,7 +4769,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // Brain's own database being full clears in seconds, not the hour a provider
     // outage can last: the item is offered again after a minute.
     const coolMs = brainUnavailable && !/^model call failed/.test(ctx.why) ? 60_000 : Math.min(60, 5 * strikes) * 60_000;
-    const key = cooldownKey(worker.model, one.workItemId);
+    const key = cooldownKey(failureModel, one.workItemId);
     cooldown.set(key, Date.now() + coolMs);
     // A route outage, not the item's own answer: ended by the route's next success.
     if (providerFailure) routeCooled.add(key);
@@ -3963,14 +4782,14 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   } else {
     transientStrikes.delete(one.workItemId);
     // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
-    if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, worker.model);
+    if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, failureModel);
     try {
       await call(ctx, 'brain_fail_work', {
         ...proof(ctx),
         category: 'WORKER_ERROR',
         retryable: true,
         // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
-        detail: chargedFailureDetail(worker.model, one.workType, ctx.why),
+        detail: chargedFailureDetail(failureModel, one.workType, ctx.why),
       });
     } catch {
       // Lease already gone: the queue's expiry returns it.
@@ -3978,6 +4797,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   }
   const ms = Date.now() - started;
   const used = itemMeters.close(meterKey) ?? usage;
+  const standingProducerRoute = standingProducerRoutes.get(one.workItemId);
   await recordBinEvent({
     eventType: 'FREE_LANE_ITEM',
     binId: owners.get(one.workItemId) ?? null,
@@ -3987,11 +4807,18 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     sessionRef: session,
     workloadClass: one.workType,
     outcome: ok ? 'SUBMITTED' : refund ? 'RELEASED_TRANSIENT' : 'FAILED_RETRYABLE',
-    // The route asked, and in `servedBy` the models that actually answered (a GPU slot's fallback included).
+    // The route asked, with serving route labels and reported model IDs recorded separately.
     reason: ok ? `model ${route}` : `model ${route}: ${ctx.why}`.slice(0, 480),
     durationMs: ms,
     evidenceClass: 'MEASURED',
-    measures: { usage: used, ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}), ...(ctx.discovery ? { discovery: ctx.discovery } : {}) },
+    measures: {
+      usage: used,
+      ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}),
+      ...(reportedModels.size > 0 ? { reportedModels: [...reportedModels] } : {}),
+      ...(ctx.discovery ? { discovery: ctx.discovery } : {}),
+      ...(ctx.standingCompletion ? { standingCompletion: ctx.standingCompletion } : {}),
+      ...(standingProducerRoute ? { standingProducerRoute: { ...standingProducerRoute, leaseGeneration: one.leaseGeneration } } : {}),
+    },
   });
   return { claimed: one, ok, ms };
 }

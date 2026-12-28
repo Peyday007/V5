@@ -6,7 +6,7 @@
  * tick that never returned.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hungRussellPasses, runPass } from '../server/services/russell/loop.ts';
+import { hungRussellPasses, runIndustryProjectSlice, runPass } from '../server/services/russell/loop.ts';
 
 beforeEach(() => {
   process.env['BRAIN_RUSSELL_PASS_LIMIT_MS'] = '1000';
@@ -52,5 +52,55 @@ describe('runPass bound', () => {
     expect(hungRussellPasses()).not.toContain('stuck-pass');
     expect(await runPass(report, 'stuck-pass', async () => { ranAgain = true; })).toBe(true);
     expect(ranAgain).toBe(true);
+  });
+});
+
+describe('industry project admission within the pass window', () => {
+  const projects = [{ id: 'first' }, { id: 'second' }];
+
+  it('charges asynchronous setup time against the project sweep cutoff', async () => {
+    let elapsedMs = 0;
+    const visited = new Set<string>();
+    const remaining = await runIndustryProjectSlice(async () => {
+      elapsedMs += 75_000;
+      return projects;
+    }, visited, 300_000, async () => {
+      // The first project completes within the hard deadline but past the
+      // cutoff that leaves time for any additional project to settle.
+      elapsedMs += 180_000;
+    }, () => elapsedMs);
+
+    expect(remaining).toBe(1);
+    expect(visited).toEqual(new Set(['first']));
+  });
+
+  it('does not begin even the first project once setup exhausts the hard limit', async () => {
+    let elapsedMs = 0;
+    const visited = new Set(['already finished']);
+    const calls: string[] = [];
+    const remaining = await runIndustryProjectSlice(async () => {
+      elapsedMs += 305_000;
+      return projects;
+    }, visited, 300_000, async (project) => {
+      calls.push(project.id);
+    }, () => elapsedMs);
+
+    expect(remaining).toBe(2);
+    expect(calls).toEqual([]);
+    expect(visited).toEqual(new Set(['already finished']));
+  });
+
+  it('keeps making progress when setup has crossed only the soft cutoff', async () => {
+    let elapsedMs = 0;
+    const visited = new Set<string>();
+    const remaining = await runIndustryProjectSlice(async () => {
+      elapsedMs += 250_000;
+      return projects;
+    }, visited, 300_000, async () => {
+      elapsedMs += 1_000;
+    }, () => elapsedMs);
+
+    expect(remaining).toBe(1);
+    expect(visited).toEqual(new Set(['first']));
   });
 });

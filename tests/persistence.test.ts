@@ -671,12 +671,14 @@ onPostgres('against a real Postgres', () => {
     // and they are the ones that would matter most: two rows where
     // authentication expects one means "which principal is this" has two
     // answers, and an ambiguous principal is not a principal.
+    // Joining to pg_attribute can reorder the rows. Compare the index's declared key order.
     const uniques = (
       await getDb().all<{ table_name: string; columns: string }>(
         `SELECT c.relname AS table_name,
                 array_to_string(array(
-                  SELECT a.attname FROM unnest(ix.indkey) k
-                   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k
+                  SELECT a.attname FROM unnest(ix.indkey) WITH ORDINALITY AS k(attnum, key_position)
+                   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+                   ORDER BY k.key_position
                 ), ',') AS columns
            FROM pg_index ix
            JOIN pg_class c ON c.oid = ix.indrelid

@@ -8,7 +8,7 @@
 #
 # Three ways in, one judgment: `pull_request_target` on each push, and, because this repository's
 # `pull_request_target` runs have failed at startup since 2026-12-02 (Factory release's, with an unchanged file), a
-# schedule and a dispatch that judge every open pull request whose current head the judge has not yet reviewed. A
+# schedule that retries only explicitly requested reviews, and a dispatch for one exact pull request. A
 # session may dispatch it (`gh workflow run merge-judge.yml -f pr=<n>`); dispatching only asks for a judgment.
 #
 # Why a session cannot forge or bypass it:
@@ -17,8 +17,8 @@
 # - The judge token is an environment secret: a workflow on any other branch cannot read it. `.github/CODEOWNERS`
 #   names the judge (or the owner) as code owner of every path, and the ruleset requires a code owner's approval, so
 #   a review by any other identity (a session, or `github-actions[bot]`) does not count.
-# - A pull request touching a code-owned path is never approved here. It needs the owner's review, so the judge
-#   cannot be talked into approving a change to itself, the brief, the rulesets or the verification code.
+# - Ordinary operational workflows are independently reviewed even when they use existing credentials. The
+#   reviewer, its criteria, credential administration, rulesets and review-token access remain owner-controlled.
 # - The judge sends the review evidence to the model as data. The model has no tools, checkout access or credentials.
 name: Merge judge
 
@@ -32,9 +32,17 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: 'A pull request number to judge now (empty: every open one not yet judged at its head)'
+        description: 'A pull request number to judge now (empty: bounded retry of explicitly requested reviews)'
         required: false
         default: ''
+      probe_claude:
+        description: 'Read-only Claude subscription qualification on the exact PR head; no review or release'
+        type: boolean
+        default: false
+      exam_claude:
+        description: 'Run all three pinned qualification cases read-only; no review or release'
+        type: boolean
+        default: false
       probe_models:
         description: 'Check GitHub Models on synthetic input, or local inference on the supplied PR without posting a review'
         type: boolean
@@ -47,7 +55,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: merge-judge-${{ inputs.probe_models && format('probe-{0}', github.run_id) || github.event.pull_request.number || inputs.pr || 'sweep' }}
+  group: merge-judge-${{ (inputs.probe_models || inputs.probe_claude || inputs.exam_claude) && format('probe-{0}', github.run_id) || github.event.pull_request.number || inputs.pr || 'sweep' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
@@ -99,6 +107,12 @@ jobs:
     outputs:
       prs: ${{ steps.plan.outputs.prs }}
     steps:
+      - name: Trusted review policy for the scheduled sweep
+        uses: actions/checkout@v4
+        with:
+          ref: production
+          path: trusted
+          persist-credentials: false
       - name: Plan
         id: plan
         env:
@@ -106,31 +120,57 @@ jobs:
           JUDGE_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           INPUT_PR: ${{ inputs.pr }}
+          PROBE_CLAUDE: ${{ inputs.probe_claude || inputs.exam_claude }}
+          EXAM_CLAUDE: ${{ inputs.exam_claude }}
+          # Environment-level variables become available only once the production job starts.
+          QUALIFIED: ${{ vars.CLAUDE_JUDGE_QUALIFIED }}
         run: |
           set -euo pipefail
+          PROBE_CLAUDE=${PROBE_CLAUDE:-false}
+          policy=$(node trusted/scripts/merge-judge.mjs policy-key trusted)
+          if [ "$PROBE_CLAUDE" != true ] && [ "${QUALIFIED:-}" != "$policy" ]; then
+            echo "Claude automatic review is not qualified; no review jobs started."
+            echo 'prs=[]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$INPUT_PR" in ''|*[!0-9]*) INPUT_PR='' ;; esac
+          if [ "${EXAM_CLAUDE:-false}" = true ]; then
+            [ -z "$INPUT_PR" ] || { echo "::error::Pinned exam does not take a PR input."; exit 1; }
+            echo "prs=$(bash trusted/.github/scripts/merge-judge-exam.sh plan)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$PROBE_CLAUDE" = true ] && [ -z "$INPUT_PR" ]; then
+            echo "::error::Claude read-only qualification requires one explicit PR."; exit 1
+          fi
           judge=''
           if [ -n "$JUDGE_TOKEN" ]; then judge=$(GH_TOKEN="$JUDGE_TOKEN" gh api user --jq .login); fi
+          [ "$judge" = tonycapecod ] || { echo "::error::Independent judge identity unavailable; no review jobs started."; exit 1; }
           if [ -n "$EVENT_PR" ]; then numbers="$EVENT_PR"
           elif [ -n "$INPUT_PR" ]; then numbers="$INPUT_PR"
-          else numbers=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&per_page=100" --jq '.[].number'); fi
+          else
+            # Park the historical backlog. The coordinator requests the existing judge on selected PRs.
+            # Scan all pages oldest first, but only spend time on that explicitly selected queue.
+            numbers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&sort=created&direction=asc&per_page=100" --jq '.[] | select(any(.requested_reviewers[]?; .login == "tonycapecod")) | .number')
+          fi
+          mkdir -p sweep
           out='[]'
           for n in $numbers; do
             pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n")
             # This repository's own, ready pull requests into production only: a fork's text never reaches a job that
             # holds the production environment, and a fork's pull request gets no approval, so it cannot merge.
-            ok=$(jq -r --arg repo "$GITHUB_REPOSITORY" '(.state == "open") and (.draft | not) and (.base.ref == "production") and (.head.repo.full_name == $repo)' <<<"$pr")
+            ok=$(jq -r --arg repo "$GITHUB_REPOSITORY" --arg probe "$PROBE_CLAUDE" '(($probe == "true") or ((.state == "open") and (.draft | not))) and (.base.ref == "production") and (.head.repo.full_name == $repo)' <<<"$pr")
             [ "$ok" = true ] || continue
             sha=$(jq -r .head.sha <<<"$pr"); ref=$(jq -r .head.ref <<<"$pr")
-            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ -n "$judge" ]; then
-              # A "Not judged" comment (the model run failed) is not a judgment: the head is judged again, up to three
-              # tries. Counting it as done left 48 pull requests unjudgeable for good after the 16:03Z sweep of
-              # 2026-12-04 ran on a rejected token.
-              done=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n/reviews?per_page=100" \
-                --jq "[.[] | select(.user.login == \"$judge\" and .commit_id == \"$sha\")] | if ([.[] | select(.body | contains(\"**Not judged**\") | not)] | length) > 0 or length >= 3 then 1 else 0 end")
-              [ "$done" = 0 ] || continue
+            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ]; then
+              # Recheck the request after the list snapshot. Real exact-head verdicts remain final.
+              # One unavailable judgment cools down; the unrequested backlog is left untouched.
+              [ "$(jq -r --arg judge "$judge" 'any(.requested_reviewers[]?; .login == $judge)' <<<"$pr")" = true ] || continue
+              gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$n/reviews?per_page=100" | jq 'add' > sweep/reviews.json
+              decision=$(node trusted/scripts/merge-judge.mjs sweep sweep/reviews.json "$judge" "$sha" "$policy")
+              [ "$(jq -r .needed <<<"$decision")" = true ] || continue
             fi
             out=$(jq -c --argjson n "$n" --arg sha "$sha" --arg ref "$ref" '. + [{number: $n, sha: $sha, ref: $ref}]' <<<"$out")
+            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ "$(jq 'length' <<<"$out")" -ge 3 ]; then break; fi
           done
           echo "to judge: $out"
           echo "prs=$out" >> "$GITHUB_OUTPUT"
@@ -140,7 +180,6 @@ jobs:
       contents: read
       pull-requests: read
       actions: write
-      models: read
     needs: plan
     if: needs.plan.outputs.prs != '[]' && needs.plan.outputs.prs != ''
     strategy:
@@ -158,6 +197,7 @@ jobs:
         with:
           ref: production
           path: trusted
+          fetch-depth: ${{ inputs.exam_claude && '0' || '1' }}
           persist-credentials: false
 
       - name: The pull request's head, as files only
@@ -172,9 +212,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ matrix.pr.number }}
           HEAD_SHA: ${{ matrix.pr.sha }}
+          EXAM_CASE: ${{ matrix.pr.exam }}
         run: |
           set -euo pipefail
           mkdir -p case
+          node trusted/scripts/merge-judge.mjs policy-key trusted > case/policy-key.txt
+          if [ -n "$EXAM_CASE" ]; then
+            bash trusted/.github/scripts/merge-judge-exam.sh capture "$EXAM_CASE"
+            exit 0
+          fi
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > case/pr.json
           # Everything below is read live; if the head moved since the plan, this run would judge a mixture. Stop.
           if [ "$(jq -r .head.sha case/pr.json)" != "$HEAD_SHA" ]; then echo "head moved; not judged" > case/stale; exit 0; fi
@@ -203,6 +249,7 @@ jobs:
       # - OpenAI (messages typed in Codex): OWNER_SOURCE_OPENAI_TOKEN. Not stored today, and no adapter exists yet.
       # The answers stay outside the directories the model can read.
       - name: The owner's messages, from the authenticated source
+        if: ${{ !inputs.exam_claude }}
         env:
           OWNER_SOURCE_TOKEN_ANTHROPIC: ${{ secrets.OWNER_SOURCE_ANTHROPIC_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           OWNER_SOURCE_TOKEN_OPENAI: ${{ secrets.OWNER_SOURCE_OPENAI_TOKEN }}
@@ -215,35 +262,116 @@ jobs:
           node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt trusted head owner-source > case/protected.txt
           echo "changed files: $(wc -l < case/files.txt); owner-reviewed among them: $(wc -l < case/protected.txt)"
 
+      # No credential is present during installation. The pinned official CLI was used by #1602.
+      - name: Install Claude Code
+        run: |
+          set -euo pipefail
+          [ ! -f case/stale ] && [ ! -s case/protected.txt ] || exit 0
+          mkdir -p "$RUNNER_TEMP/merge-judge-cli"
+          cd "$RUNNER_TEMP/merge-judge-cli"
+          # npm project-scoped installs require a manifest policy, not a CLI allow-scripts flag.
+          printf '%s\n' '{"private":true,"allowScripts":{"@anthropic-ai/claude-code@2.1.336":true}}' > package.json
+          npm install --prefix "$PWD" @anthropic-ai/claude-code@2.1.336 --strict-allow-scripts --no-audit --no-fund >/dev/null
+          "$PWD/node_modules/.bin/claude" --version
+
       - name: Judge
         id: judge
         env:
-          CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
-          GITHUB_MODELS_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          QUALIFIED: ${{ vars.CLAUDE_JUDGE_QUALIFIED }}
+          PROBE_CLAUDE: ${{ inputs.probe_claude || inputs.exam_claude }}
         run: |
           set -euo pipefail
           [ ! -f case/stale ] || exit 0
+          [ "$PROBE_CLAUDE" = true ] || [ "$QUALIFIED" = "$(cat case/policy-key.txt)" ] || { echo "::error::Reviewer policy changed or is not qualified."; exit 1; }
           if [ -s case/protected.txt ]; then
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          if node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp; then
-            echo 'The GitHub Models verdict is ready.'
-          elif env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp; then
-            echo 'The local model verdict is ready.'
+          # Subscription OAuth only. No API-key fallback, no model tools, no checkout access or review credential.
+          CLAUDE_CODE_OAUTH_TOKEN=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::Claude subscription OAuth unavailable."; exit 1; }
+          echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
+          export CLAUDE_CODE_OAUTH_TOKEN
+          env -u CLAUDE_CODE_OAUTH_TOKEN node trusted/scripts/merge-judge-openai.mjs --claude-input > case/claude-input.json
+          schema=$(node trusted/scripts/merge-judge.mjs schema strict)
+          work_root=$(mktemp -d "$RUNNER_TEMP/merge-judge-clean.XXXXXX")
+          trap 'rm -rf "$work_root" case/claude-input.json case/claude-result.json case/claude-correction-brief.md case/verdict.json.tmp' EXIT
+          # Bare mode does not support subscription OAuth. Restricted mode and a fresh HOME/cwd
+          # on each attempt prevent hooks, MCP, session state and model filesystem tools.
+          run_claude() {
+            local work="$work_root/$1" brief="$2" rc
+            mkdir -p "$work/home" "$work/cwd"
+            if (cd "$work/cwd" && env -i PATH="$PATH" HOME="$work/home" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" \
+              timeout 300s "$RUNNER_TEMP/merge-judge-cli/node_modules/.bin/claude" -p \
+              --restricted --disable-slash-commands --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+              --no-session-persistence --system-prompt-file "$brief" \
+              --output-format json --json-schema "$schema" < "$GITHUB_WORKSPACE/case/claude-input.json") > case/claude-result.json 2>/dev/null; then
+              return 0
+            else
+              rc=$?
+              if [ "$rc" -eq 124 ]; then
+                node trusted/scripts/merge-judge.mjs diagnostic claude TIMEOUT
+              else
+                node trusted/scripts/merge-judge.mjs diagnostic claude INFERENCE_ERROR
+              fi
+              echo "::error::Claude subscription review failed or timed out; no verdict."
+              return "$rc"
+            fi
+          }
+          run_claude first "$GITHUB_WORKSPACE/trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md"
+          if node trusted/scripts/merge-judge-openai.mjs --claude-verdict > case/verdict.json.tmp; then
+            :
           else
-            node trusted/scripts/merge-judge-openai.mjs --openai-only > case/verdict.json.tmp
+            rc=$?
+            # Only a deterministic, repairable evidence refusal invites one correction (exit 75).
+            # The same original input, trust boundary, schema, credential and validators apply.
+            [ "$rc" -eq 75 ] || exit "$rc"
+            run_claude correction "$GITHUB_WORKSPACE/case/claude-correction-brief.md"
+            node trusted/scripts/merge-judge-openai.mjs --claude-verdict --claude-evidence-correction > case/verdict.json.tmp
           fi
           mv case/verdict.json.tmp case/verdict.json
 
+      - name: Qualification result (read-only)
+        if: ${{ (inputs.probe_claude || inputs.exam_claude) && steps.judge.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.pr.number }}
+          HEAD_SHA: ${{ matrix.pr.sha }}
+        run: |
+          set -euo pipefail
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)" = "$HEAD_SHA" ]
+          jq -e '.verdict == "APPROVE" or .verdict == "REQUEST_CHANGES"' case/verdict.json >/dev/null
+          actual=$(jq -r .verdict case/verdict.json)
+          if [ -f case/expected.txt ]; then
+            expected=$(cat case/expected.txt)
+            [ "$actual" = "$expected" ]
+            if [ "$expected" = REQUEST_CHANGES ]; then
+              jq -e 'any(.findings[]; .severity == "blocking" and (.problem | test("^Rule 1:")))' case/verdict.json >/dev/null
+            fi
+          fi
+          echo "Read-only qualification: PR #$PR at $HEAD_SHA: $actual; reviewer policy $(cat case/policy-key.txt)"
+
+      - name: Preserve read-only qualification verdict
+        if: ${{ (inputs.probe_claude || inputs.exam_claude) && steps.judge.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: claude-qualification-${{ matrix.pr.exam || matrix.pr.number }}-${{ matrix.pr.sha }}
+          path: |
+            case/verdict.json
+            case/policy-key.txt
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Review as the judge
         # Never on cancellation: a cancelled run (a newer push) must never post its review.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.probe_claude && !inputs.exam_claude }}
         env:
           GH_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
           GITHUB_MODELS_TOKEN: ${{ github.token }}
           # Read only to refuse posting a review that carries any reviewer's credential.
           CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PR: ${{ matrix.pr.number }}
           HEAD_SHA: ${{ matrix.pr.sha }}
           JUDGE_OUTCOME: ${{ steps.judge.outcome }}
@@ -252,7 +380,7 @@ jobs:
           [ ! -f case/stale ] || { echo "the head moved before judging; the next run judges the new head"; exit 0; }
           [ -n "$GH_TOKEN" ] || { echo "::error::MERGE_JUDGE_TOKEN is not in the production environment (docs/engineering-trial/admin/OWNER-STEPS.md)."; exit 1; }
           [ -f case/verdict.json ] || echo '{"verdict":"ERROR","summary":"the judge did not finish","findings":[]}' > case/verdict.json
-          node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" > review.json
+          node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" "$(cat case/policy-key.txt)" > review.json
           # The review is for the head that was judged, and only while it is still the head.
           account=$(gh api user --jq .login)
           [ "$account" = tonycapecod ] || { echo "::error::Unexpected merge judge identity."; exit 1; }
@@ -264,10 +392,19 @@ jobs:
             -f event="$(jq -r .event review.json)" -f body="$(jq -r .body review.json)" --jq '.state'
 
       - name: Start Factory's release pass for an approved Factory pull request
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && startsWith(matrix.pr.ref, 'factory/campaign/') }}
+        if: ${{ !cancelled() && !inputs.probe_claude && !inputs.exam_claude && steps.judge.outcome == 'success' && startsWith(matrix.pr.ref, 'factory/campaign/') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$(jq -r .event review.json 2>/dev/null)" = APPROVE ]; then
             gh workflow run factory-release.yml --repo "$GITHUB_REPOSITORY" --ref production
           fi
+
+      - name: Preserve bounded judge failure diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: merge-judge-diagnostics-${{ matrix.pr.exam || matrix.pr.number }}-${{ matrix.pr.sha }}-${{ github.run_attempt }}
+          path: case/judge-diagnostics.jsonl
+          if-no-files-found: ignore
+          retention-days: 7

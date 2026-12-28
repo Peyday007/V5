@@ -33,6 +33,7 @@ import type { GoalTarget, Workstream, WorkstreamLink, WorkstreamPurpose } from '
 import { createWorkstream, getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, updateWorkstream } from '../../repos/register.ts';
 import { binsHeldBy, cancelGoal, pauseGoal, reinstateGoal, resumeGoal, setGoalTerms } from '../../repos/goals.ts';
 import { getProject } from '../../repos/projects.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { readObjective, type ObjectiveReading } from '../industry/construction/intent.ts';
 import { assistObjective, assistReason, operatorInterpreter, type ObjectiveInterpreter } from './objectiveAssist.ts';
 import { liveTargetOn, setTarget, sharedLedgerReason } from './target.ts';
@@ -111,6 +112,9 @@ export async function createGoal(input: {
   const now = input.now ?? new Date();
   const objective = input.objective.replace(/\s+/g, ' ').trim();
   let reading = readObjective(objective, now);
+  if (input.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    return { ok: false, reason: 'The internal commercial discovery project does not take assigned goals.', reading };
+  }
   if (!objective) return { ok: false, reason: 'State the objective in words.', reading };
   // A gap the reader left — a money figure unplaced, no amount, no deadline — is read a second time by a model,
   // and only what the words bear out is taken from it (`objectiveAssist.ts`). The reader's reading otherwise stands.

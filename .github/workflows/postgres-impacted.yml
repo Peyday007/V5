@@ -48,12 +48,20 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.selection.outputs.matrix }}
+      reviewer_changed: ${{ steps.selection.outputs.reviewer_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - id: selection
         run: |
+          set -euo pipefail
+          changed=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
+          if grep -Eq '^([.]github/(workflows/(merge-judge|postgres-impacted)[.]yml|scripts/merge-judge-(local|exam)[.]sh|CODEOWNERS)|scripts/merge-judge[^/]*[.]mjs|docs/engineering-trial/MERGE-JUDGE-BRIEF[.]md|tests/mergeJudge[.]test[.]ts)$' <<<"$changed"; then
+            echo "reviewer_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "reviewer_changed=false" >> "$GITHUB_OUTPUT"
+          fi
           selection=$(node scripts/test-impacted.mjs --postgres --list --base "origin/$GITHUB_BASE_REF")
           count=$(awk '/\(postgres\)$/ {n++} END {print n+0}' <<< "$selection")
           if [ "$count" -gt 24 ]; then
@@ -82,6 +90,10 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      # Only reviewer changes need the focused non-DB suite, once per wave.
+      - name: Verify changes to the independent reviewer
+        if: needs.selection.outputs.reviewer_changed == 'true' && (matrix.partition == '1/1' || matrix.partition == '1/8')
+        run: npm test -- tests/mergeJudge.test.ts
       - name: What the change reaches
         run: node scripts/test-impacted.mjs --postgres --list --base "origin/$GITHUB_BASE_REF"
       # A throwaway loopback cluster from the binaries already on the runner, by
@@ -91,6 +103,54 @@ jobs:
         env:
           IMPACTED_POSTGRES_PARTITION: ${{ matrix.partition }}
         run: node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"
+
+  reviewer-exam:
+    name: Candidate reviewer exam evidence preflight (${{ matrix.case }})
+    needs: selection
+    # A reviewer change is not qualified here: this branch job has no inference credentials.
+    # The actual expected binding verdict exam runs read-only on protected production before activation.
+    if: needs.selection.outputs.reviewer_changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        case: [merged-1985, merged-1984, missing-stated-change]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Capture and validate complete pinned case without inference
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CASE_NAME: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          ln -s "$PWD" trusted
+          bash .github/scripts/merge-judge-exam.sh capture "$CASE_NAME"
+          node scripts/merge-judge-openai.mjs --claude-input > case/claude-input.json
+          # The case transport must preserve the complete diff, pinned identity, request and test receipt.
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const read = (f) => fs.readFileSync(f, 'utf8');
+          const input = JSON.parse(read('case/claude-input.json'));
+          const pr = JSON.parse(read('case/pr.json'));
+          assert.equal(input['case/diff.patch'], read('case/diff.patch'));
+          assert.equal(input['case/files.txt'], read('case/files.txt'));
+          assert.equal(input['case/pr.json'].head, pr.head.sha);
+          assert.equal(input['case/pr.json'].base, pr.base.sha);
+          assert.equal(input['case/pr.json'].body, pr.body);
+          assert.deepEqual(input['case/hosted-test-receipt.json'], JSON.parse(read('case/hosted-test-receipt.json')));
+          assert.equal(read('case/expected.txt').trim(), process.env.CASE_NAME === 'missing-stated-change' ? 'REQUEST_CHANGES' : 'APPROVE');
+          if (process.env.CASE_NAME === 'missing-stated-change') assert.match(pr.body, /Mandatory additional requirement: add a schedule-check command/);
+          JS
+          echo "Evidence preflight passed; model qualification is still PENDING."
 
   judgment:
     # Every merge into production needs the merge judge's approval of the head being merged (ruleset 28783475), and

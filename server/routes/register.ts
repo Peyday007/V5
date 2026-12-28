@@ -29,6 +29,7 @@
  * reads `workstreams`, `workstream_links` and the rows those point at, and
  * derives the rest on the way out.
  */
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { Router } from 'express';
 import {
   badRequest,
@@ -148,6 +149,9 @@ registerRouter.post(
 
     const projectId = optionalString(body.projectId, 'projectId') ?? null;
     await authorizeWrite(principal, projectId);
+    if (projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
+      throw badRequest('The internal commercial discovery project does not take assigned workstreams.');
+    }
 
     const workstream = await createWorkstream({
       projectId,

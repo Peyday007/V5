@@ -236,22 +236,23 @@ describe('O-2: an observation of a moment expires', () => {
 
   it('leaves a one-off opening with a stale signal and no expiry out of the goal model', async () => {
     const cashModeId = (await getCashMode(projectId))!.id;
-    const make = async (title: string, observed: string) => {
+    const make = async (title: string, observed: string, payer: string, offerScope: string) => {
       const o = await createOpportunity({
         projectId, cashModeId, ownerUserId: userId, title, mechanism: 'RESALE_OR_ASSET', currency: 'USD',
         sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RESALABLE_ASSET_OPENING', source: 'A publisher',
       });
-      for (const [field, value] of [[CAPTURE_KEY, 'Buy the passes and resell them at the asking price.'], ['payer', 'Festival-goers'], ['price', '$900'], ['delivery', 'A transfer of the passes.']] as const) {
+      for (const [field, value] of [[CAPTURE_KEY, 'Buy the passes and resell them at the asking price.'], ['payer', payer], ['price', '$900'], ['delivery', 'A transfer of the passes.']] as const) {
         await recordCardFact({ projectId, opportunityId: o.id, field, kind: 'EVIDENCE', value, claimId: `clm_${field}_${o.id}`, decidedBy: 'BRAIN' });
       }
       await updateOpportunity(o.id, {
-        payer: 'Festival-goers', price_cents: 90_000, offer_scope: 'Two passes', reachable_channel: 'The resale listing',
+        payer, price_cents: 90_000, offer_scope: offerScope, reachable_channel: 'The resale listing',
         buying_signal: 'Posted asking for passes', signal_observed_at: observed,
       });
       return o;
     };
-    await make('Coachella passes, seen in April', '2026-04-12T00:00:00.000Z');
-    await make('Passes asked for this week', new Date(Date.now() - 2 * DAY).toISOString());
+    // Distinct buyers and offers isolate signal age from same-offering folding.
+    await make('Coachella passes, seen in April', '2026-04-12T00:00:00.000Z', 'Festival-goers', 'Two festival passes');
+    await make('Passes asked for this week', new Date(Date.now() - 2 * DAY).toISOString(), 'Museum visitors', 'Two museum admission passes');
     const { id } = await goal();
     const reading = (await readGoalPlan({ goalId: id, evaluations: 500 }))!;
     const reason = `signal older than ${RECOMMENDATION_POLICY.demandFreshDays} days`;

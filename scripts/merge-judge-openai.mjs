@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, reviewFor, STRICT_SCHEMA } from './merge-judge.mjs';
+import { carriesSecret, claudeEvidenceCorrectionGuidance, encodeReviewEvidence, extractVerdict, judgeFailureKind, recordJudgeDiagnostic, reviewFor, reviewRequestLineLocators, STRICT_SCHEMA, supportedVerdictForCase } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -8,6 +8,9 @@ const probe = process.argv.includes('--probe');
 const localOnly = process.argv.includes('--local');
 const githubOnly = process.argv.includes('--github-only');
 const openaiOnly = process.argv.includes('--openai-only');
+const claudeInput = process.argv.includes('--claude-input');
+const claudeVerdict = process.argv.includes('--claude-verdict');
+const claudeEvidenceCorrection = process.argv.includes('--claude-evidence-correction');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
 const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
 const localModel = 'qwen2.5-coder-7b';
@@ -49,7 +52,7 @@ function verdictFrom(text) {
   }
   const verdict = extractVerdict({ structured_output: parsed });
   const output = JSON.stringify(verdict);
-  if (verdict.verdict === 'ERROR' || carriesSecret(output, [apiKey, modelsToken])) {
+  if (verdict.verdict === 'ERROR' || carriesSecret(output, [apiKey, modelsToken, process.env.CLAUDE_CODE_OAUTH_TOKEN])) {
     throw new Error('The verdict was malformed or contained a credential.');
   }
   return output;
@@ -96,16 +99,28 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
   const result = token ? await infer(url, token, payload, provider) : await inferLocal(payload);
   const answer = result.choices?.[0];
   if (answer?.finish_reason !== 'stop' || answer.message?.refusal || typeof answer.message?.content !== 'string') {
-    throw new Error(`${provider} returned no complete verdict.`);
+    const failure = new Error(`${provider} returned no complete verdict.`);
+    failure.judgeFinishReason = answer?.finish_reason;
+    failure.judgeCompletionTokens = result.usage?.completion_tokens;
+    throw failure;
   }
   return verdictFrom(answer.message.content);
 }
 
-async function localReview(instructions, input) {
-  const verdict = JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model'));
+function validateCaseVerdict(raw) {
+  const verdict = supportedVerdictForCase(JSON.parse(raw));
+  if (verdict.verdict === 'ERROR') {
+    throw Object.assign(new Error('The verdict lacked exact case evidence.'), { code: 'UNSUPPORTED_CASE_EVIDENCE', evidenceReason: verdict.evidenceReason });
+  }
   // Count the same blocking findings the production reviewer would count.
-  if (reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
+  const decision = reviewFor(verdict, [], 'success');
+  if (decision.event === 'COMMENT') throw Object.assign(new Error('The verdict lacked a binding rule-linked finding.'), { code: 'UNSUPPORTED_RULE_FINDING' });
+  if (decision.event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
   return verdict;
+}
+
+async function localReview(instructions, input) {
+  return validateCaseVerdict(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model'));
 }
 
 function githubModels(instructions, input) {
@@ -133,6 +148,9 @@ async function judge() {
   const evidencePaths = [
     'case/pr.json', 'case/diff.patch', 'case/files.txt', 'case/owner-registration.json',
   ];
+  // Only the hosted candidate exam writes this file. It is independent of the PR body.
+  const hostedReceipt = 'case/hosted-test-receipt.json';
+  if ((localOnly || claudeInput) && existsSync(hostedReceipt)) evidencePaths.push(hostedReceipt);
   if (existsSync('case/truncated.txt') ||
       evidencePaths.reduce((total, file) => total + statSync(file).size, 0) > 500_000) {
     throw new Error('Review evidence is incomplete or exceeds the model input budget.');
@@ -143,49 +161,90 @@ async function judge() {
   }
   // Retain the human claims and exact PR identity. GitHub includes many unrelated API URLs and user metadata.
   const pr = JSON.parse(evidence['case/pr.json']);
+  if (evidence[hostedReceipt] !== undefined) {
+    const receipt = JSON.parse(evidence[hostedReceipt]);
+    if (receipt.sourceHead === pr.head?.sha) evidence[hostedReceipt] = receipt;
+    else delete evidence[hostedReceipt];
+  }
   evidence['case/pr.json'] = {
-    number: pr.number, title: pr.title, body: pr.body, author: pr.user?.login,
+    number: pr.number, title: pr.title, bodyLines: reviewRequestLineLocators(pr.body), body: pr.body, author: pr.user?.login,
     base: pr.base?.sha, head: pr.head?.sha,
   };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
   const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
-  const input = encodeEvidence(evidence);
+  const input = encodeReviewEvidence(evidence, encodeEvidence);
+  if (claudeInput) return input;
   if (localOnly) {
+    const started = performance.now();
     try {
       const verdict = await localReview(instructions, input);
       console.error('Judge backend: local Qwen2.5-Coder-7B');
       return JSON.stringify(verdict);
     } catch (error) {
+      recordJudgeDiagnostic({ backend: 'local', ...judgeFailureKind(error), elapsedMs: performance.now() - started, inputBytes: Buffer.byteLength(input), finishReason: error.judgeFinishReason, completionTokens: error.judgeCompletionTokens });
       const diagnostic = /^Local model returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
       throw new Error(diagnostic ?? 'The local model did not return a usable verdict.');
     }
   }
   if (!openaiOnly && modelsToken) {
+    const started = performance.now();
     try {
       const verdict = await githubModels(instructions, input);
       console.error('Judge backend: GitHub Models');
       return verdict;
     } catch (error) {
+      recordJudgeDiagnostic({ backend: 'github', ...judgeFailureKind(error), elapsedMs: performance.now() - started, inputBytes: Buffer.byteLength(input), finishReason: error.judgeFinishReason, completionTokens: error.judgeCompletionTokens });
       // Provider responses and model text may include untrusted data. Log only the HTTP status if available.
       const diagnostic = /^GitHub Models returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
       console.error(diagnostic ?? 'GitHub Models did not return a usable verdict.');
     }
   }
   if (githubOnly) throw new Error('No verdict from GitHub Models.');
-  if (!apiKey) throw new Error('No optional OpenAI fallback key is configured.');
+  if (!apiKey) { recordJudgeDiagnostic({ backend: 'openai', kind: 'UNCONFIGURED' }); throw new Error('No optional OpenAI fallback key is configured.'); }
+  const started = performance.now();
   try {
     const verdict = await openai(instructions, input);
     console.error('Judge backend: OpenAI Responses API');
     return verdict;
   } catch (error) {
+    recordJudgeDiagnostic({ backend: 'openai', ...judgeFailureKind(error), elapsedMs: performance.now() - started, inputBytes: Buffer.byteLength(input), finishReason: error.judgeFinishReason, completionTokens: error.judgeCompletionTokens });
     const diagnostic = /^OpenAI returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
     throw new Error(diagnostic ?? 'OpenAI did not return a usable verdict.');
   }
 }
 
 if (process.argv.includes('--check-local-scope')) {
-  checkLocalScope();
+  try { checkLocalScope(); } catch (error) { recordJudgeDiagnostic({ backend: 'local', kind: 'SCOPE_REFUSED' }); throw error; }
+} else if (claudeVerdict) {
+  try {
+    const result = JSON.parse(readFileSync('case/claude-result.json', 'utf8'));
+    if (result?.is_error !== false || result.subtype !== 'success' || !result.structured_output) {
+      throw new Error('Claude returned no complete verdict.');
+    }
+    const verdict = validateCaseVerdict(verdictFrom(JSON.stringify(result.structured_output)));
+    // A repairable first refusal implies a blocking finding or rejection intent. The second
+    // attempt may substantiate it, but cannot erase it to turn an unavailable judgment into approval.
+    if (claudeEvidenceCorrection && verdict.verdict !== 'REQUEST_CHANGES') {
+      throw Object.assign(new Error('Evidence correction did not support the prior blocking finding.'), { code: 'UNSUPPORTED_RULE_FINDING' });
+    }
+    process.stdout.write(JSON.stringify(verdict) + '\n');
+  } catch (error) {
+    // JSON parse errors may quote model text. Classify without treating that text as metadata.
+    const { kind, evidenceReason } = error instanceof SyntaxError ? { kind: 'MALFORMED_JSON' } : judgeFailureKind(error);
+    const diagnostic = recordJudgeDiagnostic({ backend: 'claude', kind, evidenceReason });
+    const guidance = !claudeEvidenceCorrection && claudeEvidenceCorrectionGuidance(diagnostic);
+    if (guidance) {
+      // Exit 75 is a single correction invitation, not a verdict. Keep the exact original case
+      // input and canonical brief; only append fixed predicate guidance from the validator.
+      const brief = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
+      writeFileSync('case/claude-correction-brief.md', brief + guidance);
+      process.exitCode = 75;
+    } else {
+      process.exitCode = 1;
+    }
+    console.error('Claude did not return a usable, case-supported verdict.');
+  }
 } else if (probe) {
   if (!modelsToken) throw new Error('The probe requires an Actions token with models: read.');
   const verdict = await githubModels('Return a REQUEST_CHANGES verdict with a blocking finding for an empty patch.', 'Synthetic fixture: empty patch.')

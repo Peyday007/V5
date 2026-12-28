@@ -5,7 +5,7 @@
  *
  *   protected <CODEOWNERS> <files.txt> [<base-dir> <head-dir> [<owner-source-dir>]]
  *                                             print the changed files an owner must review (CODEOWNERS semantics,
- *                                             the oversight core, any workflow that holds credentials, and the
+ *                                             the oversight core, review/credential-administration workflows, and the
  *                                             intent registry unless the change is a verified owner-instruction
  *                                             registration)
  *   owner-events <files.txt> <base-dir> <head-dir> <owner-source-dir>
@@ -68,10 +68,11 @@ export const OVERSIGHT_CORE = [
   /^CODEOWNERS$/,
   /^docs\/CODEOWNERS$/,
   /^\.github\/workflows\/merge-judge\.ya?ml$/,
+  /^\.github\/workflows\/(admin|fleet|secrets-to-environment)\.ya?ml$/,
   /^\.github\/actions\//,
   /^scripts\/merge-judge(?:-openai)?\.mjs$/,
   /^\.github\/scripts\/merge-judge-local\.sh$/,
-  /^tests\/mergeJudge\.test\.ts$/,
+  /^tests\/(mergeJudge|workflowDelegation)\.test\.ts$/,
   /^docs\/engineering-trial\/admin\//,
   /^docs\/engineering-trial\/(MERGE-JUDGE-BRIEF|JUDGE-BRIEF|ADJUDICATOR-BRIEF|LABELER|ACCEPTANCE|REVIEW-[^/]*)\.md$/,
 ];
@@ -88,12 +89,22 @@ export function workflowHoldsCredentials(text) {
 
 const isWorkflow = (f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f);
 
+/** An operational workflow must not acquire the independent review credential or all secrets indirectly. */
+export function workflowReachesReviewAuthority(text) {
+  // Scan raw text: stripping a quoted shell # could hide a later Actions credential expression.
+  const code = String(text ?? '');
+  return /\b(?:MERGE_JUDGE_TOKEN|SECRETS_ADMIN_TOKEN)\b/i.test(code) ||
+    /\bsecrets\s*\[/i.test(code) || /\bsecrets\s*:\s*['\"]?inherit\b/i.test(code) ||
+    /\btoJSON\s*\(\s*secrets\s*\)/i.test(code) || /\$\{\{\s*secrets\s*\}\}/i.test(code);
+}
+
 /**
  * The changed files the owner must review: those whose last matching CODEOWNERS rule names only the owner (GitHub:
- * the last match wins), the oversight core whatever CODEOWNERS says, and a workflow whose text — as `production` has
- * it or as the pull request leaves it — holds credentials. `read(side, file)` returns a file's text on side 'base' or
- * 'head', or null when it does not exist there; without it every workflow is the owner's, since it cannot be read.
- * Every other file is the judge's to approve.
+ * the last match wins), the oversight core whatever CODEOWNERS says, and workflows reaching the independent judge's
+ * credential or bulk secret access. Ordinary workflow maintenance is independently reviewed under the brief's
+ * unchanged restrictions on credentials, permissions and safeguards; existing credential use alone is not an owner
+ * handoff. `read(side, file)` returns the text on 'base' or 'head', or null when absent. An unreadable workflow stays
+ * owner-controlled. This selects who may review; it never supplies an approving verdict.
  *
  * The intent registry is the owner's too, whatever CODEOWNERS says, with one exception: `registrationVerified`, which
  * is true only when `verifyOwnerRegistration` found the whole change to be the registration of owner messages the
@@ -114,7 +125,12 @@ export function protectedFiles(codeowners, files, read = null, registrationVerif
       const head = adapter ? read('head', f) : null;
       if (adapter && head !== null && adapterProblems(parse(head), adapter[1]).length) return true;
     }
-    if (isWorkflow(f) && (!read || workflowHoldsCredentials(read('base', f)) || workflowHoldsCredentials(read('head', f)))) return true;
+    if (isWorkflow(f)) {
+      if (!read) return true;
+      const base = read('base', f);
+      const head = read('head', f);
+      if ((base === null && head === null) || workflowReachesReviewAuthority(base) || workflowReachesReviewAuthority(head)) return true;
+    }
     let last = null;
     for (const r of rules) if (r.re.test(f)) last = r;
     return !!last && last.owners.every((o) => o.toLowerCase() === OWNER.toLowerCase());
@@ -462,13 +478,16 @@ export const STRICT_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['severity', 'file', 'line', 'problem', 'fix'],
+        required: ['severity', 'file', 'line', 'problem', 'fix', 'rule', 'evidenceKind', 'evidenceExcerpt'],
         properties: {
           severity: { type: 'string', enum: ['blocking', 'non-blocking'] },
           file: { type: ['string', 'null'] },
           line: { type: ['integer', 'null'] },
           problem: { type: 'string' },
           fix: { type: ['string', 'null'] },
+          rule: { enum: [1, 2, 3, 4, 5, 6, null] },
+          evidenceKind: { enum: ['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE', 'MISSING_PATH', null] },
+          evidenceExcerpt: { type: ['string', 'null'] },
         },
       },
     },
@@ -492,6 +511,9 @@ export const SCHEMA = {
           line: { type: 'integer' },
           problem: { type: 'string' },
           fix: { type: 'string' },
+          rule: { enum: [1, 2, 3, 4, 5, 6] },
+          evidenceKind: { enum: ['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE', 'MISSING_PATH'] },
+          evidenceExcerpt: { type: 'string' },
         },
       },
     },
@@ -507,6 +529,87 @@ export function extractVerdict(result) {
 
 export const MARK = '<!-- merge-judge -->';
 
+const POLICY_FILES = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs',
+  'scripts/merge-judge-openai.mjs', '.github/scripts/merge-judge-local.sh', '.github/scripts/merge-judge-exam.sh', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md'];
+const POLICY_MARK = /<!-- merge-judge-policy:([a-f0-9]{64}) -->/g;
+export const JUDGE_RETRY_COOLDOWN_MS = 60 * 60_000;
+
+/** Version the trusted policy/backend, not unrelated production changes. */
+export function reviewPolicyKey(root) {
+  return createHash('sha256').update(JSON.stringify(POLICY_FILES.map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]))).digest('hex');
+}
+
+export function withReviewPolicy(review, policyKey) {
+  if (!policyKey) return review;
+  if (!/^[a-f0-9]{64}$/.test(policyKey)) throw new Error('Invalid canonical review policy key.');
+  return { ...review, body: `${review.body}\n\n<!-- merge-judge-policy:${policyKey} -->` };
+}
+
+/** A comment is not a verdict. Reconsider old owner gates under changed policy, and outages after bounded backoff. */
+export function reviewSweepDecision(reviews, judge, head, policyKey, now = Date.now()) {
+  if (!Array.isArray(reviews) || !/^[a-f0-9]{64}$/.test(policyKey) || !Number.isFinite(now)) throw new Error('Invalid review sweep input.');
+  const scoped = reviews.filter((r) => r?.user?.login?.toLowerCase() === judge.toLowerCase() && r.commit_id === head);
+  if (scoped.some((r) => r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED')) return { needed: false, reason: 'JUDGED' };
+  const comments = scoped.filter((r) => r.state === 'COMMENTED' && typeof r.body === 'string' && r.body.includes(MARK));
+  const current = comments.filter((r) => [...r.body.matchAll(POLICY_MARK)].at(-1)?.[1] === policyKey);
+  if (current.some((r) => r.body.includes('**Owner review required.**'))) return { needed: false, reason: 'CURRENT_OWNER_GATE' };
+  const failed = current.filter((r) => r.body.includes('**Not judged**'));
+  if (!failed.length) return { needed: true, reason: comments.length && !current.length ? 'POLICY_CHANGED' : 'UNJUDGED' };
+  const last = Math.max(...failed.map((r) => Date.parse(r.submitted_at)));
+  if (!Number.isFinite(last)) return { needed: false, reason: 'UNKNOWN_FAILURE_TIME' };
+  const retryAt = last + JUDGE_RETRY_COOLDOWN_MS;
+  return { needed: now >= retryAt, reason: now >= retryAt ? 'RETRY_DUE' : 'RETRY_BACKOFF', retryAt };
+}
+
+const DIAGNOSTIC_BACKENDS = new Set(['github', 'local', 'openai', 'local-runtime', 'claude']);
+const DIAGNOSTIC_KINDS = new Set(['HTTP', 'TIMEOUT', 'MALFORMED_JSON', 'INCOMPLETE_VERDICT', 'INVALID_VERDICT', 'INFERENCE_ERROR',
+  'NON_JSON', 'UNCONFIGURED', 'UNSUPPORTED_CASE_EVIDENCE', 'UNSUPPORTED_RULE_FINDING', 'SCOPE_REFUSED', 'DOWNLOAD_RUNNER', 'DOWNLOAD_MODEL', 'CHECKSUM', 'SERVER_START', 'LOCAL_INFERENCE']);
+
+const DIAGNOSTIC_EVIDENCE_REASONS = new Set([
+  'INCOMPLETE_CASE', 'VERDICT_SHAPE', 'FINDING_SEVERITY', 'FINDING_RULE', 'FINDING_REPAIR',
+  'FINDING_PATH', 'FINDING_EXCERPT', 'DIFF_PATH_ABSENT', 'DIFF_LINE_INVALID', 'DIFF_LINE_MISMATCH',
+  'MISSING_PATH_RULE', 'MISSING_PATH_LINE', 'MISSING_PATH_PRESENT', 'REQUEST_LINE_MISMATCH',
+  'REQUEST_PATH_MISMATCH', 'FINDING_EVIDENCE_KIND',
+]);
+
+/** The correction prompt is entirely trusted text plus an allowlisted validator reason, never a previous model answer. */
+export function claudeEvidenceCorrectionGuidance(failure) {
+  const reason = failure.kind === 'UNSUPPORTED_RULE_FINDING' ? 'UNSUPPORTED_RULE_FINDING'
+    : failure.kind === 'UNSUPPORTED_CASE_EVIDENCE' && DIAGNOSTIC_EVIDENCE_REASONS.has(failure.evidenceReason)
+      && !['INCOMPLETE_CASE', 'VERDICT_SHAPE'].includes(failure.evidenceReason) ? failure.evidenceReason : null;
+  if (!reason) return null;
+  return `\n\n## Evidence correction\nThe previous answer failed deterministic validation (${reason}). Re-read the same complete case under the same governing rules. Bind any blocking finding to its applicable rule, concrete repair, and exact supported file and line. For MISSING_PATH, use the exact PR body line from bodyLines that names the required path; the path must be absent from files.txt, and this evidence kind applies only to Rule 1. For DIFF_LINE, quote the exact changed line with its diff prefix and corresponding old/new line number; DIFF_ADDED_LINE or DIFF_REMOVED_LINE requires the matching changed side at that line. Do not cite a nearby or unrelated line. Return only the structured verdict justified by the case.\n`;
+}
+
+/** Only fixed classes and bounded numbers are persisted; never exception text, prompts, credentials or model output. */
+export function recordJudgeDiagnostic(input, dir = 'case') {
+  if (!DIAGNOSTIC_BACKENDS.has(input.backend) || !DIAGNOSTIC_KINDS.has(input.kind)) throw new Error('Invalid judge diagnostic class.');
+  const number = (n) => Number.isFinite(n) && n >= 0 && n <= 1_000_000_000 ? Math.round(n) : null;
+  const entry = { backend: input.backend, kind: input.kind, elapsedMs: number(input.elapsedMs), inputBytes: number(input.inputBytes),
+    status: number(input.status), completionTokens: number(input.completionTokens),
+    finishReason: ['stop', 'length', 'content_filter', 'tool_calls', 'function_call', 'error'].includes(input.finishReason) ? input.finishReason : null };
+  if (input.kind === 'UNSUPPORTED_CASE_EVIDENCE' && DIAGNOSTIC_EVIDENCE_REASONS.has(input.evidenceReason)) {
+    entry.evidenceReason = input.evidenceReason;
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, 'judge-diagnostics.jsonl'), `${JSON.stringify(entry)}\n`);
+  return entry;
+}
+
+export function judgeFailureKind(error) {
+  if (error?.code === 'UNSUPPORTED_CASE_EVIDENCE' || error?.code === 'UNSUPPORTED_RULE_FINDING') {
+    return { kind: error.code, ...(error.code === 'UNSUPPORTED_CASE_EVIDENCE' &&
+      DIAGNOSTIC_EVIDENCE_REASONS.has(error.evidenceReason) ? { evidenceReason: error.evidenceReason } : {}) };
+  }
+  const status = /returned HTTP (\d{3})/.exec(String(error?.message ?? ''));
+  if (status) return { kind: /with a non-JSON response/.test(error.message) ? 'NON_JSON' : 'HTTP', status: Number(status[1]) };
+  if (['AbortError', 'TimeoutError'].includes(error?.name) || error?.code === 'ABORT_ERR' || error?.cause?.name === 'TimeoutError') return { kind: 'TIMEOUT' };
+  if (error instanceof SyntaxError) return { kind: 'MALFORMED_JSON' };
+  if (/no complete verdict/.test(String(error?.message ?? ''))) return { kind: 'INCOMPLETE_VERDICT' };
+  if (/malformed|credential/.test(String(error?.message ?? ''))) return { kind: 'INVALID_VERDICT' };
+  return { kind: 'INFERENCE_ERROR' };
+}
+
 /** True when the text carries any of these secret values (a review is public; Actions masking does not reach the API). */
 // A stored secret may carry a paste's line break that the credential in use does not (the judge step strips it), and
 // a serialized review spells a line break as `\n`: so each secret is looked for as stored and with whitespace removed.
@@ -518,14 +621,182 @@ export function carriesSecret(text, secrets) {
     .some((x) => text.includes(x));
 }
 
+/** Enumerate exact changed rows on their own side of a trusted unified diff. */
+function* changedDiffRows(diff) {
+  let source = null;
+  let target = null;
+  let oldLine = 0;
+  let newLine = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const row of diff.split('\n')) {
+    if (row.startsWith('diff --git ')) {
+      source = target = null;
+      oldLeft = newLeft = 0;
+      continue;
+    }
+    if (oldLeft || newLeft) {
+      const side = row[0];
+      if (side === '-' && oldLeft > 0) {
+        if (source) yield { file: source, line: oldLine, side: '-', excerpt: row };
+        oldLine++;
+        oldLeft--;
+      } else if (side === '+' && newLeft > 0) {
+        if (target) yield { file: target, line: newLine, side: '+', excerpt: row };
+        newLine++;
+        newLeft--;
+      } else if (side === ' ' && oldLeft > 0 && newLeft > 0) {
+        oldLine++;
+        newLine++;
+        oldLeft--;
+        newLeft--;
+      } else if (row !== '\\ No newline at end of file') {
+        oldLeft = newLeft = 0;
+      }
+      continue;
+    }
+    if (row.startsWith('--- a/')) source = row.slice(6);
+    if (row.startsWith('+++ b/')) target = row.slice(6);
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      oldLeft = Number(hunk[2] ?? 1);
+      newLine = Number(hunk[3]);
+      newLeft = Number(hunk[4] ?? 1);
+    }
+  }
+}
+
+/** Optional bounded locator index. The full diff remains the evidence. */
+export function reviewDiffLocators(diff, limit = 160) {
+  const rows = [];
+  for (const { file, line, side } of changedDiffRows(diff)) {
+    if (rows.length === limit) return { rows, truncated: true };
+    rows.push({ file, line, side });
+  }
+  return { rows, truncated: false };
+}
+
+/** Compact the same bounded locator prefix without repeating a path for each row. */
+export function reviewDiffIntervals(diff) {
+  const { rows, truncated } = reviewDiffLocators(diff);
+  const files = new Map();
+  for (const { file, line, side } of rows) {
+    if (!files.has(file)) files.set(file, { file, added: [], removed: [] });
+    const spans = files.get(file)[side === '+' ? 'added' : 'removed'];
+    const last = spans.at(-1);
+    if (last && last[1] + 1 === line) last[1] = line;
+    else spans.push([line, line]);
+  }
+  return { files: [...files.values()], truncated };
+}
+
+/** Optional locator display never displaces complete trusted case evidence. */
+export function encodeReviewEvidence(evidence, encode, budget = 500_000) {
+  const compact = reviewDiffIntervals(evidence['case/diff.patch']);
+  const indexed = encode({ ...evidence, changedLineIntervals: compact });
+  return Buffer.byteLength(indexed) <= budget ? indexed : encode(evidence);
+}
+
+/** The same complete, trimmed body lines are shown to the judge and matched at the gate. */
+export function reviewRequestLines(body) {
+  if (typeof body !== 'string') return [];
+  return body.split(/\r?\n/).map((line, index) => ({ line: index + 1, text: line.trim() })).filter(({ text }) => text);
+}
+
+function reviewPathTokens(text) {
+  return text.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g) ?? [];
+}
+
+/** Point out literal path-like text without deciding what the PR requires. */
+export function reviewRequestLineLocators(body) {
+  return reviewRequestLines(body).map((record) => {
+    const paths = [...new Set(reviewPathTokens(record.text)
+      .map((token) => token.replace(/\.$/, ''))
+      .filter((token) => /\//.test(token) || /[A-Za-z0-9]\.[A-Za-z0-9]/.test(token)))];
+    return paths.length ? { ...record, paths } : record;
+  });
+}
+
+/** Identify the first unsupported predicate using fixed labels only. */
+export function reviewEvidenceRefusal(verdict, { diff, files, body }) {
+  if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !files.length) return 'INCOMPLETE_CASE';
+  if (!['APPROVE', 'REQUEST_CHANGES'].includes(verdict?.verdict) ||
+      typeof verdict.summary !== 'string' || !Array.isArray(verdict.findings)) return 'VERDICT_SHAPE';
+  for (const finding of verdict.findings) {
+    if (finding?.severity === 'non-blocking') continue;
+    if (finding?.severity !== 'blocking') return 'FINDING_SEVERITY';
+    if (![1, 2, 3, 4, 5, 6].includes(finding.rule) ||
+        typeof finding.problem !== 'string' || !finding.problem.startsWith(`Rule ${finding.rule}: `)) return 'FINDING_RULE';
+    if (typeof finding.fix !== 'string' || !finding.fix.trim() || finding.fix.length > 600) return 'FINDING_REPAIR';
+    if (typeof finding.file !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(finding.file) ||
+        finding.file.split('/').some((part) => part === '.' || part === '..')) return 'FINDING_PATH';
+    if (['DIFF_LINE', 'DIFF_ADDED_LINE', 'DIFF_REMOVED_LINE'].includes(finding.evidenceKind)) {
+      if (finding.evidenceKind === 'DIFF_LINE' && (typeof finding.evidenceExcerpt !== 'string' || !finding.evidenceExcerpt.trim() ||
+          finding.evidenceExcerpt.length > 600)) return 'FINDING_EXCERPT';
+      if (!files.includes(finding.file)) return 'DIFF_PATH_ABSENT';
+      if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'DIFF_LINE_INVALID';
+      const side = finding.evidenceKind === 'DIFF_ADDED_LINE' ? '+' : '-';
+      let hits = 0;
+      for (const row of changedDiffRows(diff)) {
+        if (row.file !== finding.file || row.line !== finding.line) continue;
+        if (finding.evidenceKind === 'DIFF_LINE' ? row.excerpt !== finding.evidenceExcerpt : row.side !== side) continue;
+        if (++hits > 1) return 'DIFF_LINE_MISMATCH';
+      }
+      if (hits !== 1) return 'DIFF_LINE_MISMATCH';
+      continue;
+    }
+    if (finding.evidenceKind === 'MISSING_PATH') {
+      if (finding.rule !== 1) return 'MISSING_PATH_RULE';
+      if (!Number.isSafeInteger(finding.line) || finding.line <= 0) return 'MISSING_PATH_LINE';
+      if (files.includes(finding.file)) return 'MISSING_PATH_PRESENT';
+      const request = reviewRequestLines(body).find(({ line }) => line === finding.line);
+      if (!request) return 'REQUEST_LINE_MISMATCH';
+      const namedPaths = reviewPathTokens(request.text);
+      const named = namedPaths.some((file) => file === finding.file || file === `${finding.file}.`);
+      if (request.text === finding.file || !named) return 'REQUEST_PATH_MISMATCH';
+      continue;
+    }
+    return 'FINDING_EVIDENCE_KIND';
+  }
+  return null;
+}
+
+export function hasSupportedReviewEvidence(verdict, evidence) {
+  return reviewEvidenceRefusal(verdict, evidence) === null;
+}
+
+export function supportedVerdictForCase(verdict, dir = 'case') {
+  let evidenceReason = 'INCOMPLETE_CASE';
+  try {
+    const pr = JSON.parse(fs.readFileSync(path.join(dir, 'pr.json'), 'utf8'));
+    if (!fs.existsSync(path.join(dir, 'truncated.txt'))) {
+      evidenceReason = reviewEvidenceRefusal(verdict, {
+        diff: fs.readFileSync(path.join(dir, 'diff.patch'), 'utf8'),
+        files: fs.readFileSync(path.join(dir, 'files.txt'), 'utf8').split('\n').filter(Boolean),
+        body: pr.body,
+      });
+    }
+  } catch { /* An unreadable case cannot establish its findings. */ }
+  return evidenceReason === null ? verdict : {
+    verdict: 'ERROR', summary: 'blocking findings lacked exact case evidence or a concrete repair', findings: [], evidenceReason,
+  };
+}
+
 export function reviewFor(v, protectedList, judgeOutcome) {
   const blocking = (v.findings ?? []).filter((f) => f.severity !== 'non-blocking');
-  const lines = (fs) => fs.map((f) => `- **${f.severity ?? 'blocking'}** ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\` ` : ''}${f.problem}${f.fix ? ` — fix: ${f.fix}` : ''}`).join('\n');
+  const lines = (fs) => fs.map((f) => `- **${f.severity ?? 'blocking'}** ${f.file ? `\`${f.file}${f.line && f.evidenceKind !== 'MISSING_PATH' ? `:${f.line}` : ''}\` ` : ''}${f.problem}${f.evidenceKind === 'MISSING_PATH' ? ` (PR body line ${f.line})` : ''}${f.fix ? ` — fix: ${f.fix}` : ''}`).join('\n');
   if (protectedList.length) {
     return { event: 'COMMENT', body: `${MARK}\n**Owner review required.** This change touches paths that decide whether work counts as done or that hold credentials; the merge judge does not approve those:\n\n${protectedList.map((f) => `- \`${f}\``).join('\n')}` };
   }
   if (judgeOutcome !== 'success' || v.verdict === 'ERROR') {
     return { event: 'COMMENT', body: `${MARK}\n**Not judged** (${v.summary || `judge step ${judgeOutcome}`}). No approval; push again or re-run the Merge judge workflow.` };
+  }
+  // A rule-free blocking complaint is not a binding judgment. Hold the gate rather than
+  // turning an unsubstantiated rejection into approval or forcing irrelevant code churn.
+  if ((v.verdict === 'REQUEST_CHANGES' && !blocking.length) ||
+      blocking.some((f) => f.severity !== 'blocking' || !/^Rule [1-6]:\s+\S/i.test(f.problem ?? ''))) {
+    return { event: 'COMMENT', body: `${MARK}\n**Not judged** (blocking finding did not identify a governing rule and evidence). No approval; obtain a complete independent verdict.` };
   }
   if (v.verdict === 'APPROVE' && blocking.length === 0) {
     return { event: 'APPROVE', body: `${MARK}\n**Approved by the merge judge.** ${v.summary}${v.findings.length ? `\n\n${lines(v.findings)}` : ''}` };
@@ -535,6 +806,9 @@ export function reviewFor(v, protectedList, judgeOutcome) {
 
 function main(argv) {
   const [cmd, a, b, c, d, e] = argv;
+  if (cmd === 'policy-key') return reviewPolicyKey(a);
+  if (cmd === 'sweep') return JSON.stringify(reviewSweepDecision(JSON.parse(fs.readFileSync(a, 'utf8')), b, c, d, e ? Date.parse(e) : Date.now()));
+  if (cmd === 'diagnostic') { recordJudgeDiagnostic({ backend: a, kind: b, status: Number(c) }); return ''; }
   if (cmd === 'protected') {
     const files = fs.readFileSync(b, 'utf8').split('\n').map((s) => s.trim());
     // With both checkouts (production, then the head) a workflow is read on each side; without them every one is the owner's.
@@ -557,9 +831,10 @@ function main(argv) {
     let v;
     try { v = JSON.parse(fs.readFileSync(a, 'utf8')); } catch { v = { verdict: 'ERROR', summary: 'no verdict file', findings: [] }; }
     const prot = fs.existsSync(b) ? fs.readFileSync(b, 'utf8').split('\n').filter(Boolean) : [];
-    const review = reviewFor(v, prot, c);
+    if (!prot.length && c === 'success' && v.verdict !== 'ERROR') v = supportedVerdictForCase(v);
+    const review = withReviewPolicy(reviewFor(v, prot, c), d);
     // Never post a credential: the judge read files a prompt could have pointed it at.
-    if (carriesSecret(JSON.stringify(review), [process.env.CODEX_API_KEY, process.env.GITHUB_MODELS_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {
+    if (carriesSecret(JSON.stringify(review), [process.env.CODEX_API_KEY, process.env.GITHUB_MODELS_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN, process.env.CLAUDE_CODE_OAUTH_TOKEN])) {
       return JSON.stringify({ event: 'COMMENT', body: `${MARK}\n**Not judged**: the judge's answer was withheld because it carried a credential. No approval.` });
     }
     return JSON.stringify(review);

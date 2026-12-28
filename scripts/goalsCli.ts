@@ -56,6 +56,7 @@ import { getMission } from '../server/repos/russellMissions.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { getOrchestration } from '../server/repos/research.ts';
 import { listProjects } from '../server/repos/projects.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { WORKSTREAM_PURPOSES, type LinkKind, type WorkstreamPurpose } from '../server/domain/register.ts';
 import { GOAL_COMMITMENTS, type GoalCommitment } from '../server/domain/goals.ts';
 import { assembleGoals, type GoalView } from '../server/services/goals/model.ts';
@@ -1178,7 +1179,7 @@ const bump = (counts: Map<string, number>, key: string) => counts.set(key, (coun
 export async function inventoryLines(input: { days?: number; now?: Date } = {}): Promise<string[]> {
   const { listIndustryRounds, listNodes } = await import('../server/repos/industry.ts');
   const { listOpportunities } = await import('../server/repos/cashPortfolio.ts');
-  const { cardFactsForProject } = await import('../server/repos/cashCardFacts.ts');
+  const { cardFactsForMany } = await import('../server/repos/cashCardFacts.ts');
   const { contradictionCounts } = await import('../server/repos/commercialKnowledge.ts');
   const { claimsByIds } = await import('../server/repos/research.ts');
   const { cashEventsOfKindInProject, listCashEventsFor } = await import('../server/repos/cashMode.ts');
@@ -1273,10 +1274,9 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     subjects.deepened += [...askedSubjects.values()].filter(Boolean).length;
 
     // X4 and X6: what each fresh opening's card rests on.
-    const facts = new Map<string, Awaited<ReturnType<typeof cardFactsForProject>>>();
-    for (const fact of await cardFactsForProject(projectId)) facts.set(fact.opportunityId, [...(facts.get(fact.opportunityId) ?? []), fact]);
-    for (const one of fresh) {
-      if (one.duplicateOfId) continue;
+    const distinctFresh = fresh.filter((one) => !one.duplicateOfId);
+    const facts = await cardFactsForMany(distinctFresh.map((one) => one.id), projectId);
+    for (const one of distinctFresh) {
       openings += 1;
       const card = facts.get(one.id) ?? [];
       if (VERIFIED_FIELDS.every((field) => card.some((fact) => fact.field === field && fact.kind === 'EVIDENCE'))) verified += 1;
@@ -1415,9 +1415,107 @@ function dollars(text: string): number | null {
   return m ? Number(m[1]!.replace(/,/g, '')) : null;
 }
 
+/** Read one reserved-project bootstrap chain without exposing the question or packet content. */
+async function standingRoundLineage(projectId: string, purpose: 'BOOTSTRAP' | 'SCAN') {
+  const { parseJson } = await import('../server/repos/util.ts');
+  const row = await getDb().get<{
+    id: string; purpose: string; state: string; opened_at: string; node_id: string | null; bucket_id: string | null; round: number;
+    candidate_id: string | null; candidate_state: string | null; judgment: string | null;
+    priority: string | null; ordinal: number | null; reason: string | null;
+    candidate_created_at: string | null; candidate_updated_at: string | null;
+    mission_id: string | null; mission_state: string | null; mission_created_at: string | null;
+    mission_updated_at: string | null; mission_completed_at: string | null;
+    orchestration_id: string | null; packet_state: string | null;
+    packet_created_at: string | null; packet_updated_at: string | null; packet_completed_at: string | null;
+  }>(
+    `SELECT r.id, r.purpose, r.state, r.opened_at, r.node_id, r.bucket_id, r.round, c.id AS candidate_id, c.state AS candidate_state, c.judgment,
+            c.priority, c.ordinal, c.reason, c.created_at AS candidate_created_at, c.updated_at AS candidate_updated_at,
+            m.id AS mission_id, m.state AS mission_state, m.created_at AS mission_created_at,
+            m.updated_at AS mission_updated_at, m.completed_at AS mission_completed_at,
+            o.id AS orchestration_id, o.status AS packet_state, o.created_at AS packet_created_at,
+            o.updated_at AS packet_updated_at, o.completed_at AS packet_completed_at
+       FROM (
+         SELECT id, project_id, purpose, state, opened_at, node_id, bucket_id, round, candidate_id
+           FROM industry_rounds
+          WHERE project_id = ? AND purpose = ? AND cash_mode_id IS NULL
+            AND ${purpose === 'BOOTSTRAP'
+              ? "COALESCE(node_id, '-') = '-' AND COALESCE(bucket_id, '-') = '-' AND COALESCE(opportunity_id, '-') = '-'"
+              : 'node_id IS NOT NULL'}
+          ORDER BY opened_at DESC, round DESC, id DESC LIMIT 1
+       ) r
+       LEFT JOIN russell_candidates c ON c.id = r.candidate_id AND c.project_id = r.project_id
+       LEFT JOIN russell_missions m ON m.id = (
+         SELECT id FROM russell_missions
+          WHERE candidate_id = c.id AND project_id = r.project_id
+          ORDER BY attempt DESC, created_at DESC, id DESC LIMIT 1
+       )
+       LEFT JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = r.project_id AND o.fixture = 0`,
+    [projectId, purpose],
+  );
+  const decision = parseJson<Record<string, unknown> | null>(row?.judgment, null);
+  const spec = decision?.['missionSpec'];
+  const bounded = (value: unknown): string | null => typeof value === 'string' ? value.slice(0, 300) : null;
+  return row ? {
+    round: { id: row.id, purpose: row.purpose, state: row.state, openedAt: row.opened_at,
+      ...(purpose === 'SCAN' ? { nodeId: row.node_id, bucketId: row.bucket_id, number: row.round } : {}),
+    },
+    candidate: row.candidate_id ? {
+      id: row.candidate_id, state: row.candidate_state,
+      priority: row.priority, ordinal: row.ordinal, reason: bounded(row.reason),
+      judgment: {
+        decidedBy: bounded(decision?.['decidedBy']),
+        refusal: bounded(decision?.['refusal']),
+        blockedBy: bounded(decision?.['blockedBy']),
+      },
+      missionSpecPresent: !!spec && typeof spec === 'object' && !Array.isArray(spec),
+      createdAt: row.candidate_created_at, updatedAt: row.candidate_updated_at,
+    } : null,
+    mission: row.mission_id ? {
+      id: row.mission_id, state: row.mission_state,
+      createdAt: row.mission_created_at, updatedAt: row.mission_updated_at, completedAt: row.mission_completed_at,
+      orchestrationId: row.orchestration_id,
+      packet: row.orchestration_id ? {
+        state: row.packet_state,
+        createdAt: row.packet_created_at, updatedAt: row.packet_updated_at, completedAt: row.packet_completed_at,
+      } : null,
+    } : null,
+  } : null;
+}
+
+export async function standingBootstrapLines(projectId: string): Promise<string[]> {
+  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error('Standing bootstrap requires the reserved --project.');
+  const bootstrap = await standingRoundLineage(projectId, 'BOOTSTRAP');
+  const { researchMissionSlots } = await import('../server/services/russell/launch.ts');
+  const { launchableInProject } = await import('../server/services/russell/loop.ts');
+  const candidateId = bootstrap?.candidate?.id ?? null;
+  const slots = await researchMissionSlots(projectId).catch(() => ({ error: 'STANDING_SLOT_READ_FAILED' }));
+  const lookup = (id: string | null) => id === null ? false : launchableInProject(projectId, id)
+    .then((count) => count === 1)
+    .catch(() => ({ error: 'LAUNCH_ELIGIBILITY_READ_FAILED' }));
+  const eligible = await lookup(candidateId);
+  const scan = await standingRoundLineage(projectId, 'SCAN').catch(() => 'SCAN_LINEAGE_READ_FAILED' as const);
+  const scanLine = scan === 'SCAN_LINEAGE_READ_FAILED'
+    ? { error: scan }
+    : scan ? { ...scan, eligible: await lookup(scan.candidate?.id ?? null) } : null;
+  return [
+    `GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`,
+    `GB2_LAUNCH ${JSON.stringify({ projectId, candidateId, slots, eligible })}`,
+    `GB2_SCAN ${JSON.stringify(scanLine)}`,
+    `GB2_BOOTSTRAP ${JSON.stringify(bootstrap)}`,
+  ];
+}
+
 async function inventory(): Promise<void> {
-  const days = Number(flag('days') ?? words()[1] ?? 7);
-  for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);
+  const [, scope] = words();
+  if (scope === 'standing') {
+    const { standingDiscoveryAuthorityLines } = await import('./knowledge-census.ts');
+    for (const line of await standingDiscoveryAuthorityLines()) console.log(line);
+  } else if (scope === 'standing-yield') {
+    for (const line of await standingBootstrapLines(flag('project') ?? '')) console.log(line);
+  } else {
+    const days = Number(flag('days') ?? scope ?? 7);
+    for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);
+  }
   console.log('GOALS: OK');
 }
 

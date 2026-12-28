@@ -18,6 +18,7 @@
  */
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { AFTER_VERDICT_GRACE_MS, failureReason, goalsChildHeapMb, MACHINE_MEMORY_GUARD, runBoundedChild, VERDICT_LINE, type MemoryGuard } from './boundedChild.ts';
 
 /**
@@ -30,8 +31,46 @@ export const PLAN_TOTAL_MS = 20 * 60_000;
 /** One goal's plan read inside the release check, and the whole check, kept inside goals.yml's 30-minute step. */
 const CHECK_PER_GOAL_MS = 6 * 60_000;
 const CHECK_TOTAL_MS = 26 * 60_000;
+// The detached Goals workflow polls for 27 minutes. Include listing and leave
+// time for child teardown and a final log poll to collect the checkpoint.
+const CHECK_CONTINUATION_MS = 24 * 60_000;
 /** Listing the active targeted goals is one query. */
 const LIST_MS = 3 * 60_000;
+
+interface CheckContinuation {
+  revision: string;
+  resume?: string;
+  now?: () => number;
+}
+interface CheckCheckpoint {
+  revision: string;
+  ids: string[];
+  results: ('OK' | 'FAILED')[];
+}
+
+function checkContinuation(env: NodeJS.ProcessEnv): CheckContinuation | undefined {
+  const expected = env['GOALS_INTEGRITY_REVISION'];
+  if (!expected) return undefined;
+  const resume = env['GOALS_INTEGRITY_RESUME'];
+  return {
+    revision: expected === env['BRAIN_REVISION'] ? expected : '',
+    resume: resume === undefined ? undefined : Buffer.from(resume, 'base64').toString('utf8'),
+  };
+}
+
+function readCheckpoint(raw: string, revision: string): CheckCheckpoint | null {
+  if (raw.length > 24_000) return null;
+  try {
+    const value = JSON.parse(raw) as CheckCheckpoint | null;
+    if (!value || value.revision !== revision || !Array.isArray(value.ids) || !Array.isArray(value.results) ||
+        value.ids.length <= value.results.length || new Set(value.ids).size !== value.ids.length ||
+        !value.ids.every((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id)) ||
+        !value.results.every((result) => result === 'OK' || result === 'FAILED')) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
 
 /** How the reads are spawned: this script again, under the parent's node flags, with a capped heap. Replaceable in tests. */
 export interface ReadChildren {
@@ -73,6 +112,29 @@ function words(): string[] {
   return out;
 }
 
+/** The small standing-yield observation uses the same heap and host-memory
+ * guard as full goal checks, but never queues behind their per-goal reads.
+ * Reuse the actual inventory implementation in the child; no second query
+ * implementation or authority. A partial/nonclean child is not an observation.
+ */
+export async function standingYield(io: ReadChildren = spawnedHere(), ms = 120_000): Promise<boolean> {
+  const run = await runBoundedChild({
+    args: [...io.execArgv, io.script, 'inventory', 'standing-yield', '--project', SYSTEM_COMMERCIAL_PROJECT_ID],
+    env: { ...io.env, BRAIN_STANDING_YIELD_CHILD: '1' },
+    ms,
+    heapMb: io.heapMb,
+    memoryGuard: io.memoryGuard,
+  });
+  if (run.verdict !== 'GOALS: OK' || run.exitCode !== 0 || run.signal !== null || run.killed !== null ||
+      run.out.trimEnd().split('\n').filter((line) => line.startsWith('GOALS: ')).length !== 1 ||
+      !run.out.trimEnd().endsWith('\nGOALS: OK')) {
+    io.write(`STANDING-YIELD: FAILED ${failureReason(run, ms, io.heapMb) ?? 'incomplete or unclean inventory read'}\nGOALS: FAILED\n`);
+    return false;
+  }
+  io.write(run.out.trimEnd() + '\n');
+  return true;
+}
+
 /**
  * `goals plan <goal>`: the read runs in a child (BRAIN_PLAN_CHILD=1). Goal C's
  * read in run 44935606985 (2026-11-21) printed its plan and `GOALS: OK` at
@@ -103,9 +165,21 @@ export async function planGoal(goalId: string, io: ReadChildren = spawnedHere(),
  * goal's ERROR; the others are still read. With no ids, a child lists every
  * active goal with a cash target, so this process never opens the database.
  */
-export async function checkGoals(ids: string[], io: ReadChildren = spawnedHere()): Promise<boolean> {
-  let goalIds = ids;
-  if (goalIds.length === 0) {
+export async function checkGoals(
+  ids: string[], io: ReadChildren = spawnedHere(), continuation: CheckContinuation | undefined = checkContinuation(io.env),
+): Promise<boolean> {
+  const revision = continuation?.revision;
+  const checkpoint = continuation?.resume === undefined ? null : readCheckpoint(continuation.resume, revision!);
+  if (continuation && (ids.length || !revision || !/^[a-f0-9]{40}$/.test(revision) ||
+      (continuation.resume !== undefined && !checkpoint))) {
+    io.write('INTEGRITY - ERROR invalid full-check continuation or serving revision changed\n');
+    io.write('GOALS: INTEGRITY INCOMPLETE\n');
+    return false;
+  }
+  const now = continuation?.now ?? Date.now;
+  const continuationDeadline = continuation ? now() + CHECK_CONTINUATION_MS : null;
+  let goalIds = checkpoint?.ids ?? ids;
+  if (!checkpoint && goalIds.length === 0) {
     const listed = await runBoundedChild({
       args: [...io.execArgv, io.script, 'check'],
       env: { ...io.env, BRAIN_CHECK_CHILD: 'list' },
@@ -121,16 +195,37 @@ export async function checkGoals(ids: string[], io: ReadChildren = spawnedHere()
     goalIds = [...listed.out.matchAll(/^GOAL (\S+)$/gm)].map((match) => match[1]!);
   }
   let failed = 0;
-  const deadline = Date.now() + CHECK_TOTAL_MS;
-  for (const goalId of goalIds) {
-    const left = deadline - Date.now();
+  let incompleteGoal: string | undefined;
+  const results = checkpoint?.results ?? [];
+  const deadline = continuationDeadline ?? now() + CHECK_TOTAL_MS;
+  for (const goalId of goalIds.slice(results.length)) {
+    const left = deadline - now();
     if (left < 60_000) {
+      if (continuation) break;
       failed += 1;
       io.write(`INTEGRITY ${goalId} ERROR not reached: the check's ${Math.round(CHECK_TOTAL_MS / 60000)}-minute budget was spent on the goals before it\n`);
       continue;
     }
-    const ok = await checkInChild(goalId, Math.min(CHECK_PER_GOAL_MS, left), io);
-    if (!ok) failed += 1;
+    const result = await checkInChild(goalId, Math.min(CHECK_PER_GOAL_MS, left), io, Boolean(continuation));
+    if (continuation && result === 'INCOMPLETE') {
+      incompleteGoal = goalId;
+      break;
+    }
+    if (result !== 'OK') failed += 1;
+    if (continuation) results.push(result === 'OK' ? 'OK' : 'FAILED');
+  }
+  if (continuation) {
+    if (results.length < goalIds.length) {
+      for (const goalId of goalIds.slice(results.length)) {
+        if (goalId === incompleteGoal) continue;
+        io.write(`INTEGRITY ${goalId} INCOMPLETE awaiting a full check\n`);
+      }
+      io.write(`GOALS_INTEGRITY_CHECKPOINT ${JSON.stringify({ revision, ids: goalIds, results })}\n`);
+      io.write('GOALS: INTEGRITY INCOMPLETE\n');
+      return false;
+    }
+    failed = results.filter((result) => result === 'FAILED').length;
+    io.write(`GOALS_INTEGRITY_COVERAGE ${JSON.stringify({ revision, ids: goalIds, results })}\n`);
   }
   io.write(failed > 0 ? 'GOALS: INTEGRITY FAILED\n' : 'GOALS: OK\n');
   return failed === 0;
@@ -141,7 +236,7 @@ export async function checkGoals(ids: string[], io: ReadChildren = spawnedHere()
  * through, and a child that is killed at `ms`, outgrows its heap cap or exits
  * without a verdict is reported as that goal's ERROR. True when it printed GOALS: OK.
  */
-async function checkInChild(goalId: string, ms: number, io: ReadChildren): Promise<boolean> {
+async function checkInChild(goalId: string, ms: number, io: ReadChildren, reportIncomplete: boolean): Promise<'OK' | 'FAILED' | 'INCOMPLETE'> {
   const run = await runBoundedChild({
     args: [...io.execArgv, io.script, 'check', goalId],
     env: { ...io.env, BRAIN_CHECK_CHILD: '1' },
@@ -151,8 +246,12 @@ async function checkInChild(goalId: string, ms: number, io: ReadChildren): Promi
     onStdout: passThrough(io),
   });
   const reason = failureReason(run, ms, io.heapMb);
-  if (reason) io.write(`INTEGRITY ${goalId} ERROR ${reason}\n`);
-  return run.verdict !== null && /^GOALS: OK/.test(run.verdict);
+  // A clipped slice timeout or a memory deferral has not exercised the
+  // complete per-goal check. Retain it in the pending tail.
+  const incomplete = Boolean(run.deferred) || (run.killed === 'TIMEOUT' && ms < CHECK_PER_GOAL_MS);
+  if (reason) io.write(`INTEGRITY ${goalId} ${incomplete && reportIncomplete ? 'INCOMPLETE' : 'ERROR'} ${reason}\n`);
+  if (run.verdict !== null && /^GOALS: OK/.test(run.verdict)) return 'OK';
+  return incomplete ? 'INCOMPLETE' : 'FAILED';
 }
 
 /**
@@ -170,6 +269,12 @@ function exitAfterFlush(code: number): void {
 async function main(): Promise<void> {
   const [command, ...rest] = words();
   const inChild = process.env['BRAIN_PLAN_CHILD'] === '1' || Boolean(process.env['BRAIN_CHECK_CHILD']);
+  const args = process.argv.slice(2);
+  if (command === 'inventory' && rest[0] === 'standing-yield' &&
+      args.length === 4 && args[2] === '--project' && args[3] === SYSTEM_COMMERCIAL_PROJECT_ID &&
+      process.env['BRAIN_STANDING_YIELD_CHILD'] !== '1') {
+    return exitAfterFlush((await standingYield()) ? 0 : 1);
+  }
   if (!inChild && command === 'plan') {
     const goalId = rest[0];
     if (!goalId) {

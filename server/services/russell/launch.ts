@@ -36,6 +36,7 @@
 import { createHash } from 'node:crypto';
 import { createBin, getBin } from '../../repos/bins.ts';
 import { getLayer } from '../../repos/layers.ts';
+import { industryRoundForCandidate } from '../../repos/industry.ts';
 import {
   countMissionsForCandidate,
   getMission,
@@ -49,9 +50,11 @@ import { getCandidate, transitionCandidate } from '../../repos/russellCandidates
 import {
   authorityNow,
   checkAuthority,
+  getGoal,
   releaseReservation,
   reserve,
   researchMissionCapacity,
+  spendTotals,
 } from '../../repos/russellAuthority.ts';
 import { placePlan, startPacket } from '../research/startPacket.ts';
 import { advancePacket } from '../research/packetRunner.ts';
@@ -63,7 +66,11 @@ import {
 } from '../research/auditAdmission.ts';
 import type { SeparationTier } from '../research/independence.ts';
 import { getDb } from '../../db/database.ts';
-import type { RussellMission, RussellVisibility } from '../../domain/types.ts';
+import type { RussellCandidate, RussellGoal, RussellMission, RussellVisibility } from '../../domain/types.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryProject } from '../industry/systemCommercialAuthority.ts';
+import { SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL, systemCommercialRoundEnvelope } from '../industry/standingDispatch.ts';
 
 /** The class of work a research mission consumes, as the grant names it. */
 export const RESEARCH_WORK_CLASS = 'RESEARCH';
@@ -90,8 +97,16 @@ export async function researchMissionSlots(projectId: string): Promise<{ goalId:
   return (await researchMissionSlotsByProject([projectId])).get(projectId) ?? null;
 }
 
-export function researchMissionSlotsByProject(projectIds: string[]) {
-  return researchMissionCapacity(projectIds, RESEARCH_WORK_CLASS);
+export async function researchMissionSlotsByProject(projectIds: string[]) {
+  const capacity = await researchMissionCapacity(projectIds.filter((id) => id !== SYSTEM_COMMERCIAL_PROJECT_ID), RESEARCH_WORK_CLASS);
+  if (projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID)) {
+    const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
+    if (grant) {
+      const totals = await spendTotals(grant.id, 'MISSION', authorityNow());
+      capacity.set(SYSTEM_COMMERCIAL_PROJECT_ID, { goalId: grant.id, cap: grant.maxConcurrent, live: totals.live });
+    }
+  }
+  return capacity;
 }
 
 export interface LaunchInput {
@@ -216,6 +231,21 @@ export function specificationKey(objective: string, whyNow: string): string {
   return `${objective}\n${whyNow}`;
 }
 
+/** Current scope and the persisted round decide which work can use the system grant. */
+async function systemCommercialLaunchAllowed(
+  input: LaunchInput,
+  candidate: RussellCandidate,
+  grant: RussellGoal | null,
+): Promise<boolean> {
+  if (candidate.projectId !== input.projectId || !grant || input.authorizedBy !== grant.createdByUserId ||
+      input.visibility !== 'SHARED' || input.conversationId || input.probeId) return false;
+  const round = await industryRoundForCandidate(candidate.id);
+  const envelope = systemCommercialRoundEnvelope(candidate, round);
+  const { candidateId: _candidateId, ...spec } = input;
+  return !!envelope && input.envelopeId === envelope && isDeepStrictEqual(spec, candidate.judgment['missionSpec']) &&
+    await isSystemCommercialDiscoveryGrant(input.projectId, grant.id);
+}
+
 /** A short, stable id for one specification, for use inside an idempotency key. */
 function specKey(spec: string): string {
   return createHash('sha256').update(spec, 'utf8').digest('hex').slice(0, 12);
@@ -227,16 +257,29 @@ export async function launch(input: LaunchInput): Promise<LaunchOutcome> {
   if (candidate.state === 'MERGED') {
     return refuse('that idea was merged into another one');
   }
+  if (candidate.projectId && candidate.projectId !== input.projectId &&
+      await isSystemCommercialDiscoveryProject(candidate.projectId)) return refuse(SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL);
 
   const layer = await getLayer(input.layerId);
   if (!layer || layer.projectId !== input.projectId) return refuse('no such layer in this project');
 
-  const authority = await checkAuthority({
+  const systemProject = await isSystemCommercialDiscoveryProject(input.projectId);
+  const authority = systemProject ? null : await checkAuthority({
     projectId: input.projectId,
     workClass: RESEARCH_WORK_CLASS,
   });
-  if (!authority.ok || !authority.goal) {
-    return refuse(authority.reason);
+  const grant = systemProject ? await getActiveSystemCommercialDiscoveryGrant(input.projectId) : authority?.goal;
+  if (!grant || (authority && !authority.ok)) return refuse(authority?.reason ?? SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL);
+  if (systemProject) {
+    if (!(await systemCommercialLaunchAllowed(input, candidate, grant))) return refuse(SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL);
+  } else if (input.envelopeId === 'RUSSELL_INDUSTRY_MAP_V1' || input.envelopeId === 'RUSSELL_CASH_DISCOVERY_V1') {
+    const round = await industryRoundForCandidate(candidate.id);
+    if (round?.cashModeId === null) {
+      const { mayRunStandingIndustry } = await import('../industry/kernel.ts');
+      if (round.projectId !== input.projectId || !(await mayRunStandingIndustry(round.projectId, round.purpose === 'BOOTSTRAP', grant))) {
+        return refuse('This economy map requires live standing commercial discovery authority.');
+      }
+    }
   }
 
   /*
@@ -309,6 +352,7 @@ export async function launch(input: LaunchInput): Promise<LaunchOutcome> {
   // `DONE` returned above, so what is left is live or spent.
   const live =
     previous !== null && previous.state !== 'FAILED' && previous.state !== 'CANCELLED';
+  if (systemProject && live && previous.goalId !== grant.id) return refuse(SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL);
 
   if (live && previous) {
     // Its own key, so this replays the row that exists rather than deriving a
@@ -362,13 +406,13 @@ export async function launch(input: LaunchInput): Promise<LaunchOutcome> {
      */
     key =
       tried.length === 0
-        ? `russell:mission:${input.candidateId}:${authority.goal.id}`
-        : `russell:mission:${input.candidateId}:${authority.goal.id}:${specKey(spec)}`;
+        ? `russell:mission:${input.candidateId}:${grant.id}`
+        : `russell:mission:${input.candidateId}:${grant.id}:${specKey(spec)}`;
     supersedes = previous?.id ?? null;
   }
 
   const reservation = await reserve({
-    goalId: authority.goal.id,
+    goalId: grant.id,
     kind: 'MISSION',
     idempotencyKey: key,
   });
@@ -386,7 +430,7 @@ export async function launch(input: LaunchInput): Promise<LaunchOutcome> {
     candidateId: input.candidateId,
     conversationId: input.conversationId ?? null,
     probeId: input.probeId ?? null,
-    goalId: authority.goal.id,
+    goalId: grant.id,
     reservationId: reservation.reservation.id,
     attempt,
     // The row this replaces, so "why was this researched twice" is one join
@@ -628,6 +672,7 @@ async function completeLaunch(
         authorizedBy: input.authorizedBy,
       },
       startedBy: input.startedBy,
+      ...(input.projectId === SYSTEM_COMMERCIAL_PROJECT_ID ? { systemCommercialMissionId: current.id } : {}),
       /*
        * The mission points at the orchestration before the plan is placed.
        *
@@ -841,6 +886,14 @@ export async function repairLaunches(): Promise<RepairReport> {
       report.orphaned.push(row.id);
       continue;
     }
+    const systemProject = await isSystemCommercialDiscoveryProject(mission.projectId);
+    let systemSpec: Awaited<ReturnType<typeof specFor>> = null;
+    if (systemProject) {
+      const candidate = mission.candidateId ? await getCandidate(mission.candidateId) : null;
+      const grant = mission.goalId ? await getGoal(mission.goalId) : null;
+      systemSpec = await specFor(mission);
+      if (!candidate || !systemSpec || !(await systemCommercialLaunchAllowed({ ...systemSpec, candidateId: candidate.id }, candidate, grant))) continue;
+    }
     const layer = await getLayer(mission.layerId);
     if (!layer) {
       report.orphaned.push(row.id);
@@ -886,7 +939,7 @@ export async function repairLaunches(): Promise<RepairReport> {
      * "waiting for a person who cannot resolve it" defect again: a stranded
      * mission that every future repair pass reports as healthy.
      */
-    const spec = await specFor(mission);
+    const spec = systemSpec ?? await specFor(mission);
     if (!spec) {
       report.orphaned.push(mission.id);
       continue;

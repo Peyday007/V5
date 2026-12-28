@@ -976,7 +976,9 @@ export function executionDefectWeaknesses(rows: readonly ExecutionInvestigation[
   for (const r of rows) {
     const scope = EXECUTION_SCOPE[r.operation];
     if (!scope) continue;
-    const open = !(r.closedAt && r.closedAt >= r.lastAt);
+    // Delivery alone does not prove the formerly broken transition ran again.
+    // Keep the intake aligned with executionFindingState until outcome evidence verifies it.
+    const open = !(r.verifiedAt && r.verifiedAt >= r.lastAt);
     const stuckOpen = open && now - Date.parse(r.lastAt) >= EXECUTION_OPEN_BOUND_MS;
     const recurring = r.episodesClosed >= EXECUTION_RECURRING_EPISODES && r.occurrences >= EXECUTION_RECURRING_EPISODES;
     if (!stuckOpen && !recurring) continue;

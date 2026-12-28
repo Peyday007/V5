@@ -1,3 +1,4 @@
+import type { TargetedPlanningPhase } from '../planning/planningMeter.ts';
 import { classifyInfraFailure } from '../../db/infra.ts';
 import type { GoalContract } from '../../domain/sessionPlanning.ts';
 /**
@@ -126,7 +127,7 @@ import { loadLibrary, loadStancePrior, recordExploration } from './reasoning/lea
 import { implementedFormats } from '../puzzle/formats/index.ts';
 import { readTimelines, type TimelineReading } from './timelines.ts';
 import { changeTitle } from './stepTitle.ts';
-import { internalKeyIn, planIntegrity, type ArrangementStage, type PlanIntegrityViolation, type StepCostSource, type UnscheduledReason } from '../../domain/planIntegrity.ts';
+import { internalKeyIn, planIntegrity, stepLabelKey, type ArrangementStage, type PlanIntegrityViolation, type StepCostSource, type UnscheduledReason } from '../../domain/planIntegrity.ts';
 import { integrityInput, leadIdsOf, leadOf, type PlanLead } from './planIntegrityInput.ts';
 import { committeeInputOf, committeeOf, defectIteration, readingDefectKeys, storedDefectKeys, variantDefectsScorer, type CommitteeContext, type CommitteeReading, type DefectIteration } from './committee.ts';
 import { armSpecialistReview, committeeContextOf } from './committeeSpecialists.ts';
@@ -3596,8 +3597,12 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   }
   trace('strategies and market tests');
   const rounds = await recentGoalRounds(target.projectId, goal.id);
+  trace('pathway research rounds read');
   const found = considered.filter((one) => !isArrangementId(one.opportunityId));
   const permissionsMissing = await missingPermissions(target.projectId);
+  trace('pathway permissions read');
+  const pathwayCapabilities = await brainCapabilities(target.projectId, target.currency);
+  trace('pathway capabilities read');
   // The reasoning loop reads what the plan composed; it decides nothing the plan already decides (§93).
   const pathways = readPathways({
     modelled: [...model.considered, ...(model.estimates ?? [])],
@@ -3607,7 +3612,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     permissionsMissing,
     rounds,
     now,
-    capabilities: await brainCapabilities(target.projectId, target.currency),
+    capabilities: pathwayCapabilities,
     // The owner fulfils only where the goal states their hours or its words offer their labour (glass balls M5).
     ownerWorks: (target.hoursCeiling ?? 0) > 0 || goalOwnerLabour({ ...goal, target: { resources: target.resources } }).offered,
   });
@@ -5291,13 +5296,23 @@ export function planSteps(input: {
   const currency = input.capital?.currency ?? 'USD';
   /** A sale as its whole transaction when its opening is a known member: offer, fulfilment, collection (`openingSteps`). */
   let chained = false;
+  const openingOrdinals = new Map<string, number>();
+  const chainOpening = new Map<PlanStep, number>();
+  const buildOpeningSteps = (...args: Parameters<typeof openingSteps>): PlanStep[] => {
+    const id = openingOfMember(args[0].id);
+    const ordinal = openingOrdinals.get(id) ?? openingOrdinals.size + 1;
+    openingOrdinals.set(id, ordinal);
+    const chain = openingSteps(...args);
+    for (const step of chain) chainOpening.set(step, ordinal);
+    return chain;
+  };
   const sellSteps = (sale: MarketTest, detail: string, kill: string, execution: string[]): PlanStep[] => {
     const offer = saleStep(steps.length + 1, sale, detail, kill, execution, inventory);
     const member = input.members?.get(sale.opportunityId);
     if (!member) return [offer];
     chained = true;
     const { order: _order, dependsOn: _dependsOn, ...rest } = offer;
-    return openingSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, rest, steps.length + 1);
+    return buildOpeningSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, rest, steps.length + 1);
   };
   if (input.adoption.source === 'RECONSTRUCTED' && r) {
     const members = membersOf(r.best, input.titles ?? new Map<string, string>());
@@ -5379,13 +5394,11 @@ export function planSteps(input: {
     const known = chain.filter((m): m is OpeningChainMember => m !== null);
     if (known.length === memberIds.length && known.length > 0) {
       const saleOf = new Map(input.sales.map((one) => [one.opportunityId, one]));
-      const labels = new Set(steps.map((one) => one.label));
-      const unique = (label: string, n: number) => (labels.has(label) ? `${label} (opening ${n})` : label);
-      for (const [at, m] of known.entries()) {
+      for (const m of known) {
         const sale = saleOf.get(m.id);
         const title = m.title.slice(0, 80);
         const of = known.length > 1 ? `, one of the plan's ${known.length} openings${named},` : '';
-        const chainSteps = openingSteps(
+        const chainSteps = buildOpeningSteps(
           m,
           { currency, daysLeft: input.daysLeft ?? null, send, collect, sellDay, ...(inventory ? { capabilities: inventory } : {}) },
           {
@@ -5404,12 +5417,7 @@ export function planSteps(input: {
           },
           steps.length + 1,
         );
-        // Two members titled alike are two transactions, never one label twice (NO_DUPLICATE_STEPS).
-        for (const one of chainSteps) {
-          const label = unique(one.label, at + 1);
-          labels.add(label);
-          steps.push({ ...one, label });
-        }
+        steps.push(...chainSteps);
       }
     } else {
       const sellOrder = steps.length + 1;
@@ -5467,8 +5475,6 @@ export function planSteps(input: {
      * reliability, 2026-11-22: such a sale stood as one step, with no opening
      * named so the rule could not see it, no price and no delivery or collection.
      */
-    // Read in order (STEPS_SCHEDULED): a sale that starts now is not listed after a step that starts later.
-    inDayOrder(steps);
   } else {
     // Only a sale of a member of the selected strategy is a step of it (STEPS_BELONG_TO_PLAN); with no lead named, every sale is the plan.
     const lead = new Set((input.lead ?? []).map(openingOfMember));
@@ -5562,14 +5568,15 @@ export function planSteps(input: {
       const member = sells && !beside ? soleChainMember(input.members ?? null, input.lead ?? null) : null;
       if (member) {
         const { order: _order, dependsOn: _dependsOn, ...rest } = establish;
-        steps.push(...openingSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, { ...rest, label: `Sell "${member.title.slice(0, 80)}"` }, steps.length + 1));
+        steps.push(...buildOpeningSteps(member, { currency, daysLeft: input.daysLeft ?? null, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, { ...rest, label: `Sell "${member.title.slice(0, 80)}"` }, steps.length + 1));
         chained = true;
       } else steps.push(establish);
     }
     steps.push(...built);
-    // A sale's chain runs from day 0 to its collection: read in day order, each step still naming the one it follows (STEPS_SCHEDULED).
-    if (chained) inDayOrder(steps);
   }
+  distinguishTransactionLabels(steps, chainOpening);
+  // Read in day order while preserving each transaction's dependencies.
+  if ((input.adoption.source === 'RECONSTRUCTED' && r) || chained) inDayOrder(steps);
   /*
    * The capital the plan deploys, against what the goal allows (transfer test,
    * 2026-11-19, goal wst_4f0c312400e1425dab2e: two steps and none of the
@@ -5597,6 +5604,31 @@ export function planSteps(input: {
   const seller = lacking.length > 0 ? steps.find((one) => one.stage?.stage === 'OFFER' || one.stage?.stage === 'REACH') : undefined;
   if (seller) seller.detail = `${seller.detail} Not yet a whole transaction: the plan holds no step to ${lacking.join(' or ')} for what it sells; ${lacking.length > 1 ? 'they are' : 'it is'} established before a buyer is asked to pay.`;
   return steps;
+}
+
+/** Distinguish like-titled transactions only when every collision has a different known opening. */
+function distinguishTransactionLabels(steps: PlanStep[], chainOpening: ReadonlyMap<PlanStep, number>): void {
+  if (chainOpening.size === 0) return;
+  const groups = new Map<string, PlanStep[]>();
+  for (const step of steps) {
+    const label = stepLabelKey(step.label);
+    const group = groups.get(label);
+    if (group) group.push(step);
+    else groups.set(label, [step]);
+  }
+  const used = new Set(groups.keys());
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const ordinals = new Set(group.map((step) => chainOpening.get(step)));
+    if (ordinals.has(undefined) || ordinals.size !== group.length) continue;
+    for (const step of group.slice(1)) {
+      const label = `${step.label} (opening ${chainOpening.get(step)})`;
+      let distinct = label;
+      for (let n = 2; used.has(stepLabelKey(distinct)); n += 1) distinct = `${label} #${n}`;
+      used.add(stepLabelKey(distinct));
+      step.label = distinct;
+    }
+  }
 }
 
 /** The stages of an arrangement's own steps that establish a link of the chain: a goal step for that link beside them repeats them. */
@@ -7305,7 +7337,7 @@ async function composedGoalArrangements(goal: Workstream, target: TargetReading,
   const trace = planTrace('construct');
   const constructionInput = await constructionInputFor(goal, target, now, bestReachCents);
   trace('construction input');
-  const constructed = await constructArrangements(constructionInput);
+  const constructed = await constructArrangements(constructionInput, trace);
   trace(`composed ${constructed.length}`);
   const arrangements = constructed.filter((one) => namesABuyerPopulation(one.demand.name));
   trace(`over a population ${arrangements.length}`);
@@ -7598,9 +7630,9 @@ const lastContinuation = new Map<string, number>();
  * landed, new evidence), and a stop waits for its independent challenge. Only goals a planning session contracted;
  * a failure here is logged and never thrown into the pass.
  */
-async function continueSessionPlanning(goalId: string, now: Date): Promise<'NOT_DUE' | 'NOT_PLANNED' | 'RAN'> {
-  if (now.getTime() - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
-  lastContinuation.set(goalId, now.getTime());
+async function continueSessionPlanning(goalId: string, now: Date, enteredAt: number): Promise<'NOT_DUE' | 'NOT_PLANNED' | 'RAN'> {
+  if (enteredAt - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
+  lastContinuation.set(goalId, enteredAt);
   const planned = await getDb().get<{ id: string }>(`SELECT id FROM workstream_events WHERE workstream_id = ? AND kind = 'PLANNING_CONTRACT' LIMIT 1`, [goalId]);
   // A starter goal (no numerical target) has no other planning path: Brain's money planner does not apply to it, so
   // without a contract it was never planned unless a person opened a session (release 04 production evaluation,
@@ -7659,7 +7691,14 @@ export async function advanceGoalPlans(
    * pressure, so planning keeps progressing one goal at a time instead of being
    * shed (pressure.ts, `throttleUnderPressure`). Outcomes are still recorded.
    */
-  options: { maxReads?: number; /** Tests only: the plan read, in place of `readGoalPlan`. */ readPlan?: typeof readGoalPlan } = {},
+  options: {
+    maxReads?: number;
+    onPhase?: (phase: TargetedPlanningPhase, goalId?: string) => void;
+    /** The owning Russell guard still admits new work. An entered read and its publication can settle. */
+    mayBegin?: () => boolean;
+    /** Tests only: the plan read, in place of `readGoalPlan`. */
+    readPlan?: typeof readGoalPlan;
+  } = {},
 ): Promise<{ read: number; outcomes: number; asked: number; constructed: number; researched: number; busy: boolean; onEvidence: number; resumed: number }> {
   /*
    * Least recently read first, and a goal never read before all of them.
@@ -7673,6 +7712,14 @@ export async function advanceGoalPlans(
    * Ordering by the last reading makes a pass that is cut short leave the
    * goals it just read, never the ones it has not.
    */
+  const { onPhase, mayBegin = () => true } = options;
+  const passStarted = performance.now();
+  // Use the elapsed time when each continuation starts. The pass's as-of time
+  // still governs deadline checks and forecast inputs.
+  const continuationEnteredAt = () => now.getTime() + Math.floor(performance.now() - passStarted);
+  const empty = { read: 0, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+  if (!mayBegin()) return empty;
+  onPhase?.('LOAD_TARGETS');
   const goals = (
     await getDb().all<{ id: string; target_project_id: string | null; paused_at: string | null; due_at: string | null; execution_window_days: number | null; execution_started_at: string | null; last_read_at: string; last_failed_at: string }>(
       `SELECT w.id, w.target_project_id, w.paused_at, w.due_at, w.execution_window_days, w.execution_started_at,
@@ -7691,7 +7738,10 @@ export async function advanceGoalPlans(
   // The planning judge sweep runs under pressure too: it only cancels moot and moves stranded review/verification
   // items, and the continuation that also runs it is skipped while the database sheds (sessionPlanning.ts).
   {
+    if (!mayBegin()) return empty;
+    onPhase?.('SWEEP_JUDGES');
     const { sweepPlanningJudges } = await import('../planning/sessionPlanning.ts');
+    if (!mayBegin()) return empty;
     await sweepPlanningJudges(now).catch((e) => console.warn(`planning judge sweep failed: ${String((e as Error)?.message ?? e)}`));
   }
   // Starter goals (no numerical target) are not in the list above, which is the money planner's. One created from the
@@ -7708,14 +7758,19 @@ export async function advanceGoalPlans(
     if (POOL_WIDE.has(classifyInfraFailure(error) ?? '')) throw error;
     failed.push(`${goalId}: ${errorText(error).slice(0, 200)}`);
   };
-  if (options.maxReads === undefined) {
+  if (options.maxReads === undefined && mayBegin()) {
+    onPhase?.('LOAD_STARTERS');
     const starters = await getDb().all<{ id: string }>(
       `SELECT w.id FROM workstreams w
         WHERE w.target_metric IS NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL
           AND EXISTS (SELECT 1 FROM workstream_events e WHERE e.workstream_id = w.id AND e.kind = 'WORKSTREAM_OPENED' AND e.summary LIKE 'Created from the objective in words%')
         ORDER BY w.created_at, w.id`,
     );
-    for (const one of starters) await continueSessionPlanning(one.id, now).catch((error: unknown) => ownFailure(one.id, error));
+    for (const one of starters) {
+      if (!mayBegin()) break;
+      onPhase?.('CONTINUE_STARTER', one.id);
+      await continueSessionPlanning(one.id, now, continuationEnteredAt()).catch((error: unknown) => ownFailure(one.id, error));
+    }
   }
   // The planning session's continuation, on its own clock, for every live goal before any plan read: a held search
   // resumes when its condition clears. It ran inside the read loop below, so it waited behind every earlier goal's
@@ -7727,7 +7782,9 @@ export async function advanceGoalPlans(
       if (row.paused_at) continue;
       const due = effectiveDueAtOfRow(row, now);
       if (due !== null && Date.parse(due) <= now.getTime()) continue;
-      await continueSessionPlanning(row.id, now).catch((error: unknown) => ownFailure(row.id, error));
+      if (!mayBegin()) break;
+      onPhase?.('CONTINUE_TARGET', row.id);
+      await continueSessionPlanning(row.id, now, continuationEnteredAt()).catch((error: unknown) => ownFailure(row.id, error));
     }
   }
   let read = 0;
@@ -7750,14 +7807,18 @@ export async function advanceGoalPlans(
     let continued = 0;
     for (const row of turn) {
       if (continued >= THROTTLED_CONTINUATIONS) break;
-      if ((await continueSessionPlanning(row.id, now).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
+      if (!mayBegin()) break;
+      onPhase?.('CONTINUE_TARGET', row.id);
+      if ((await continueSessionPlanning(row.id, now, continuationEnteredAt()).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
     }
   }
   for (const row of goals) {
+    if (!mayBegin()) break;
     try {
       const { id, target_project_id: projectId, paused_at: pausedAt } = row;
       // Before commercial execution starts the deadline is a full window away, never past (§119).
       const dueAt = effectiveDueAtOfRow(row, now);
+      onPhase?.('CHECK_OUTCOME', id);
       if (await recordGoalOutcome(id, now)) {
         outcomes += 1;
         // A new outcome invalidates the held reading: the next read decides by the continuation rule whether the
@@ -7768,6 +7829,7 @@ export async function advanceGoalPlans(
       // re-read, no search round, no construction (an operator PAUSE must stop
       // the planning and discovery spend, not only the queue's priority).
       if (pausedAt) continue;
+      if (!mayBegin()) break;
       // The planning session's continuation, on its own clock: a held search resumes when its condition clears. Deferred
       // under database pressure like every other optional pass (§63), and never past the deadline (C-10).
       // (The planning session's continuation ran for every goal before this loop: see above.)
@@ -7788,6 +7850,7 @@ export async function advanceGoalPlans(
         }
       }
       if (options.maxReads !== undefined && read >= options.maxReads) continue;
+      onPhase?.('CHECK_READ_DUE', id);
       const last = await getDb().get<{ at: string | null }>(
         `SELECT MAX(created_at) AS at FROM goal_plan_readings WHERE workstream_id = ?`,
         [id],
@@ -7818,9 +7881,13 @@ export async function advanceGoalPlans(
       if (due !== 'REPAIRED' && row.failedAt > (Date.parse(last?.at ?? '') || 0) && now.getTime() - row.failedAt < PLAN_REFRESH_MS) due = null;
       if (!due) {
         // A protected research floor nothing serves: widen once from the reading held, whatever the top-up cadence says.
+        if (!mayBegin()) break;
         if (floor !== undefined && held) {
-          floorRequests.delete(id);
-          const more = await widenGoalSearch(id, held, now, Math.max(0, await cashSpareSurfaces(held.target.projectId)));
+          const spare = await cashSpareSurfaces(held.target.projectId);
+          if (!mayBegin()) break;
+          if (floorRequests.get(id) === floor) floorRequests.delete(id);
+          onPhase?.('WIDEN_SEARCH', id);
+          const more = await widenGoalSearch(id, held, now, Math.max(0, spare));
           asked += more.asked;
           constructed += more.constructed;
           researched += more.researched;
@@ -7831,9 +7898,11 @@ export async function advanceGoalPlans(
         const toppedUp = lastTopUp.get(id) ?? 0;
         const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
         if (held?.needsMoreOpenings && !pastDue && now.getTime() - toppedUp >= GOAL_TOP_UP_MS) {
-          lastTopUp.set(id, now.getTime());
           const spare = await cashSpareSurfaces(held.target.projectId);
+          if (!mayBegin()) break;
+          lastTopUp.set(id, now.getTime());
           if (spare > 0) {
+            onPhase?.('WIDEN_SEARCH', id);
             const more = await widenGoalSearch(id, held, now, spare);
             asked += more.asked;
             constructed += more.constructed;
@@ -7843,9 +7912,12 @@ export async function advanceGoalPlans(
         continue;
       }
       // What a new opening moves, as it stood when this read began (`inputsTakenOver`).
+      if (!mayBegin()) break;
       const before = inputs ?? (await fingerprint());
+      if (!mayBegin()) break;
       let reading: PlanReading | null;
       try {
+        onPhase?.('READ_PLAN', id);
         reading = await (options.readPlan ?? readGoalPlan)({ goalId: id, now, persist: true });
         read += 1;
         lastReadAt.set(id, now.getTime());
@@ -7883,6 +7955,8 @@ export async function advanceGoalPlans(
         if (projectId) await recordDegraded(id, projectId, [`plan read: ${errorText(error)}`]).catch(() => 0);
         continue;
       }
+      // Finish the admitted plan's publication and evidence handoff even if its guard returned.
+      onPhase?.('PUBLISH_PLAN', id);
       if (reading) lastReadings.set(id, reading);
       else lastReadings.delete(id);
       // An accepted plan that Hermes has challenged and adopted is told to the owner now (planReady.ts).
@@ -7922,21 +7996,25 @@ export async function advanceGoalPlans(
       // What Brain holds cannot reach the goal however it is combined: look for
       // more, through the same discovery every bucket uses, instead of reading
       // the same openings again in thirty minutes.
-      if (reading && (reading.needsMoreOpenings || floor !== undefined)) {
+      if (mayBegin() && reading && (reading.needsMoreOpenings || floor !== undefined)) {
         const spare = await cashSpareSurfaces(reading.target.projectId);
-        const more = await widenGoalSearch(id, reading, now, Math.max(0, spare));
-        asked += more.asked;
-        constructed += more.constructed;
-        researched += more.researched;
-        if (floor !== undefined) {
-          floorRequests.delete(id);
-          await recordFloorWidening(id, floor, more);
+        if (mayBegin()) {
+          onPhase?.('WIDEN_SEARCH', id);
+          const more = await widenGoalSearch(id, reading, now, Math.max(0, spare));
+          asked += more.asked;
+          constructed += more.constructed;
+          researched += more.researched;
+          if (floor !== undefined) {
+            floorRequests.delete(id);
+            await recordFloorWidening(id, floor, more);
+          }
         }
       }
       // Taken after this pass's own writes (the research it started on openings
       // touches their rows), so only what arrives from elsewhere reads as new —
       // and an opening filed while the plan was being read is not folded in
       // (`inputsTakenOver`): the reading never saw it, so the next pass reads it.
+      onPhase?.('REFRESH_INPUTS', id);
       const after = await fingerprint();
       if (after !== null) lastInputs.set(id, before !== null ? inputsTakenOver(before, after) : after);
     } catch (error) {

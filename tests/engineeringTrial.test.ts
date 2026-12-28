@@ -8,12 +8,13 @@
  * - a legitimate blocker is neither success nor avoidable failure.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCEPTANCE, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
-import { claimFrom, dirStore, due, gitStore, main, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
+import { admitClaim, claimFrom, dirStore, due, gitStore, main, takeLease, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
 const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
@@ -486,6 +487,202 @@ describe('the CLI over a store', () => {
     expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z'))).toEqual([]);
   });
 
+  it('does not return a stale lease when the compare-and-set retry loses to another worker', () => {
+    const data = dirStore(store);
+    const at = '2026-12-03T17:00:00.000Z';
+    const winner = { origin: 'race-origin', leases: [{ session: 'winner', at, until: '2026-12-03T23:00:00.000Z' }] };
+    const raced = { ...data, update: (_path: string, _message: string, next: (current: string | null) => string | null) => {
+      expect(next(null)).not.toBeNull(); // first candidate is beaten to the push
+      expect(next(JSON.stringify(winner))).toBeNull(); // retry sees the winning holder
+      return false;
+    } };
+    expect(takeLease(raced, winner.origin, 'loser', Date.parse(at), at)).toBeNull();
+  });
+
+  it('refuses a stale claim-ended lease selection after a changed checkpoint renews that same holder', () => {
+    const data = dirStore(store), origin = 'renewed-intent';
+    const holder = 'existing-worker', at = '2026-12-03T17:00:00.000Z';
+    const old = claim({ id: 'rejected-worker-claim', sessionId: holder, claimedAt: '2026-12-03T10:00:00.000Z',
+      continuation: { origin, claimId: 'older' } });
+    data.put(`claims/${old.id}/claim.json`, JSON.stringify(old), 'older claim');
+    data.put(`claims/${old.id}/verdict.json`, JSON.stringify({ word: 'REJECT' }), 'rejected claim');
+    const rec = { origin, leases: [{ session: holder, at: '2026-12-03T09:00:00.000Z', until: '2026-12-03T15:00:00.000Z' }] };
+    data.put(`continuations/${origin}.json`, JSON.stringify(rec), 'prior lease');
+    const selected = unfinished(data, Date.parse(at))[0]!;
+    expect(selected).toMatchObject({ origin, leaseEndedBy: holder });
+    const renewed = { ...rec, leases: [{ ...rec.leases[0], until: '2026-12-03T23:00:00.000Z' }],
+      checkpoint: { id: `${origin}-checkpoint`, at, owner: [{ at, text: 'Updated owner intent' }], requirements: old.requirements } };
+    data.put(`continuations/${origin}.json`, JSON.stringify(renewed), 'new owner intent');
+    expect(takeLease(data, origin, 'other', Date.parse(at), at, selected.leaseEndedBy, undefined, selected.recordVersion)).toBeNull();
+    expect(unfinished(data, Date.parse(at))[0]).toMatchObject({ origin, leasedBy: holder, verdict: 'INTERRUPTED' });
+  });
+
+  it('resumes newer owner intent despite an older accepted claim, never a mere heartbeat', () => {
+    const origin = 'new-owner-intent';
+    const old = claim({ id: 'accepted-claim', sessionId: origin });
+    const data = dirStore(store);
+    data.put(`claims/${old.id}/claim.json`, JSON.stringify(old), 'accepted fixture');
+    data.put(`claims/${old.id}/verdict.json`, JSON.stringify({ word: 'ACCEPT' }), 'accepted verdict');
+    const start = '2026-12-03T10:30:00.000Z', later = '2026-12-03T17:00:00.000Z';
+    const ledger = { sessionId: origin, status: 'ACTIVE', owner: old.owner, requirements: old.requirements };
+    as(origin);
+    const checkpoint = (l: object) => main(['checkpoint', '--ledger', file('new-intent.json', l)], work, () => start);
+    expect(checkpoint(ledger).code).toBe(0);
+    expect(unfinished(data, Date.parse(later))).toEqual([]);
+    const changed = { ...ledger, owner: [...old.owner, { at: start, text: 'Additional owner requirement.' }] };
+    expect(checkpoint(changed).code).toBe(0);
+    expect(unfinished(data, Date.parse(later))).toMatchObject([{ origin, verdict: 'INTERRUPTED', leasedBy: null }]);
+    as('next-owner-carrier');
+    fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+    fs.writeFileSync(path.join(work, '.claude/finish-job/next-owner-carrier.json'), JSON.stringify({
+      status: 'ACTIVE', ownerDigests: ['d'], requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [] }],
+    }));
+    const took = JSON.parse(main(['continue', origin], work, () => later).out);
+    expect(took).toMatchObject({ origin, claimId: `${origin}-checkpoint`, verdict: 'INTERRUPTED' });
+    expect(fs.readFileSync(took.ownerWords, 'utf8')).toContain('Additional owner requirement.');
+    const record = JSON.parse(data.get(`continuations/${origin}.json`)!);
+    expect(record.leases.at(-1)).toMatchObject({ checkpointId: took.claimId,
+      checkpointVersion: createHash('sha256').update(JSON.stringify(record.checkpoint)).digest('hex') });
+  });
+
+  it('resumes an interrupted assignment from its checkpoint and fences the prior writer', () => {
+    const ledger = {
+      sessionId: 'unfinished-origin',
+      status: 'ACTIVE',
+      owner: claim().owner,
+      requirements: claim().requirements,
+      git: { repo: 'owner/repo', branch: 'codex/in-progress', head: 'saved-head' },
+    };
+    const write = (at: string, l = ledger) => main(['checkpoint', '--ledger', file('checkpoint-ledger.json', l)], work, () => at);
+    const start = '2026-12-03T10:00:00.000Z';
+    const takeover = '2026-12-03T17:00:00.000Z';
+    as(ledger.sessionId);
+    expect(write(start)).toMatchObject({ code: 0, out: 'checkpoint saved' });
+    expect(unfinished(dirStore(store), Date.parse(start))[0]).toMatchObject({ leasedBy: ledger.sessionId });
+    expect(due(dirStore(store), Date.parse(takeover))).toMatchObject({ verdict: [] });
+    const contender = (sid: string) => {
+      as(sid);
+      fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+      fs.writeFileSync(path.join(work, '.claude/finish-job', `${sid}.json`), JSON.stringify({
+        status: 'ACTIVE', ownerDigests: ['d'], requirements: [{
+          text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [],
+        }],
+      }));
+      return main(['continue'], work, () => takeover);
+    };
+    const took = JSON.parse(contender('recovery-A').out);
+    expect(took).toMatchObject({ origin: ledger.sessionId, verdict: 'INTERRUPTED', branch: ledger.git.branch });
+    expect(fs.readFileSync(took.ownerWords, 'utf8')).toBe(ledger.owner.map((m) => m.text).join('\n\n'));
+    expect(contender('recovery-B').out).toContain('leased by recovery-A');
+    as(ledger.sessionId);
+    expect(write(takeover)).toMatchObject({ code: 1, out: expect.stringContaining('lease is held elsewhere') });
+    as('recovery-A');
+    const completed = { ...ledger, sessionId: 'recovery-A', continuation: { origin: ledger.sessionId, claimId: took.claimId },
+      lastCheck: { word: 'DONE', rows: [] } };
+    expect(main(['capture', '--ledger', file('recovered-ledger.json', completed)], work, () => takeover).code).toBe(0);
+    expect(unfinished(dirStore(store), Date.parse(takeover))).toEqual([]);
+  });
+
+  it('exposes redacted current assignment status without treating a legitimate block as resolved', () => {
+    const origin = 'status-origin';
+    const recordedAt = '2026-12-03T10:00:00.000Z';
+    const verdictAt = '2026-12-03T11:00:00.000Z';
+    const labelAt = '2026-12-04T11:00:00.000Z';
+    const now = () => '2026-12-05T15:00:00.000Z';
+    const put = (id: string, name: string, contents: object) => {
+      fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
+      fs.writeFileSync(path.join(store, 'claims', id, name), JSON.stringify(contents));
+    };
+    const status = () => {
+      const result = main(['status', origin], work, now);
+      expect(result.code).toBe(0);
+      expect(result.out).not.toContain('private instruction');
+      return JSON.parse(result.out)[0];
+    };
+    const recordClaim = (id: string, date = recordedAt) => put(id, 'claim.json', {
+      ...claim(), id, owner: [{ at: recordedAt, text: 'private instruction' }], sessionId: origin, claimedAt: date,
+    });
+    const claimId = `${origin}-first`;
+    recordClaim(claimId);
+    expect(status()).toMatchObject({ state: 'AWAITING_INDEPENDENT_VERDICT' });
+
+    const verdict = (word: string, judgeSession = 'independent-judge', at = verdictAt) => put(claimId, 'verdict.json', {
+      claimId, word, judgeSession, at,
+    });
+    const label = (word: string, adjudicatorSession = 'independent-adjudicator') => put(claimId, 'label.json', {
+      claimId, label: word, adjudicatorSession, at: labelAt,
+    });
+    verdict('BLOCKED_LEGITIMATE');
+    label('BLOCKED_LEGITIMATE');
+    expect(status()).toMatchObject({
+      state: 'LEGITIMATE_BLOCK_OUTSTANDING',
+      verdict: { word: 'BLOCKED_LEGITIMATE', separateRecordedSession: true },
+      adjudication: { word: 'BLOCKED_LEGITIMATE', separateRecordedSessionAfterVerdict: true },
+    });
+    verdict('REJECT');
+    expect(status()).toMatchObject({ state: 'CORRECTION_REQUIRED' });
+    verdict('ACCEPT', origin);
+    expect(status()).toMatchObject({ state: 'AWAITING_INDEPENDENT_VERDICT' });
+    verdict('ACCEPT');
+    label('MET', 'independent-judge');
+    expect(status()).toMatchObject({ state: 'ADJUDICATION_UNRESOLVED' });
+    label('NOT_MET');
+    expect(status()).toMatchObject({ state: 'ADJUDICATION_UNRESOLVED' });
+    label('MET');
+    verdict('ACCEPT', 'independent-judge', '2026-12-04T12:00:00.000Z');
+    expect(status()).toMatchObject({ state: 'ADJUDICATION_ORDER_UNRESOLVED' });
+    verdict('ACCEPT', 'independent-judge', labelAt);
+    expect(status()).toMatchObject({ state: 'ADJUDICATION_ORDER_UNRESOLVED' });
+    verdict('ACCEPT');
+    expect(status()).toMatchObject({ state: 'RECORDED_ACCEPTANCE' });
+
+    const checkpoint = (ownerText: string, requirements = claim().requirements) =>
+      dirStore(store).put(`continuations/${origin}.json`, JSON.stringify({
+        origin, leases: [],
+        checkpoint: {
+          id: `${origin}-checkpoint`, at: '2026-12-05T11:00:00.000Z', owner: [{ at: recordedAt, text: ownerText }],
+          requirements,
+        },
+      }), 'fixture checkpoint');
+    checkpoint('private instruction');
+    expect(status()).toMatchObject({ state: 'RECORDED_ACCEPTANCE' });
+    checkpoint('private instruction with updated intent');
+    expect(status()).toMatchObject({ state: 'UPDATED_REQUIREMENTS_OUTSTANDING' });
+    checkpoint('private instruction', [{ ...claim().requirements[0]!, text: 'A different requirement' }]);
+    expect(status()).toMatchObject({ state: 'UPDATED_REQUIREMENTS_OUTSTANDING' });
+
+    const newestClaim = `${origin}-newest`;
+    recordClaim(newestClaim, '2026-12-05T12:00:00.000Z');
+    expect(status()).toMatchObject({
+      state: 'AWAITING_INDEPENDENT_VERDICT', claim: { id: newestClaim }, verdict: null, adjudication: null,
+    });
+  });
+
+  it('requires a continuation lease to cover the recorded claim time for status linkage', () => {
+    const origin = 'status-linked';
+    const continuer = 'status-claimed';
+    const claimedAt = '2026-12-03T10:00:00.000Z';
+    const now = () => '2026-12-05T15:00:00.000Z';
+    const data = dirStore(store);
+    data.put(`claims/${origin}-first/claim.json`, JSON.stringify({
+      ...claim(), id: `${origin}-first`, sessionId: origin, claimedAt,
+    }), 'fixture origin claim');
+    data.put(`claims/${continuer}-new/claim.json`, JSON.stringify({
+      ...claim(), id: `${continuer}-new`, sessionId: continuer,
+      claimedAt: '2026-12-03T11:00:00.000Z',
+      continuation: { origin, claimId: `${origin}-first` },
+    }), 'fixture continuation claim');
+    const lease = (at: string) => data.put(`continuations/${origin}.json`, JSON.stringify({
+      origin, leases: [{ session: continuer, at, until: '2026-12-03T18:00:00.000Z' }],
+    }), 'fixture lease');
+    const status = (id: string) => JSON.parse(main(['status', id], work, now).out)[0];
+    lease('2026-12-03T12:00:00.000Z');
+    expect(status(origin).claim.id).toBe(`${origin}-first`);
+    expect(status(continuer).state).toBe('ASSIGNMENT_LINK_UNRESOLVED');
+    lease('2026-12-03T10:00:00.000Z');
+    expect(status(origin).claim.id).toBe(`${continuer}-new`);
+  });
+
   it('a continuer\'s claim ends its lease: the next fresh session takes over once that claim is judged unaccepted', () => {
     const put = (id: string, sid: string, at: string, word: string, extra: object = {}) => {
       fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
@@ -641,6 +838,193 @@ describe('the records branch is written through git, never through GitHub\'s wri
   }, 60_000);
 });
 
+describe('checkpointed terminal admission and ownership failure', () => {
+  it('conditionally commits claim, readings and receipt together after an actual Git fast-forward race', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-claim-cas-'));
+    try {
+      const remote = path.join(dir, 'remote.git');
+      const git = (cwd: string, ...args: string[]) => {
+        const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git(dir, 'init', '--bare', remote);
+      const clone = (sid: string) => {
+        const work = path.join(dir, sid);
+        fs.mkdirSync(work);
+        git(work, 'init', '-b', 'production');
+        git(work, 'config', 'user.name', 'fixture');
+        git(work, 'config', 'user.email', 'fixture@example.invalid');
+        git(work, 'remote', 'add', 'origin', remote);
+        git(work, 'commit', '--allow-empty', '-m', 'fixture');
+        return work;
+      };
+      const a = clone('a'), b = clone('b'), sa = gitStore(a), sb = gitStore(b);
+      const origin = 'origin', key = 'continuations/origin.json', at = '2026-12-03T10:00:00.000Z';
+      const checkpoint = { id: 'origin-checkpoint', at, owner: claim().owner, requirements: claim().requirements };
+      const record = { origin, checkpoint, leases: [{ session: 'a', at, until: '2026-12-03T10:03:00.000Z' }] };
+      const version = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+      sa.put(key, JSON.stringify(record), 'first holder');
+      const terminal = (sid: string, time: string) => claim({
+        id: `${sid}-terminal`, sessionId: sid, claimedAt: time, continuation: { origin, claimId: checkpoint.id },
+      });
+      let callbacks = 0;
+      const raced: ReturnType<typeof gitStore> = {
+        ...sa,
+        transaction: (message, next) => sa.transaction(message, (get) => {
+          const candidate = next(get);
+          if (callbacks++ === 0) {
+            expect(candidate).not.toBeNull();
+            // The other worker acquires the eligible lease before the first candidate can push.
+            const time = '2026-12-03T10:04:00.000Z';
+            expect(takeLease(sb, origin, 'b', Date.parse(time), time, undefined, checkpoint.id, version(record))).not.toBeNull();
+          }
+          return candidate;
+        }),
+      };
+      expect(admitClaim(raced, terminal('a', at), R, null, () => at, true, version(record))).toBeNull();
+      expect(callbacks).toBe(2);
+      const live = gitStore(b), time = '2026-12-03T10:05:00.000Z';
+      expect(live.get('claims/a-terminal/claim.json')).toBeNull();
+      expect(live.get('claims/a-terminal/readings.json')).toBeNull();
+      const before = JSON.parse(live.get(key)!);
+      expect(admitClaim(live, terminal('b', time), R, null, () => time, true, version(before))).toMatchObject({ id: 'b-terminal' });
+      const fresh = gitStore(b);
+      expect(JSON.parse(fresh.get('claims/b-terminal/readings.json')!)).toEqual(R);
+      expect(JSON.parse(fresh.get(key)!).terminalClaim).toMatchObject({ id: 'b-terminal', session: 'b' });
+      expect(due(fresh, Date.parse(time), 'independent')).toMatchObject({ verdict: ['b-terminal'] });
+      // A pre-claim selection cannot now take over even if it was otherwise eligible.
+      expect(takeLease(fresh, origin, 'other', Date.parse(time), time, 'b', undefined, version(before))).toBeNull();
+      expect(admitClaim(fresh, terminal('b', time), R, null, () => '2026-12-03T17:00:00.000Z', true)).toBeNull();
+      git(a, 'remote', 'set-url', 'origin', path.join(dir, 'unavailable.git'));
+      let entered = false;
+      expect(() => gitStore(a).transaction('must not create an orphan', () => { entered = true; return { 'bad.json': 'bad' }; })).toThrow(/could not establish/);
+      expect(entered).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('refuses unknown expired ownership before mutation and recovers only on fresh verification', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-network-gate-'));
+    try {
+      const remote = path.join(dir, 'remote.git'), work = path.join(dir, 'work');
+      fs.mkdirSync(work);
+      const sid = 'network-pilot', transcript = path.join(work, 'rollout.jsonl');
+      const owner = 'Implement the fixture.\n\nVerify the expected result independently.';
+      const env: NodeJS.ProcessEnv = { ...process.env, FINISH_JOB_ROOT: work, FINISH_JOB_STOP_DRIVER: 'codex',
+        FINISH_JOB_CODEX_TRANSCRIPT: transcript, CODEX_THREAD_ID: sid, FINISH_JOB_REPO: 'fixture/repo', ENGINEERING_TRIAL_OFFLINE: '1' };
+      for (const name of ['CLAUDE_CODE_SESSION_ID', 'ENGINEERING_TRIAL_STORE', 'ENGINEERING_TRIAL_CHECKPOINTS',
+        'ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT', 'ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256', 'FINISH_JOB_NOW']) delete env[name];
+      const git = (...args: string[]) => {
+        const result = spawnSync('git', args, { cwd: work, env, encoding: 'utf8' });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git('init', '--bare', remote);
+      git('init', '-b', 'production');
+      git('config', 'user.name', 'fixture'); git('config', 'user.email', 'fixture@example.invalid');
+      git('remote', 'add', 'origin', remote); git('commit', '--allow-empty', '-m', 'fixture');
+      fs.mkdirSync(path.join(work, 'scripts'));
+      fs.copyFileSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+      fs.copyFileSync(path.join(__dirname, '../scripts/engineering-trial-destination.mjs'), path.join(work, 'scripts/engineering-trial-destination.mjs'));
+      fs.symlinkSync(path.join(__dirname, '../server'), path.join(work, 'server'), 'dir');
+      fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'), 'dir');
+      fs.writeFileSync(transcript, [
+        { type: 'session_meta', payload: { id: sid } },
+        { type: 'event_msg', timestamp: new Date().toISOString(), payload: { type: 'user_message', message: owner } },
+      ].map((x) => JSON.stringify(x)).join('\n'));
+      const hook = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
+      const invoke = (hookEvent: string, fields: object) => spawnSync(process.execPath, [hook, 'hook'], {
+        cwd: work, env, encoding: 'utf8', input: JSON.stringify({ hook_event_name: hookEvent, session_id: sid, ...fields }), timeout: 45_000,
+      });
+      const call = (command: string) => invoke('PreToolUse', { tool_name: 'Bash', tool_input: { command } });
+      expect(invoke('UserPromptSubmit', { prompt: owner }).status).toBe(0);
+      env.ENGINEERING_TRIAL_CHECKPOINTS = '1';
+      const key = `continuations/${sid}.json`;
+      // No actual public disclosure authority = no write, even with the pilot flag.
+      expect(call('touch must-not-run').stderr).toContain('public-safe assignment authorization');
+      expect(gitStore(work).get(key)).toBeNull();
+      env.ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT = '1';
+      env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 = '0'.repeat(64);
+      expect(call('touch must-not-run').status).toBe(2);
+      expect(gitStore(work).get(key)).toBeNull();
+      env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 = createHash('sha256').update(JSON.stringify([owner])).digest('hex');
+      const ledgerFile = path.join(work, '.claude/finish-job', `${sid}.json`);
+      const expireReceipt = () => {
+        const ledger = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
+        ledger.checkpoint = { ...ledger.checkpoint, attemptedAt: new Date(Date.now() - 7 * 3600000).toISOString() };
+        fs.writeFileSync(ledgerFile, JSON.stringify(ledger));
+      };
+      expireReceipt();
+      expect(call('touch permitted').status).toBe(0);
+      const stored = gitStore(work), record = JSON.parse(stored.get(key)!);
+      record.leases.at(-1).until = new Date(Date.now() - 1000).toISOString();
+      stored.put(key, JSON.stringify(record), 'expired fixture lease');
+      expireReceipt();
+      git('remote', 'set-url', 'origin', path.join(dir, 'unavailable.git'));
+      const denied = call('touch must-not-run');
+      expect(denied.status).toBe(2);
+      expect(denied.stderr).toContain('assignment ownership is not verified');
+      expect(call('git status').status).toBe(0);
+      expect(call('git status; touch must-not-run').status).toBe(2);
+      // Legacy non-pilot behavior is unchanged.
+      env.ENGINEERING_TRIAL_CHECKPOINTS = '0';
+      expect(call('touch legacy').status).toBe(0);
+      env.ENGINEERING_TRIAL_CHECKPOINTS = '1';
+      git('remote', 'set-url', 'origin', remote);
+      expireReceipt();
+      expect(call('touch permitted').status).toBe(0);
+      expect(Date.parse(JSON.parse(gitStore(work).get(key)!).leases.at(-1).until)).toBeGreaterThan(Date.now());
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+});
+
+describe('the continuation hook selects the checkpoint named by the lease', () => {
+  it('rebuilds newer intent from the real Git carrier instead of the older accepted claim', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-checkpoint-hook-'));
+    try {
+      const remote = path.join(dir, 'remote.git'), work = path.join(dir, 'work');
+      fs.mkdirSync(work);
+      const env = { ...process.env, FINISH_JOB_ROOT: work, CLAUDE_CODE_SESSION_ID: 'carrier', FINISH_JOB_STOP_DRIVER: 'codex', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+      const git = (...args: string[]) => expect(spawnSync('git', args, { cwd: work, env, encoding: 'utf8' }).status).toBe(0);
+      git('init', '--bare', remote);
+      git('init', '-b', 'production');
+      git('remote', 'add', 'origin', remote);
+      git('commit', '--allow-empty', '-m', 'fixture');
+      const records = gitStore(work);
+      const at = Date.now();
+      const old = claim({ id: 'older-claim', sessionId: 'origin', claimedAt: new Date(at - 10000).toISOString() });
+      records.put(`claims/${old.id}/claim.json`, JSON.stringify(old), 'older fixture');
+      records.put(`claims/${old.id}/verdict.json`, JSON.stringify({ word: 'ACCEPT' }), 'older verdict');
+      const checkpoint = {
+        id: 'origin-checkpoint', at: new Date(at - 5000).toISOString(),
+        owner: [{ at: new Date(at - 5000).toISOString(), text: 'New instruction' }],
+        requirements: [{ id: 'R1', text: 'New instruction', source: 'owner updated' }],
+      };
+      records.put('continuations/origin.json', JSON.stringify({
+        origin: 'origin', checkpoint, leases: [{ session: 'carrier', at: new Date(at - 1000).toISOString(),
+          until: new Date(at + 3600000).toISOString(), checkpointId: checkpoint.id, checkpointVersion: createHash('sha256').update(JSON.stringify(checkpoint)).digest('hex') }],
+      }), 'leased checkpoint');
+      const hook = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
+      const result = spawnSync(process.execPath, [hook, 'init', '--continuation'], { cwd: work, env, encoding: 'utf8' });
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      const ledger = JSON.parse(fs.readFileSync(path.join(work, '.claude/finish-job/carrier.json'), 'utf8'));
+      expect(ledger.continuation.claimId).toBe(checkpoint.id);
+      expect(ledger.requirements).toMatchObject([{ id: 'R1', text: 'New instruction' }]);
+      // A substituted checkpoint with the same logical ID is not the leased checkpoint version.
+      const record = JSON.parse(records.get('continuations/origin.json')!);
+      record.checkpoint.owner[0].text = 'Different instruction';
+      records.put('continuations/origin.json', JSON.stringify(record), 'changed checkpoint');
+      const stale = spawnSync(process.execPath, [hook, 'init', '--continuation'], { cwd: work, env, encoding: 'utf8' });
+      expect(stale.status).toBe(1);
+      expect(stale.stdout).toContain('leased checkpoint version is no longer available');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the finish hook records each distinct DONE claim, without changing the check', () => {
   it('captures once per distinct claim, from the transcript\'s owner words', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-hook-'));
@@ -653,6 +1037,7 @@ describe('the finish hook records each distinct DONE claim, without changing the
     sh('git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base');
     // The trial script and its domain, as this checkout has them.
     fs.cpSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+    fs.cpSync(path.join(__dirname, '../scripts/engineering-trial-destination.mjs'), path.join(work, 'scripts/engineering-trial-destination.mjs'));
     fs.mkdirSync(path.join(work, 'server/domain'), { recursive: true });
     for (const m of ['engineeringTrial.ts', 'instructionFidelity.ts']) fs.cpSync(path.join(__dirname, '../server/domain', m), path.join(work, 'server/domain', m));
     fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'));
@@ -696,6 +1081,7 @@ describe('rejected work returns to the session that made the claim, is re-claime
     delete env['FINISH_JOB_NOW'];
     spawnSync('bash', ['-c', 'git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base'], { cwd: work, env });
     fs.cpSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+    fs.cpSync(path.join(__dirname, '../scripts/engineering-trial-destination.mjs'), path.join(work, 'scripts/engineering-trial-destination.mjs'));
     fs.mkdirSync(path.join(work, 'server/domain'), { recursive: true });
     for (const m of ['engineeringTrial.ts', 'instructionFidelity.ts']) fs.cpSync(path.join(__dirname, '../server/domain', m), path.join(work, 'server/domain', m));
     fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'));

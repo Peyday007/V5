@@ -49,6 +49,7 @@ import { humanMessages } from './restore-objective.mjs';
 import { estimateKind, schedule, staffing } from '../../server/domain/deadlinePlan.ts';
 // CODEOWNERS semantics, the same ones the merge judge applies.
 import { protectedFiles } from '../../scripts/merge-judge.mjs';
+import { PRIVATE_TRIAL_REMOTE, privateTrialGitArgs, verifyPrivateTrialDestination } from '../../scripts/engineering-trial-destination.mjs';
 // What an owner ask may name (rule 11), shared with the engineering connector's blocker policy.
 import { AUTH_FAILURE, citedRuns, dependsOn, ownerAskFindings } from '../../server/domain/ownerAsk.ts';
 
@@ -1341,7 +1342,7 @@ export function check(l, { fetch = true } = {}) {
   if (word === 'DELIVER') arm(l, deliverPrompt(l));
   else if (word === 'CONTINUE') arm(l, continuePrompt(l, verdict, shift), { renew: progressed });
   else disarm(l);
-  l.lastCheck = { at: new Date().toISOString(), word, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
+  l.lastCheck = { at: new Date().toISOString(), word, revision: g.ok ? g.head : null, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
   saveLedger(l);
   // After the save: a Bash timeout during the capture can then lose only the capture, never the check's own result.
   if (word === 'DONE' || word === 'BLOCKED') {
@@ -1357,8 +1358,134 @@ export function check(l, { fetch = true } = {}) {
  * changes the check's word, and a capture that cannot run is noted on the ledger, not raised. One record per distinct
  * claim (the same rows checked twice are one claim).
  */
+/** Read native Codex owner turns only from the session rollout. Assistant and tool events are not authority. */
+export function codexClaimOwner(jsonl, sessionId, digests) {
+  const expected = new Set(digests ?? []);
+  if (expected.size === 0) return [];
+  const messages = new Map();
+  let bound = false;
+  for (const line of jsonl.split('\n')) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.type === 'session_meta') {
+      if (entry.payload?.id !== sessionId) return [];
+      bound = true;
+    }
+    const text = entry?.type === 'event_msg' && entry.payload?.type === 'user_message' ? entry.payload.message : null;
+    if (!bound || typeof text !== 'string' || /^FINISH-JOB CODEX CONTINUATION\b|^Continuation run\b/.test(text.trim())) continue;
+    const digest = createHash('sha256').update(text.trim()).digest('hex');
+    if (expected.has(digest) && !messages.has(digest)) messages.set(digest, { at: entry.timestamp ?? '', text });
+  }
+  return messages.size === expected.size ? [...expected].map((digest) => messages.get(digest)) : [];
+}
+
+function assignmentOwner(l) {
+  const native = process.env.FINISH_JOB_STOP_DRIVER === 'codex';
+  const t = native ? process.env.FINISH_JOB_CODEX_TRANSCRIPT : transcriptFor(l.sessionId);
+  if ((!t && !(native && l.continuation?.owner?.length)) || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
+    throw new Error(t ? 'no trial script in this checkout' : 'no session transcript, so no owner words');
+  }
+  // The owner's words of this assignment: from its first message on, not earlier finished assignments in the session.
+  const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
+  // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
+  const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
+  // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
+  // scheduled prompt that started this session is not the owner's.
+  const inherited = l.continuation?.owner ?? [];
+  const inheritedDigests = new Set(inherited.map((m) => createHash('sha256').update(m.text.trim()).digest('hex')));
+  const localDigests = (l.ownerDigests ?? []).filter((digest) => !inheritedDigests.has(digest));
+  const said = native
+    ? (t ? codexClaimOwner(fs.readFileSync(t, 'utf8'), l.sessionId, localDigests) : [])
+    : (t ? humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from) : []);
+  if (native && said.length !== localDigests.length) {
+    throw new Error('Codex owner turns could not be matched to the active ledger');
+  }
+  const since = Date.parse(l.createdAt) - 10 * 60_000;
+  const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
+  // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
+  // nobody's assignment: no claim, so it can never become one the next session continues.
+  if (!l.continuation && owner.every((m) => /^Continuation run\b/.test(String(m.text).trim()))) {
+    throw new Error('no owner words but the scheduler\'s; no record written');
+  }
+  return owner;
+}
+
+/** A failed renewal permits only explicitly read-only reconciliation, never a dispatch or a write. */
+function checkpointReadOnly(e) {
+  if (/^(Read|Grep|Glob|LS)$/.test(String(e.tool_name))) return true;
+  if (e.tool_name !== 'Bash') return false;
+  const command = String(e.tool_input?.command ?? '').trim();
+  // No shell chaining, substitution, files written through redirection, or arbitrary flags.
+  return /^(?:pwd|git status(?: --short| --branch| --porcelain)?|git remote -v|git rev-parse HEAD|git log -[1-9][0-9]?(?: --oneline)?|gh (?:issue|pr|run) view [0-9]+|gh run list|npm run -s trial -- (?:status(?: [a-zA-Z0-9_-]+)?|unfinished))$/.test(command);
+}
+
+const privateTrialConfigured = () => process.env.ENGINEERING_TRIAL_PRIVATE_REPO !== undefined ||
+  process.env.ENGINEERING_TRIAL_PRIVATE_REPO_ID !== undefined;
+const trialDestinationMismatch = (ledger) => ledger?.trialPrivateDestinationId != null &&
+  (!privateTrialConfigured() || String(ledger.trialPrivateDestinationId) !== process.env.ENGINEERING_TRIAL_PRIVATE_REPO_ID);
+
+/** Reuse the trial carrier to checkpoint active owner work before a terminal claim exists. */
+function checkpointAssignment(sid, { force = false } = {}) {
+  const l = loadLedger(sid);
+  if (trialDestinationMismatch(l)) {
+    return 'assignment checkpoint refused: the private destination configured for this assignment is missing or changed';
+  }
+  if (process.env.ENGINEERING_TRIAL_CHECKPOINTS !== '1') {
+    return l?.trialPrivateDestinationId != null && isOpen(l)
+      ? 'assignment checkpoint refused: a private assignment requires checkpoint enforcement'
+      : '';
+  }
+  if (!l) return 'assignment checkpoint ledger could not be read';
+  if ((!isOpen(l) && !(force && l.status === 'CANCELLED')) || (isScheduledLedger(l) && !l.continuation)) return '';
+  const privateTrial = privateTrialConfigured();
+  if (!privateTrial && !process.env.ENGINEERING_TRIAL_STORE && (process.env.ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT !== '1' ||
+      !/^[a-f0-9]{64}$/.test(process.env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 ?? ''))) {
+    return 'assignment checkpoint refused: explicit public-safe assignment authorization is required for the records branch';
+  }
+  const now = clock();
+  const elapsed = now - Date.parse(l.checkpoint?.attemptedAt ?? '');
+  let destinationId = null;
+  if (privateTrial) {
+    try {
+      const destination = verifyPrivateTrialDestination(root());
+      if (!destination) return 'assignment checkpoint refused: private destination could not be verified';
+      privateTrialGitArgs(root(), destination);
+      destinationId = destination.id;
+    } catch {
+      return 'assignment checkpoint refused: private destination could not be verified';
+    }
+  }
+  if (!force && elapsed >= 0 && (l.checkpoint?.destinationId ?? null) === destinationId) {
+    // A recent successful renewal is a bounded receipt of a six-hour lease.
+    // Unknown or failed attempts never borrow that receipt, and can retry promptly.
+    if (l.checkpoint?.savedAt === l.checkpoint?.attemptedAt && !l.checkpoint?.failure && elapsed < 10 * 60_000 &&
+        l.checkpoint.publicOwnerSha === (process.env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 ?? null)) return '';
+    if (l.checkpoint?.failure && elapsed < 15_000) return l.checkpoint.failure;
+  }
+  if (destinationId !== null) l.trialPrivateDestinationId = destinationId;
+  l.checkpoint = { attemptedAt: new Date(now).toISOString(), destinationId, publicOwnerSha: process.env.ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256 ?? null };
+  try {
+    const owner = assignmentOwner(l);
+    const g = gitInfo(false);
+    const git = g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null;
+    const result = spawnSync('timeout', ['-k', '3', '15', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'checkpoint', '--ledger', '-'], {
+      cwd: root(), encoding: 'utf8', input: JSON.stringify({ ...l, owner, git }), timeout: 20_000,
+      env: { ...process.env, ...(process.env.FINISH_JOB_STOP_DRIVER === 'codex' ? { CODEX_THREAD_ID: sid } : { CLAUDE_CODE_SESSION_ID: sid }) },
+    });
+    if (result.status === 0 && result.stdout.trim() === 'checkpoint saved') l.checkpoint.savedAt = l.checkpoint.attemptedAt;
+    else l.checkpoint.failure = short((result.stdout || result.stderr || 'checkpoint write returned no receipt').trim(), 300);
+  } catch (error) {
+    l.checkpoint.failure = short(String(error.message ?? error), 300) || 'checkpoint ownership could not be established';
+  }
+  saveLedger(l);
+  return l.checkpoint.failure ?? '';
+}
+
 function captureClaim(l, g) {
   try {
+    if (trialDestinationMismatch(l)) {
+      throw new Error('claim capture refused: the private destination configured for this assignment is missing or changed');
+    }
     const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status]), ...(l.trial?.returned ? [l.trial.returned.claimId] : [])]));
     l.trial ??= { captured: [] };
     l.trial.attempts ??= {};
@@ -1371,26 +1498,7 @@ function captureClaim(l, g) {
     }
     // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
     if ((l.trial.attempts[fp] ?? 0) >= 3) return;
-    const t = transcriptFor(l.sessionId);
-    if (!t || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
-      l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
-      return;
-    }
-    // The owner's words of this assignment: from its first message on, not earlier finished assignments in the session.
-    const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
-    // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
-    const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
-    // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
-    // scheduled prompt that started this session is not the owner's.
-    const said = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
-    const since = Date.parse(l.createdAt) - 10 * 60_000;
-    const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
-    // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
-    // nobody's assignment: no claim, so it can never become one the next session continues.
-    if (!l.continuation && owner.every((m) => /^Continuation run\b/.test(String(m.text).trim()))) {
-      l.trial.skipped = { at: l.lastCheck.at, why: 'no owner words but the scheduler\'s; no claim recorded' };
-      return;
-    }
+    const owner = assignmentOwner(l);
     // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
     const input = JSON.stringify({
       ...l, owner,
@@ -1405,11 +1513,19 @@ function captureClaim(l, g) {
     // 75 s keeps a DONE check inside a Bash call's default 120 s. The readings have their own 45 s budget.
     const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', '-', '--fp', fp], { cwd: root(), encoding: 'utf8', input, timeout: 90_000 });
     l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
-    if (r.status === 0) l.trial.captured.push(fp);
-    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
+    if (r.status === 0 && /^captured \S+ \(/m.test(r.stdout ?? '')) l.trial.captured.push(fp);
+    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last || 'The trial writer returned no capture receipt.' };
   } catch (e) {
     l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
   }
+}
+
+/** An explicit CLI check may have finished before the native hook supplied its rollout path. */
+export function captureCodexTerminal(sessionId) {
+  const ledger = loadLedger(sessionId);
+  if (!ledger?.lastCheck || !['DONE', 'BLOCKED'].includes(ledger.lastCheck.word)) return;
+  captureClaim(ledger, gitInfo(false));
+  saveLedger(ledger);
 }
 
 // ---------------------------------------------------------------- the correction loop
@@ -1436,15 +1552,16 @@ const ACCEPTED_WORDS = new Set(['ACCEPT', 'BLOCKED_LEGITIMATE']);
 const reqState = (r) => sha(JSON.stringify([r?.evidence ?? [], r?.wait ?? null, r?.block ?? null]));
 
 /** The trial's records as this checkout reads them: the store `ENGINEERING_TRIAL_STORE` names, else the data branch. */
-function trialRecords(sid) {
+function trialRecords(ledger) {
+  if (trialDestinationMismatch(ledger)) return null;
   const base = process.env.ENGINEERING_TRIAL_STORE;
-  if (base) {
+  if (base && !privateTrialConfigured()) {
     const readRec = (p) => { try { return JSON.parse(fs.readFileSync(path.join(base, p), 'utf8')); } catch { return null; } };
     const list = (dir) => (fs.existsSync(path.join(base, dir)) ? fs.readdirSync(path.join(base, dir)) : []);
     return { readRec, list };
   }
-  const rec = continuationRecords(sid);
-  return rec.readRec ? rec : null;
+  const rec = continuationRecords(ledger.sessionId);
+  return !rec.stale && rec.readRec ? rec : null;
 }
 
 /** The ledger's own claims, newest first: this session's on this assignment, and the claim a continuation took over. */
@@ -1470,7 +1587,7 @@ export function pullReturned(l, { force = false } = {}) {
   if (!l?.trial?.captured?.length && !l?.continuation) return null;
   const now = clock();
   if (!force && l.trial?.returnPolledAt && now - Date.parse(l.trial.returnPolledAt) < RETURN_POLL_MS) return null;
-  const rec = trialRecords(l.sessionId);
+  const rec = trialRecords(l);
   l.trial ??= { captured: [] };
   l.trial.returnPolledAt = new Date(now).toISOString();
   if (!rec) return null;
@@ -1478,7 +1595,7 @@ export function pullReturned(l, { force = false } = {}) {
   if (!newest) return null;
   const v = rec.readRec(`claims/${newest.id}/verdict.json`);
   // Not judged yet: the claim awaits its independent verdict, and an older rejection is superseded by it.
-  if (!v || typeof v.word !== 'string') return null;
+  if (!v || typeof v.word !== 'string' || (v.claimId !== undefined && v.claimId !== newest.id)) return null;
   if (ACCEPTED_WORDS.has(v.word)) {
     if (l.trial.returned) (l.trial.returnsClosed ??= []).push({ claimId: l.trial.returned.claimId, by: newest.id, word: v.word });
     l.trial.returned = null;
@@ -1488,7 +1605,7 @@ export function pullReturned(l, { force = false } = {}) {
   const ownerDigests = new Set(l.ownerDigests ?? []);
   const knownTurns = (Array.isArray(newest.owner) ? newest.owner : [])
     .filter((m) => typeof m?.text === 'string' && ownerDigests.has(createHash('sha256').update(m.text.trim()).digest('hex')));
-  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET')
+  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET' && f.status !== 'NOT_MATERIAL')
     .map((f) => {
       const requirementId = String(f.requirementId);
       const quote = typeof f.text === 'string' ? f.text.trim() : '';
@@ -1566,7 +1683,7 @@ function keepLease(l) {
     const now = clock();
     if (l.continuation.renewTriedAt && now - Date.parse(l.continuation.renewTriedAt) < RETURN_POLL_MS) return;
     if (!fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) return;
-    const rec = trialRecords(l.sessionId);
+    const rec = trialRecords(l);
     if (!rec) return;
     const last = rec.readRec(`continuations/${l.continuation.origin}.json`)?.leases?.at?.(-1);
     if (last && last.session === l.sessionId && Date.parse(last.until) - now > LEASE_RENEW_BEFORE_MS) return;
@@ -2008,6 +2125,39 @@ export function ledgerFromTranscript(jsonl) {
   }
 }
 
+export function unfinishedReport(l) {
+  const rows = new Map((l.lastCheck?.rows ?? []).map((row) => [row.id, row]));
+  const returned = l.trial?.returned;
+  const findings = new Map((returned?.findings ?? []).map((finding) => [finding.requirementId, finding]));
+  return {
+    sessionId: l.sessionId,
+    origin: l.continuation?.origin ?? l.sessionId,
+    ownerDigests: l.ownerDigests ?? [],
+    localStatus: l.status,
+    checkedAt: l.lastCheck?.at ?? null,
+    checkedRevision: l.lastCheck?.revision ?? null,
+    requirements: l.requirements.map((requirement) => {
+      const row = rows.get(requirement.id);
+      const finding = findings.get(requirement.id);
+      const evidence = requirement.evidence ?? [];
+      const status = finding ? 'returned_for_correction'
+        : requirement.block ? 'blocker_claimed'
+        : row?.status === 'done' ? 'locally_checked'
+        : evidence.length || requirement.wait ? 'in_progress'
+        : !row || row.status === 'open' ? 'no_work_recorded' : 'cannot_determine';
+      return {
+        id: requirement.id, text: requirement.text, source: requirement.source, status,
+        localCheck: row ?? null, evidence, claimedBlocker: requirement.block ?? null,
+        wait: requirement.wait ?? null,
+        returnedFinding: finding ? { claimId: returned.claimId, ...finding } : null,
+        nextAction: finding?.why || (requirement.block ? 'Verify the claimed prerequisite independently.'
+          : row?.status === 'done' ? 'Obtain independent evidence for this requirement.'
+          : row?.detail || 'Identify and implement the missing outcome.'),
+      };
+    }),
+  };
+}
+
 function brief(l) {
   const rows = l.lastCheck?.rows ?? l.requirements.map((r) => ({ id: r.id, status: 'open', detail: 'not yet checked' }));
   const text = Object.fromEntries(l.requirements.map((r) => [r.id, r.text]));
@@ -2022,6 +2172,7 @@ function brief(l) {
 export function sessionContext(event) {
   const sid = event.session_id;
   if (!sid) return '';
+  const correction = returnRejected(sid);
   let l = loadLedger(sid);
   if (!l && event.transcript_path) {
     try {
@@ -2035,7 +2186,7 @@ export function sessionContext(event) {
     arm(l);
   }
   saveLedger(l);
-  return brief(l);
+  return [correction, brief(l)].filter(Boolean).join('\n\n');
 }
 
 // ---------------------------------------------------------------- hooks
@@ -2230,13 +2381,27 @@ export function hook(e) {
   if (name === 'SubagentStop') return subagentStop(e);
   if (name === 'UserPromptSubmit') {
     const back = returnRejected(e.session_id);
-    const ctx = [back, hookUserPrompt(e)].filter(Boolean).join('\n\n');
+    const prompt = hookUserPrompt(e);
+    const checkpoint = prompt && checkpointAssignment(e.session_id, { force: true });
+    const ctx = [back, prompt, checkpoint && `Assignment checkpoint pending: ${checkpoint}`].filter(Boolean).join('\n\n');
     return { out: ctx ? JSON.stringify({ hookSpecificOutput: { hookEventName: name, additionalContext: ctx } }) : '' };
   }
   if (name === 'PreToolUse') {
-    const refusal = hookPreTool(e);
-    if (!refusal) returnRejected(e.session_id);
-    return refusal ? { err: refusal, code: 2 } : {};
+    try {
+      const refusal = hookPreTool(e);
+      if (refusal) return { err: refusal, code: 2 };
+      returnRejected(e.session_id);
+      const checkpoint = checkpointAssignment(e.session_id);
+      if (checkpoint && !checkpointReadOnly(e)) return { code: 2, err: `FINISH-JOB: assignment ownership is not verified; side-effecting work is refused. ${checkpoint}` };
+      return {};
+    } catch (error) {
+      // The legacy hook can remain non-blocking on incidental errors, but an opted-in
+      // pilot must never turn an ownership check failure into permission to mutate.
+      if (process.env.ENGINEERING_TRIAL_CHECKPOINTS === '1' && !checkpointReadOnly(e)) {
+        return { code: 2, err: 'FINISH-JOB: assignment ownership check failed; read-only reconciliation is permitted.' };
+      }
+      throw error;
+    }
   }
   if (name === 'SessionStart' && e.source === 'startup') ensureRalphInstalled();
   return {};
@@ -2280,21 +2445,29 @@ export function cli(argv) {
   if (cmd === 'init' && flags.continuation) {
     // A continuation (docs/engineering-trial/CONTINUATION.md). The requirements are the ones recorded on the newest claim
     // of the assignment whose continuation lease this session holds — the same claim `trial continue` hands over, with
-    // the same ids the judge's findings cite — read from the data branch on origin, never from text the session
+    // the same ids the judge's findings cite — read from the configured data branch, never from text the session
     // supplies. It replaces only the ledger the hook opened from the scheduled prompt, while that ledger is untouched.
     // Trust boundary, said plainly: a session that can push to the data branch can write a lease and a claim there;
     // what this refuses is a session replacing an owner's own assignment, or choosing an older claim.
     const rec = continuationRecords(sid);
-    if (rec.stale) return fail('could not fetch engineering-trial-records from origin; a continuation is not built from a stale copy.');
+    if (rec.stale) return fail('could not fetch the configured engineering trial records; a continuation is not built from a stale copy.');
     if (rec.mines.length > 1) return fail(`this session holds ${rec.mines.length} continuation leases; a session continues one assignment.`);
     const { mine, ref, readRec, list } = rec;
     if (!mine) return fail('this session holds no live continuation lease (`npm run trial -- continue` takes one).');
     // The same claims `trial continue` groups under the assignment: the origin's own, and a lease session's that say
     // they continued it.
     const sessions = new Set(mine.leases.map((x) => x.session));
-    const claim = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
+    const newest = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
       .filter((c) => c && (c.sessionId === mine.origin || (sessions.has(c.sessionId) && c.continuation?.origin === mine.origin)) && typeof c.claimedAt === 'string' && Array.isArray(c.requirements))
       .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0];
+    // The lease identifies the checkpoint selected by trial continue, even if an older claim exists.
+    const selectedLease = mine.leases.at(-1);
+    const selected = selectedLease?.checkpointId;
+    if (selected && (mine.checkpoint?.id !== selected ||
+      createHash('sha256').update(JSON.stringify(mine.checkpoint)).digest('hex') !== selectedLease.checkpointVersion)) {
+      return fail('the leased checkpoint version is no longer available.');
+    }
+    const claim = selected ? mine.checkpoint : newest ?? mine.checkpoint;
     if (!claim) return fail(`no claim of ${mine.origin} on ${ref}.`);
     if (l?.continuation) return fail(`this ledger is already the continuation of ${l.continuation.origin}.`);
     if (isOpen(l)) {
@@ -2310,6 +2483,7 @@ export function cli(argv) {
     l.requirements = reqs.map((r) => ({ id: r.id, text: r.text, source: r.source, evidence: [], wait: null, block: null }));
     l.ownerDigests = owner.map((m) => createHash('sha256').update(m.text.trim()).digest('hex'));
     l.continuation = { origin: mine.origin, claimId: claim.id, owner };
+    if (rec.destinationId !== null) l.trialPrivateDestinationId = rec.destinationId;
     arm(l);
     saveLedger(l);
     return { code: 0, out: brief(l) };
@@ -2322,7 +2496,7 @@ export function cli(argv) {
       const rec = continuationRecords(sid);
       // Unknown is not "no lease" where there is no owner ledger of the session's own to protect.
       const supplied = flags.text || flags.file || flags.transcript;
-      if (rec.mine || (rec.stale && supplied && (!l || isScheduledLedger(l)))) return fail(rec.mine ? 'this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.' : 'could not read the continuation records from origin; a scheduled session does not build a ledger of its own while they are unknown.');
+      if (rec.mine || (rec.stale && supplied && (!l || isScheduledLedger(l)))) return fail(rec.mine ? 'this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.' : 'could not read the continuation records from the configured destination; a scheduled session does not build a ledger of its own while they are unknown.');
     }
     // An open ledger holds the owner's words. Replacing it with text the session supplies
     // (--text, --file, or a --transcript it chose) would let the session rewrite the
@@ -2343,7 +2517,7 @@ export function cli(argv) {
     return { code: 0, out: brief(l) };
   }
   if (!l) return fail('no ledger for this session. `npm run finish -- init` builds one from the owner\'s messages.');
-  if (cmd === 'status' || !cmd) return { code: 0, out: brief(l) };
+  if (cmd === 'status' || !cmd) return { code: 0, out: flags.json ? JSON.stringify(unfinishedReport(l), null, 2) : brief(l) };
   if (cmd === 'deadline') {
     if (!isOpen(l) && pos[1] !== 'status') return fail(`the assignment is ${l.status}; its deadline is closed.`);
     return deadlineCli(l, pos[1], pos[2], flags, clock());
@@ -2377,7 +2551,7 @@ export function cli(argv) {
       // After this, `trial continue` refuses this session: a lease goes only to a session still holding the
       // scheduled prompt's untouched ledger.
       const rec = continuationRecords(sid);
-      if (rec.mine || rec.stale) return fail(rec.mine ? 'this session holds a continuation lease: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.' : 'could not read the continuation records from origin; not dismissed while a lease is unknown.');
+      if (rec.mine || rec.stale) return fail(rec.mine ? 'this session holds a continuation lease: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.' : 'could not read the continuation records from the configured destination; not dismissed while a lease is unknown.');
     }
     const young = Date.now() - Date.parse(l.createdAt) < 15 * 60_000;
     const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
@@ -2460,25 +2634,41 @@ export function cli(argv) {
   return { code: 0, out: `FINISH-JOB: ${cmd} recorded on ${id}. Run \`npm run finish -- check\`.` };
 }
 
-/** The trial's data branch as origin has it: the live continuation lease this session holds, if any. */
+/** Read the configured trial data branch and locate this session's live continuation lease. */
 function continuationRecords(sid) {
   // The same ref the trial's store writes and reads (scripts/engineering-trial.ts gitStore), fetched with an explicit
   // refspec so a single-branch clone sees it too: one copy of the records, not two that can disagree.
   const RECORDS = 'engineering-trial-records';
-  const ref = `refs/trial/${RECORDS}`;
-  const fetched = git('fetch', '-q', '--no-tags', 'origin', `+refs/heads/${RECORDS}:${ref}`);
-  if (!fetched.ok) {
-    // Absent on origin (ls-remote exit 2) is no records, so no lease. Anything else is unknown: stale.
-    const remote = run('git', ['ls-remote', '--exit-code', 'origin', `refs/heads/${RECORDS}`], { timeout: 30_000 });
-    if (remote.status === 2) return { mines: [], mine: null, stale: false };
+  let remote = 'origin';
+  let config = [];
+  let destinationId = null;
+  let ref = `refs/trial/${RECORDS}`;
+  if (privateTrialConfigured()) {
+    try {
+      const destination = verifyPrivateTrialDestination(root());
+      if (!destination) return { mines: [], mine: null, stale: true };
+      remote = PRIVATE_TRIAL_REMOTE;
+      config = privateTrialGitArgs(root(), destination);
+      destinationId = destination.id;
+      ref = `refs/trial/private/${destination.id}/${RECORDS}`;
+    } catch {
+      return { mines: [], mine: null, stale: true };
+    }
   }
-  const stale = !fetched.ok;
-  if (!git('rev-parse', '-q', '--verify', ref).ok) return { mines: [], mine: null, stale };
+  const fetched = git(...config, 'fetch', '-q', '--no-tags', remote, `+refs/heads/${RECORDS}:${ref}`);
+  if (!fetched.ok) {
+    // Fetch failure must never expose records from a previously verified destination.
+    const absent = run('git', [...config, 'ls-remote', '--exit-code', remote, `refs/heads/${RECORDS}`], { timeout: 30_000 });
+    return { mines: [], mine: null, stale: absent.status !== 2 };
+  }
+  const head = git('rev-parse', '-q', '--verify', ref);
+  if (!head.ok) return { mines: [], mine: null, stale: true };
+  ref = head.out;
   const readRec = (p) => { const r = git('show', `${ref}:${p}`); if (!r.ok) return null; try { return JSON.parse(r.out); } catch { return null; } };
   const list = (dir) => git('ls-tree', '--name-only', `${ref}:${dir}`).out.split('\n').filter(Boolean);
   const conts = list('continuations').map((f) => readRec(`continuations/${f}`)).filter((k) => k && typeof k.origin === 'string' && Array.isArray(k.leases));
   const mines = conts.filter((k) => { const h = k.leases.at(-1); return h && h.session === sid && Date.parse(h.until) > clock(); });
-  return { mines, mine: mines[0] ?? null, ref, readRec, list, stale };
+  return { mines, mine: mines[0] ?? null, ref, readRec, list, stale: false, destinationId };
 }
 
 function main() {

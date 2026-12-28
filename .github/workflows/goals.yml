@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: 'show | file | pause | resume | cancel | reinstate | depends | terms | create | target | plan | check | construct | industry | census | report | inventory'
+        description: 'show | file | pause | resume | cancel | reinstate | depends | terms | create | target | plan | check | construct | industry | census | report | inventory | settle-attempt-5'
         required: true
         default: show
       goal:
@@ -86,6 +86,44 @@ jobs:
 
       - uses: ./.github/actions/await-release
 
+      - name: Read historical Goals settlement
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.command == 'settle-attempt-5' }}
+        timeout-minutes: 3
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/production
+          app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
+          machine=8d99e47ae63de8
+          # This is a candidate from the protected deploy receipt. The old run
+          # did not report a machine. Missing history cannot establish exit.
+          if ! timeout 30 flyctl machine list --app "$app" --json 2>/dev/null |
+            jq -e --arg machine "$machine" 'any(.[]; .id == $machine and .state == "started")' >/dev/null 2>&1; then
+            echo 'GOALS SETTLEMENT: UNPROVEN'
+            exit 1
+          fi
+          # Keep the checkout/run inputs out of the remote shell and return only
+          # exact verdict markers. Even SSH errors are withheld from public logs.
+          if ! receipt=$(timeout 90 flyctl ssh console --app "$app" --machine "$machine" -C 'sh -c "
+            test \"\$FLY_MACHINE_ID\" = 8d99e47ae63de8 || exit 1;
+            log=/tmp/goals-52221553896-5.log;
+            test \"\$(head -n 1 \$log)\" = \"SERVING_REVISION bf61000c007447271d79affd186e9d24a64faeaa\" || exit 1;
+            case \"\$(tail -n 1 \$log)\" in
+              \"GOALS: OK\") echo TERMINAL_OK ;;
+              \"GOALS: INTEGRITY INCOMPLETE\") echo TERMINAL_INCOMPLETE ;;
+              \"GOALS: INTEGRITY FAILED\") echo TERMINAL_FAILED ;;
+              *) exit 1 ;;
+            esac
+          "' 2>/dev/null | tr -d '\r'); then
+            echo 'GOALS SETTLEMENT: UNPROVEN'
+            exit 1
+          fi
+          case "$receipt" in
+            TERMINAL_OK | TERMINAL_INCOMPLETE | TERMINAL_FAILED) echo "GOALS SETTLEMENT: $receipt" ;;
+            *) echo 'GOALS SETTLEMENT: UNPROVEN'; exit 1 ;;
+          esac
+
       - name: Wait for the Brain's boot rebuild
         # The release check reads plans in child processes on the app's own
         # machine. Run beside the app's post-boot derived-state rebuild, they
@@ -116,6 +154,7 @@ jobs:
           echo "::warning::The app did not mark its boot rebuild finished within 20 minutes; running the check anyway."
 
       - name: Run
+        if: ${{ inputs.command != 'settle-attempt-5' }}
         # An SSH session a deploy restarts under hangs until GitHub's six-hour job
         # limit and holds every later read behind it (2026-11-02, twice). admin.yml
         # bounds the same step the same way.
@@ -123,6 +162,8 @@ jobs:
         timeout-minutes: 30
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          G_EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
           G_COMMAND: ${{ inputs.command || 'check' }}
           G_GOAL: ${{ inputs.goal }}
           G_OTHER: ${{ inputs.other }}
@@ -182,6 +223,32 @@ jobs:
           [ -n "$G_ADMIN" ] && args="$args --admin $G_ADMIN"
           [ -n "$G_RESOURCES" ] && args="$args --resources \"$G_RESOURCES\""
 
+          integrity_env=''
+          if [ "$G_COMMAND" = check ] && [ -z "$G_GOAL" ] && [ -z "$G_OTHER" ]; then
+            # The remote child checks this against its own image before listing
+            # goals. The runner must never attach a previous release's receipt.
+            if ! [[ "$G_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::The full integrity check is missing an exact release revision."; exit 1
+            fi
+            integrity_env="GOALS_INTEGRITY_REVISION=$G_EXPECTED_REVISION"
+            if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+              previous=$(( GITHUB_RUN_ATTEMPT - 1 ))
+              gh run download "$GITHUB_RUN_ID" --name "goals-integrity-attempt-$previous" --dir previous-integrity
+              previous_log=previous-integrity/goals.txt
+              test "$(head -n 1 "$previous_log")" = "SERVING_REVISION $G_EXPECTED_REVISION"
+              # Resume only after the previous check emitted its terminal
+              # incomplete verdict. A disconnected runner can leave a child
+              # alive, so an unterminated snapshot cannot start another one.
+              test "$(tail -n 1 "$previous_log")" = 'GOALS: INTEGRITY INCOMPLETE'
+              receipt=$(tail -n 2 "$previous_log" | head -n 1 | sed -n 's/^GOALS_INTEGRITY_CHECKPOINT //p')
+              if [ -z "$receipt" ] || [ "${#receipt}" -gt 24000 ]; then
+                echo "::error::No usable continuation was recorded by the preceding attempt."; exit 1
+              fi
+              resume=$(printf '%s' "$receipt" | base64 -w0)
+              integrity_env="$integrity_env GOALS_INTEGRITY_RESUME=$resume"
+            fi
+          fi
+
           echo "goals $args"
           # Run 44960240885 (2026-11-21): goal C's plan printed its plan, then
           # nothing more reached this runner from 23:10 until the step's
@@ -206,29 +273,38 @@ jobs:
             # Production 2026-11-23 (runs 45177420065, 45287862602): the session
             # ended "remote command exited without exit status or exit signal"
             # mid-read twice in a day, and each read ended with no verdict.
+            # The detached log is local to the machine selected for launch.
             log="/tmp/goals-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
             started=$(timeout 120 flyctl ssh console --app "$app" \
-              -C "sh -c 'nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 sh /app/scripts/goals.sh $args > $log 2>&1 < /dev/null & echo READ_STARTED'" \
+              -C "sh -c 'case \$FLY_MACHINE_ID in \"\"|*[!a-f0-9]*) exit 1;; esac; $integrity_env nohup setsid env BRAIN_DATABASE_POOL_SIZE=1 sh /app/scripts/goals.sh $args > $log 2>&1 < /dev/null & echo READ_STARTED \$FLY_MACHINE_ID'" \
               2>&1 | tr -d '\r' || true)
             : > goals.txt
-            if ! printf '%s\n' "$started" | grep -q '^READ_STARTED'; then
+            machine=$(printf '%s\n' "$started" | sed -n 's/^READ_STARTED \([a-f0-9][a-f0-9]*\)$/\1/p')
+            if ! [[ "$machine" =~ ^[a-f0-9]+$ ]]; then
               printf '%s\n' "$started"
               echo "GOALS: FAILED the read could not be started on the machine" | tee goals.txt
               ended=1
             else
+              printf 'GOALS READ LAUNCH: run=%s attempt=%s machine=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$machine"
               deadline=$(( $(date +%s) + 27 * 60 ))
               shown=0
               ended=0
+              polls_ok=0
+              polls_failed=0
               while :; do
-                if timeout 90 flyctl ssh console --app "$app" -C "cat $log" > snapshot.txt 2>/dev/null; then
+                if timeout 90 flyctl ssh console --app "$app" --machine "$machine" -C "cat $log" > snapshot.txt 2>/dev/null; then
+                  polls_ok=$(( polls_ok + 1 ))
                   tr -d '\r' < snapshot.txt > goals.txt
                   total=$(wc -l < goals.txt)
                   if [ "$total" -gt "$shown" ]; then tail -n "+$((shown + 1))" goals.txt; shown=$total; fi
                   grep -q '^GOALS: ' goals.txt && break
+                else
+                  polls_failed=$(( polls_failed + 1 ))
                 fi
                 if [ "$(date +%s)" -ge "$deadline" ]; then ended=124; break; fi
                 sleep 20
               done
+              printf 'GOALS READ POLLS: ok=%s failed=%s\n' "$polls_ok" "$polls_failed"
             fi
           fi
           set -e
@@ -239,11 +315,16 @@ jobs:
           fi
           # The verdict is a line the script printed, never an exit code that
           # had to survive an SSH session, a shell and a CLI.
+          if [ -n "$integrity_env" ]; then
+            test "$(head -n 1 goals.txt)" = "SERVING_REVISION $G_EXPECTED_REVISION"
+            tail -n 2 goals.txt | head -n 1 | grep -q '^GOALS_INTEGRITY_COVERAGE '
+            test "$(tail -n 1 goals.txt)" = 'GOALS: OK'
+          fi
           grep -q '^GOALS: OK' goals.txt
 
       # The output, published as notices, so it can be read without the log.
       - name: Publish the output as annotations
-        if: always()
+        if: ${{ always() && inputs.command != 'settle-attempt-5' }}
         run: |
           [ -f goals.txt ] || exit 0
           python3 - <<'PY'
@@ -255,7 +336,14 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && inputs.command != 'settle-attempt-5' }}
         with:
           name: goals
+          path: goals.txt
+          overwrite: true
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && (inputs.command || 'check') == 'check' && !inputs.goal && !inputs.other }}
+        with:
+          name: goals-integrity-attempt-${{ github.run_attempt }}
           path: goals.txt

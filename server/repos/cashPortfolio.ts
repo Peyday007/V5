@@ -1042,6 +1042,16 @@ export async function listNeeds(input: {
   return rows.map(mapNeed);
 }
 
+/** Brain-wide open needs for the durable capability reconciliation pass. */
+export async function listOpenNeedsAcrossProjects(): Promise<CashNeed[]> {
+  const rows = await getDb().all<CashNeedRow>(
+    `SELECT n.* FROM projects p JOIN cash_needs n ON n.project_id = p.id
+      WHERE n.state = 'OPEN'
+      ORDER BY p.created_at, p.id, n.created_at DESC, n.id DESC`,
+  );
+  return rows.map(mapNeed);
+}
+
 export async function settleNeed(input: {
   id: string;
   to: 'RESOLVED' | 'WITHDRAWN';

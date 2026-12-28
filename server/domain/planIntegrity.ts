@@ -245,6 +245,11 @@ const INTERNAL_KEY: readonly { what: string; re: RegExp }[] = [
   // A reasoning move's scope token as written into its key (production, 2026-11-18: "Raise price ×4.00 on 4 opening(s) (ALL)").
   { what: 'a scope key', re: /\((?:ALL|OUTREACH|SMALL_TICKET|LARGE_TICKET|FAST_CASH|SLOW_CASH|TOP|REST)\)/ },
 ];
+/** Step labels compare without differences in case or spacing. */
+export function stepLabelKey(label: string): string {
+  return label.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 /** A label that is a bare lower-case identifier ("bundle", "deposit", "referral-partner") is a key, not a title. */
 const BARE_KEY_LABEL = /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/;
 
@@ -323,7 +328,7 @@ export function planIntegrity(input: PlanIntegrityInput): { violations: PlanInte
   // NO_DUPLICATE_STEPS: one move is one step.
   const seen = new Map<string, number>();
   for (const s of ordered) {
-    const label = s.label.replace(/\s+/g, ' ').trim().toLowerCase();
+    const label = stepLabelKey(s.label);
     const first = seen.get(label);
     if (first !== undefined) add('NO_DUPLICATE_STEPS', `step ${s.order} repeats the label of step ${first} ("${clip(s.label, 60)}")`);
     else seen.set(label, s.order);

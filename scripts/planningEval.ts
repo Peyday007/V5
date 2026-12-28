@@ -1,37 +1,14 @@
 /**
- * Production planning evaluation (docs/COMPLETION-SPEC.md §114): a fresh request
- * goes in exactly as the owner would state it, and Brain's own goal machinery
- * does everything else. One request is one project and one goal, so no request's
- * openings, research or ledger leak into another's plan.
- *
- *   create --run R --case C --objective-b64 <base64 of the owner's words>
- *   create --run R --batch-b64 <base64 of a JSON list of {case, text}>
- *       Creates project "Planning evaluation R C" and the goal from the words,
- *       read by the one objective reader (`createGoal`). The goal is set by the
- *       Brain's enabled administrator — there must be exactly one — because a
- *       person-set cash goal is what starts its project's research sprint
- *       (`russell/goalSprint.ts`); the actor ref records that an evaluation run
- *       set it. Idempotent per (run, case): a second create prints the first.
- *   read --run R [--case C]
- *       Prints, per goal, a bounded JSON of what the owner would be handed: the
- *       plan reading (verdict, chosen strategy, steps, acceptance), the goal's
- *       openings with their card facts, and its research so far. Read-only.
- *   stall --run R
- *       Where each goal's research stops between a launched mission and an
- *       EVIDENCE fact: missions, packets, fragments, work items, claims, and the
- *       free lane's queue and leases Brain-wide. Read-only.
- *   retire --run R
- *       Cancels every goal of an evaluation run whose answers have already been
- *       used, through the ordinary cancel decision: research, attempts and
- *       results are all kept, `reinstate` continues them, and the run stops
- *       competing with fresh runs for the shared research queue.
- *   update --goal G --objective-b64 <words>
- *       A mid-course change in the owner's words, applied through the same
- *       writer the owner's own change uses.
- *
- * Nothing here approves, spends, contacts or sends. The request texts are not
- * in the repository: an evaluator holds them, so no implementing agent can fit
- * Brain to them.
+ * Production evaluation (docs/COMPLETION-SPEC.md §114). Evaluators hold the
+ * owner's requests outside the repository. Each request gets its own project
+ * and goal. `create` is idempotent per run/case and uses `createGoal` with the
+ * sole enabled admin so targeted goals enter the ordinary research sprint.
+ * `update` uses the owner's normal writer. `retire` cancels through the regular
+ * decision and keeps results for `reinstate`.
+ * `read` and `stall` inspect stored plans and research. For scoped objective
+ * results use `read --run R [--case C] --objective-only` (`--goal objective-only`
+ * in the workflow). This does not recompute input keys or research queues.
+ * The evaluator cannot approve, spend, contact or send.
  */
 import { readFileSync } from 'node:fs';
 import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
@@ -160,9 +137,146 @@ async function retire(): Promise<void> {
   console.log(`EVAL retire ${run}: ${done} goal(s) cancelled across ${projects.size} project(s)`);
 }
 
+/** An older reading keeps the revision that produced it, even after a new image serves. */
+function producerCodeRevision(provenance: unknown): string | null {
+  const revision = (provenance as { codeRevision?: unknown } | null | undefined)?.codeRevision;
+  return typeof revision === 'string' && /^[a-f0-9]{40}$/i.test(revision) ? revision : null;
+}
+
+/** Report measured fields only. Stored drafts, review text and findings stay out of this summary. */
+function groundingSummary(value: unknown) {
+  if (!value || typeof value !== 'object') return undefined;
+  const { outcome, round, elapsedMs, revisionMs, critiqueMs, review, rejectedDraft } = value as {
+    outcome?: unknown; round?: unknown; elapsedMs?: unknown; revisionMs?: unknown; critiqueMs?: unknown;
+    review?: { verdict?: unknown }; rejectedDraft?: { totalFindings?: unknown; totalRefuted?: unknown };
+  };
+  if (typeof outcome !== 'string' || ![
+    'REVISION_UNAVAILABLE', 'REWRITE_NOT_ACCEPTED', 'CRITIQUE_UNAVAILABLE', 'REVIEW_NOT_ACCEPTED', 'ACCEPTED', 'INPUT_OR_DRAFT_MISMATCH',
+  ].includes(outcome)) return undefined;
+  const measured = (field: unknown) => typeof field === 'number' && Number.isSafeInteger(field) && field >= 0 ? field : undefined;
+  const totalFindings = measured(rejectedDraft?.totalFindings);
+  const totalRefuted = measured(rejectedDraft?.totalRefuted);
+  return {
+    outcome, round: measured(round), elapsedMs: measured(elapsedMs), revisionMs: measured(revisionMs), critiqueMs: measured(critiqueMs),
+    reviewVerdict: review?.verdict === 'COMPLETE' || review?.verdict === 'INCOMPLETE' ? review.verdict : undefined,
+    rejectedDraft: totalFindings !== undefined || totalRefuted !== undefined ? { totalFindings, totalRefuted } : undefined,
+  };
+}
+
+/** A bounded view for exact structural evaluations with no research dependency. */
+async function readObjectives(run: string, only: string | undefined): Promise<void> {
+  const prefix = `Planning evaluation ${run} `;
+  const projects = await getDb().all<{ id: string; name: string }>(
+    only ? 'SELECT id, name FROM projects WHERE name = ?' :
+      "SELECT id, name FROM projects WHERE name LIKE ? ESCAPE '!' ORDER BY name",
+    [only ? projectName(run, only) : `${prefix.replaceAll('_', '!_')}%`],
+  );
+  const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+  const { FINDING_KINDS, SEVERITIES, STRUCTURAL_CHECKS, OBJECTIVE_DEGRADED_RETRY_MS, repairDue } = await import('../server/services/goals/objectivePlan.ts');
+  const { readObjectiveQueueOrder } = await import('../server/services/goals/objectiveQueueOrder.ts');
+  const now = new Date();
+  const orderFor = await readObjectiveQueueOrder(now);
+  const counts = { noReading: 0, retryDue: 0, retryWaiting: 0, held: 0, inactive: 0, noObjective: 0 };
+  for (const project of projects) {
+    const kase = project.name.slice(prefix.length);
+    const goal = await getDb().get<{
+      id: string; intent: string; target_metric: string | null; created_at: string;
+      archived_at: string | null; cancelled_at: string | null; paused_at: string | null;
+    }>(
+      `SELECT id, intent, target_metric, created_at, archived_at, cancelled_at, paused_at
+         FROM workstreams WHERE project_id = ?
+        ORDER BY CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT 1`,
+      [project.id],
+    );
+    if (!goal || goal.target_metric !== null || !goal.intent.trim()) {
+      counts.noObjective += 1;
+      console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ project: project.id, goal: goal?.id ?? null, status: 'NO_OBJECTIVE' })}`);
+      continue;
+    }
+    const reading = await latestObjectiveReading(goal.id);
+    const retryAt = reading ? Date.parse(reading.createdAt) + OBJECTIVE_DEGRADED_RETRY_MS : null;
+    const retries = reading && retryAt !== null &&
+      (reading.verdict === 'DEGRADED' || repairDue(reading, new Date(retryAt)));
+    let status;
+    if (goal.archived_at || goal.cancelled_at || goal.paused_at) {
+      counts.inactive += 1;
+      status = 'INACTIVE';
+    } else if (!reading) {
+      counts.noReading += 1;
+      status = 'NO_READING';
+    } else if (retries && retryAt !== null) {
+      if (retryAt <= now.getTime()) {
+        counts.retryDue += 1;
+        status = 'SAME_INPUT_RETRY_DUE';
+      } else {
+        counts.retryWaiting += 1;
+        status = 'SAME_INPUT_RETRY_WAITING';
+      }
+    } else {
+      counts.held += 1;
+      status = 'SAME_INPUT_HELD';
+    }
+    const chosen = reading?.strategies.find((row) =>
+      (row as { strategy?: { key?: string } } | null)?.strategy?.key === reading.chosenStrategy);
+    console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({
+      project: project.id, goal: goal.id, goalCreatedAt: goal.created_at, status,
+      retryAt: status === 'SAME_INPUT_RETRY_WAITING' && retryAt !== null ? new Date(retryAt).toISOString() : null,
+      id: reading?.id ?? null, verdict: reading?.verdict, chosenStrategy: reading?.chosenStrategy,
+      producerCodeRevision: producerCodeRevision(reading?.decision.provenance),
+      createdAt: reading?.createdAt, elapsedMs: reading?.decision.elapsedMs, failedRound: reading?.decision.failedRound,
+      closedCaseGrounding: groundingSummary(reading?.decision.closedCaseGrounding),
+      closedCaseGroundingRetry: groundingSummary(reading?.decision.closedCaseGroundingRetry),
+      schedulerTurn: reading?.decision.schedulerTurn,
+      modelAttempts: reading?.calls.attempts, error: reading?.error, chosen,
+    })}`);
+    // Exact-case review can diagnose a rejected completion without exposing rejected draft text or model claims.
+    if (only && reading?.chosenStrategy) {
+      const grounding = reading.decision.closedCaseGrounding as {
+        outcome?: unknown; strategy?: unknown; rejectedDraft?: { findings?: unknown };
+      } | undefined;
+      if (grounding?.outcome === 'REVIEW_NOT_ACCEPTED' && grounding.strategy === reading.chosenStrategy &&
+          Array.isArray(grounding.rejectedDraft?.findings)) {
+        const findings = grounding.rejectedDraft.findings.slice(0, 8).flatMap((finding) => {
+          if (finding?.strategy !== reading.chosenStrategy || !FINDING_KINDS.includes(finding.kind) ||
+              !SEVERITIES.includes(finding.severity) || (finding.by !== 'CODE' && finding.by !== 'MODEL')) return [];
+          return [{
+            kind: finding.kind, severity: finding.severity, by: finding.by, unknown: finding.unknown === true,
+            ...(STRUCTURAL_CHECKS.includes(finding.check) ? { check: finding.check } : {}),
+          }];
+        });
+        console.log(`EVAL_REJECTED_COMPLETION ${kase} ${JSON.stringify({ strategy: reading.chosenStrategy, findings })}`);
+      }
+    }
+    if (status !== 'INACTIVE') {
+      console.log(`EVAL_OBJECTIVE_ORDER ${kase} ${JSON.stringify(orderFor(goal.id, reading?.createdAt))}`);
+    }
+    if (reading) {
+      console.log(`EVAL_OBJECTIVE_DETAIL ${kase} ${JSON.stringify({
+        objective: goal.intent, interpretation: reading.interpretation, critique: reading.critique,
+      })}`);
+    }
+    if (Array.isArray(reading?.decision.iterations)) {
+      for (const iteration of reading.decision.iterations) {
+        const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped, revised, unparsed } = iteration;
+        console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
+        console.log(`EVAL_ITERATION_DETAIL ${kase} ${JSON.stringify({ round, found, fixed, introduced, revised, unparsed })}`);
+      }
+    }
+  }
+  const cycle = await getDb().get<Record<string, unknown>>('SELECT * FROM russell_cycle LIMIT 1');
+  console.log(`EVAL_CYCLE ${JSON.stringify(cycle ?? null)}`);
+  const { readGoalPlanningRuntime } = await import('../server/services/infra/incidents.ts');
+  console.log(`EVAL_OBJECTIVE_RUNTIME ${JSON.stringify(await readGoalPlanningRuntime(process.env['BRAIN_REVISION']))}`);
+  console.log(`EVAL_OBJECTIVE_STATUS ${JSON.stringify({ run, case: only ?? null, sampledAt: now.toISOString(), ...counts })}`);
+  console.log(`EVAL_READ ${run} ${projects.length} case(s)`);
+}
+
 async function read(): Promise<void> {
   const run = safeId(flag('run'), '--run');
   const only = flag('case');
+  if (argv.includes('--objective-only') || flag('goal') === 'objective-only') {
+    return readObjectives(run, only === undefined ? undefined : safeId(only, '--case'));
+  }
   const prefix = `Planning evaluation ${run} `;
   const projects = (await listProjects()).filter((one) => one.name.startsWith(prefix) && (!only || one.name === projectName(run, only)));
   const { readGoalPlan } = await import('../server/services/goals/plan.ts');
@@ -273,7 +387,13 @@ async function read(): Promise<void> {
         console.log(`EVAL_OBJECTIVE ${kase} ${objectiveReading?.error ?? 'no stored reading'}`);
       } else {
         const { id, verdict, chosenStrategy, decision, createdAt } = objectiveReading;
-        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound, error: objectiveReading.error })}`);
+        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({
+          id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound,
+          producerCodeRevision: producerCodeRevision(decision.provenance),
+          closedCaseGrounding: groundingSummary(decision.closedCaseGrounding),
+          closedCaseGroundingRetry: groundingSummary(decision.closedCaseGroundingRetry),
+          modelAttempts: objectiveReading.calls.attempts, error: objectiveReading.error,
+        })}`);
         const iterations = Array.isArray(decision.iterations) ? decision.iterations : [];
         for (const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped } of iterations) {
           console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
@@ -347,12 +467,7 @@ async function read(): Promise<void> {
   console.log(`EVAL_READ ${run} ${projects.length} case(s)`);
 }
 
-/**
- * stall --run R: where an evaluation goal's research stops between a launched
- * mission and an EVIDENCE fact — per goal, its missions, packets, fragments,
- * work items (by type and state, with owning bin) and claims; Brain-wide, who
- * holds the free lane and what it finished lately. Counts and timestamps only.
- */
+/** Locate each evaluation goal's research stall and show free-lane activity. */
 async function stall(): Promise<void> {
   const run = safeId(flag('run'), '--run');
   // `--run all` reads every evaluation run's goals together.

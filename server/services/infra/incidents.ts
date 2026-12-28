@@ -47,8 +47,11 @@ import {
   statementCosts,
   type InfraFailureObservation,
 } from '../../db/infra.ts';
-import { newId, nowIso } from '../../repos/util.ts';
+import { newId, nowIso, parseJson } from '../../repos/util.ts';
 import { sameProviderSession, sessionSpellings } from '../../domain/sessionRef.ts';
+import { standingVerificationObservation } from '../freeLane/capacity.ts';
+import { standingProducerAdmissionReadings, standingVerifierAdmissionReadings, standingVerifierTurnReadings } from '../freeLane/worker.ts';
+import { goalPlanningRuntime } from '../planning/planningMeter.ts';
 
 /** How long after a fire a session that will arrive normally has arrived. */
 export const ARRIVAL_WINDOW_MS = 15 * 60_000;
@@ -390,6 +393,38 @@ async function establishRestartWindow(now: string): Promise<{ gapMs: number | nu
   return { gapMs };
 }
 
+/** Read one heartbeat for the serving revision. Old activity cannot establish current work. */
+export async function readGoalPlanningRuntime(revision: string | undefined, nowMs = Date.now()) {
+  const live = await getDb().get<{ started_at: string; alive_at: string; readings: string | null }>(
+    'SELECT started_at, alive_at, readings FROM runtime_liveness ORDER BY alive_at DESC, instance_id DESC LIMIT 1',
+  ).catch(() => undefined);
+  const readings = parseJson<{ revision?: string; goalPlanning?: typeof goalPlanningRuntime }>(live?.readings, {});
+  const ageMs = live ? nowMs - Date.parse(live.alive_at) : Infinity;
+  const fresh = ageMs >= 0 && ageMs <= 4 * LIVENESS_EVERY_MS;
+  if (live && fresh && revision && readings.revision === revision && readings.goalPlanning) {
+    return { status: 'OBSERVED', revision, startedAt: live.started_at, sampledAt: live.alive_at, activity: readings.goalPlanning };
+  }
+  return { status: 'UNOBSERVED', revision: revision ?? null, latestSampleAt: live?.alive_at ?? null };
+}
+
+let publishingLiveness = false;
+
+/**
+ * One publication at a time on the dispatcher clock, even while a pass is waiting.
+ * The workload snapshot is an admission hint: it does not reserve the idle client.
+ */
+export async function publishIdleLiveness(): Promise<void> {
+  if (publishingLiveness || restartPending || Date.now() - lastLiveness < LIVENESS_EVERY_MS) return;
+  const workload = databasePoolReadings()?.workload;
+  if ((workload && (workload.idle === 0 || workload.waiting !== 0)) || databasePressure().state !== 'NORMAL') return;
+  publishingLiveness = true;
+  try {
+    await asWorkload(() => touchLiveness());
+  } finally {
+    publishingLiveness = false;
+  }
+}
+
 /** Move this process's liveness forward, at most every thirty seconds. */
 export async function touchLiveness(force = false): Promise<void> {
   const nowMs = Date.now();
@@ -488,6 +523,11 @@ export function processReadings(): Record<string, unknown> {
     pressure: databasePressure(),
     pendingIncidentWrites: pending.size,
     credentialless: credentiallessReading(),
+    goalPlanning: goalPlanningRuntime,
+    standingVerification: standingVerificationObservation(),
+    standingProducerAdmission: standingProducerAdmissionReadings(),
+    standingVerifierAdmission: standingVerifierAdmissionReadings(),
+    standingVerifierTurns: standingVerifierTurnReadings(),
   };
 }
 

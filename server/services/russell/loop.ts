@@ -114,6 +114,7 @@ import { listOpenReopens } from '../../repos/auditReopens.ts';
 import { TERMINAL_ORCHESTRATION } from '../research/outcome.ts';
 import {
   concludeUnworkablePackets,
+  revisitStandingVerificationAfterStartup,
   reconcileArguedAuditRoles,
   reconcileTerminalPackets,
 } from '../research/packetRunner.ts';
@@ -132,7 +133,7 @@ import {
   reconcileCompletedMission,
 } from './completionLinks.ts';
 import { outcomeOf, writeBack } from './writeback.ts';
-import { launch, repairLaunches, researchMissionSlotsByProject, type LaunchInput } from './launch.ts';
+import { launch, repairLaunches, researchMissionSlots, researchMissionSlotsByProject, type LaunchInput } from './launch.ts';
 import { applyTurn } from './turn.ts';
 import {
   applyDeclaredLaunchOrdinals,
@@ -161,6 +162,11 @@ import { cashNow, getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { launchableUnderCashMode } from '../cash/lifecycle.ts';
 import { runDiscovery } from '../cash/discovery.ts';
 import { runIndustryKernel as runProjectIndustryKernel } from '../industry/kernel.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { industryRoundForCandidate } from '../../repos/industry.ts';
+import { systemCommercialRoundEnvelope } from '../industry/standingDispatch.ts';
+import { getActiveSystemCommercialDiscoveryGrant, provisionSystemCommercialDiscoveryAuthority } from '../industry/systemCommercialAuthority.ts';
+import { systemCommercialDiscoveryEnabled } from '../industry/systemCommercialControl.ts';
 import { runLaborKernel } from '../labor/kernel.ts';
 import { runManufacturingKernel } from '../manufacturing/kernel.ts';
 import { runDealflowKernel } from '../dealflow/kernel.ts';
@@ -198,10 +204,11 @@ import { advanceGoals, type GoalTickReport } from '../goals/tick.ts';
 import { activateGoalSprints } from './goalSprint.ts';
 import { advanceGoalPlans, GoalReadsFailedError } from '../goals/plan.ts';
 import { advanceObjectivePlans } from '../goals/objectivePlan.ts';
+import { goalPlanningRuntime, observeRussellPass, observeRussellPhase, observeRussellTick } from '../planning/planningMeter.ts';
 import { advanceResearchGoals, type GoalContinuationReport } from '../research/goalContinuation.ts';
 import { scanIfStale } from '../selfmodel/refresh.ts';
 import { watchIdleOnTick } from '../engineering/watchdog.ts';
-import { databasePressure, throttleUnderPressure } from '../../db/pressure.ts';
+import { databasePressure, SHEDDING_THROTTLE_INTERVAL_MS, throttleUnderPressure } from '../../db/pressure.ts';
 import { withArchiveMemo } from '../reconcile/coverage.ts';
 import { runMemoryPass, type MemoryPassReport } from '../memory/pipeline.ts';
 
@@ -940,7 +947,7 @@ export async function releaseStartedJudgeRoundStalls(limit = 200): Promise<strin
 export async function runPass(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
   name: string,
-  fn: () => Promise<unknown>,
+  fn: (mayBegin: () => boolean) => Promise<unknown>,
   limitMs?: number,
   timeoutContext?: () => string,
 ): Promise<boolean> {
@@ -973,7 +980,9 @@ export async function runPass(
     return false;
   }
   try {
-    await boundedPass(name, () => withActivity(`russell:${name}`, fn), limitMs);
+    await observeRussellPass(report, name, () =>
+      boundedPass(name, (mayBegin) => withActivity(`russell:${name}`, () => fn(mayBegin)), limitMs),
+    );
     return true;
   } catch (error) {
     const detail = error instanceof PassTimedOut && timeoutContext ? `${timeoutContext()}: ` : '';
@@ -1004,12 +1013,17 @@ const hungPasses = new Map<string, string>();
 
 export class PassTimedOut extends Error {}
 
-async function boundedPass(name: string, run: () => Promise<unknown>, limitMs = passLimitMs()): Promise<void> {
+async function boundedPass(name: string, run: (mayBegin: () => boolean) => Promise<unknown>, limitMs = passLimitMs()): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const started = new Date().toISOString();
-  const work = run();
+  const deadline = performance.now() + limitMs;
+  let expired = false;
+  const work = run(() => !expired && performance.now() < deadline);
   const limit = new Promise<'TIMED_OUT'>((resolve) => {
-    timer = setTimeout(() => resolve('TIMED_OUT'), limitMs);
+    timer = setTimeout(() => {
+      expired = true;
+      resolve('TIMED_OUT');
+    }, limitMs);
     (timer as { unref?: () => void }).unref?.();
   });
   try {
@@ -1027,6 +1041,32 @@ async function boundedPass(name: string, run: () => Promise<unknown>, limitMs = 
 function passLimitMs(): number {
   const raw = Number(process.env['BRAIN_RUSSELL_PASS_LIMIT_MS'] ?? '');
   return Number.isFinite(raw) && raw >= 1_000 ? raw : RUSSELL_PASS_LIMIT_MS;
+}
+
+// Keep completed project IDs for the current sweep, even when project priority changes.
+const industrySweepVisited = new Set<string>();
+
+export async function runIndustryProjectSlice<Project extends { id: string }>(
+  loadProjects: () => Promise<readonly Project[]>,
+  visited: Set<string>,
+  limitMs: number,
+  visit: (project: Project) => Promise<void>,
+  now: () => number = () => performance.now(),
+): Promise<number> {
+  // Provisioning and listing projects share the hard pass budget. Preserve
+  // time for the last in-flight project without forfeiting the first turn.
+  const deadline = now() + limitMs;
+  const yieldAt = deadline - Math.min(60_000, limitMs / 2);
+  const projects = await loadProjects();
+  const pending = projects.filter((project) => !visited.has(project.id));
+  for (const [index, project] of pending.entries()) {
+    const at = now();
+    if (at >= deadline || (index > 0 && at >= yieldAt)) return pending.length - index;
+    await visit(project);
+    visited.add(project.id);
+  }
+  visited.clear();
+  return 0;
 }
 
 /** Tests: which passes are still running past their bound. */
@@ -1181,13 +1221,25 @@ export async function tick(owner: string): Promise<TickReport> {
   return withArchiveMemo(() => tickOnce(owner));
 }
 
+let firstStartupTickAt: string | null = null;
+let russellTimerStartedAt: string | null = null;
+
 async function tickOnce(owner: string): Promise<TickReport> {
+  const tickEnteredAt = goalPlanningRuntime.startupAdmission ? null : new Date().toISOString();
+  if (tickEnteredAt) firstStartupTickAt ??= tickEnteredAt;
   const claim = await claimCycle({ owner });
   if (!claim.ok || claim.generation === null) {
     return { ...EMPTY, skipped: claim.reason };
   }
 
   const cycle = claim.cycle!;
+  const startupClaim = tickEnteredAt && {
+    generation: claim.generation,
+    tickEnteredAt,
+    claimRecordedAt: cycle.generation === claim.generation && cycle.leaseOwner === owner ? cycle.updatedAt : null,
+    claimReturnedAt: new Date().toISOString(),
+    previousCompletedTickAt: cycle.lastRanAt,
+  };
   const report: TickReport = {
     ...EMPTY,
     ran: true,
@@ -1269,7 +1321,14 @@ async function tickOnce(owner: string): Promise<TickReport> {
     sharedPromoted: [],
   };
 
+  const generation = claim.generation;
+  const endTickReading = observeRussellTick(report, generation);
   try {
+    // Only already-eligible relief beside a fenced TARGETED pass can use the
+    // fresh cycle claim here. The ordinary admission stays after goal work.
+    const earlyObjectiveRelief = Date.now() - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS
+      && startGoalPlans(report, undefined, 'RELIEF_ONLY');
+
     /*
      * 0. Make what the Brain has validated available to the rest of the Brain.
      *
@@ -1518,8 +1577,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * It performs no dispatch: a worker fired at an item already past its
      * ceiling spends an activation to learn what the rows already say.
      */
-    await runPass(report, 'unworkable-packets', async () => {
-      for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle)) {
+    let standingVerificationBeforePool: string | undefined;
+    await runPass(report, 'unworkable-packets', async (mayBegin) => {
+      for (const entry of await concludeUnworkablePackets(cycle.maxEventsPerCycle, (workId) => {
+        if (mayBegin()) standingVerificationBeforePool = workId;
+      }, mayBegin)) {
         report.retiredPacketWork.push(entry);
       }
     });
@@ -1664,9 +1726,18 @@ async function tickOnce(owner: string): Promise<TickReport> {
       await activateGoalSprints();
     });
 
-    await runPass(report, 'goals', async () => {
-      report.goals = await advanceGoals();
-    });
+    const goalsCheckedAt = startupClaim ? new Date().toISOString() : null;
+    let goalsPhase = 'entry';
+    const goalsCompleted = await runPass(report, 'goals', async (mayBegin) => {
+      report.goals = await advanceGoals({ onPhase: (phase) => {
+        if (!mayBegin()) return;
+        goalsPhase = phase;
+        observeRussellPhase(phase);
+      } });
+    }, undefined, () => goalsPhase);
+    const startupGoals = goalsCheckedAt
+      ? { checkedAt: goalsCheckedAt, guardReturnedAt: new Date().toISOString(), completedWithinGuard: goalsCompleted }
+      : null;
 
     /*
      * Continuous research allocation (research-system §6, §10): each live goal's discoveries through the funnel at
@@ -1718,8 +1789,32 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * and the release's after-restart verification answered too slowly to finish.
      * The cadence is read from rows, so nothing is lost by starting a few minutes late.
      */
-    if (Date.now() - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) startGoalPlans(report);
-    else (report.deferred ??= []).push('goal-plans (boot grace)');
+    if (earlyObjectiveRelief) {
+      recordGoalPlanningFailures(report);
+    } else {
+      const gateCheckedAt = Date.now();
+      if (gateCheckedAt - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) {
+        const priorPass = goalPlanningRuntime.pass;
+        const previousPlannerCheck = goalPlanningRuntime.checkpoint;
+        startGoalPlans(report);
+        const admitted = goalPlanningRuntime.pass;
+        if (startupClaim && firstStartupTickAt && !goalPlanningRuntime.startupAdmission && admitted && admitted !== priorPass) {
+          goalPlanningRuntime.startupAdmission = {
+            ...startupClaim,
+            timerStartedAt: russellTimerStartedAt,
+            bootGraceEndsAt: new Date(PROCESS_STARTED_MS + GOAL_PLANS_BOOT_GRACE_MS).toISOString(),
+            firstTickEnteredAt: firstStartupTickAt,
+            previousPlannerCheck,
+            goals: startupGoals,
+            gateCheckedAt: new Date(gateCheckedAt).toISOString(),
+            admittedAt: admitted.startedAt,
+          };
+        }
+      } else {
+        goalPlanningRuntime.checkpoint = { at: new Date().toISOString(), decision: 'BOOT_GRACE' };
+        (report.deferred ??= []).push('goal-plans (boot grace)');
+      }
+    }
 
     /*
      * Rule 9 of the engineering policy: executable work beside idle capacity is
@@ -2048,28 +2143,12 @@ async function tickOnce(owner: string): Promise<TickReport> {
        * run. Every tick now judges until its time budget, which is what binds;
        * under pressure the budget halves rather than the count.
        */
-      const shed = databasePressure().state === 'SHEDDING';
-      const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
-      const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
-      const goalIdeas = await unjudgedGoalIdeas(goalMax);
-      // The cycle's own count still goes to whatever is next, so other work is not starved behind the goal's.
-      const goalIds = new Set(goalIdeas.map((one) => one.id));
-      const ordinary = (await unjudged(cycle.maxLaunchesPerCycle + goalIdeas.length))
-        .filter((one) => !goalIds.has(one.id))
-        .slice(0, cycle.maxLaunchesPerCycle);
       const judgeOne = async (id: string) => {
         const outcome = await judgeCandidate(id);
         if (outcome.answeredByArchive) report.answeredByArchive.push(id);
         else if (outcome.ok) report.planning.push(id);
       };
-      const started = Date.now();
-      let judgedGoal = 0;
-      for (const candidate of goalIdeas) {
-        if (judgedGoal >= GOAL_JUDGMENTS_PER_TICK && Date.now() - started >= goalBudgetMs) break;
-        await judgeOne(candidate.id);
-        judgedGoal += 1;
-      }
-      for (const candidate of ordinary) await judgeOne(candidate.id);
+      await judgeUnjudgedCandidates(cycle.maxLaunchesPerCycle, judgeOne);
     });
 
     /*
@@ -2094,6 +2173,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
         else if (outcome.ok) report.planning.push(settled.candidateId);
       }
     });
+
+    // The early sweep can precede the delayed native pool. Recheck that same
+    // stalled verifier once in this generation, before the long project walk.
+    const startupVerifier = standingVerificationBeforePool;
+    if (startupVerifier) {
+      await runPass(report, 'standing-verification-after-startup', async (mayBegin) => {
+        const recovered = await revisitStandingVerificationAfterStartup(startupVerifier, mayBegin);
+        if (recovered) report.retiredPacketWork.push(recovered);
+      });
+    }
 
     /*
      * 1e-ii. Keep a live mission's reservation from expiring underneath it.
@@ -2593,13 +2682,28 @@ async function tickOnce(owner: string): Promise<TickReport> {
       industryProgress.since = performance.now();
     };
     const runIndustryKernel = (projectId: string) => runProjectIndustryKernel(projectId, industryPhase);
+    const industryLimit = passLimitMs();
     await runPass(report, 'industry-kernels', async () => {
-      // Preserve the ordinary sprint discovery entrance before the industry scan.
-      // A timed-out project pass still returns here, and later ticks skip its
-      // outstanding run without skipping standing discovery.
-      const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
-      industryProgress.total = projects.length;
-      for (const project of projects) {
+      const remaining = await runIndustryProjectSlice(async () => {
+        // Retry startup provisioning if storage was temporarily unavailable.
+        industryPhase('GB2 initialization');
+        const gb2 = await provisionSystemCommercialDiscoveryAuthority().catch((error: unknown) => {
+          report.passFailures.push({
+            pass: 'GB2 initialization',
+            error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+          });
+          return null;
+        });
+        industryPhase('project list');
+        // Preserve the ordinary sprint discovery entrance before the industry scan.
+        // A timed-out project pass still returns here, and later ticks skip its
+        // outstanding run without skipping standing discovery.
+        const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
+        const gb2Index = gb2 ? projects.findIndex((project) => project.id === gb2.projectId) : -1;
+        if (gb2Index > 0) projects.unshift(...projects.splice(gb2Index, 1));
+        industryProgress.total = projects.length;
+        return projects;
+      }, industrySweepVisited, industryLimit, async (project) => {
         industryProgress.projectId = project.id;
         try {
           const kernel = await runIndustryKernel(project.id);
@@ -2635,8 +2739,9 @@ async function tickOnce(owner: string): Promise<TickReport> {
         } finally {
           industryProgress.processed++;
         }
-      }
-    }, undefined, () => {
+      });
+      if (remaining > 0) (report.deferred ??= []).push(`industry-kernels (${remaining} projects remain in this sweep)`);
+    }, industryLimit, () => {
       const { projectId, phase, since, processed, total } = industryProgress;
       return `${phase} ${Math.round((performance.now() - since) / 1000)}s${projectId ? ` on ${projectId} (${processed}/${total} processed)` : ''}`;
     });
@@ -2890,10 +2995,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
       const fillMax = databasePressure().state === 'SHEDDING' ? SLOT_FILL_PER_TICK : SLOT_FILL_MAX_PER_TICK;
       const fill = Math.min(fillMax, launchable.filter((entry) => entry.fitsFreeSlot).length);
       const limit = Math.max(cycle.maxLaunchesPerCycle, fill);
+      const window = await withReservedBootstrapLaunchTurn(report, launchable, cycle.maxEventsPerCycle);
       const launchStarted = Date.now();
       let started = 0;
       let followOns = 0;
-      for (const entry of launchable) {
+      for (const entry of window) {
         if (entry.followOnOfMissionId && followOns >= cycle.maxLaunchesPerCycle) continue;
         const overBudget =
           started >= Math.max(cycle.maxLaunchesPerCycle, SLOT_FILL_PER_TICK) && Date.now() - launchStarted >= LAUNCH_FILL_BUDGET_MS;
@@ -3010,9 +3116,9 @@ async function tickOnce(owner: string): Promise<TickReport> {
       await reconcileWorkerOwnership();
     });
 
-    await completeCycle({
+    await observeRussellPass(report, 'complete-cycle', () => completeCycle({
       owner,
-      generation: claim.generation,
+      generation,
       cursorAt: cycleNow(),
       // Recorded on the row, so a pass that keeps failing is a reading
       // somebody can take rather than something only the process saw.
@@ -3024,15 +3130,17 @@ async function tickOnce(owner: string): Promise<TickReport> {
         report.passFailures.length > 0
           ? `${PASS_FAILURE_PREFIX}${report.passFailures.map((f) => `${f.pass}: ${f.error}`).join(' | ')}`.slice(0, 2000)
           : null,
-    });
+    }));
     return report;
   } catch (error) {
-    await completeCycle({
+    await observeRussellPass(report, 'complete-cycle', () => completeCycle({
       owner,
-      generation: claim.generation,
+      generation,
       error: error instanceof Error ? error.message : String(error),
-    });
+    }));
     throw error;
+  } finally {
+    endTickReading();
   }
 }
 
@@ -3155,11 +3263,11 @@ export interface ProjectLaunchSlots {
   free: number;
 }
 
-/** How many ideas in one project could launch now, by `nextLaunchable`'s own predicate. */
-export async function launchableInProject(projectId: string): Promise<number> {
+/** Count this project's ideas (optionally one exact idea) by `nextLaunchable`'s predicate. */
+export async function launchableInProject(projectId: string, candidateId?: string): Promise<number> {
   const row = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?`,
-    [projectId],
+    `SELECT COUNT(*) AS n FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?${candidateId === undefined ? '' : ' AND c.id = ?'}`,
+    candidateId === undefined ? [projectId] : [projectId, candidateId],
   );
   return Number(row?.n ?? 0);
 }
@@ -3185,6 +3293,19 @@ export async function launchableByProject(): Promise<ProjectLaunchSlots[]> {
   });
 }
 
+export interface LaunchWindowEntry {
+  candidateId: string;
+  /** The mission this idea follows on from, when it is a follow-on. */
+  followOnOfMissionId: string | null;
+  /**
+   * Whether this idea is one of its project's best ideas that fit the free
+   * slots of the project's research grant now — the ones `launch()` will not
+   * refuse `AT_ONCE`. The capacity reader counts exactly these.
+   */
+  fitsFreeSlot: boolean;
+  spec: Omit<LaunchInput, 'candidateId'>;
+}
+
 /**
  * The next candidates that could become missions, best first.
  *
@@ -3203,20 +3324,7 @@ export async function launchableByProject(): Promise<ProjectLaunchSlots[]> {
 export async function nextLaunchable(
   limit: number,
   projectSlots?: readonly ProjectLaunchSlots[],
-): Promise<
-  {
-    candidateId: string;
-    /** The mission this idea follows on from, when it is a follow-on. */
-    followOnOfMissionId: string | null;
-    /**
-     * Whether this idea is one of its project's best ideas that fit the free
-     * slots of the project's research grant now — the ones `launch()` will not
-     * refuse `AT_ONCE`. The capacity reader counts exactly these.
-     */
-    fitsFreeSlot: boolean;
-    spec: Omit<LaunchInput, 'candidateId'>;
-  }[]
-> {
+): Promise<LaunchWindowEntry[]> {
   /*
    * Ideas that fit a free slot come first, whatever their rank Brain-wide.
    *
@@ -3309,12 +3417,7 @@ export async function nextLaunchable(
   }
   const rows = ranked.map((row) => ({ ...row, judgment: judgments.get(row.id) ?? '{}' }));
 
-  const out: {
-    candidateId: string;
-    followOnOfMissionId: string | null;
-    fitsFreeSlot: boolean;
-    spec: Omit<LaunchInput, 'candidateId'>;
-  }[] = [];
+  const out: LaunchWindowEntry[] = [];
   /*
    * One mode lookup per project rather than per candidate. The cache lives for
    * this call only: a mode a person reactivates mid-tick is read on the next
@@ -3357,6 +3460,62 @@ export async function nextLaunchable(
     });
   }
   return out;
+}
+
+// The optional scoped read cannot hold the existing full launch pass or repeat while unsettled.
+const RESERVED_STANDING_WINDOW_READ_MS = 5_000;
+let deferReservedStandingLaunch = false;
+
+async function reservedStandingLaunchEntry(): Promise<LaunchWindowEntry | null> {
+  if (!systemCommercialDiscoveryEnabled()) return null;
+  const row = await getDb().get<{ id: string }>(
+    `SELECT c.id FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?
+       AND EXISTS (
+         SELECT 1 FROM industry_rounds r WHERE r.candidate_id = c.id AND r.project_id = c.project_id
+           AND r.state = 'OPEN' AND r.cash_mode_id IS NULL
+           AND COALESCE(r.opportunity_id, '-') = '-'
+           AND ((r.purpose = 'BOOTSTRAP' AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-')
+             OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
+       ) ORDER BY c.created_at, c.rowid LIMIT 1`,
+    [SYSTEM_COMMERCIAL_PROJECT_ID],
+  );
+  if (!row) return null;
+
+  const slots = await researchMissionSlots(SYSTEM_COMMERCIAL_PROJECT_ID);
+  if (!slots || slots.live >= slots.cap) return null;
+  const candidate = await getCandidate(row.id);
+  if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'QUEUED') return null;
+  const round = await industryRoundForCandidate(candidate.id);
+  const envelope = systemCommercialRoundEnvelope(candidate, round);
+  const spec = candidate.judgment['missionSpec'] as Partial<LaunchWindowEntry['spec']> | null | undefined;
+  if ((round?.purpose !== 'BOOTSTRAP' && round?.purpose !== 'SCAN') ||
+    !envelope || !spec || typeof spec !== 'object' || Array.isArray(spec) ||
+    spec.projectId !== candidate.projectId || spec.envelopeId !== envelope) return null;
+  return { candidateId: candidate.id, followOnOfMissionId: null, fitsFreeSlot: true, spec: spec as LaunchWindowEntry['spec'] };
+}
+
+/** Give only the launch pass one alternating turn inside its existing window. */
+export async function withReservedBootstrapLaunchTurn(
+  report: Pick<TickReport, 'passFailures' | 'deferred'>,
+  ordinary: LaunchWindowEntry[],
+  windowLimit: number,
+  readLimitMs = RESERVED_STANDING_WINDOW_READ_MS,
+): Promise<LaunchWindowEntry[]> {
+  const ordinaryOnly = deferReservedStandingLaunch;
+  deferReservedStandingLaunch = false;
+  if (ordinaryOnly || windowLimit <= 0) return ordinary;
+  const result: { entry?: LaunchWindowEntry | null } = {};
+  const read = await runPass(report, 'reserved-bootstrap-launch-window', async () => {
+    result.entry = await reservedStandingLaunchEntry();
+  }, readLimitMs);
+  if (!read) {
+    deferReservedStandingLaunch = true;
+    return ordinary;
+  }
+  const reserved = result.entry;
+  if (!reserved || ordinary[0]?.candidateId === reserved.candidateId) return ordinary;
+  deferReservedStandingLaunch = true;
+  return [reserved, ...ordinary.filter(({ candidateId }) => candidateId !== reserved.candidateId)].slice(0, windowLimit);
 }
 
 /**
@@ -4032,21 +4191,115 @@ export const GOAL_JUDGING_BUDGET_MS = 45_000;
  * goes before any project's second (ties by age, so the turn rotates), the
  * goal's own tier order inside a project.
  */
-export async function unjudgedGoalIdeas(limit: number): Promise<{ id: string }[]> {
+export async function unjudgedGoalIdeas(limit: number, alreadyOffered: string | null = null): Promise<{ id: string }[]> {
   return getDb().all<{ id: string }>(
     `SELECT w.id FROM (
        SELECT c.id, c.created_at AS k_created, c.rowid AS k_seq,
               ROW_NUMBER() OVER (
                 PARTITION BY c.project_id
-                ORDER BY ${goalFirstSql('c')}, c.created_at, c.rowid
+                ORDER BY ${goalFirstSql('c', { knownGoalIdea: true })}, c.created_at, c.rowid
               ) AS rn
          FROM russell_candidates c
         WHERE c.priority IS NULL AND c.state <> 'MERGED' AND c.project_id IS NOT NULL AND ${goalIdeaSql('c')}
+          ${alreadyOffered === null ? '' : 'AND c.id <> ?'}
      ) w
      ORDER BY w.rn, w.k_created, w.k_seq
      LIMIT ?`,
-    [Math.max(0, limit)],
+    alreadyOffered === null ? [Math.max(0, limit)] : [alreadyOffered, Math.max(0, limit)],
   );
+}
+
+async function unjudgedSystemCommercialRound(): Promise<string | null> {
+  if (!systemCommercialDiscoveryEnabled()) return null;
+  const row = await getDb().get<{ id: string }>(
+    `SELECT c.id FROM industry_rounds r JOIN russell_candidates c
+       ON c.id = r.candidate_id AND c.project_id = r.project_id
+      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.cash_mode_id IS NULL
+        AND COALESCE(r.opportunity_id, '-') = '-'
+        AND ((r.purpose = 'BOOTSTRAP' AND COALESCE(r.node_id, '-') = '-' AND COALESCE(r.bucket_id, '-') = '-')
+          OR (r.purpose = 'SCAN' AND r.node_id IS NOT NULL AND r.bucket_id IS NOT NULL))
+        AND c.state = 'CAPTURED' AND c.priority IS NULL
+      ORDER BY r.opened_at, r.id LIMIT 1`,
+    [SYSTEM_COMMERCIAL_PROJECT_ID],
+  );
+  if (!row || !(await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID))) return null;
+  const candidate = await getCandidate(row.id);
+  if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'CAPTURED' || candidate.priority !== null) return null;
+  const round = await industryRoundForCandidate(candidate.id);
+  const envelope = systemCommercialRoundEnvelope(candidate, round);
+  return (round?.purpose === 'BOOTSTRAP' && envelope === 'RUSSELL_INDUSTRY_MAP_V1') ||
+    (round?.purpose === 'SCAN' && envelope === 'RUSSELL_CASH_DISCOVERY_V1') ? candidate.id : null;
+}
+
+// Give the ordinary queue the next turn after a standing offer or failed lookup.
+// The existing pass guard serializes these attempts, so this needs no durable queue state.
+let deferReservedStanding = false;
+
+async function offerReservedStanding(
+  limit: number,
+  judge: (id: string) => Promise<void>,
+  excluded?: ReadonlySet<string>,
+): Promise<{ candidateId: string | null; failure?: { cause: unknown } }> {
+  const ordinaryOnly = deferReservedStanding;
+  deferReservedStanding = false;
+  if (limit <= 0 || ordinaryOnly) return { candidateId: null };
+
+  let candidateId: string | null = null;
+  try {
+    const id = await unjudgedSystemCommercialRound();
+    if (id !== null && !excluded?.has(id)) {
+      candidateId = id;
+      deferReservedStanding = true;
+      await judge(id);
+    }
+    return { candidateId };
+  } catch (cause) {
+    deferReservedStanding = true;
+    return { candidateId, failure: { cause } };
+  }
+}
+
+export async function judgeUnjudgedCandidates(limit: number, judge: (id: string) => Promise<void>): Promise<void> {
+  const shed = databasePressure().state === 'SHEDDING';
+  const goalMax = GOAL_JUDGMENTS_MAX_PER_TICK;
+  const goalBudgetMs = shed ? GOAL_JUDGING_BUDGET_MS / 2 : GOAL_JUDGING_BUDGET_MS;
+  // A full goal ranking can time out (production 48590676980). Offer the bounded
+  // standing turn before the ranked reads so a later failure cannot undo its judgment.
+  const standing = await offerReservedStanding(limit, judge);
+
+  const goalIdeas = await unjudgedGoalIdeas(goalMax, standing.candidateId);
+  const judgeOrdinary = await prepareOrdinaryJudgments(limit, goalIdeas, standing);
+  const started = Date.now();
+  let judgedGoal = 0;
+  for (const candidate of goalIdeas) {
+    if (judgedGoal >= GOAL_JUDGMENTS_PER_TICK && Date.now() - started >= goalBudgetMs) break;
+    await judge(candidate.id);
+    judgedGoal += 1;
+  }
+  await judgeOrdinary(judge);
+}
+
+/** Snapshot ordinary candidates before goal judging, allowing for a reserved turn already offered. */
+export async function prepareOrdinaryJudgments(
+  limit: number,
+  goalIdeas: { id: string }[],
+  offered?: Awaited<ReturnType<typeof offerReservedStanding>>,
+): Promise<(judge: (id: string) => Promise<void>) => Promise<void>> {
+  const excluded = new Set(goalIdeas.map(({ id }) => id));
+  if (offered?.candidateId) excluded.add(offered.candidateId);
+  const remaining = limit - (offered?.candidateId ? 1 : 0);
+  const ordinary = remaining <= 0 ? [] : (await unjudged(remaining + excluded.size))
+    .filter(({ id }) => !excluded.has(id))
+    .slice(0, remaining);
+  return async (judge) => {
+    const standing = offered ?? await offerReservedStanding(limit, judge, excluded);
+    const offers = !offered && standing.candidateId !== null
+      ? ordinary.filter(({ id }) => id !== standing.candidateId).slice(0, limit - 1)
+      : ordinary;
+    for (const { id } of offers) await judge(id);
+    // Keep a standing failure visible without denying the ordinary fallback.
+    if (standing.failure) throw standing.failure.cause;
+  };
 }
 
 async function unjudged(limit: number): Promise<{ id: string }[]> {
@@ -4099,6 +4352,8 @@ async function parkResearchedIdea(candidateId: string, refusal: string): Promise
  */
 let goalPlansInFlight: Promise<void> | null = null;
 let goalPlansFailure: string | null = null;
+let objectiveReliefFailure: string | null = null;
+let objectiveReliefGuard: Promise<void> | null = null;
 
 /**
  * The goal-plan pass's own bound. It runs beside the tick and holds nothing the
@@ -4168,44 +4423,161 @@ export function afterBootGrace(name: string, work: () => void, staggerMs = 0): v
   setTimeout(work, wait).unref?.();
 }
 
+async function goalPlanningLane<T>(name: 'OBJECTIVE' | 'TARGETED', run: () => Promise<T>): Promise<T> {
+  const lane = { name, startedAt: new Date().toISOString() };
+  goalPlanningRuntime.lane = lane;
+  try {
+    return await run();
+  } finally {
+    if (goalPlanningRuntime.lane === lane) goalPlanningRuntime.lane = null;
+  }
+}
+
+type GoalPlanningOptions = { maxReads?: number; objectiveRelief?: true };
+
 export function createGoalPlanningPass(
   targeted: typeof advanceGoalPlans = (now, options) => advanceGoalPlans(now, options),
   objective = advanceObjectivePlans,
-): (options: { maxReads?: number }) => Promise<void> {
+): (options: GoalPlanningOptions, mayBeginTargeted?: () => boolean) => Promise<void> {
   let objectiveTurn = true;
-  return async (options) => {
-    if (options.maxReads !== undefined) {
-      // Each throttled pass can still read only one goal. Alternate the first
-      // chance so sustained pressure cannot indefinitely exclude either path.
-      const tryObjective = objectiveTurn;
-      objectiveTurn = !objectiveTurn;
-      if (tryObjective && (await objective()).goalId !== null) return;
+  const readObjective = async () => {
+    try {
+      const result = await objective();
+      goalPlanningRuntime.lastObjective = {
+        at: new Date().toISOString(), outcome: 'RETURNED', read: result.read, goalId: result.goalId,
+        verdict: result.verdict, skipped: result.skipped,
+        ...(result.selection ? { selection: result.selection } : {}),
+      };
+      return result;
+    } catch (error) {
+      let failureKind: ReturnType<typeof classifyInfraFailure> = null;
+      try {
+        failureKind = classifyInfraFailure(error);
+      } catch {
+        // Thrown values may have unreadable properties. Preserve the original failure.
+      }
+      goalPlanningRuntime.lastObjective = {
+        at: new Date().toISOString(), outcome: 'THREW', read: null, goalId: null, verdict: null, skipped: null,
+        failureKind: failureKind ?? 'UNKNOWN',
+      };
+      throw error;
+    }
+  };
+  return async (options, mayBeginTargeted) => {
+    if (options.objectiveRelief) {
+      // Keep the original TARGETED lane visible until it actually settles.
+      await readObjective();
+      return;
+    }
+    const pass = goalPlanningRuntime.pass;
+    // A full targeted pass may outlast a deploy or the pass bound. Give each
+    // lane the first turn in alternation, starting with the objective lane.
+    const tryObjective = objectiveTurn;
+    objectiveTurn = !objectiveTurn;
+    const turn: NonNullable<typeof pass>['ordinaryTurn'] = {
+      firstLane: tryObjective ? 'OBJECTIVE' : 'TARGETED',
+      maxReads: options.maxReads ?? null,
+      objective: 'PENDING',
+    };
+    if (pass) pass.ordinaryTurn = turn;
+    if (tryObjective) {
+      turn.objective = 'ATTEMPTED';
+      const result = await goalPlanningLane('OBJECTIVE', readObjective);
+      if (options.maxReads !== undefined && result.goalId !== null) return;
     }
     // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
     // failure is still the pass's on the cycle row. Anything else ends the pass as before.
-    const failure = await targeted(new Date(), options).then(
+    if (mayBeginTargeted && !mayBeginTargeted()) return;
+    const failure = await goalPlanningLane('TARGETED', () => {
+      const lane = goalPlanningRuntime.lane;
+      return targeted(new Date(), {
+        ...options,
+        mayBegin: mayBeginTargeted,
+        onPhase: (phase, goalId) => {
+          if (lane) lane.targeted = { phase, startedAt: new Date().toISOString(), goalId: goalId ?? null };
+        },
+      });
+    }).then(
       () => null,
       (error: unknown) => {
         if (error instanceof GoalReadsFailedError) return error;
+        if (!tryObjective) {
+          turn.objective = 'TARGETED_THROW';
+          turn.targetedFailureIsInfra = Boolean(classifyInfraFailure(error));
+        }
         throw error;
       },
     );
-    if (options.maxReads === undefined) await objective();
+    if (!tryObjective) {
+      if (options.maxReads !== undefined) {
+        turn.objective = 'CAPPED_TARGETED';
+      } else if (pass?.objectiveRelief) {
+        turn.objective = 'PRIOR_RELIEF';
+      } else if (mayBeginTargeted && !mayBeginTargeted()) {
+        // Targeted work can settle after its guard, but cannot start a new read then.
+        turn.objective = 'GUARD_ENDED';
+      } else {
+        turn.objective = 'ATTEMPTED';
+        await goalPlanningLane('OBJECTIVE', readObjective);
+      }
+    }
     if (failure) throw failure;
   };
 }
 
 const runGoalPlanningPass = createGoalPlanningPass();
 
-export function startGoalPlans(
-  report: Pick<TickReport, 'passFailures' | 'deferred'>,
-  run: (options: { maxReads?: number }) => Promise<unknown> = runGoalPlanningPass,
-): void {
+function recordGoalPlanningFailures(report: Pick<TickReport, 'passFailures'>): void {
   if (goalPlansFailure) {
     report.passFailures.push({ pass: 'goal-plans', error: goalPlansFailure });
     goalPlansFailure = null;
   }
-  if (goalPlansInFlight) return;
+  if (objectiveReliefFailure) {
+    report.passFailures.push({ pass: 'goal-plans-objective-relief', error: objectiveReliefFailure });
+    objectiveReliefFailure = null;
+  }
+}
+
+export function startGoalPlans(
+  report: Pick<TickReport, 'passFailures' | 'deferred'>,
+  run: (options: GoalPlanningOptions, mayBeginTargeted?: () => boolean) => Promise<unknown> = runGoalPlanningPass,
+  mode?: 'RELIEF_ONLY',
+): boolean {
+  const now = new Date();
+  const at = now.toISOString();
+  const { pass: previous, lane } = goalPlanningRuntime;
+  const busy = goalPlansInFlight || (previous?.objectiveRelief && !previous.objectiveRelief.settledAt);
+  const relief = previous?.guardEndedWithWorkInFlight && !previous.workSettledAt && lane?.name === 'TARGETED' ? previous : null;
+  if (mode === 'RELIEF_ONLY' && (busy || !relief)) return false;
+  if (mode !== 'RELIEF_ONLY') recordGoalPlanningFailures(report);
+  if (busy) {
+    goalPlanningRuntime.checkpoint = { at, decision: 'BUSY' };
+    return false;
+  }
+  if (relief) {
+    const settledAt = relief.objectiveRelief?.settledAt;
+    const coolingDown = settledAt && now.getTime() - Date.parse(settledAt) < SHEDDING_THROTTLE_INTERVAL_MS;
+    if (coolingDown || databasePressure(now.getTime()).state !== 'NORMAL') {
+      if (mode !== 'RELIEF_ONLY') goalPlanningRuntime.checkpoint = { at, decision: 'BLOCKED' };
+      return false;
+    }
+    // The timeout still fences the targeted work. A healthy tick can admit one
+    // ordinary objective turn after the last one settles and the cooldown passes.
+    // The first relief also retires the original deferred objective turn.
+    const turn: NonNullable<typeof relief.objectiveRelief> = { startedAt: at, settledAt: null };
+    const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+    objectiveReliefGuard = runPass(own, 'goal-plans-objective-relief', async () => {
+      relief.objectiveRelief = turn;
+      try {
+        await run({ objectiveRelief: true });
+      } finally {
+        turn.settledAt = new Date().toISOString();
+      }
+    }, Math.max(passLimitMs(), GOAL_PLANS_PASS_LIMIT_MS)).then(() => {
+      objectiveReliefFailure = own.passFailures[0]?.error ?? null;
+    }).finally(() => { objectiveReliefGuard = null; });
+    return relief.objectiveRelief === turn;
+  }
   /*
    * Under SHEDDING the planning pass is throttled rather than shed (§63): one
    * goal per pass, at most once per throttle interval, never back to back
@@ -4215,20 +4587,37 @@ export function startGoalPlans(
    */
   const decision = throttleUnderPressure('goal-plans');
   if (decision === 'DEFERRED') {
+    goalPlanningRuntime.checkpoint = { at, decision: 'THROTTLED' };
     (report.deferred ??= []).push('goal-plans (throttled)');
-    return;
+    return false;
   }
   const options = decision === 'THROTTLED' ? { maxReads: 1 } : {};
   const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+  const pass: NonNullable<typeof goalPlanningRuntime.pass> = {
+    startedAt: at, workSettledAt: null, guardEndedAt: null, guardEndedWithWorkInFlight: null,
+  };
   goalPlansInFlight = runPass(
     own,
     'goal-plans',
-    async () => {
-      await run(options);
+    async (mayBegin) => {
+      goalPlanningRuntime.checkpoint = { at, decision: 'STARTED' };
+      // A later ordinary pass replaces the current heartbeat receipt. Keep
+      // its immediate predecessor so guard expiry and relief remain visible.
+      goalPlanningRuntime.previousPass = previous ?? undefined;
+      goalPlanningRuntime.pass = pass;
+      try {
+        await run(options, mayBegin);
+      } finally {
+        pass.workSettledAt = new Date().toISOString();
+      }
     },
     Math.max(passLimitMs(), GOAL_PLANS_PASS_LIMIT_MS),
   )
     .then(() => {
+      if (goalPlanningRuntime.pass === pass) {
+        pass.guardEndedAt = new Date().toISOString();
+        pass.guardEndedWithWorkInFlight = pass.workSettledAt === null;
+      } else goalPlanningRuntime.checkpoint = { at, decision: 'BLOCKED' };
       const failure = own.passFailures[0];
       if (failure) goalPlansFailure = failure.error;
     })
@@ -4236,11 +4625,12 @@ export function startGoalPlans(
     .finally(() => {
       goalPlansInFlight = null;
     });
+  return false;
 }
 
 /** Tests, and a clean stop: the goal-plan pass this process started, settled. */
 export async function settleGoalPlans(): Promise<void> {
-  await goalPlansInFlight;
+  await Promise.all([goalPlansInFlight, objectiveReliefGuard]);
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -4255,6 +4645,7 @@ let running = false;
  */
 export function startRussell(owner: string, intervalMs = RUSSELL_TICK_MS): void {
   if (timer) return;
+  russellTimerStartedAt ??= new Date().toISOString();
   timer = setInterval(() => {
     /*
      * One tick at a time, as the dispatcher, the factory loop and the connect

@@ -55,10 +55,12 @@
  * is work that is safe to perform more than once.
  */
 import { getDb } from '../db/database.ts';
+import { classifyInfraFailure } from '../db/infra.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { recordEvent } from './events.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso, parseJson, toJson } from './util.ts';
-import { liveGoalWorkItemClause } from '../services/goals/goalWork.ts';
+import { cachedLiveGoalWorkItemClause, liveGoalWorkItemClause } from '../services/goals/goalWork.ts';
 import type {
   ActorType,
   ClaimedWork,
@@ -309,6 +311,17 @@ export async function listWorkItemsForOrchestration(orchestrationId: string): Pr
   return rows.map(mapWorkItem);
 }
 
+/** Whether this packet has a work item in the given states, or any history when states are omitted. */
+export async function hasWorkItemsForOrchestration(orchestrationId: string, states?: readonly WorkItemState[]): Promise<boolean> {
+  if (states?.length === 0) return false;
+  const stateClause = states ? ` AND state IN (${states.map(() => '?').join(', ')})` : '';
+  const row = await getDb().get<{ present: number }>(
+    `SELECT 1 AS present FROM work_items WHERE orchestration_id = ?${stateClause} LIMIT 1`,
+    [orchestrationId, ...(states ?? [])],
+  );
+  return !!row;
+}
+
 /** The attempt history for one item, oldest first. */
 export async function listLeases(workItemId: string): Promise<WorkLease[]> {
   const rows = await getDb().all<WorkLeaseRow>(
@@ -424,6 +437,18 @@ export interface BinConfinement {
 export interface ClaimInput {
   workerId: string;
   credentialId?: string | null;
+  /** Server-side free-lane caller only. External connectors cannot claim this project. */
+  systemCommercialFreeLane?: true;
+  /** Existing native standing producer preference over one claimable continuation. */
+  standingProducerReplacementId?: string;
+  /** One filtered native verifier page after a full window of producer-principal refusals. */
+  excludeResearchProducer?: boolean;
+  /** An extra already-scoped native verifier page after the spillover turn found no work. */
+  standingVerifierFallback?: true;
+  /** Aggregate observation of the bounded standing-only rank read. */
+  onStandingVerifierRead?: (outcome: 'cacheMiss' | 'empty' | 'rows') => void;
+  /** Optional native preference only: record a classified failure before offering any candidate. */
+  onStandingVerifierTransientReadFailure?: () => void;
   /** Live membership, read this request. Never anything the caller sent. */
   scopes: ClaimScope[];
   workTypes?: string[];
@@ -475,6 +500,8 @@ export interface ClaimInput {
    * a surface that is not you", and neither can an operator reading the logs.
    */
   onSkip?: (item: WorkItemRow, reason: string) => void;
+  /** Release a transient admission reservation if the queue compare-and-swap loses. */
+  onClaimLost?: (item: WorkItemRow) => void;
 }
 
 function eligibleFor(item: WorkItemRow, held: Set<string>): boolean {
@@ -505,11 +532,49 @@ export const CLAIMABLE_SQL = `( (state = 'QUEUED' AND available_at <= ?)
        OR (state = 'LEASED' AND lease_expires_at <= ?) )
       AND attempt_count < max_attempts`;
 
+function standingProducerExhaustionSql(fragmentMatch: string): string {
+  return `EXISTS (
+  SELECT 1 FROM work_items spent
+   WHERE spent.orchestration_id = replacement.orchestration_id AND spent.project_id = replacement.project_id
+     AND (${fragmentMatch}) AND spent.work_type = replacement.work_type
+     AND spent.created_at <= replacement.created_at
+     AND spent.state = 'FAILED' AND spent.failure_category = 'ATTEMPTS_EXHAUSTED'
+     AND spent.attempt_count >= spent.max_attempts
+)`;
+}
+
+/** Whether the `replacement` row continues an exhausted producer on the same fragment. */
+export const STANDING_REPLACEMENT_EXHAUSTION_SQL = standingProducerExhaustionSql('spent.fragment_id = replacement.fragment_id');
+
+/** The existing native preference also reaches the repair minted for that very fragment.
+ * A retry is a new fragment id (retryFragment); the direct parent, stable key and
+ * consecutive attempt bind it to the exhausted producer, not another packet question.
+ */
+export const STANDING_PRODUCER_CONTINUATION_SQL = standingProducerExhaustionSql(`spent.fragment_id = replacement.fragment_id OR EXISTS (
+  SELECT 1 FROM research_fragments repair
+   JOIN research_fragments prior ON prior.id = repair.parent_fragment_id
+      AND prior.orchestration_id = repair.orchestration_id AND prior.project_id = repair.project_id
+      AND prior.layer_id = repair.layer_id AND prior.fragment_key = repair.fragment_key
+      AND prior.attempt + 1 = repair.attempt
+   WHERE repair.id = replacement.fragment_id AND repair.orchestration_id = replacement.orchestration_id
+     AND repair.project_id = replacement.project_id AND repair.status = 'QUEUED'
+     AND prior.id = spent.fragment_id AND prior.status = 'BLOCKED'
+)`);
+
+/** Any prior fragment lease counts, even a refunded one. Only static SQL references are accepted here. */
+export function researchProducerLeaseSql(fragment: '?' | 'work_items.fragment_id'): string {
+  return `SELECT 1 FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+           WHERE f.fragment_id = ${fragment} AND f.work_type = 'RESEARCH_FRAGMENT' AND l.worker_id = ?
+           LIMIT 1`;
+}
+
 export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
   const db = getDb();
   const limit = Math.min(MAX_CLAIM_BATCH, Math.max(1, input.limit ?? 1));
   const leaseMs = clampLeaseMs(input.leaseMs);
-  const projectIds = input.scopes.map((scope) => scope.projectId);
+  const projectIds = input.scopes.map((scope) => scope.projectId).filter((projectId) =>
+    projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || (input.systemCommercialFreeLane === true && !input.credentialId),
+  );
   if (projectIds.length === 0) return [];
 
   const heldByProject = new Map<string, Set<string>>();
@@ -535,8 +600,30 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
    * of the queue cannot hide claimable work behind it.
    */
   const seen: string[] = [];
-  const tier = await liveGoalWorkItemClause();
-  for (let round = 0; round < 3 && claimed.length < limit; round += 1) {
+  const filterResearchProducer = input.systemCommercialFreeLane && input.excludeResearchProducer &&
+    input.workTypes?.length === 1 && input.workTypes[0] === 'RESEARCH_VERIFY';
+  if (input.standingProducerReplacementId &&
+      (!input.systemCommercialFreeLane || input.credentialId || !input.admit || limit !== 1 ||
+        !input.orchestrationId || input.workTypes?.length !== 1 || input.workTypes[0] !== 'RESEARCH_FRAGMENT' ||
+        !projectIds.includes(SYSTEM_COMMERCIAL_PROJECT_ID))) return [];
+  if (input.standingVerifierFallback &&
+      (!filterResearchProducer || input.credentialId || !input.admit || limit !== 1 ||
+        projectIds.length !== 1 || projectIds[0] !== SYSTEM_COMMERCIAL_PROJECT_ID)) {
+    return [];
+  }
+  // An explicit packet makes this tier constant throughout the ranked page.
+  // Keep the standing fallback's cache requirement and global cross-packet ordering.
+  const tier = input.standingVerifierFallback
+    ? cachedLiveGoalWorkItemClause()
+    : input.orchestrationId
+      ? { sql: '(1 = 0)', params: [] }
+      : await liveGoalWorkItemClause();
+  if (!tier) {
+    input.onStandingVerifierRead?.('cacheMiss');
+    return [];
+  }
+  const maxPages = filterResearchProducer ? 1 : 3;
+  for (let round = 0; round < maxPages && claimed.length < limit; round += 1) {
     const now = queueNow();
     // The tier's placeholders come first: it is in the select list, ahead of the WHERE.
     const params: SqlParam[] = [...tier.params, now, now, ...projectIds];
@@ -545,9 +632,19 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
       typeClause = ` AND work_type IN (${input.workTypes.map(() => '?').join(', ')})`;
       params.push(...input.workTypes);
     }
+    if (filterResearchProducer) {
+      // The scalar LIMIT keeps the lookup on each ready candidate's existing fragment/lease
+      // indexes rather than building a history-wide producer set. The final admit rule still runs.
+      typeClause += ` AND (${researchProducerLeaseSql('work_items.fragment_id')}) IS NULL`;
+      params.push(input.workerId);
+    }
     if (input.orchestrationId) {
       typeClause += ' AND orchestration_id = ?';
       params.push(input.orchestrationId);
+    }
+    if (input.standingProducerReplacementId) {
+      typeClause += " AND id = ? AND project_id = ?";
+      params.push(input.standingProducerReplacementId, SYSTEM_COMMERCIAL_PROJECT_ID);
     }
     if (input.bundleKey) {
       typeClause += ' AND bundle_key = ?';
@@ -615,7 +712,18 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
          JOIN work_items ON work_items.id = turns.id
         ORDER BY turns.priority DESC, turns.claim_tier, turns.project_turn, turns.available_at, turns.created_at, turns.id`,
       params,
-    );
+    ).catch((error: unknown) => {
+      // A rejected SELECT has not attempted a lease. Never fall through on
+      // admission or write errors, where retrying may duplicate ownership.
+      if (!input.standingVerifierFallback || !input.onStandingVerifierTransientReadFailure ||
+          !classifyInfraFailure(error)) throw error;
+      input.onStandingVerifierTransientReadFailure();
+      return null;
+    });
+    if (candidates === null) return claimed;
+    if (input.standingVerifierFallback) {
+      input.onStandingVerifierRead?.(candidates.length === 0 ? 'empty' : 'rows');
+    }
     if (candidates.length === 0) break;
     for (const candidate of candidates) seen.push(candidate.id);
 
@@ -693,7 +801,10 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
           swapAt,
         ],
       );
-      if (result.changes !== 1) continue; // somebody else won it; not an error
+      if (result.changes !== 1) {
+        input.onClaimLost?.(candidate);
+        continue; // somebody else won it; not an error
+      }
 
       const generation = candidate.lease_generation + 1;
       const attemptNumber = candidate.attempt_count + 1;
@@ -1037,7 +1148,7 @@ export async function releaseWork(
 
 export type CancelResult =
   | { ok: true; item: WorkItem }
-  | { ok: false; reason: 'NOT_FOUND' | 'ALREADY_TERMINAL' };
+  | { ok: false; reason: 'NOT_FOUND' | 'ALREADY_TERMINAL' | 'CLAIMED' };
 
 /**
  * Give one work item more attempts, because a fault outside the work spent
@@ -1114,11 +1225,14 @@ export async function regrantWorkAttempts(input: {
  * cannot keep it alive.
  *
  * It does not claim that an effect already in flight was undone. Nothing here
- * can promise that, and Step 6 is where that conversation belongs.
+ * can promise that, and Step 6 is where that conversation belongs. An automatic
+ * retirement may require that no worker ever leased the item. In that mode a
+ * concurrent claim wins if it changes the generation first.
  */
 export async function cancelWork(
   workItemId: string,
   reason: string,
+  options?: { onlyNeverLeased?: boolean },
 ): Promise<CancelResult> {
   const db = getDb();
   const now = queueNow();
@@ -1130,12 +1244,19 @@ export async function cancelWork(
             lease_id = NULL, worker_id = NULL, lease_expires_at = NULL,
             leased_at = NULL, heartbeat_at = NULL,
             completed_at = ?, updated_at = ?
-      WHERE id = ? AND state IN ('QUEUED', 'LEASED')`,
+      WHERE id = ? AND state IN ('QUEUED', 'LEASED')
+        ${options?.onlyNeverLeased ? `
+          AND state = 'QUEUED' AND attempt_count = 0 AND lease_generation = 0
+          AND NOT EXISTS (SELECT 1 FROM work_leases WHERE work_item_id = work_items.id)
+        ` : ''}`,
     [bounded(reason, MAX_SUMMARY_CHARS) ?? 'cancelled', now, now, workItemId],
   );
   if (updated.changes !== 1) {
-    const row = await db.get<WorkItemRow>('SELECT id FROM work_items WHERE id = ?', [workItemId]);
-    return { ok: false, reason: row ? 'ALREADY_TERMINAL' : 'NOT_FOUND' };
+    const row = await db.get<Pick<WorkItemRow, 'state'>>('SELECT state FROM work_items WHERE id = ?', [workItemId]);
+    if (!row) return { ok: false, reason: 'NOT_FOUND' };
+    return { ok: false, reason: options?.onlyNeverLeased && (row.state === 'QUEUED' || row.state === 'LEASED')
+      ? 'CLAIMED'
+      : 'ALREADY_TERMINAL' };
   }
   await db.run(
     `UPDATE work_leases SET ended_at = ?, outcome = 'CANCELLED', detail = ?

@@ -167,6 +167,7 @@ import {
   updateOrchestration,
 } from '../repos/research.ts';
 import { checkpointWork, listCheckpoints, TooManyCheckpoints } from '../repos/workQueue.ts';
+import { getOperation } from '../repos/idempotency.ts';
 import { classifyContradiction } from '../services/research/contradictions.ts';
 import { applyProposal } from '../services/research/intelligence/proposals.ts';
 import {
@@ -2847,19 +2848,43 @@ const submitSynthesisTool: McpTool = {
      * is left alone.
      */
     let value = outcome.value;
+    let advanceAudit = false;
     const filedId = typeof value['documentId'] === 'string' ? (value['documentId'] as string) : null;
     if (value['filed'] === true && filedId) {
       value = (await readBackFiledPacket(orchestration.id, { documentId: filedId, summary: '', value })).value;
     } else if (outcome.replayed) {
-      const current = await getOrchestration(orchestration.id);
-      if (current?.documentId && current.status === 'SYNTHESIZING') {
-        await readBackFiledPacket(current.id, { documentId: current.documentId, summary: '', value: {} });
+      const ownsLease = item.state === 'LEASED' && item.workerId === proof.workerId &&
+        item.leaseId === proof.leaseId && item.leaseGeneration === proof.leaseGeneration;
+      if (ownsLease || item.state === 'SUCCEEDED') {
+        const current = await getOrchestration(orchestration.id);
+        const recorded = await getOperation(outcome.operationId).catch((error: unknown) => {
+          console.error('[brain] could not read the recorded synthesis for audit:', error);
+          return null;
+        });
+        if (current?.documentId && current.documentId === recorded?.resultRef) {
+          let auditable = current.status === 'AUDITING';
+          if (current.status === 'SYNTHESIZING') {
+            const recovered = await readBackFiledPacket(current.id, { documentId: current.documentId, summary: '', value: {} });
+            auditable = recovered.value['auditable'] === true;
+          }
+          if (auditable) {
+            advanceAudit = item.state === 'SUCCEEDED' ||
+              await finishOwnItem({ principal, item, proof, requestId, summary: 'synthesis filed' });
+          }
+        }
       }
     }
 
     // A filed report is the whole of what this item asks for.
     if (value['filed'] === true) {
-      await finishOwnItem({ principal, item, proof, requestId, summary: 'synthesis filed' });
+      const finished = await finishOwnItem({ principal, item, proof, requestId, summary: 'synthesis filed' });
+      advanceAudit = finished && value['auditable'] === true;
+    }
+    // Native synthesis ends on this response. Resume the existing audit handoff
+    // on filing or a recorded replay, without rewriting the replay receipt.
+    if (advanceAudit) {
+      const { advanceAfter } = await import('./tools.ts');
+      await advanceAfter(item);
     }
 
     return {
@@ -3328,7 +3353,7 @@ async function finishOwnItem(input: {
   proof: ReturnType<typeof proofFrom>;
   requestId: string;
   summary: string;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const { completeWork } = await import('../repos/workQueue.ts');
     await idempotentQueueMutation(
@@ -3345,8 +3370,10 @@ async function finishOwnItem(input: {
       },
       async () => await completeWork(input.proof, { summary: input.summary }),
     );
+    return true;
   } catch {
     // Not current, or already finished: the record stands either way.
+    return false;
   }
 }
 

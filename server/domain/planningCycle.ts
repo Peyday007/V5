@@ -586,7 +586,12 @@ export function forecastCompletion(input: MeterInput, actions: readonly MeterAct
   let knownWork: { at: string | null; kind: FigureKind; source: string; scope: string; uncertainty: { optimisticMin: Figure; plannedMin: Figure } | null; bottleneck: string | null; criticalPath: string[] };
   const ratio = (() => {
     const done = input.history.filter((h) => h.predicts === 'KNOWN_WORK' && h.forecastMin > 0);
-    return done.length >= MIN_MEASURED_SAMPLES ? { value: median(done.map((h) => h.actualMin / h.forecastMin))!, n: done.length } : null;
+    // Several horizons can be evaluated against one drain, but they still
+    // represent one completed goal toward the calibration floor.
+    const goals = new Set(done.map((h) => h.goalId)).size;
+    return goals >= MIN_MEASURED_SAMPLES
+      ? { value: median(done.map((h) => h.actualMin / h.forecastMin))!, n: done.length, goals }
+      : null;
   })();
   if (tasks.length === 0) {
     knownWork = { at: null, kind: 'UNKNOWN', source: 'no schedulable work is listed now — this is not completion of the objective', scope: 'currently known schedulable work', uncertainty: null, bottleneck: external.length ? 'EXTERNAL' : null, criticalPath: [] };
@@ -600,7 +605,7 @@ export function forecastCompletion(input: MeterInput, actions: readonly MeterAct
     knownWork = {
       at: new Date(Date.parse(input.now) + corrected * 60_000).toISOString(),
       kind: 'FORECAST',
-      source: `now + ${Math.round(corrected)} min: ${tasks.length} task(s) on pools ROUTINES=${basePools.ROUTINES}, FREE_LANE=${basePools.FREE_LANE}, dependencies kept, measured p80 × attempts + measured queue wait${ratio ? ` × ${round(ratio.value)} actual/forecast bias over ${ratio.n} earlier forecasts` : ''}`,
+      source: `now + ${Math.round(corrected)} min: ${tasks.length} task(s) on pools ROUTINES=${basePools.ROUTINES}, FREE_LANE=${basePools.FREE_LANE}, dependencies kept, measured p80 × attempts + measured queue wait${ratio ? ` × ${round(ratio.value)} actual/forecast bias over ${ratio.n} earlier forecasts from ${ratio.goals} goals` : ''}`,
       scope: 'drain of the currently known schedulable work only — new findings, research or repairs it raises are not in it',
       uncertainty: { optimisticMin: forecast(optimistic.elapsedMin, 'min', 'p50 durations, no rework'), plannedMin: forecast(planned.elapsedMin, 'min', 'p80 × expected attempts') },
       bottleneck: last ? `${last.kind} on ${poolOfTask(tasks.find((t) => t.id === last.id)!)}` : null,
@@ -635,7 +640,9 @@ export function forecastCompletion(input: MeterInput, actions: readonly MeterAct
       external: external.map((a) => a.kind),
     },
     calibration,
-    biasCorrection: ratio ? measured(ratio.value, 'ratio', `median actual ÷ forecast over ${ratio.n} earlier KNOWN_WORK forecasts`) : unknown('ratio', `fewer than ${MIN_MEASURED_SAMPLES} earlier KNOWN_WORK forecasts with an observed drain`),
+    biasCorrection: ratio
+      ? measured(ratio.value, 'ratio', `median actual ÷ forecast over ${ratio.n} earlier KNOWN_WORK forecasts from ${ratio.goals} goals`)
+      : unknown('ratio', `fewer than ${MIN_MEASURED_SAMPLES} distinct goals with an observed KNOWN_WORK drain`),
     whatIf: resourceChanges(input, { tasks, run, basePools, caps, knownWork, unmeasured, capacityProblems }),
   };
 }

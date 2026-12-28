@@ -39,11 +39,14 @@
  * refuses to queue a PLANNED fragment.
  */
 import { goalDiveSql, goalIdeaSql, goalPriceSql, liveGoalOpeningIdsSql } from '../goals/goalWork.ts';
-import { getMissionByOrchestration } from '../../repos/russellMissions.ts';
+import { getMissionByOrchestration, STALLED_HOLD_HOURS } from '../../repos/russellMissions.ts';
 import { envelopeAvailable, getApprovalEnvelope, planFitsEnvelope } from './approvalEnvelope.ts';
 import { getProject } from '../../repos/projects.ts';
-import { authorityNow, getGoal } from '../../repos/russellAuthority.ts';
+import { authorityNow, getGoal, getReservation, readmitReservation, withReservationAdmission } from '../../repos/russellAuthority.ts';
 import { dependencyKeys } from '../../domain/dependencies.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { getActiveSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
+import { systemCommercialDiscoveryEnabled } from '../industry/systemCommercialControl.ts';
 import { outcomeFor, repairable, TERMINAL_ORCHESTRATION } from './outcome.ts';
 import { bundleKeyFor } from './bundling.ts';
 import { AUDIT_VERDICTS } from '../../domain/types.ts';
@@ -98,6 +101,7 @@ import {
   cancelWork,
   enqueueWork,
   failExhaustedExpiredLeases,
+  hasWorkItemsForOrchestration,
   listWorkItemsForOrchestration,
   queueNow,
 } from '../../repos/workQueue.ts';
@@ -113,7 +117,7 @@ import { recomputeProject } from '../stateEngine.ts';
 const TERMINAL_FRAGMENT = new Set(['ACCEPTED', 'BLOCKED', 'REJECTED', 'CANCELLED']);
 
 /** A work item that is still going to happen or is happening. */
-const LIVE_ITEM = new Set(['QUEUED', 'LEASED']);
+const LIVE_ITEM = new Set<WorkItem['state']>(['QUEUED', 'LEASED']);
 
 export interface AdvanceResult {
   orchestrationId: string;
@@ -665,15 +669,24 @@ export const GOAL_PRIORITY_BOOST = 2;
 /**
  * Whether a packet is an approved goal's own research: a goal round's question
  * (constructed or lens), or a question about an opening a goal round found.
+ * Point lookup narrows the shared goal predicate to this packet's candidates;
+ * all existing goal membership rules and the linked-packet fallback still apply.
  */
 export async function servesGoalSearch(orchestrationId: string): Promise<boolean> {
   try {
+    // This packet lookup already bounds the mission and candidate. Probing its
+    // candidate directly avoids rebuilding every goal's candidate sets for
+    // each new member of the research packet.
     const row = await getDb().get<{ one: number }>(
-      `SELECT 1 AS one FROM russell_missions m JOIN russell_candidates c ON c.id = m.candidate_id
-        WHERE m.orchestration_id = ? AND (${goalIdeaSql('c')}
+      `WITH packet_candidates AS MATERIALIZED (
+          SELECT c.id, c.project_id, m.orchestration_id
+            FROM russell_missions m JOIN russell_candidates c ON c.id = m.candidate_id
+           WHERE m.orchestration_id = ?
+        )
+        SELECT 1 AS one FROM packet_candidates c WHERE (${goalIdeaSql('c', true)}
           OR EXISTS (
             SELECT 1 FROM cash_opportunities vop JOIN cash_discovery_rounds vr ON vr.id = vop.discovery_round_id
-             WHERE vr.bucket_id LIKE 'goal-%' AND vop.validation_orchestration_id = m.orchestration_id))
+             WHERE vr.bucket_id LIKE 'goal-%' AND vop.validation_orchestration_id = c.orchestration_id))
         LIMIT 1`,
       [orchestrationId],
     );
@@ -2650,21 +2663,42 @@ async function advanceOnce(orchestrationId: string): Promise<AdvanceResult> {
       }
       return await faultedOut({ orchestration, what: `${role.toLowerCase()} audit` });
     }
-    enqueued.push(
-      await enqueueResearchItem({
+    const db = getDb();
+    const queued = await db.transaction(async () => {
+      // Completion, submission replay and the idle sweep can all advance the
+      // same packet. Serialize the final role check and enqueue on its row.
+      const current = await db.get<{ status: string; document_id: string | null }>(
+        `SELECT status, document_id FROM research_orchestrations WHERE id = ?
+           ${db.dialect === 'postgres' ? 'FOR UPDATE' : ''}`,
+        [orchestrationId],
+      );
+      if (!current || current.status !== orchestration.status || current.document_id !== orchestration.documentId ||
+          await auditRoundStartedAt(orchestrationId) !== auditRoundFrom ||
+          await auditRoleSubmitted(orchestration, role)) return null;
+      const currentItems = await itemsFor(orchestration);
+      if (stillRunning(currentItems, auditItem) ||
+          (alreadyCreated(currentItems, auditItem) && !(await mayReplace(currentItems, auditItem, 'RESEARCH_AUDIT')))) {
+        return null;
+      }
+      const item = await enqueueResearchItem({
         orchestration,
         type: 'RESEARCH_AUDIT',
         payload: { role },
         priority: 8,
-      }),
-    );
-    if (orchestration.status !== 'AUDITING') {
-      await updateOrchestration(orchestration.id, {
-        status: 'AUDITING',
-        currentPass: 'AUDIT',
-        ...(orchestration.status === 'NEEDS_HUMAN' ? { failureReason: null, completedAt: null } : {}),
       });
-    }
+      if (orchestration.status !== 'AUDITING') {
+        await updateOrchestration(orchestration.id, {
+          status: 'AUDITING',
+          currentPass: 'AUDIT',
+          ...(orchestration.status === 'NEEDS_HUMAN' ? { failureReason: null, completedAt: null } : {}),
+        });
+      }
+      return item;
+    });
+    // The competing transition is now visible. Recompute without the lock so
+    // the outer empty-queue guard cannot park a packet on a stale decision.
+    if (!queued) return await advanceOnce(orchestrationId);
+    enqueued.push(queued);
     return { orchestrationId, status: 'AUDITING', enqueued, waitingOn: null };
   }
 
@@ -3044,9 +3078,7 @@ export async function advanceIdlePackets(
       failure = error instanceof Error ? error.message : String(error);
     }
     const after = await getOrchestration(row.id);
-    const minted = (await listWorkItemsForOrchestration(row.id)).some((item) =>
-      LIVE_ITEM.has(item.state),
-    );
+    const minted = await hasWorkItemsForOrchestration(row.id, [...LIVE_ITEM]);
     if (!after || !result || (after.status === before.status && !minted && after.updatedAt === before.updatedAt)) {
       idleNoopAt.set(row.id, nowMs);
       if (after && after.status === before.status && after.updatedAt === before.updatedAt && !minted) {
@@ -3106,6 +3138,7 @@ async function concludeStalledPacket(
   packet: ResearchOrchestration,
   nowMs: number,
   failure: string | null,
+  retiredStandingProducer?: string,
 ): Promise<'FAILED' | 'NEEDS_HUMAN' | null> {
   const idleMs = nowMs - Date.parse(packet.updatedAt);
   if (!(idleMs >= PACKET_PROGRESS_DEADLINE_MS)) return null;
@@ -3115,11 +3148,11 @@ async function concludeStalledPacket(
   if (fragments.some((fragment) => fragment.nextRetryAt !== null && fragment.nextRetryAt > now)) return null;
 
   const fragmentAsks = fragments.some((fragment) => fragment.status === 'NEEDS_HUMAN');
-  const mission = fragmentAsks ? null : await getMissionByOrchestration(packet.id);
+  const mission = fragmentAsks || retiredStandingProducer ? null : await getMissionByOrchestration(packet.id);
   const needsPerson = fragmentAsks || mission !== null;
   const hours = Math.floor(idleMs / 3_600_000);
-  const reason =
-    `This packet sat ${packet.status} for ${hours} hour${hours === 1 ? '' : 's'} with no work queued ` +
+  const reason = retiredStandingProducer ??
+    (`This packet sat ${packet.status} for ${hours} hour${hours === 1 ? '' : 's'} with no work queued ` +
     `or leased, and advancing it ${failure ? `failed (${failure.slice(0, 300)})` : 'changed nothing'}. ` +
     `That is past the ${PACKET_PROGRESS_DEADLINE_MS / 3_600_000}-hour progress deadline, so it is ` +
     (fragmentAsks
@@ -3129,7 +3162,7 @@ async function concludeStalledPacket(
       ? `parked for the person behind mission ${mission.id}, whose card carries it, and it no ` +
         'longer holds a slot as live work. '
       : 'concluded here and no longer holds a slot for movement that will not come. ') +
-    'Nothing was synthesized, and every fragment, claim and attempt keeps its row.';
+    'Nothing was synthesized, and every fragment, claim and attempt keeps its row.');
   const to: 'FAILED' | 'NEEDS_HUMAN' = needsPerson ? 'NEEDS_HUMAN' : 'FAILED';
   const done = await getDb().run(
     `UPDATE research_orchestrations
@@ -3162,6 +3195,257 @@ async function concludeStalledPacket(
   // keep reading the packet as live until something unrelated recomputes.
   await recomputeProject(packet.projectId);
   return to;
+}
+
+interface StandingVerificationCandidate {
+  work_id: string;
+  fragment_id: string;
+  orchestration_id: string;
+  grant_id: string;
+  reservation_id: string;
+  stalled_hold: number;
+}
+
+class StandingVerificationReadmissionRefused extends Error {}
+
+async function standingVerificationCandidate(lock = false, orchestrationId?: string): Promise<StandingVerificationCandidate | undefined> {
+  const db = getDb();
+  const now = authorityNow();
+  const stalledBefore = new Date(Date.parse(now) - STALLED_HOLD_HOURS * 3_600_000).toISOString();
+  return await db.get<StandingVerificationCandidate>(
+    `SELECT w.id AS work_id, f.id AS fragment_id, o.id AS orchestration_id, g.id AS grant_id, h.id AS reservation_id,
+            CASE WHEN h.expires_at <= ? AND o.updated_at < ? THEN 1 ELSE 0 END AS stalled_hold
+       FROM industry_rounds r
+       JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
+       JOIN russell_goals g ON g.id = m.goal_id AND g.project_id = r.project_id
+       JOIN russell_budget_reservations h ON h.id = m.reservation_id AND h.goal_id = g.id
+       JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = r.project_id AND o.layer_id = m.layer_id
+       JOIN research_fragments f ON f.orchestration_id = o.id AND f.project_id = o.project_id AND f.layer_id = o.layer_id
+       JOIN work_items w ON w.fragment_id = f.id AND w.orchestration_id = o.id AND w.project_id = o.project_id
+      WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP' AND r.cash_mode_id IS NULL
+        AND r.node_id IS NULL AND r.bucket_id IS NULL AND r.opportunity_id IS NULL
+        AND m.state = 'RUNNING' AND g.state = 'ACTIVE'
+        AND h.kind = 'MISSION' AND h.state = 'HELD' AND h.idempotency_key = m.idempotency_key
+        AND (h.expires_at > ? OR o.updated_at < ?)
+        AND o.status = 'RESEARCHING' AND o.provider = 'WORKER' AND o.approval_envelope_id = 'RUSSELL_INDUSTRY_MAP_V1'
+        AND o.approval_envelope_authorized_by = g.created_by_user_id
+        AND f.status = 'VALIDATING' AND f.attempt = 1 AND f.attempt < f.max_repairs
+        AND f.integrity_verdict IS NULL AND f.sufficiency_verdict IS NULL
+        AND w.work_type = 'RESEARCH_VERIFY' AND w.state = 'QUEUED' AND w.attempt_count = 0 AND w.lease_generation = 0
+        AND w.available_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM research_fragments sibling WHERE sibling.orchestration_id = o.id AND sibling.id <> f.id)
+        AND NOT EXISTS (SELECT 1 FROM work_items other WHERE other.orchestration_id = o.id
+                           AND other.id <> w.id AND other.state IN ('QUEUED', 'LEASED'))
+        AND NOT EXISTS (SELECT 1 FROM research_passes pass WHERE pass.fragment_id = f.id AND pass.pass_key = 'VERIFICATION')
+        AND NOT EXISTS (SELECT 1 FROM idempotency_operations effect WHERE effect.work_item_id = w.id)
+        ${orchestrationId === undefined ? '' : 'AND o.id = ?'}
+      ORDER BY stalled_hold, r.opened_at, r.id, w.id LIMIT 1
+      ${lock && db.dialect === 'postgres' ? 'FOR UPDATE OF r, m, g, h, o, f' : ''}`,
+    [now, stalledBefore, SYSTEM_COMMERCIAL_PROJECT_ID, now, stalledBefore, queueNow(),
+      ...(orchestrationId === undefined ? [] : [orchestrationId])],
+  );
+}
+
+/** Exact packet observation only. Live role eligibility belongs to the running recovery lane. */
+export async function readStandingVerificationRecovery(orchestrationId: string) {
+  const exact = await standingVerificationCandidate(false, orchestrationId);
+  if (!exact) return null;
+  const next = await standingVerificationCandidate();
+  const holders = await getDb().all<{ worker_id: string }>(
+    `SELECT DISTINCT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+      WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT'
+      ORDER BY l.worker_id LIMIT 3`,
+    [exact.fragment_id],
+  );
+  return {
+    workId: exact.work_id,
+    fragmentId: exact.fragment_id,
+    selectedNext: next?.work_id === exact.work_id,
+    stalledHold: exact.stalled_hold === 1,
+    priorResearchWorkerIds: holders.map((row) => row.worker_id),
+  };
+}
+
+function sameStandingVerification(left: StandingVerificationCandidate, right: StandingVerificationCandidate): boolean {
+  return left.work_id === right.work_id && left.fragment_id === right.fragment_id &&
+    left.grant_id === right.grant_id && left.reservation_id === right.reservation_id;
+}
+
+type StandingVerificationTiming = {
+  expectedWorkId?: string;
+  deferredCandidate?: StandingVerificationCandidate;
+  onPoolNotStarted?: (workId: string) => void;
+  mayBegin?: () => boolean;
+};
+
+/** Resume one dedicated bootstrap whose exact verifier is excluded by both native research leases. */
+async function retireStandingVerification({
+  expectedWorkId, deferredCandidate, onPoolNotStarted, mayBegin = () => true,
+}: StandingVerificationTiming = {}): Promise<{ orchestrationId: string; advanced: boolean } | null> {
+  if (!systemCommercialDiscoveryEnabled() || !mayBegin()) return null;
+  const candidate = await standingVerificationCandidate();
+  if (!candidate || !mayBegin()) return null;
+  if (expectedWorkId !== undefined && (candidate.work_id !== expectedWorkId || !candidate.stalled_hold)) return null;
+  if (deferredCandidate && (!candidate.stalled_hold || !sameStandingVerification(candidate, deferredCandidate))) return null;
+  // The live lane owns this decision. This sweep never creates a worker or
+  // assumes availability from a configured route name.
+  const { adaptivePoolRunning, standingVerificationRecoveryExecutors } = await import('../freeLane/capacity.ts');
+  let capacityOpportunity: import('../freeLane/capacity.ts').StandingRecoveryOpportunity | undefined;
+  const poolWasNotStarted = (expectedWorkId !== undefined || onPoolNotStarted !== undefined) && !adaptivePoolRunning();
+  if (expectedWorkId !== undefined && poolWasNotStarted) return null;
+  const pair = candidate.stalled_hold
+    ? await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID, {
+      confirmStalledMemberships: true,
+      ...(deferredCandidate ? {} : { onFragmentCapacity: (offer) => { capacityOpportunity = offer; } }),
+    })
+    : await standingVerificationRecoveryExecutors(SYSTEM_COMMERCIAL_PROJECT_ID);
+  if (!pair) {
+    if (candidate.stalled_hold && poolWasNotStarted) onPoolNotStarted?.(candidate.work_id);
+    if (capacityOpportunity && mayBegin()) {
+      return await capacityOpportunity(mayBegin, (inWindow) => retireStandingVerification({
+        expectedWorkId: candidate.work_id,
+        deferredCandidate: candidate,
+        mayBegin: inWindow,
+      }));
+    }
+    return null;
+  }
+  if (pair.researcherWorkerId === pair.verifierWorkerId || !mayBegin()) return null;
+  const db = getDb();
+  const retire = async () => {
+    const current = await standingVerificationCandidate(true);
+    if (!current || !sameStandingVerification(candidate, current)) return null;
+    if (expectedWorkId !== undefined && !current.stalled_hold) return null;
+    const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
+    if (!grant || grant.id !== current.grant_id) return null;
+    const holders = await db.all<{ worker_id: string }>(
+      `SELECT DISTINCT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+        WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT' AND l.worker_id IN (?, ?)`,
+      [current.fragment_id, pair.researcherWorkerId, pair.verifierWorkerId],
+    );
+    if (holders.length !== 2) return null;
+    const orchestration = await getOrchestration(current.orchestration_id);
+    const fragments = await listFragments(current.orchestration_id);
+    const [fragment] = fragments;
+    if (!orchestration || fragments.length !== 1 || fragment?.id !== current.fragment_id) return null;
+    const reason = 'No independent verifier could lease this fragment. Both native principals previously held its research lease.';
+    const blocked = { ...fragment, status: 'BLOCKED' as const, blockedReason: reason };
+    const claims = await listClaimsForFragment(fragment.id);
+    const { buildRepairPlan } = await import('./repair.ts');
+    const plan = buildRepairPlan(repairPlanInputFor(orchestration, blocked, claims, [fragment]));
+    if (claims.length === 0 || claims.some((claim) => claim.accepted) ||
+        plan.strategies.every((strategy) => strategy === 'MARK_UNRESOLVED')) return null;
+    const reservation = await getReservation(current.reservation_id);
+    if (!reservation || reservation.state !== 'HELD') return null;
+    const needsReadmission = reservation.expiresAt <= authorityNow();
+    // The hold must already have lapsed on a stalled packet before the role witness.
+    if (needsReadmission && (!candidate.stalled_hold || !current.stalled_hold)) return null;
+
+    // A claim that wins after the role read changes the generation. Leave its
+    // owner alone. Preserve the unjudged claims exactly for the original attempt.
+    if (!mayBegin() || !systemCommercialDiscoveryEnabled() ||
+        !(await cancelWork(current.work_id, reason, { onlyNeverLeased: true })).ok) return null;
+    // Retire and readmit atomically. Refusal rolls back the cancellation, and a
+    // verifier that won the claim above never causes a reservation write.
+    if (needsReadmission && !await readmitReservation(current.reservation_id)) {
+      throw new StandingVerificationReadmissionRefused();
+    }
+    await updateFragment(fragment.id, { status: 'BLOCKED', blockedReason: reason, completedAt: queueNow() });
+    if (needsReadmission) {
+      // Hold, ordinary replacement and its progress timestamp become visible
+      // together. Renewal must never see a revived hold on the old idle age.
+      const resumed = await advancePacket(orchestration.id);
+      if (!resumed.enqueued.some((item) => item.workType === 'RESEARCH_FRAGMENT')) {
+        throw new StandingVerificationReadmissionRefused();
+      }
+      await updateOrchestration(orchestration.id, { status: 'RESEARCHING' });
+    }
+    if (deferredCandidate && (!mayBegin() || !systemCommercialDiscoveryEnabled())) {
+      throw new StandingVerificationReadmissionRefused();
+    }
+    return { orchestrationId: current.orchestration_id, advanced: needsReadmission };
+  };
+  const retirement = candidate.stalled_hold
+    ? withReservationAdmission(candidate.grant_id, 'MISSION', retire)
+    : db.transaction(retire);
+  return retirement.catch((error: unknown) => {
+    if (error instanceof StandingVerificationReadmissionRefused) return null;
+    throw error;
+  });
+}
+
+/** The early sweep and its same-cycle startup recheck share retirement and advancement. */
+async function recoverStandingVerification(timing?: StandingVerificationTiming) {
+  const recovered = await retireStandingVerification(timing);
+  if (!recovered) return null;
+  if (!recovered.advanced) await advancePacket(recovered.orchestrationId);
+  return { orchestrationId: recovered.orchestrationId, retired: 1 };
+}
+
+/** Recheck only the stalled verifier selected before the adaptive pool started. */
+export async function revisitStandingVerificationAfterStartup(workId: string, mayBegin: () => boolean) {
+  return await recoverStandingVerification({ expectedWorkId: workId, mayBegin });
+}
+
+class StandingScanSettlementRefused extends Error {}
+
+/** Settle one exhausted standing scan whose last producer can no longer use its expired hold. */
+async function settleStalledStandingScan(mayBegin = () => true): Promise<{ orchestrationId: string; retired: number } | null> {
+  if (!mayBegin() || !systemCommercialDiscoveryEnabled()) return null;
+  const db = getDb();
+  const now = authorityNow();
+  const cutoff = new Date(Date.parse(now) - STALLED_HOLD_HOURS * 3_600_000).toISOString();
+  return await db.transaction(async () => {
+    const candidate = await db.get<{ orchestration_id: string; fragment_id: string; work_id: string; grant_id: string }>(
+      `SELECT o.id AS orchestration_id, f.id AS fragment_id, w.id AS work_id, g.id AS grant_id
+         FROM industry_rounds r
+         JOIN russell_missions m ON m.candidate_id = r.candidate_id AND m.project_id = r.project_id
+         JOIN russell_goals g ON g.id = m.goal_id AND g.project_id = r.project_id
+         JOIN russell_budget_reservations h ON h.id = m.reservation_id AND h.goal_id = g.id
+         JOIN research_orchestrations o ON o.id = m.orchestration_id AND o.project_id = m.project_id AND o.layer_id = m.layer_id
+         JOIN research_fragments f ON f.orchestration_id = o.id AND f.project_id = o.project_id AND f.layer_id = o.layer_id
+         JOIN work_items w ON w.fragment_id = f.id AND w.orchestration_id = o.id AND w.project_id = o.project_id
+         JOIN work_leases l ON l.work_item_id = w.id AND l.lease_generation = w.lease_generation
+        WHERE r.project_id = ? AND r.state = 'OPEN' AND r.purpose = 'SCAN' AND r.cash_mode_id IS NULL
+          AND m.state = 'RUNNING' AND g.state = 'ACTIVE'
+          AND h.kind = 'MISSION' AND h.state = 'HELD' AND h.idempotency_key = m.idempotency_key AND h.expires_at <= ?
+          AND o.status = 'RESEARCHING' AND o.provider = 'WORKER' AND o.updated_at < ? AND o.document_id IS NULL
+          AND o.approval_envelope_id = 'RUSSELL_CASH_DISCOVERY_V1' AND o.approval_envelope_authorized_by = g.created_by_user_id
+          AND f.status = 'QUEUED' AND f.attempt >= f.max_repairs
+          AND w.work_type = 'RESEARCH_FRAGMENT' AND w.state = 'QUEUED' AND w.updated_at < ? AND w.available_at <= ?
+          AND l.outcome = 'RELEASED' AND l.ended_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM work_leases active WHERE active.work_item_id = w.id AND active.ended_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM work_items other WHERE other.orchestration_id = o.id AND other.id <> w.id
+                            AND other.state IN ('QUEUED', 'LEASED'))
+          AND NOT EXISTS (SELECT 1 FROM research_fragments other WHERE other.orchestration_id = o.id AND other.id <> f.id
+                            AND (other.fragment_key <> f.fragment_key OR other.attempt >= f.attempt))
+          AND NOT EXISTS (SELECT 1 FROM research_claims claim WHERE claim.orchestration_id = o.id AND claim.accepted = 1)
+        ORDER BY o.updated_at, o.id LIMIT 1
+        ${db.dialect === 'postgres' ? 'FOR UPDATE OF r, m, g, h, o, f, w SKIP LOCKED' : ''}`,
+      [SYSTEM_COMMERCIAL_PROJECT_ID, now, cutoff, cutoff, queueNow()],
+    );
+    if (!candidate || !mayBegin()) return null;
+    const grant = await getActiveSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID);
+    if (grant?.id !== candidate.grant_id || !mayBegin() || !systemCommercialDiscoveryEnabled()) return null;
+    const packet = await getOrchestration(candidate.orchestration_id);
+    if (!packet) return null;
+
+    const reason = 'This standing scan had an expired mission hold and a producer released without a result. ' +
+      'The producer remained queued past the six-hour stall limit and the fragment has no repairs left. ' +
+      'The scan ended without verified evidence. Nothing was synthesized, and the claims and attempts remain in the record.';
+    // The selected queue row is locked on Postgres and this is a write transaction on SQLite.
+    // Fencing an already released item leaves its previous lease and evidence intact.
+    if (!(await cancelWork(candidate.work_id, reason)).ok) return null;
+    await updateFragment(candidate.fragment_id, { status: 'BLOCKED', blockedReason: reason, completedAt: queueNow() });
+    const settled = await concludeStalledPacket(packet, Date.parse(now), null, reason);
+    if (settled !== 'FAILED' || !mayBegin() || !systemCommercialDiscoveryEnabled()) {
+      throw new StandingScanSettlementRefused();
+    }
+    return { orchestrationId: packet.id, retired: 1 };
+  }).catch((error: unknown) => {
+    if (error instanceof StandingScanSettlementRefused) return null;
+    throw error;
+  });
 }
 
 /**
@@ -3227,6 +3511,8 @@ async function concludeStalledPacket(
  */
 export async function concludeUnworkablePackets(
   limit: number,
+  onPoolNotStarted?: (workId: string) => void,
+  mayBegin?: () => boolean,
 ): Promise<{ orchestrationId: string; retired: number }[]> {
   /*
    * NEEDS_HUMAN is not terminal (it is re-entered every tick), so the terminal
@@ -3320,6 +3606,10 @@ export async function concludeUnworkablePackets(
     await advancePacket(orchestration.id);
     out.push({ orchestrationId: orchestration.id, retired });
   }
+  const strandedStanding = await recoverStandingVerification({ onPoolNotStarted, mayBegin });
+  if (strandedStanding) out.push(strandedStanding);
+  const stalledScan = await settleStalledStandingScan(mayBegin);
+  if (stalledScan) out.push(stalledScan);
   // Same tick, same owner: a live packet with nothing outstanding and no recent
   // movement is advanced too. Not reported as retirement — nothing was retired.
   await advanceIdlePackets(limit);
@@ -3546,7 +3836,7 @@ export async function resumePulledPackets(): Promise<number> {
   for (const orchestration of await listPendingOrchestrations()) {
     // Only packets that are actually worker-driven. A push-model orchestration
     // has no work items and enqueueing some would start it a second way.
-    const isPulled = (await listWorkItemsForOrchestration(orchestration.id)).length > 0;
+    const isPulled = await hasWorkItemsForOrchestration(orchestration.id);
     if (!isPulled) continue;
 
     /**

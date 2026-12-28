@@ -45,6 +45,7 @@ import {
   updateOrchestration,
 } from '../../repos/research.ts';
 import { recordEvent } from '../../repos/events.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { bundleFragments } from './bundling.ts';
 import { planDependencies } from './splitting.ts';
 import { PRIORITY_TIERS, executionOrder, tierOf } from './quota.ts';
@@ -290,7 +291,7 @@ export async function applyReviewDecisions(
   decisions: ReviewDecisions,
 ): Promise<ReviewDecisionOutcome> {
   const orchestration = await getOrchestration(orchestrationId);
-  if (!orchestration) throw new Error(`Unknown research run ${orchestrationId}`);
+  if (!orchestration || orchestration.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error(`Unknown research run ${orchestrationId}`);
   const applied: string[] = [];
   const contract = await contractFor(orchestrationId);
 

@@ -26,6 +26,7 @@ import type {
   WorkerScope,
 } from '../domain/types.ts';
 import { WORK_FAILURE_CATEGORIES, WORK_ITEM_STATES } from '../domain/types.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { currentContext, currentPrincipal } from '../services/identity/context.ts';
 import { auditAdmission, lineageForWorker } from '../services/research/auditAdmission.ts';
 import { allAdmissions, workloadAdmission } from '../services/bins/routing.ts';
@@ -221,6 +222,9 @@ workRouter.post(
   '/projects/:projectId/work',
   handler(async (req) => {
     const project = await requireProject(pathId(req, 'projectId'));
+    if (project.id === SYSTEM_COMMERCIAL_PROJECT_ID) {
+      throw badRequest('System commercial discovery work is scheduled by Brain.');
+    }
     const body = bodyOf(req);
     const type = requiredString(body['workType'], 'workType');
 

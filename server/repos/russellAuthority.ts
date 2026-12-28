@@ -141,8 +141,8 @@ export async function createGoal(input: {
   workPolicy?: WorkPolicy;
   startsAt?: string;
   expiresAt?: string | null;
-}): Promise<RussellGoal> {
-  const id = newId('rgl');
+}, fixedId?: string): Promise<RussellGoal> {
+  const id = fixedId ?? newId('rgl');
   const at = authorityNow();
   const prohibitions = [...new Set([...ALWAYS_PROHIBITED, ...(input.prohibitions ?? [])])];
   await getDb().run(
@@ -268,6 +268,41 @@ export async function liveGoalNamed(projectId: string, name: string): Promise<Ru
 export async function getGoal(id: string): Promise<RussellGoal | null> {
   const rows = await getDb().all<RussellGoalRow>('SELECT * FROM russell_goals WHERE id = ?', [id]);
   return rows[0] ? mapGoal(rows[0]) : null;
+}
+
+const DISABLED_STANDING_ATTRIBUTION_SQL =
+  `SELECT u.id FROM users u WHERE u.id = ? AND u.kind = 'SYSTEM' AND u.disabled_at IS NOT NULL
+     AND u.is_brain_admin = 0 AND u.email IS NULL AND u.password_verifier IS NULL AND u.pin_verifier IS NULL
+     AND u.created_by_type = 'SYSTEM' AND u.created_by_id = ?
+     AND NOT EXISTS (SELECT 1 FROM user_passkeys p WHERE p.user_id = u.id)
+     AND NOT EXISTS (SELECT 1 FROM project_memberships m WHERE m.principal_type = 'HUMAN' AND m.principal_id = u.id AND m.revoked_at IS NULL)`;
+
+export async function hasDisabledStandingAttribution(actorId: string, policy: string): Promise<boolean> {
+  return (await getDb().get<{ id: string }>(DISABLED_STANDING_ATTRIBUTION_SQL, [actorId, policy])) != null;
+}
+
+/** Read a dedicated standing grant and its recorded provenance from the same fresh database statement. */
+export async function readDedicatedStandingGrant(input: {
+  grantId: string; projectId: string; projectSlug: string; actorId: string; policy: string;
+}): Promise<{ grant: RussellGoal; ownerEvents: Record<string, unknown>[] } | null> {
+  const rows = await getDb().all<RussellGoalRow & { owner_event_payload: string }>(
+    `SELECT g.*, e.payload AS owner_event_payload
+       FROM russell_goals g
+       JOIN projects p ON p.id = g.project_id
+       JOIN project_events e ON e.entity_type = 'RUSSELL_GOAL' AND e.entity_id = g.id
+        AND e.project_id = p.id AND e.event_type = 'RUSSELL_AUTHORITY_GRANTED'
+      WHERE g.id = ? AND p.id = ? AND p.slug = ? AND p.purpose = 'PROJECT'
+        AND p.status = 'ACTIVE' AND p.north_star IS NULL
+        AND NOT EXISTS (SELECT 1 FROM cash_modes c WHERE c.project_id = p.id)
+        AND EXISTS (${DISABLED_STANDING_ATTRIBUTION_SQL})`,
+    [input.grantId, input.projectId, input.projectSlug, input.actorId, input.policy],
+  );
+  const first = rows[0];
+  if (!first) return null;
+  return {
+    grant: mapGoal(first),
+    ownerEvents: rows.map((row) => parseJson<Record<string, unknown>>(row.owner_event_payload, {}) ?? {}),
+  };
 }
 
 /**
@@ -524,9 +559,18 @@ export async function reserve(input: {
    * never interleaves, so its suite could not see it. Under the lock the second
    * caller counts only after the first has committed.
    */
+  return withReservationAdmission(goal.id, input.kind, () => reserveLocked(goal, input, now));
+}
+
+/** Serialize admissions for the same grant and kind, before taking row locks. */
+export async function withReservationAdmission<T>(
+  goalId: string,
+  kind: ReservationKind,
+  admit: () => Promise<T>,
+): Promise<T> {
   return getDb().transaction(async () => {
-    await lockReservations(goal.id, input.kind);
-    return reserveLocked(goal, input, now);
+    await lockReservations(goalId, kind);
+    return admit();
   });
 }
 
@@ -1078,14 +1122,26 @@ export async function readmitReservationOutcome(
   reservationId: string,
   ttlMinutes = 120,
 ): Promise<'ADMITTED' | 'ALREADY' | 'REFUSED'> {
-  const rows = await getDb().all<RussellReservationRow>(
-    'SELECT * FROM russell_budget_reservations WHERE id = ?',
-    [reservationId],
-  );
-  const row = rows[0];
-  if (!row || row.state !== 'HELD') return 'REFUSED';
-  const now = authorityNow();
-  if (row.expires_at > now) return 'ALREADY';
+  const db = getDb();
+  const sql = 'SELECT * FROM russell_budget_reservations WHERE id = ?';
+  const original = await db.get<RussellReservationRow>(sql, [reservationId]);
+  if (!original || original.state !== 'HELD') return 'REFUSED';
+  if (original.expires_at > authorityNow()) return 'ALREADY';
+  return withReservationAdmission(original.goal_id, original.kind as ReservationKind, async () => {
+    const row = await db.get<RussellReservationRow>(sql, [reservationId]);
+    if (!row || row.state !== 'HELD') return 'REFUSED';
+    const now = authorityNow();
+    if (row.expires_at > now) return 'ALREADY';
+    return readmitLocked(row, ttlMinutes, now);
+  });
+}
+
+async function readmitLocked(
+  row: RussellReservationRow,
+  ttlMinutes: number,
+  now: string,
+): Promise<'ADMITTED' | 'ALREADY' | 'REFUSED'> {
+  const reservationId = row.id;
   const goal = await getGoal(row.goal_id);
   if (!goal) return 'REFUSED';
   const limit = ceilingsFor(goal, row.kind as ReservationKind).active;

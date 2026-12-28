@@ -12,6 +12,31 @@ session gets two hours from the rejection (the verdict, not the claim) to correc
 session takes the assignment over, holding a six-hour lease that only one session can hold. When that lease lapses,
 another session may take it.
 
+On a carrier launched with `ENGINEERING_TRIAL_CHECKPOINTS=1`, the finish hook can checkpoint the active
+ledger's owner words, requirement IDs and branch revision on its continuation record. The same
+compare-and-set write renews its lease. If the lease expires before any terminal claim, the scheduled carrier can
+take the same assignment and rebuild the ledger from that checkpoint. A newer checkpoint whose owner words or
+requirements differ from an older claim remains unfinished; an unchanged heartbeat does not reopen accepted work.
+The takeover compares the exact selected continuation record and identifies the selected checkpoint version.
+An admitted terminal claim, its readings, and its continuation receipt land in one records-tree commit;
+a competing takeover or changed lease is re-evaluated on every fast-forward retry. An unknown or failed renewal
+refuses side-effecting tools while permitting narrowly allowlisted read-only reconciliation. The next successful
+renewal permits work again. These hooks are controls for cooperative carriers, not a trust boundary against a
+session with unrestricted repository credentials.
+
+**Destination authorization:** the V5 records branch is public. Raw checkpoint words and any terminal claims on a
+checkpointed assignment additionally require `ENGINEERING_TRIAL_PUBLIC_SAFE_ASSIGNMENT=1` and
+`ENGINEERING_TRIAL_PUBLIC_OWNER_SHA256` on the authorized carrier. The digest is SHA-256 of the UTF-8
+JSON serialization of the array of exact approved owner message texts, in recorded order. A later owner instruction
+changes the digest and is refused until its disclosure is independently authorized. Set these values only when the
+actual owner text and associated claim evidence are approved for public disclosure; the values are not themselves
+owner consent. An isolated `ENGINEERING_TRIAL_STORE` directory is a test store, not a
+shared atomic carrier. A public progress index may point to approved public requirements, but does not authorize
+republishing a private prompt or substitute for the original assignment in independent judgment. If the owner's
+authority is private, leave the raw checkpoint pilot disabled until an explicitly approved public-safe authority
+contract or an authorized private shared CAS destination is available. A checkpoint never enters the judge queue.
+Unpushed work remains local; a resumed carrier must inspect existing branch and forge evidence before repeating it.
+
 The rejection reaches the session that made the claim by itself (`.claude/hooks/finish-job.mjs`, "the correction
 loop"): on its next prompt, tool call or check, the ledger reads the verdict on its own newest claim from the records,
 reopens (even a DONE ledger), re-arms the stop with the judge's findings, and holds each named requirement open until
@@ -22,6 +47,18 @@ claim on it: `due` routes those as `PARTY_TO_THE_ASSIGNMENT`.
 
 The assignment stays unfinished until a claim made by any session working on it is accepted. Each continuing
 session's own claims are recorded and judged the same way, so a takeover does not end the loop.
+
+A supervisor can run `npm run trial -- status [origin]` to read the newest claim, verdict, and
+adjudication without printing owner messages or findings. The view keeps a recorded legitimate
+block outstanding and keeps changed checkpoint requirements open despite older acceptance. It
+links a continuation claim only when the recorded lease covers the claim time.
+`RECORDED_ACCEPTANCE` means the latest claim has ACCEPT and a later eligible MET label from
+separate session identifiers in the trial records. Supervisors still require authenticated
+operational evidence before closing an assignment.
+
+The existing write-once label command can record a label before a verdict exists. The status
+view reports such an ordering as unresolved when the verdict arrives and does not rewrite the
+label. The view leaves carrier lease intake, trial evaluation, and approval rules unchanged.
 
 ## Each run, in order
 

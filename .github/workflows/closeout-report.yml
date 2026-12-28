@@ -38,17 +38,21 @@
 # It is read-only in the script as well as here: `cash-report.ts`,
 # `admin.ts people list` and `fleet.ts show` open the database, print and
 # close. No deploy, no restart, no migration, no write.
+# A correlated run is discoverable while queued or running. The runner checks
+# its key against the packet and intended revision before touching production.
+# This identifies submissions; it does not make the dispatch API idempotent.
 name: Closeout report
+run-name: ${{ inputs.observation_key != '' && format('Closeout report [{0}]', inputs.observation_key) || 'Closeout report' }}
 
 on:
   workflow_dispatch:
     inputs:
       what:
-        description: 'cash | people | fleet | refinement | product | candidate | packet | routing | projects | campaigns | campaign | bins | methods'
+        description: 'cash | people | fleet | refinement | product | candidate | packet | routing | projects | campaigns | campaign | bins | methods | standing-yield'
         required: true
         default: cash
       project:
-        description: 'Optional project id (prj_...), for cash and refinement'
+        description: 'Optional project id (prj_...), for cash/refinement, or exact reserved project for standing-yield'
         required: false
         default: ''
       ref:
@@ -57,6 +61,14 @@ on:
         default: ''
       campaign:
         description: 'Optional campaign id (fcp_...), for campaign and bins'
+        required: false
+        default: ''
+      expected_revision:
+        description: 'Exact deployed SHA for correlated packet or standing-yield observation'
+        required: false
+        default: ''
+      observation_key:
+        description: 'SHA-256 correlation key for this revision and packet/reserved-project read, paired with expected_revision'
         required: false
         default: ''
 
@@ -93,6 +105,8 @@ jobs:
           IN_PROJECT: ${{ inputs.project }}
           IN_REF: ${{ inputs.ref }}
           IN_WHAT: ${{ inputs.what }}
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+          OBSERVATION_KEY: ${{ inputs.observation_key }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           # Inputs arrive through env and are refused unless plain, never pasted into the script (owner 2026-12-04).
@@ -122,6 +136,29 @@ jobs:
                 ;;
             esac
           done
+
+          # Standing-yield is *always* correlated. It cannot run from a
+          # feature ref, with a different project or an absent/stale key.
+          # This uses the existing read-only CLI; never dispatches a producer.
+          if [ "$IN_WHAT" = standing-yield ] || [ -n "$EXPECTED_REVISION" ] || [ -n "$OBSERVATION_KEY" ]; then
+            if [[ "$GITHUB_REF" != refs/heads/production ||
+                  ! "$EXPECTED_REVISION" =~ ^[0-9a-f]{40}$ || ! "$OBSERVATION_KEY" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Correlated closeout requires the production workflow, an exact revision and its observation key."
+              exit 1
+            fi
+            if [[ "$IN_WHAT" = packet && -z "$project" && -z "$campaign" && "$ref" =~ ^orc_[A-Za-z0-9_-]+$ ]]; then
+              expected_key=$(printf 'closeout-packet-v1\n%s\n%s\n' "$EXPECTED_REVISION" "$ref" | sha256sum | cut -d' ' -f1)
+            elif [[ "$IN_WHAT" = standing-yield && "$project" = prj_10cb43246ad64cc1acaf && -z "$ref" && -z "$campaign" ]]; then
+              expected_key=$(printf 'closeout-standing-yield-v1\n%s\n%s\n' "$EXPECTED_REVISION" "$project" | sha256sum | cut -d' ' -f1)
+            else
+              echo "::error::Correlated closeout needs an exact packet or the reserved standing-yield project and no unrelated inputs."
+              exit 1
+            fi
+            if [ "$OBSERVATION_KEY" != "$expected_key" ]; then
+              echo "::error::Observation key does not match this revision and read scope."
+              exit 1
+            fi
+          fi
 
           # The allowlist is the control. The input's description is a label,
           # and a label is not a guard: a command composed from free text would
@@ -195,6 +232,12 @@ jobs:
             # `remote-tick` change rows a deploy could be racing, and they
             # belong behind the group that waits for one.
             # ----------------------------------------------------------------
+            standing-yield)
+              # Bounded, current standing round and launch eligibility only.
+              # The exact project is already enforced by the correlated gate.
+              cmd="sh /app/scripts/goals.sh inventory standing-yield --project $project"
+              marker='^GOALS: OK$'
+              ;;
             routing)
               cmd="sh /app/scripts/admin.sh routing show"
               marker='^ADMIN: OK'
@@ -252,11 +295,127 @@ jobs:
           # died in `initDatabase` on the default ten-second connect wait while
           # the running Brain held its own clients; the remedy is waiting, not
           # more clients (config.ts `readConnectTimeoutMs`).
+          # Enforce the revision inside the same SSH command as the packet read.
+          # A second SSH call could reach a different machine during a release.
+          gate=''
+          if [ -n "$EXPECTED_REVISION" ]; then
+            gate="test \"\$BRAIN_REVISION\" = $EXPECTED_REVISION && "
+          fi
+          # Packet rows can contain text originating outside Brain. Keep it data
+          # even if it spells a GitHub workflow command.
+          command_token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$command_token"
           set +e
-          flyctl ssh console --app "$app" \
-            -C "sh -c 'BRAIN_DATABASE_POOL_SIZE=1 BRAIN_DATABASE_CONNECT_TIMEOUT_MS=60000 $cmd'" 2>&1 | tee closeout-report.txt
+          ssh=(flyctl ssh console --app "$app")
+          # The standing-yield child itself has a memory guard and a
+          # two-minute query bound; also bound the runner's SSH transport.
+          if [ "$IN_WHAT" = standing-yield ]; then
+            ssh=(timeout -k 10s 240s "${ssh[@]}")
+          fi
+          "${ssh[@]}" -C "sh -c '${gate}BRAIN_DATABASE_POOL_SIZE=1 BRAIN_DATABASE_CONNECT_TIMEOUT_MS=60000 $cmd'" \
+            2>&1 | tee closeout-report.txt
+          ssh_status=${PIPESTATUS[0]}
           set -e
-          grep -q "$marker" closeout-report.txt
+          echo "::$command_token::"
+          if [ "$IN_WHAT" = standing-yield ]; then
+            # A CLI can return GOALS: OK with a failed individual subread.
+            # Accept only a complete, exact-revision, reserved-project shape.
+            # A literal null SCAN/BOOTSTRAP is a successful empty observation.
+            if [ "$ssh_status" != 0 ] || ! python3 - "$EXPECTED_REVISION" "$project" <<'PY'
+          import json, sys
+          rev, project = sys.argv[1:]
+          try:
+              lines = open('closeout-report.txt', encoding='utf-8').read().splitlines()
+              def one(prefix):
+                  matches = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+                  if len(matches) != 1:
+                      raise ValueError('missing or duplicate ' + prefix)
+                  return matches[0]
+              def unique(pairs):
+                  value = dict(pairs)
+                  if len(value) != len(pairs):
+                      raise ValueError('duplicate JSON key')
+                  return value
+              def row(prefix):
+                  return json.loads(one(prefix), object_pairs_hook=unique)
+              if one('SERVING_REVISION ') != rev or one('GB2 serving revision ') != rev or one('GOALS: ') != 'OK':
+                  raise ValueError('wrong revision or verdict')
+              launch, scan, bootstrap = row('GB2_LAUNCH '), row('GB2_SCAN '), row('GB2_BOOTSTRAP ')
+              if not isinstance(launch, dict) or launch.get('projectId') != project or type(launch.get('eligible')) is not bool:
+                  raise ValueError('invalid launch reading')
+              if 'slots' not in launch or 'candidateId' not in launch or (launch['candidateId'] is not None and not isinstance(launch['candidateId'], str)):
+                  raise ValueError('missing launch fields')
+              slots = launch['slots']
+              if slots is not None and (not isinstance(slots, dict) or 'error' in slots or
+                    not isinstance(slots.get('goalId'), str) or type(slots.get('cap')) is not int or
+                    type(slots.get('live')) is not int or slots['cap'] < 0 or slots['live'] < 0):
+                  raise ValueError('incomplete slot reading')
+              for value, purpose in ((scan, 'SCAN'), (bootstrap, 'BOOTSTRAP')):
+                  if value is None:
+                      continue
+                  if not isinstance(value, dict) or 'error' in value or not isinstance(value.get('round'), dict) or value['round'].get('purpose') != purpose:
+                      raise ValueError('invalid ' + purpose + ' reading')
+                  round_row = value['round']
+                  if (not all(isinstance(round_row.get(field), str) and round_row[field]
+                              for field in ('id', 'state', 'openedAt')) or
+                          (purpose == 'SCAN' and (
+                              not all(isinstance(round_row.get(field), str) and round_row[field]
+                                      for field in ('nodeId', 'bucketId')) or
+                              type(round_row.get('number')) is not int or round_row['number'] < 1)) or
+                          'candidate' not in value or 'mission' not in value):
+                      raise ValueError('missing round lineage')
+                  candidate, mission = value['candidate'], value['mission']
+                  if candidate is not None and (
+                      not isinstance(candidate, dict) or
+                      not all(isinstance(candidate.get(field), str) and candidate[field] for field in ('id', 'state')) or
+                      type(candidate.get('missionSpecPresent')) is not bool
+                  ):
+                      raise ValueError('incomplete ' + purpose + ' candidate')
+                  if mission is not None:
+                      if (candidate is None or not isinstance(mission, dict) or
+                              not all(isinstance(mission.get(field), str) and mission[field] for field in ('id', 'state')) or
+                              'orchestrationId' not in mission or 'packet' not in mission):
+                          raise ValueError('incomplete ' + purpose + ' mission')
+                      orchestration, packet = mission['orchestrationId'], mission['packet']
+                      if orchestration is None:
+                          if packet is not None:
+                              raise ValueError('packet without orchestration')
+                      elif (not isinstance(orchestration, str) or not orchestration or
+                            not isinstance(packet, dict) or not isinstance(packet.get('state'), str) or not packet['state']):
+                          raise ValueError('incomplete orchestration packet')
+                  if purpose == 'SCAN' and (type(value.get('eligible')) is not bool or
+                                            (value['eligible'] and candidate is None)):
+                      raise ValueError('incomplete SCAN eligibility reading')
+              if launch['eligible'] and not launch['candidateId']:
+                  raise ValueError('missing eligible bootstrap candidate')
+              bootstrap_candidate = bootstrap.get('candidate') if bootstrap is not None else None
+              if launch['candidateId'] != (bootstrap_candidate['id'] if bootstrap_candidate is not None else None):
+                  raise ValueError('mismatched bootstrap candidate')
+          except (ValueError, KeyError, TypeError, OSError, UnicodeError):
+              sys.exit(1)
+          PY
+            then
+              echo "::error::Standing-yield observation did not return complete data from the requested serving revision."
+              exit 1
+            fi
+            receipt="CLOSEOUT-STANDING-OBSERVATION: OK key=$OBSERVATION_KEY revision=$EXPECTED_REVISION project=$project run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            echo "$receipt" | tee -a closeout-report.txt
+            echo "::notice title=closeout standing observation::$receipt"
+          elif [ -n "$EXPECTED_REVISION" ]; then
+            if [ "$ssh_status" != 0 ] ||
+               [ "$(grep -c '^SERVING_REVISION ' closeout-report.txt)" != 1 ] ||
+               ! grep -Fxq "SERVING_REVISION $EXPECTED_REVISION" closeout-report.txt ||
+               [ "$(grep -c '^PACKET-REPORT:' closeout-report.txt)" != 1 ] ||
+               ! grep -Eq '^PACKET-REPORT: OK status=[A-Z_]+ claimable=[0-9]+ synth=[0-9]+ audits=[0-9]+ bytes=[0-9]+$' closeout-report.txt; then
+              echo "::error::Packet report did not attest to the requested serving revision."
+              exit 1
+            fi
+            receipt="CLOSEOUT-OBSERVATION: OK key=$OBSERVATION_KEY revision=$EXPECTED_REVISION packet=$ref run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+            echo "$receipt" | tee -a closeout-report.txt
+            echo "::notice title=closeout observation::$receipt"
+          else
+            grep -q "$marker" closeout-report.txt
+          fi
 
       # Annotations are readable through the checks API where the log and the
       # artifact are not (their blob host is outside some readers' allowlist),

@@ -181,7 +181,13 @@ describe('the Postgres half of the developer gate runs on the pull request, not 
   it('runs only the database-reaching impacted selection, never the suite', () => {
     expect(code).toContain('node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"');
     expect(code).toContain('fetch-depth: 0');
-    expect(code).not.toMatch(/\bvitest\b|\bnpm (run )?test\b|--shard|--transitive/);
+    const focusedReviewerStep = [
+      '      - name: Verify changes to the independent reviewer',
+      "        if: needs.selection.outputs.reviewer_changed == 'true' && (matrix.partition == '1/1' || matrix.partition == '1/8')",
+      '        run: npm test -- tests/mergeJudge.test.ts',
+    ].join('\n');
+    expect(code).toContain(focusedReviewerStep);
+    expect(code.replace(focusedReviewerStep, '')).not.toMatch(/\bvitest\b|\bnpm (run )?test\b|--shard|--transitive/);
     expect(code).not.toMatch(/secrets\./);
   });
 

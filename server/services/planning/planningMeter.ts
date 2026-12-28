@@ -4,11 +4,15 @@
  * by the pure `domain/planningCycle.ts`. Reads only, except `recordPlanningForecast`, which appends one
  * PLANNING_FORECAST event when the forecast changed, so later finishes can measure the estimate's bias.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { getDb } from '../../db/database.ts';
-import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
+import type { InfraFailureKind } from '../../db/infra.ts';
+import { getProjectObjectiveReading, latestObjectiveReading } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import type { DurationSample } from '../../domain/deadlinePlan.ts';
 import { digestOf } from '../../domain/sessionPlanning.ts';
+import type { JudgedStrategy, ObjectiveSelectionReceipt } from '../goals/objectivePlan.ts';
 import {
   ACTION_WORK,
   planningMeter,
@@ -30,6 +34,136 @@ const KIND_TYPES: Record<string, string[]> = {
   RESEARCH: ['RESEARCH_FRAGMENT'],
 };
 export const PLANNING_FORECAST_EVENT = 'PLANNING_FORECAST';
+
+export type TargetedPlanningPhase =
+  | 'LOAD_TARGETS' | 'SWEEP_JUDGES' | 'LOAD_STARTERS' | 'CONTINUE_STARTER'
+  | 'CONTINUE_TARGET' | 'CHECK_OUTCOME' | 'CHECK_READ_DUE' | 'READ_PLAN'
+  | 'PUBLISH_PLAN' | 'WIDEN_SEARCH' | 'REFRESH_INPUTS';
+
+interface TargetedPlanningProgress {
+  phase: TargetedPlanningPhase;
+  startedAt: string;
+  goalId: string | null;
+}
+
+interface PlanningCheckpoint {
+  at: string;
+  decision: 'BOOT_GRACE' | 'THROTTLED' | 'BUSY' | 'BLOCKED' | 'STARTED';
+}
+
+/** The first ordinary planning admission in this process, measured at its scheduler boundaries. */
+interface ObjectiveStartupAdmission {
+  timerStartedAt: string | null;
+  bootGraceEndsAt: string;
+  firstTickEnteredAt: string;
+  tickEnteredAt: string;
+  generation: number;
+  claimRecordedAt: string | null;
+  claimReturnedAt: string;
+  previousCompletedTickAt: string | null;
+  previousPlannerCheck: PlanningCheckpoint | null;
+  goals: { checkedAt: string; guardReturnedAt: string; completedWithinGuard: boolean } | null;
+  gateCheckedAt: string;
+  admittedAt: string;
+}
+
+interface OrdinaryPlanningTurn {
+  firstLane: 'OBJECTIVE' | 'TARGETED';
+  maxReads: number | null;
+  objective: 'PENDING' | 'ATTEMPTED' | 'CAPPED_TARGETED' | 'PRIOR_RELIEF' | 'GUARD_ENDED' | 'TARGETED_THROW';
+  targetedFailureIsInfra?: boolean;
+}
+
+interface PlanningPassReceipt {
+  startedAt: string;
+  workSettledAt: string | null;
+  guardEndedAt: string | null;
+  guardEndedWithWorkInFlight: boolean | null;
+  objectiveRelief?: { startedAt: string; settledAt: string | null };
+  ordinaryTurn?: OrdinaryPlanningTurn;
+}
+
+/** Latest process-local planner activity, carried by the existing liveness record. */
+export const goalPlanningRuntime: {
+  readonly russell: ReturnType<typeof russellTickReading>;
+  checkpoint: PlanningCheckpoint | null;
+  startupAdmission?: ObjectiveStartupAdmission;
+  pass: PlanningPassReceipt | null;
+  previousPass?: Readonly<PlanningPassReceipt>;
+  lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
+  /** A selected objective whose read is still in flight, separate from the last terminal result. */
+  activeObjective?: { goalId: string; turn: NonNullable<ObjectiveSelectionReceipt['selectedTurn']>; startedAt: string };
+  lastObjective: {
+    failureKind?: InfraFailureKind | 'UNKNOWN';
+    at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;
+    verdict: string | null; skipped: string | null;
+    selection?: ObjectiveSelectionReceipt;
+  } | null;
+} = {
+  get russell() { return russellTickReading(); },
+  checkpoint: null, pass: null, lane: null, lastObjective: null,
+};
+
+interface AwaitedRussellPass {
+  name: string;
+  startedAt: string;
+  startedMs: number;
+  phase?: string;
+  parent: AwaitedRussellPass | undefined;
+}
+
+let russellTick: { report: object; generation: number; current?: AwaitedRussellPass } | undefined;
+const awaitedRussellPass = new AsyncLocalStorage<AwaitedRussellPass>();
+
+/** Only the current claimed tick owns the process liveness label. */
+export function observeRussellTick(report: object, generation: number): () => void {
+  const tick = { report, generation };
+  russellTick = tick;
+  return () => {
+    if (russellTick === tick) russellTick = undefined;
+  };
+}
+
+/** Follow the caller's awaited guard, not any work it leaves behind after a timeout. */
+export async function observeRussellPass<T>(report: object, name: string, run: () => Promise<T>): Promise<T> {
+  const tick = russellTick;
+  const parent = awaitedRussellPass.getStore();
+  if (!tick || tick.report !== report || parent !== tick.current) return run();
+
+  const pass = { name, startedAt: new Date().toISOString(), startedMs: performance.now(), parent };
+  tick.current = pass;
+  try {
+    return await awaitedRussellPass.run(pass, run);
+  } finally {
+    // An outer guard can time out while it still awaits a nested pass.
+    // Remove that whole branch without touching a newer top-level guard.
+    for (let current: AwaitedRussellPass | undefined = tick.current; current; current = current.parent) {
+      if (current === pass) {
+        tick.current = parent;
+        break;
+      }
+    }
+  }
+}
+
+/** Late work from a settled guard cannot relabel a different active pass. */
+export function observeRussellPhase(phase: string): void {
+  const pass = awaitedRussellPass.getStore();
+  if (pass && russellTick?.current === pass) pass.phase = phase;
+}
+
+export function russellTickReading() {
+  if (!russellTick) return null;
+  const { generation, current } = russellTick;
+  return {
+    generation,
+    awaiting: current ? {
+      pass: current.name, startedAt: current.startedAt,
+      ...(current.phase === undefined ? {} : { phase: current.phase }),
+      elapsedMs: Math.round(performance.now() - current.startedMs),
+    } : null,
+  };
+}
 
 const n = (x: unknown) => Number(x ?? 0) || 0;
 const parse = (p: unknown): Record<string, unknown> => (typeof p === 'string' ? (JSON.parse(p || '{}') as Record<string, unknown>) : ((p ?? {}) as Record<string, unknown>));
@@ -101,8 +235,8 @@ export async function leaseHistory(items: readonly Pick<MeterItem, 'id'>[], now:
 export async function planningDurationSamples(now: Date): Promise<{ samples: DurationSample[]; queueSamples: { kind: string; minutes: number }[] }> {
   const from = new Date(now.getTime() - 30 * DAY).toISOString();
   const types = Object.values(KIND_TYPES).flat();
-  const rows = await getDb().all<{ work_type: string; state: string; created_at: string; leased_at: string | null; completed_at: string | null; attempt_count: number | string }>(
-    `SELECT work_type, state, created_at, leased_at, completed_at, attempt_count FROM work_items
+  const rows = await getDb().all<{ work_type: string; state: string; created_at: string; leased_at: string | null; completed_at: string | null; attempt_count: number | string; lease_generation: number | string }>(
+    `SELECT work_type, state, created_at, leased_at, completed_at, attempt_count, lease_generation FROM work_items
       WHERE work_type IN (${types.map(() => '?').join(',')}) AND state IN ('SUCCEEDED', 'FAILED') AND completed_at >= ? AND leased_at IS NOT NULL
       ORDER BY completed_at DESC LIMIT 2000`,
     [...types, from],
@@ -111,8 +245,10 @@ export async function planningDurationSamples(now: Date): Promise<{ samples: Dur
   const samples: DurationSample[] = rows
     .filter((r) => r.completed_at && r.leased_at)
     .map((r) => ({ kind: kindOf(r.work_type), minutes: Math.max(0, (Date.parse(r.completed_at!) - Date.parse(r.leased_at!)) / 60_000), failed: r.state === 'FAILED' || n(r.attempt_count) > 1, source: `work_items ${r.work_type} (last lease)` }));
+  // A handback refunds attempt_count but never lease_generation. Only the
+  // first generation's leased_at is the first claim of a completed item.
   const queueSamples = rows
-    .filter((r) => r.leased_at && n(r.attempt_count) <= 1)
+    .filter((r) => r.leased_at && n(r.attempt_count) <= 1 && n(r.lease_generation) === 1)
     .map((r) => ({ kind: kindOf(r.work_type), minutes: Math.max(0, (Date.parse(r.leased_at!) - Date.parse(r.created_at)) / 60_000) }));
   return { samples, queueSamples };
 }
@@ -259,6 +395,58 @@ export async function gpuReading(now: Date = new Date()): Promise<MeterInput['gp
     jobsPerRunningHour: status.work.jobsPerRunningHour24h,
     concurrencyTarget: status.work.slotTarget,
     source: `gpuStatus (read ${status.readAt})`,
+  };
+}
+
+const OBJECTIVE_RECEIPT_INLINE_BYTES = 8 * 1024;
+const OBJECTIVE_RECEIPT_PAGE_BYTES = 12 * 1024;
+
+/** An exact checked receipt for the project-authorized report tool. Citation refs are not source snapshots. */
+export async function readCheckedObjectiveReceipt(projectId: string, goalId: string, readingId: string, byteOffset: number) {
+  const reading = await getProjectObjectiveReading(projectId, goalId, readingId);
+  if (!reading) return null;
+  const critique = Array.isArray(reading.critique) && reading.critique.length ? reading.critique : null;
+  const strategies = Array.isArray(reading.strategies) ? reading.strategies as (Partial<JudgedStrategy> | null)[] : [];
+  const chosen = critique && reading.chosenStrategy && reading.verdict !== 'DEGRADED'
+    ? strategies.find((row) => row?.status === 'SURVIVED' && row.strategy?.key === reading.chosenStrategy)
+    : undefined;
+  const { interpretation } = reading;
+  const hasInterpretation = interpretation && typeof interpretation === 'object' &&
+    !Array.isArray(interpretation) && Object.keys(interpretation).length > 0;
+  const receipt = {
+    goalId,
+    readingId: reading.id,
+    readAt: reading.createdAt,
+    verdict: reading.verdict,
+    inputsDigest: reading.inputsDigest,
+    schedulerTurn: reading.decision.schedulerTurn ?? null,
+    provenance: reading.decision.provenance ?? null,
+    interpretation: hasInterpretation ? interpretation : null,
+    chosenStrategy: reading.chosenStrategy,
+    checkedStatus: chosen ? 'SELECTED' : 'UNAVAILABLE',
+    checked: chosen?.strategy ? {
+      strategy: chosen.strategy,
+      status: chosen.status,
+      round: null,
+      findings: chosen.findings ?? null,
+      refuted: chosen.refuted ?? null,
+      rejectedBecause: chosen.rejectedBecause ?? null,
+      deliverableReview: chosen.deliverableReview ?? null,
+    } : null,
+    critique,
+  };
+  const bytes = Buffer.from(JSON.stringify(receipt), 'utf8');
+  if (byteOffset >= bytes.length) return { outOfRange: true } as const;
+  const end = Math.min(byteOffset + OBJECTIVE_RECEIPT_PAGE_BYTES, bytes.length);
+  const inline = byteOffset === 0 && bytes.length <= OBJECTIVE_RECEIPT_INLINE_BYTES;
+  return {
+    goalId,
+    readingId: reading.id,
+    byteOffset,
+    nextByteOffset: end < bytes.length ? end : null,
+    totalBytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    ...(inline ? { encoding: 'json', data: receipt } : { encoding: 'base64-utf8-json', data: bytes.subarray(byteOffset, end).toString('base64') }),
   };
 }
 

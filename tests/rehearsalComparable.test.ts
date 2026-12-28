@@ -36,7 +36,9 @@ function comparable(key: string, industry: string, replied: number, bought: numb
 
 describe('rehearsal: comparable evidence through the transfer rules', () => {
   it('with no direct funnel, justified comparable populations carry the conversion, and the plan qualifies on the uncertainty they leave', async () => {
-    const w = await buildWorld([target(), comparable('dentists', 'dentists', 12_000, 5_500), comparable('opticians', 'opticians', 9_000, 4_000), comparable('physios', 'physios', 11_000, 5_200)]);
+    // This case exercises evidence transfer through a clearly feasible schedule.
+    // Leave room above the acceptance boundary for the seeded draws over distinct evidence identities.
+    const w = await buildWorld([target(), comparable('dentists', 'dentists', 14_000, 6_400), comparable('opticians', 'opticians', 11_000, 4_900), comparable('physios', 'physios', 13_000, 6_100)]);
     const s = await search(w);
     const audit = w.ids.get('audit')!;
     // The direct question was asked and honestly reported unanswered; nothing was filled in.

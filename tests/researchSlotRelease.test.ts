@@ -14,7 +14,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { listLayers } from '../server/repos/layers.ts';
-import { createUser } from '../server/repos/identity.ts';
+import { createUser, createWorker } from '../server/repos/identity.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { discoveryAuthority } from '../server/services/cash/discoveryAuthority.ts';
@@ -87,7 +87,7 @@ async function liveHolds(goalId: string): Promise<number> {
   return Number(row?.n ?? 0);
 }
 
-async function runningMission(): Promise<{ missionId: string; goalId: string; orchestrationId: string; reservationId: string }> {
+async function runningMission(existingPacket?: string): Promise<{ missionId: string; goalId: string; orchestrationId: string; reservationId: string }> {
   await activate({
     projectId,
     ownerUserId: userId,
@@ -114,7 +114,7 @@ async function runningMission(): Promise<{ missionId: string; goalId: string; or
     goalId: goal.id,
     reservationId: held.reservation!.id,
   } as never);
-  const orchestrationId = await packet();
+  const orchestrationId = existingPacket ?? await packet();
   await linkMission({ missionId: mission.id, orchestrationId });
   await updateOrchestration(orchestrationId, { status: 'RESEARCHING' });
   await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' });
@@ -245,6 +245,42 @@ describe('a fragment whose research item the queue spent', () => {
       (item) => item.workType === 'RESEARCH_FRAGMENT' && item.fragmentId === fragmentId,
     );
     expect(items.map((item) => item.state).sort()).toEqual(['FAILED', 'QUEUED']);
+  });
+
+  it('readmits a stalled packet with a newly enqueued replacement item, but does not renew it indefinitely', async () => {
+    const { orchestrationId, fragmentId } = await researchingPacket();
+    const { goalId, reservationId } = await runningMission(orchestrationId);
+    await spentItem(orchestrationId, fragmentId, 'ATTEMPTS_EXHAUSTED');
+    const old = new Date(Date.now() - 7 * 3_600_000).toISOString();
+    await getDb().run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [old, orchestrationId]);
+    await getDb().run('UPDATE work_items SET created_at = ? WHERE orchestration_id = ?', [old, orchestrationId]);
+    await renewLiveMissionReservations(10);
+    expect(await liveHolds(goalId)).toBe(0);
+
+    await advancePacket(orchestrationId);
+    const replacement = (await listWorkItemsForOrchestration(orchestrationId)).find(
+      (item) => item.workType === 'RESEARCH_FRAGMENT' && item.fragmentId === fragmentId && item.state === 'QUEUED',
+    );
+    expect(replacement).toBeDefined();
+    expect((await getDb().get<{ updated_at: string }>(
+      'SELECT updated_at FROM research_orchestrations WHERE id = ?', [orchestrationId],
+    ))?.updated_at).toBe(old);
+
+    expect(await renewLiveMissionReservations(10)).toContain(reservationId);
+    expect(await liveHolds(goalId)).toBe(1);
+
+    // Leasing changes the work-item state without changing the fragment.
+    const worker = await createWorker({ name: 'leased-replacement', createdByType: 'SYSTEM', createdById: 'test' });
+    await getDb().run(
+      "UPDATE work_items SET state = 'LEASED', worker_id = ?, lease_id = ?, lease_expires_at = ? WHERE id = ?",
+      [worker.id, 'replacement-lease', new Date(Date.now() + 60_000).toISOString(), replacement!.id],
+    );
+    await getDb().run('UPDATE russell_budget_reservations SET expires_at = ? WHERE id = ?', [old, reservationId]);
+    expect(await renewLiveMissionReservations(10)).toContain(reservationId);
+
+    await getDb().run('UPDATE work_items SET created_at = ? WHERE id = ?', [old, replacement!.id]);
+    await renewLiveMissionReservations(10);
+    expect(await liveHolds(goalId)).toBe(0);
   });
 
   it('is blocked once its items reach the per-target bound', async () => {

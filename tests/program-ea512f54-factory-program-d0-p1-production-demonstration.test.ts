@@ -13,7 +13,10 @@
  * (§96); and the "latest" reads return the newest event.
  */
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getDb } from '../server/db/database.ts';
+import { createNeed, listNeeds } from '../server/repos/cashPortfolio.ts';
+import { createProject, listProjects } from '../server/repos/projects.ts';
 import type { ProgramRequirement, RequirementMap, RequirementReading } from '../server/domain/factoryProgram.ts';
 import type { CashNeed } from '../server/domain/types.ts';
 import { PROTECTED_VERIFICATION_PATHS } from '../server/domain/factoryProgram.ts';
@@ -196,6 +199,25 @@ describe('the pass records what it compared, on a change only', () => {
     expect(checkCapabilityComparison({ program: { id: 'fpg', map, mapVersion: 3 }, events: recorded }).ok).toBe(true);
   });
 
+  it('uses one transition snapshot for the approved programs and still records each review', async () => {
+    const { p, recorded } = ports([]);
+    const [first] = await p.programs();
+    const direct = vi.spyOn(p, 'promotedHere');
+    const snapshot = vi.fn(async () => new Map([['fpg', new Set<string>()], ['second', new Set<string>()]]));
+    await reconcilePreparedCapabilities({
+      ...p,
+      programs: async () => [first!, { ...first!, id: 'second' }],
+      promotedByProgram: snapshot,
+    });
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot).toHaveBeenCalledWith(['fpg', 'second']);
+    expect(direct).not.toHaveBeenCalled();
+    expect(recorded.map((r) => [r.kind, r.detail.programId])).toEqual([
+      [CAPABILITY_EVENT_KINDS.reviewed, 'fpg'],
+      [CAPABILITY_EVENT_KINDS.reviewed, 'second'],
+    ]);
+  });
+
   it('demotes a requirement it promoted once no need is blocked on it, and records the re-examination', async () => {
     const live: RequirementMap = { requirements: [requirement('pay', { paths: ['server/services/cash/providers/stripe.ts'] }), unrelated], context: [] };
     const { p, recorded } = ports([], new Set(['pay']), live);
@@ -205,6 +227,48 @@ describe('the pass records what it compared, on a change only', () => {
     expect(recorded[1]?.detail.demotionReview).toEqual([{ requirement: 'pay', needStillExists: false, demoted: true }]);
     const events = [{ kind: CAPABILITY_EVENT_KINDS.promoted, detail: { programId: 'fpg', requirement: 'pay', evidence: ['2 blocked transactions'] } }, ...recorded];
     expect(checkCapabilityComparison({ program: { id: 'fpg', map: live, mapVersion: 3 }, events }).ok).toBe(true);
+  });
+});
+
+describe('capability reconciliation reads open needs', () => {
+  it('reads the same open rows in project order without a round trip for each project', async () => {
+    const { project } = await freshProject();
+    const technical = await createProject({ name: 'Technical project', purpose: 'TECHNICAL' });
+    await createProject({ name: 'Project without needs' });
+    const db = getDb();
+    await db.run('UPDATE projects SET created_at = ? WHERE id = ?', ['2026-10-01T00:00:00.000Z', project.id]);
+    await db.run('UPDATE projects SET created_at = ? WHERE id = ?', ['2026-10-02T00:00:00.000Z', technical.id]);
+    const create = (projectId: string, requestKey: string) => createNeed({
+      projectId,
+      requestKey,
+      blockedAction: 'Complete a measured transaction',
+      whyItMatters: 'A real capability is missing',
+      recommendedPath: 'Compare projects and capabilities',
+      setupEffort: 'Review the existing source',
+      nextStep: 'Identify the blocking requirement',
+      completionCondition: 'The needed capability has been demonstrated',
+    });
+    const older = await create(project.id, 'capability:older');
+    const newer = await create(project.id, 'capability:newer');
+    const other = await create(technical.id, 'capability:technical');
+    const closed = await create(technical.id, 'capability:closed');
+    await db.run('UPDATE cash_needs SET created_at = ? WHERE id = ?', ['2026-10-03T00:00:00.000Z', older.id]);
+    await db.run('UPDATE cash_needs SET created_at = ? WHERE id = ?', ['2026-10-04T00:00:00.000Z', newer.id]);
+    await db.run('UPDATE cash_needs SET created_at = ? WHERE id = ?', ['2026-10-05T00:00:00.000Z', other.id]);
+    await db.run("UPDATE cash_needs SET state = 'WITHDRAWN' WHERE id = ?", [closed.id]);
+
+    const expected: CashNeed[] = [];
+    for (const { id } of await listProjects()) expected.push(...await listNeeds({ projectId: id, states: ['OPEN'] }));
+    expect(expected.map(({ id }) => id)).toEqual([newer.id, older.id, other.id]);
+
+    const ports = await productionCapabilityPorts();
+    const reads = vi.spyOn(db, 'all');
+    try {
+      expect(await ports.openNeeds()).toEqual(expected);
+      expect(reads).toHaveBeenCalledTimes(1);
+    } finally {
+      reads.mockRestore();
+    }
   });
 });
 
@@ -229,4 +293,53 @@ describe('newest-event reads on the real store', () => {
     await recordFactoryEvent({ kind: REGISTER_EVENT_KINDS.current, evidenceClass: 'MEASURED', detail: { fingerprint: 'second' } });
     expect((await (await productionRegisterPorts()).latest())?.detail.fingerprint).toBe('second');
   });
+  it('shares one transition scan across programs while keeping review reads live', async () => {
+    const db = getDb();
+    const at = '2026-10-04T00:00:00.000Z';
+    const add = (id: string, kind: string, detail: unknown) => db.run(
+      'INSERT INTO factory_events (id, kind, detail, at) VALUES (?, ?, ?, ?)',
+      [id, kind, JSON.stringify(detail), at],
+    );
+    await add('picked-old-review', CAPABILITY_EVENT_KINDS.reviewed, { programId: 'picked', fingerprint: 'old' });
+    await add('picked-promoted', CAPABILITY_EVENT_KINDS.promoted, { programId: 'picked', requirement: 'remaining' });
+    await add('picked-toggle', CAPABILITY_EVENT_KINDS.promoted, { programId: 'picked', requirement: 'toggled' });
+    await add('picked-demoted', CAPABILITY_EVENT_KINDS.demoted, { programId: 'picked', requirement: 'toggled' });
+    await add('picked-nonstring', CAPABILITY_EVENT_KINDS.promoted, { programId: 'picked', requirement: 3 });
+    await add('picked-new-review', CAPABILITY_EVENT_KINDS.reviewed, { programId: 'picked', fingerprint: 'new', evidence: 'embedded\u0000terminator' });
+    for (const kind of [CAPABILITY_EVENT_KINDS.promoted, CAPABILITY_EVENT_KINDS.reviewed]) {
+      await db.run(
+        `INSERT INTO factory_events (id, kind, detail, at)
+         SELECT 'unrelated-' || ? || '-' || n, ?, ?, ? FROM (
+           WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 5200)
+           SELECT n FROM numbers
+         ) fixture`,
+        [kind, kind, JSON.stringify({ programId: 'other', requirement: 'remaining', fingerprint: 'unrelated' }), at],
+      );
+    }
+    await db.run('INSERT INTO factory_events (id, kind, detail, at) VALUES (?, ?, ?, ?)',
+      ['bad-detail', CAPABILITY_EVENT_KINDS.reviewed, '{broken', at]);
+
+    const native = await productionCapabilityPorts();
+    const reads = vi.spyOn(db, 'all');
+    try {
+      expect([...(await native.promotedHere('picked'))]).toEqual(['remaining']);
+      expect([...(await native.promotedHere('other'))]).toEqual(['remaining']);
+      const direct = reads.mock.calls.length;
+      reads.mockClear();
+
+      const batch = await native.promotedByProgram?.(['picked', 'other']);
+      expect(batch).toEqual(new Map([['picked', new Set(['remaining'])], ['other', new Set(['remaining'])]]));
+      const batched = reads.mock.calls.length;
+      expect(direct).toBe(22);
+      expect(batched).toBe(11);
+      expect(await native.latestReview?.('picked')).toBe('new');
+      expect(await native.latestReview?.('other')).toBe('unrelated');
+      await add('picked-later-demotion', CAPABILITY_EVENT_KINDS.demoted, { programId: 'picked', requirement: 'remaining' });
+      expect([...(await native.promotedHere('picked'))]).toEqual([]);
+    } finally {
+      reads.mockRestore();
+    }
+
+  });
+
 });

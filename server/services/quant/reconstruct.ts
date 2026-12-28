@@ -453,10 +453,22 @@ function propagate(ctx: Context, node: QuantityNode, names: string[], children: 
       matrix[b]![a] = c.rho;
     }
   }
-  const factor = cholesky(matrix);
-  if (!factor) throw new ReconstructionError(`The correlations declared among ${names.join(', ')} cannot all hold at once.`);
   // A child a declared correlation touches is drawn through the copula; the rest keep their worlds.
   const remixed = names.map((_, j) => matrix[j]!.some((rho, m) => m !== j && rho !== 0));
+  const env = new Float64Array(k);
+  const out = new Array<number>(n);
+  const childSamples = children.map((child) => child.samples);
+  if (childSamples.every((samples, j) => !remixed[j] && samples.length === n)) {
+    // Every child already carries one sample per world. No normal draw is used.
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < k; j++) env[j] = childSamples[j]![i]!;
+      const value = fn(env);
+      out[i] = bound(node, Number.isFinite(value) ? value : 0);
+    }
+    return out;
+  }
+  const factor = cholesky(matrix);
+  if (!factor) throw new ReconstructionError(`The correlations declared among ${names.join(', ')} cannot all hold at once.`);
   // Only a child read through the copula is read by quantile, so only its samples are sorted.
   const sortedChildren = children.map((child, j) => (remixed[j] || child.samples.length !== QUANT_LIMITS.samples ? Float64Array.from(child.samples).sort() : null));
   /*
@@ -469,9 +481,7 @@ function propagate(ctx: Context, node: QuantityNode, names: string[], children: 
    * diversification that does not exist (2026-11-02, the $10K plan).
    */
   const streams = children.map((child) => standardNormals(child.key, 3));
-  const env = new Float64Array(k);
   const z = new Float64Array(k);
-  const out = new Array<number>(n);
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < k; j++) z[j] = streams[j]![i]!;
     for (let j = 0; j < k; j++) {

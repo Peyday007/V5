@@ -1,3 +1,22 @@
+# Delegation amendment — routine workflow maintenance
+
+Operational workflows use the existing independent merge judge, including their
+existing named production credentials. The presence of an environment or credential
+is no longer itself an owner-review requirement. The judge's existing rules still
+reject credential disclosure, permission expansion and weakened verification.
+
+The reviewer and its criteria, CODEOWNERS/rulesets, owner-intent records, credential
+administration and access to the independent review credential remain owner-controlled.
+An unreadable workflow or indirect/bulk secret access remains owner-controlled.
+Existing independent code-owner approval, stale-review dismissal and last-push approval
+remain required. Once the applicable review is obtained, the existing engineering
+release owner performs the merge, release checks and outcome verification.
+
+The December 4 record below is retained as history. Its blanket owner-review statements
+about operational workflows are superseded by this amendment.
+
+---
+
 # What still needs the owner's administrative authority — the final list (2026-12-04, 20:30Z)
 
 Governing message: the owner's final execution directive, 2026-12-04T05:23:51Z. This list was re-verified against

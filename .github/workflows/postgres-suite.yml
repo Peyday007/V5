@@ -169,9 +169,13 @@ jobs:
           # step for over 80 minutes, and the deploy waiting on the suite waited
           # with them. A normal install takes seconds; a hang now fails over to
           # a fresh attempt after five minutes, three times at most.
+          # The OCR packages are Ubuntu packages. An unrelated runner package
+          # index returned 403 on all three tries in runs 48916837908 and 48933817253.
+          ubuntu_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           ok=0
           for attempt in 1 2 3; do
-            if timeout 300 sudo apt-get update && timeout 300 sudo apt-get install -y --no-install-recommends \
+            if timeout 300 sudo apt-get "${ubuntu_sources[@]}" update &&
+                timeout 300 sudo apt-get "${ubuntu_sources[@]}" install -y --no-install-recommends \
                 poppler-utils tesseract-ocr tesseract-ocr-eng; then ok=1; break; fi
             echo "::warning::OCR tooling install attempt $attempt did not finish; retrying."
             # A runner whose Azure apt mirror stops resolving (2026-11-11: every

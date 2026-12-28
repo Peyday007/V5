@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { getDb } from '../../db/database.ts';
 import { newId, nowIso } from '../../repos/util.ts';
 import { DELIVERABLE_KINDS, type DeliverableKind } from '../cash/deliverables/spec.ts';
+import { concreteReportedModel } from './reportedModel.ts';
 import { isRunpodSlot, routeRunpod, runpodConfig, runpodNotServing, type RunpodConfig } from './runpod.ts';
 
 export interface LaneConfig {
@@ -302,6 +303,13 @@ export function inputHash(kind: TaskKind, input: unknown): string {
 }
 
 /** The HTTP call. Injected in tests; nothing else in the lane touches the network. */
+export interface CompletionMetadata {
+  maxTokens: number;
+  finishReason?: 'stop' | 'length' | 'content_filter' | 'tool_calls' | 'function_call';
+  completionTokens?: number;
+  wireResponseFormat?: 'plain' | 'json_object';
+}
+
 export type Completer = (
   config: LaneConfig,
   model: string,
@@ -309,14 +317,17 @@ export type Completer = (
   prompt: string,
   /**
    * `json`: ask for a JSON object (`response_format`); a provider that refuses the field is asked once without it.
-   * `onServed`: told the model that actually answered — on the GPU slot, the GPU or its fallback.
+   * `strictJson`: do not repeat a rejected JSON request without its response format.
+   * `onServed`: reports the route that answered, including the GPU slot fallback.
+   * `onReportedModels`: reports candidate model IDs, including conflicting observations.
+   * `onCompletionMetadata`: numeric budget and allowlisted finish metadata from an OpenAI-compatible response.
    */
-  options?: { maxTokens?: number; json?: boolean; onServed?: (model: string) => void },
+  options?: { maxTokens?: number; json?: boolean; strictJson?: boolean; onServed?: (model: string) => void; onReportedModels?: (models: string[]) => void; onCompletionMetadata?: (metadata: CompletionMetadata) => void },
 ) => Promise<string>;
 
 export const httpCompleter: Completer = async (config, model, system, prompt, options) => {
   if (config.runpod && isRunpodSlot(model)) {
-    return routeRunpod(config, system, prompt, { maxTokens: options?.maxTokens ?? 2000, ...(options?.onServed ? { onServed: options.onServed } : {}) }, (backup) =>
+    return routeRunpod(config, system, prompt, { ...options, maxTokens: options?.maxTokens ?? 2000 }, (backup) =>
       openAiCompleter({ ...config, runpod: null }, backup, system, prompt, options),
     );
   }
@@ -357,6 +368,7 @@ function windowTokens(): number {
 /** The plain OpenAI-compatible call to OmniRoute (or anything like it). */
 const openAiCompleter: Completer = async (config, model, system, prompt, options) => {
   const started = Date.now();
+  const maxTokens = fitMaxTokens(system, prompt, options?.maxTokens ?? 2000, windowTokens());
   const request = (json: boolean) => fetch(`${config.url}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -368,7 +380,7 @@ const openAiCompleter: Completer = async (config, model, system, prompt, options
       temperature: 0,
       // Reasoning models (gpt-oss) spend tokens thinking before they answer;
       // a small budget left them with no answer at all. Low effort, more room.
-      max_tokens: fitMaxTokens(system, prompt, options?.maxTokens ?? 2000, windowTokens()),
+      max_tokens: maxTokens,
       reasoning_effort: 'low',
       ...(json ? { response_format: { type: 'json_object' } } : {}),
       messages: [
@@ -378,15 +390,39 @@ const openAiCompleter: Completer = async (config, model, system, prompt, options
     }),
     signal: AbortSignal.timeout(Math.max(1, config.timeoutMs - (Date.now() - started))),
   });
-  let response = await request(!!options?.json);
+  let requestsJson = !!options?.json;
+  let response = await request(requestsJson);
   // Not every model behind an OpenAI-compatible router takes `response_format`; one that refuses it is asked plainly.
-  if (options?.json && (response.status === 400 || response.status === 422)) {
+  if (options?.json && !options.strictJson && (response.status === 400 || response.status === 422)) {
     await response.body?.cancel().catch(() => undefined);
-    response = await request(false);
+    requestsJson = false;
+    response = await request(requestsJson);
   }
   if (!response.ok) throw new Error(`cheap lane HTTP ${response.status}`);
-  const body = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+  const body = (await response.json()) as {
+    model?: unknown;
+    choices?: { message?: { content?: string }; finish_reason?: unknown }[];
+    usage?: { completion_tokens?: unknown };
+  };
   options?.onServed?.(model);
+  if (options?.onReportedModels) {
+    const header = concreteReportedModel(response.headers.get('x-omniroute-model'));
+    // The response body can echo the route alias. Keep distinct observations so an overlap is never hidden by a conflict.
+    const bodyModel = body.model === model ? undefined : concreteReportedModel(body.model);
+    const reported = [...new Set([header, bodyModel].filter((name) => name !== undefined))];
+    if (reported.length) options.onReportedModels(reported);
+  }
+  if (options?.onCompletionMetadata) {
+    const finishReason = body.choices?.[0]?.finish_reason;
+    const completionTokens = body.usage?.completion_tokens;
+    const metadata: CompletionMetadata = { maxTokens, wireResponseFormat: requestsJson ? 'json_object' : 'plain' };
+    if (finishReason === 'stop' || finishReason === 'length' || finishReason === 'content_filter' ||
+        finishReason === 'tool_calls' || finishReason === 'function_call') metadata.finishReason = finishReason;
+    if (typeof completionTokens === 'number' && Number.isSafeInteger(completionTokens) && completionTokens >= 0) {
+      metadata.completionTokens = completionTokens;
+    }
+    options.onCompletionMetadata(metadata);
+  }
   return body.choices?.[0]?.message?.content ?? '';
 };
 
