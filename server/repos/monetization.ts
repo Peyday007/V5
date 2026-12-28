@@ -1269,9 +1269,9 @@ export async function constructedArrangementsPage(
     ? await getDb().all<MonetizationPathRow>(
         `SELECT * FROM monetization_paths
           WHERE project_id = ? AND design_signature IS NOT NULL
-            AND (created_at > ? OR (created_at = ? AND id > ?))
+            AND (created_at, id) > (?, ?)
           ORDER BY created_at, id LIMIT ?`,
-        [projectId, after.createdAt, after.createdAt, after.pathId, limit],
+        [projectId, after.createdAt, after.pathId, limit],
       )
     : await getDb().all<MonetizationPathRow>(
         `SELECT * FROM monetization_paths
