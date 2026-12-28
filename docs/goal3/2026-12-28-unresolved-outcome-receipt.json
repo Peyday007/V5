@@ -1,0 +1,53 @@
+{
+  "protocol": "goal3_unresolved_outcome_attribution_v1",
+  "prior_head": "865d0654be97250990b437e95310b9624e7c8609",
+  "source": {
+    "plan_before": "64caf0e8d50cbf00403b89c65710dc8626292651",
+    "plan_after": "b8097197530059b34d317ee859890a225fd9682a",
+    "test_before": "cb2f0c821117e85151f15bb20617662bcf351ae7",
+    "test_after": "db3aa6978ac35226d5d2e533c20d7b6773ef9024",
+    "target": "286db8c019bc391bc33cfc48dc20f87981f25433",
+    "ledger": "5f1af0fef7ab3faed80de97c0dd622ecf37e1fbf"
+  },
+  "causal_defect": "Recurring readTarget intentionally holds unclassified inflows. recordGoalOutcome classified its deduction-only reading as MISSED after deadline, persisted as measured outcome and potentially fed measuredPlanChance. Inability to classify is not proof of failure.",
+  "controlled_red": {
+    "tests": 17,
+    "passed": 15,
+    "failed": 2,
+    "log_sha256": "52937a4843c8d79dedf26ca7b8158d2b51ff6ad5083ae0189dd702d4ba0b1b6a"
+  },
+  "controlled_green": {
+    "tests": 17,
+    "passed": 17,
+    "failed": 0,
+    "log_sha256": "e022a59b207ab7797f3421cc754d77f139b5cddaf6dd805316dce6a5eddc7c45",
+    "seconds": 2.8
+  },
+  "actual_new_observations": [
+    {
+      "run": 52207624400,
+      "job": 161443709318,
+      "lines": [
+        "2026-12-28T02:16:25.8838769Z   delivery: 1294 sent, 19 bounced, 13 replied, 448 leads in the campaign (Instantly's records)",
+        "  delivery: 1294 sent, 19 bounced, 13 replied, 448 leads in the campaign (Instantly's records)"
+      ]
+    },
+    {
+      "run": 52215915935,
+      "job": 161470362650,
+      "lines": [
+        "2026-12-28T03:19:16.0172775Z   grant-prospects: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+        "2026-12-28T03:19:16.0174357Z   bid-digest: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+        "2026-12-28T03:19:16.0175600Z   access-audit: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+        "  grant-prospects: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+        "  bid-digest: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+        "  access-audit: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out"
+      ]
+    }
+  ],
+  "actual_paired_real_outcome": null,
+  "actual_unauthorized_effect": null,
+  "limits": "Exact ledger/target/outcome source compiled with controlled mocked IO. No real missed recurring outcome identified, no live effects. Historical outcome rows not modified; exact deadline semantics and legitimate recurring contract attribution still require separate evidence.",
+  "syntax_errors": 0,
+  "next_action": "Verify actual historical outcome receipt timing, particularly after-deadline credit and late-arriving records, distinguishing actual occurrence cutoff from known-as-of and preserving corrections. Verify how budget/checked publication references update; no unresolved recurring receipt can produce learned labels or fresh execution authorization. No paid work."
+}

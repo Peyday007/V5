@@ -6771,7 +6771,11 @@ export async function recordGoalOutcome(goalId: string, now: Date = new Date()):
   const goal = await getWorkstream(goalId);
   if (!goal?.target) return null;
   const target = await readTarget(goal, now);
-  if (!target) return null;
+  // A deduction-only recurring reading is a spending/progress hold, not a
+  // measured recurring outcome. A passed deadline does not resolve missing
+  // attribution, and recording MISSED here would teach subsequent plans a
+  // fabricated failure. The ordinary deadline/continuation gate stays in force.
+  if (!target || target.recurringAttribution?.status === 'UNRESOLVED') return null;
   const due = goal.dueAt ? Date.parse(goal.dueAt) : null;
   const kind = target.achieved && (due === null || now.getTime() <= due) ? 'ACHIEVED' : due !== null && now.getTime() > due ? (target.achieved ? 'ACHIEVED' : 'MISSED') : null;
   if (!kind) return null;

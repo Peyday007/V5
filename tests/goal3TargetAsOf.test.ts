@@ -140,3 +140,45 @@ it('monthly credit is held before and after delayed receipt without widening sco
  const ledger=await h.totalsByKind({projectId:'p',currency:'USD',since:'2026-12-21T00:00:00.000Z',asOf:'2026-12-25T23:00:00.000Z'});
  expect(ledger.CUSTOMER_PAYMENT).toBe(900);
 });
+
+/** Exercise the actual downstream outcome writer with the actual ledger target reader. */
+const planSource=fs.readFileSync('server/services/goals/plan.ts','utf8');
+const outcomeSource=planSource.slice(planSource.indexOf('export async function recordGoalOutcome('),planSource.indexOf('/** The tick\'s pass:'));
+function outcomeHarness(h:ReturnType<typeof harness>,dueAt:string|null) {
+ const inserts:any[]=[];let reads=0;
+ const goal={...h.goal,dueAt};
+ const db={get:async()=>{reads++;return {id:'controlled-reading'};},run:async(sql:string,args:any[])=>{
+  if(!sql.includes('INSERT INTO goal_outcomes'))throw Error('unexpected write');
+  if(inserts.some(r=>r[2]===args[2]&&r[3]===args[3]))return {changes:0};
+  inserts.push(args);return {changes:1};
+ }};
+ const recordGoalOutcome=compile(outcomeSource,['getWorkstream','readTarget','getDb','newId'],[async()=>goal,h.readTarget,()=>db,()=> 'controlled-outcome'],'{recordGoalOutcome}').recordGoalOutcome;
+ return {recordGoalOutcome,inserts,reads:()=>reads};
+}
+it('a held recurring attribution is neither an achieved nor a missed learned outcome after the deadline',async()=>{
+ for(const metric of ['COLLECTED_CASH','SETTLED_CASH','CONTRIBUTION']){
+  const h=harness([row('pay','CUSTOMER_PAYMENT',1500,'2026-12-24T00:00:00Z'),row('settled','SETTLEMENT',1500,'2026-12-24T01:00:00Z')],true);
+  h.goal.target.metric=metric;
+  const o=outcomeHarness(h,'2026-12-24T23:00:00.000Z');
+  const now=new Date('2026-12-25T00:00:00.000Z');
+  expect(await o.recordGoalOutcome('g',now)).toBeNull();
+  expect(o.inserts).toEqual([]);expect(o.reads()).toBe(0);
+ }
+});
+it('zero or negative conservative monthly exposure is not evidence that a recurring plan missed',async()=>{
+ for(const rows of [[],[row('refund','REFUND',100,'2026-12-24T12:00:00Z')]]){
+  const h=harness(rows,true),o=outcomeHarness(h,'2026-12-24T23:00:00Z');
+  expect(await o.recordGoalOutcome('g',new Date('2026-12-25T00:00:00Z'))).toBeNull();
+  expect(o.inserts).toEqual([]);
+ }
+});
+it('ordinary completed and expired measured outcomes still record once; unresolved corrupt cash cannot write',async()=>{
+ const achieved=outcomeHarness(harness([row('pay','CUSTOMER_PAYMENT',1000,'2026-12-24T00:00:00Z')]),'2026-12-25T00:00:00Z');
+ const missed=outcomeHarness(harness([row('pay','CUSTOMER_PAYMENT',300,'2026-12-24T00:00:00Z')]),'2026-12-24T10:00:00Z');
+ const malformed=outcomeHarness(harness([row('refund','REFUND',100,'unknown','2026-12-24T01:00:00Z')]),'2026-12-24T10:00:00Z');
+ const now=new Date('2026-12-24T23:00:00Z');
+ expect(await achieved.recordGoalOutcome('g',now)).toBe('ACHIEVED');
+ expect(await achieved.recordGoalOutcome('g',now)).toBeNull();expect(achieved.inserts).toHaveLength(1);expect(achieved.inserts[0][4]).toBe(1000);
+ expect(await missed.recordGoalOutcome('g',now)).toBe('MISSED');expect(missed.inserts[0][4]).toBe(300);
+ await expect(malformed.recordGoalOutcome('g',now)).rejects.toThrow(/occurrence timestamp/);expect(malformed.inserts).toEqual([]);
+});
