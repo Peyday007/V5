@@ -1119,6 +1119,50 @@ export function ownerBrief(objective: string | null | undefined): string {
   );
 }
 
+/** Why a goal pass opened no round: one of the null branches of `openGoalDiscovery`. */
+export const GOAL_DISCOVERY_REFUSAL_REASONS = ['FOCUS', 'GATE_CLOSED', 'WINDOW_CLOSED', 'CAP_HELD', 'NO_LENS_DUE'] as const;
+export type GoalDiscoveryRefusalReason = (typeof GOAL_DISCOVERY_REFUSAL_REASONS)[number];
+export const GOAL_DISCOVERY_REFUSED_EVENT = 'CASH_GOAL_DISCOVERY_REFUSED';
+/** One refusal row per goal per reason in this window, so a busy pass writes one row and not one per tick. */
+export const GOAL_DISCOVERY_REFUSAL_EVERY_MS = 60 * 60 * 1000;
+
+/**
+ * Record why `openGoalDiscovery` opened no round for a goal
+ * (ORIGINATED:GOAL_CONSTRAINT:OPENINGS.SEARCH_WIDENS). A goal blocked for days
+ * at GOAL_SEARCH_WIDENS left no row saying which branch refused it, so a repair
+ * could not be aimed. At most once per goal per reason per hour, read against
+ * the pass's own clock. Observation only: it changes no cap, cool-off, gate or
+ * focus rule, and a failure to record never changes what the pass returns.
+ */
+async function noteGoalDiscoveryRefused(input: {
+  projectId: string;
+  goalId: string;
+  reason: GoalDiscoveryRefusalReason;
+  now: string;
+  summary: string;
+  counts: Record<string, number | string | boolean | null>;
+}): Promise<void> {
+  try {
+    const at = Date.parse(input.now);
+    const recent = (await cashEventsOfKindInProject(input.projectId, GOAL_DISCOVERY_REFUSED_EVENT)).some((one) => {
+      const d = (one.detail ?? {}) as Record<string, unknown>;
+      if (d.goalId !== input.goalId || d.reason !== input.reason) return false;
+      const then = Date.parse(typeof d.at === 'string' ? d.at : one.createdAt);
+      return Number.isFinite(then) && Math.abs(at - then) < GOAL_DISCOVERY_REFUSAL_EVERY_MS;
+    });
+    if (recent) return;
+    await recordCashEvent({
+      projectId: input.projectId,
+      kind: GOAL_DISCOVERY_REFUSED_EVENT,
+      actorRef: 'BRAIN',
+      summary: clamp(`Goal ${input.goalId} opened no discovery round (${input.reason}): ${input.summary}`, 500),
+      detail: { goalId: input.goalId, reason: input.reason, at: input.now, ...input.counts },
+    });
+  } catch {
+    // Recording why is diagnostic; the pass's answer does not depend on it.
+  }
+}
+
 export async function openGoalDiscovery(input: {
   goal: { id: string; title: string };
   target: {
@@ -1168,13 +1212,23 @@ export async function openGoalDiscovery(input: {
    * brain-only mode a goal round is the free lane's, not a Routine's (§84,
    * §86), so focus has nothing here to protect and the goal keeps searching.
    */
-  if (routineFocus() && !(await freeLaneOwnsResearch(input.target.projectId))) return null;
-  const gate = await discoveryAllowed(input.target.projectId);
-  if (!gate.allowed || !gate.mode) return null;
-  const mode = gate.mode;
   const now = input.now ?? new Date().toISOString();
   const t = input.target;
-  if (t.daysLeft === null || t.daysLeft <= 0 || t.remainingCents <= 0) return null;
+  const refused = async (reason: GoalDiscoveryRefusalReason, summary: string, counts: Record<string, number | string | boolean | null> = {}): Promise<null> => {
+    await noteGoalDiscoveryRefused({ projectId: t.projectId, goalId: input.goal.id, reason, now, summary, counts });
+    return null;
+  };
+  if (routineFocus() && !(await freeLaneOwnsResearch(t.projectId))) {
+    return refused('FOCUS', 'routine focus is on and the free lane does not own this project\'s research.');
+  }
+  const gate = await discoveryAllowed(t.projectId);
+  if (!gate.allowed || !gate.mode) {
+    return refused('GATE_CLOSED', gate.reason, { modeState: gate.mode?.state ?? null });
+  }
+  const mode = gate.mode;
+  if (t.daysLeft === null || t.daysLeft <= 0 || t.remainingCents <= 0) {
+    return refused('WINDOW_CLOSED', 'the goal has no days left or nothing left to reach.', { daysLeft: t.daysLeft, remainingCents: t.remainingCents });
+  }
 
   /*
    * One lens a pass, chosen by rotation: whichever this goal has asked least,
@@ -1194,10 +1248,19 @@ export async function openGoalDiscovery(input: {
    * below. With a grant slot free the discovery pass retires stalled rounds
    * itself. Constructed rounds keep their own rule (`openConstructedRound`).
    */
-  const replaceStalled = (await roundsHoldingSlots(mine, now, liveCap)) >= liveCap;
+  const holding = await roundsHoldingSlots(mine, now, liveCap);
+  const replaceStalled = holding >= liveCap;
   // Only a lens round gives its place to a lens: constructed rounds keep their own share (`openConstructedRound`).
   const lensRounds = mine.filter((one) => !isConstructedRound(one, prefix));
-  if (replaceStalled && !(await stalledBehindFullGrant(lensRounds, now))) return null;
+  const capHeld = (retireTried: boolean) =>
+    refused('CAP_HELD', `${holding} round(s) hold the live cap of ${liveCap} and no stalled lens round could give its place.`, {
+      holding,
+      liveCap,
+      lensRounds: lensRounds.length,
+      openLensRounds: lensRounds.filter((one) => one.state === 'OPEN').length,
+      retireTried,
+    });
+  if (replaceStalled && !(await stalledBehindFullGrant(lensRounds, now))) return capHeld(false);
   /*
    * The fixed angles are a starting point, not the whole map: Brain's own
    * industry map (`industry_nodes`, filled from classification systems and
@@ -1303,9 +1366,18 @@ export async function openGoalDiscovery(input: {
         a.index - b.index,
     );
   const choice = choices[0];
-  if (!choice) return null;
+  if (!choice) {
+    const histories = lenses.map((lens) => mine.filter((one) => one.bucketId === `${prefix}-${lens.id}`));
+    const open = histories.filter((h) => h.some((one) => one.state === 'OPEN')).length;
+    return refused('NO_LENS_DUE', `every one of ${lenses.length} lens(es) is open or in its cool-off.`, {
+      lenses: lenses.length,
+      open,
+      coolingOff: lenses.length - open,
+      rounds: mine.length,
+    });
+  }
   // The chosen lens has no OPEN round, so the round retired here is never the one asked next.
-  if (replaceStalled && !(await retireQueueTailStalledRound(t.projectId, lensRounds, now))) return null;
+  if (replaceStalled && !(await retireQueueTailStalledRound(t.projectId, lensRounds, now))) return capHeld(true);
   const { lens, id, history, next } = choice;
   const origins: OpportunityOrigin[] = [lens.origin];
   const seedKeys = lens.seedKey ? [lens.seedKey] : [];

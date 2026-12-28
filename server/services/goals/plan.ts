@@ -6812,6 +6812,56 @@ const lastTopUp = new Map<string, number>();
 export const GOAL_TOP_UP_MS = 5 * 60_000;
 
 /**
+ * A short goal widens its search at least this often, whether or not the fleet
+ * has a spare surface (OPENINGS.SEARCH_WIDENS, 2026-12-16). The top-up above
+ * widens only into idle capacity, and a goal widened otherwise only after a
+ * fresh read — so a goal whose re-read was held back (arithmetic NOT_SUPPORTED
+ * with unchanged inputs, or a failed read's backoff) opened no round for as
+ * long as the fleet stayed busy: production read 4 of 20 short goals opening a
+ * round, one goal unchanged for 7 days. This is the same base-cap ask a
+ * re-read makes (spare 0); the openers keep every cap, cool-off and gate.
+ */
+export const GOAL_WIDEN_FLOOR_MS = PLAN_REFRESH_MS;
+/**
+ * When `widenGoalSearch` last gave the goal a new round in this process. The
+ * floor is measured from the last widening that opened something (the "last
+ * success" gauge), never from the last ask: an ask refused by a held cap, a
+ * cool-off or a closed gate gave the goal nothing, so it must not restart the
+ * interval (finding F2, 2026-12-16).
+ */
+const lastWidened = new Map<string, number>();
+/**
+ * When the floor last asked for a goal and nothing opened. A fruitless ask is
+ * repeated at the top-up cadence, so the goal gets its round within
+ * GOAL_TOP_UP_MS of the refusing cap, cool-off or gate clearing, instead of a
+ * whole floor interval later. No gate is lowered: the openers still refuse
+ * while the gate holds, and each refusal is recorded with its reason
+ * (`CASH_GOAL_DISCOVERY_REFUSED`).
+ */
+const lastFruitlessAsk = new Map<string, number>();
+
+/**
+ * When the goal last widened: this process's record, else the newest round the
+ * goal opened, so a restart does not read every goal as overdue at once.
+ * Exported for its test.
+ */
+export async function lastWidenedAt(goalId: string): Promise<number> {
+  const held = lastWidened.get(goalId);
+  if (held !== undefined) return held;
+  // The goal id is a LIKE literal: goal ids carry `_` (`wst_…`), which unescaped
+  // matches any character and would read another goal's rounds as this one's.
+  const literal = `goal-${goalId}-`.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const row = await getDb().get<{ at: string | null }>(
+    `SELECT MAX(opened_at) AS at FROM cash_discovery_rounds WHERE bucket_id = ? OR bucket_id LIKE ? ESCAPE '\\'`,
+    [`goal-${goalId}`, `${literal}%`],
+  );
+  const at = row?.at ? Date.parse(row.at) : 0;
+  const known = Number.isFinite(at) ? at : 0;
+  lastWidened.set(goalId, known);
+  return known;
+}
+
+/**
  * A plan is re-read as soon as what it is composed from changes, not on the
  * next half-hour (owner's order, 2026-11-05: "as soon as new evidence arrives,
  * update the affected opportunity, recalculate its economics, update the
@@ -6964,6 +7014,8 @@ export function forgetGoalReadings(): void {
   explored.clear();
   lastReadings.clear();
   lastTopUp.clear();
+  lastWidened.clear();
+  lastFruitlessAsk.clear();
   lastInputs.clear();
   lastReadAt.clear();
   lastFailedAt.clear();
@@ -7041,6 +7093,13 @@ async function widenGoalSearch(goalId: string, reading: PlanReading, now: Date, 
   // The openings a planning session's current revision rests on, for the evidence its estimates stand in for.
   const planOpenings = await (await import('../planning/sessionPlanning.ts')).revisionPlanOpenings(goal.id).catch(() => []);
   const researched = (await researchGoalPaths({ reading, projectId: reading.target.projectId, now, spare, remedyInstruction, planOpenings, goalId: goal.id })).length;
+  // The floor's gauge moves only when the goal was given a new round (F2); a fruitless ask is retried at the top-up cadence.
+  if (asked + constructed.length > 0) {
+    lastWidened.set(goalId, now.getTime());
+    lastFruitlessAsk.delete(goalId);
+  } else {
+    lastFruitlessAsk.set(goalId, now.getTime());
+  }
   return { asked, constructed: constructed.length, researched, opened };
 }
 
@@ -7895,15 +7954,22 @@ export async function advanceGoalPlans(
           continue;
         }
         // Not due for a re-read; top the search up if the fleet has room for it — never past the deadline (C-10).
+        // And whatever the fleet's room, a short goal not re-read still widens once per GOAL_WIDEN_FLOOR_MS at the base cap.
         const toppedUp = lastTopUp.get(id) ?? 0;
         const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
-        if (held?.needsMoreOpenings && !pastDue && now.getTime() - toppedUp >= GOAL_TOP_UP_MS) {
+        const topUpDue = now.getTime() - toppedUp >= GOAL_TOP_UP_MS;
+        const floorDue =
+          !!held?.needsMoreOpenings &&
+          !pastDue &&
+          now.getTime() - (await lastWidenedAt(id)) >= GOAL_WIDEN_FLOOR_MS &&
+          now.getTime() - (lastFruitlessAsk.get(id) ?? 0) >= GOAL_TOP_UP_MS;
+        if (held?.needsMoreOpenings && !pastDue && (topUpDue || floorDue)) {
           const spare = await cashSpareSurfaces(held.target.projectId);
           if (!mayBegin()) break;
-          lastTopUp.set(id, now.getTime());
-          if (spare > 0) {
+          if (topUpDue) lastTopUp.set(id, now.getTime());
+          if (spare > 0 || floorDue) {
             onPhase?.('WIDEN_SEARCH', id);
-            const more = await widenGoalSearch(id, held, now, spare);
+            const more = await widenGoalSearch(id, held, now, Math.max(0, spare));
             asked += more.asked;
             constructed += more.constructed;
             researched += more.researched;
