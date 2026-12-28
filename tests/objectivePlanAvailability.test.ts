@@ -672,7 +672,7 @@ it('records bounded completion metadata for an empty independent retry from the 
       expect.objectContaining({ role: 'CRITIC', outcome: 'FAILED', requestedModel: primary }),
       expect.objectContaining({
         role: 'CRITIC', outcome: 'REFUSED', requestedModel: alternate, refusalCategory: 'EMPTY_ANSWER',
-        completion: { maxTokens: last, finishReason: 'length', completionTokens: last },
+        completion: { maxTokens: last, finishReason: 'length', completionTokens: last, wireResponseFormat: 'json_object' },
       }),
     ]);
     expect(JSON.stringify(reading)).not.toContain(unpersisted);
