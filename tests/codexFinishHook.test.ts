@@ -73,6 +73,7 @@ describe('Codex uses the shared finish ledger', () => {
     fs.symlinkSync(path.join(repo, '.claude/hooks'), path.join(root, '.claude/hooks'), 'dir');
     fs.mkdirSync(path.join(root, 'scripts'));
     fs.copyFileSync(path.join(repo, 'scripts/engineering-trial.ts'), path.join(root, 'scripts/engineering-trial.ts'));
+    fs.copyFileSync(path.join(repo, 'scripts/engineering-trial-destination.mjs'), path.join(root, 'scripts/engineering-trial-destination.mjs'));
     fs.symlinkSync(path.join(repo, 'server'), path.join(root, 'server'), 'dir');
     fs.symlinkSync(path.join(repo, 'node_modules'), path.join(root, 'node_modules'), 'dir');
     const transcript = path.join(root, 'rollout.jsonl');
