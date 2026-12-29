@@ -1,6 +1,7 @@
 """Read protected receipts for the exact legacy Goals launch; never clears storage."""
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
@@ -49,7 +50,27 @@ def replacement_after(launch, deploy_log):
     return restarted if restarted is not None and restarted > launch else None
 
 
-def receipt():
+def verifier_only(run, jobs, revision, active):
+    if (run["event"], run["head_branch"], run["head_sha"], run["path"]) != (
+        "workflow_dispatch", "production", revision, ".github/workflows/goals.yml",
+    ):
+        return False
+    by_name = {job["name"]: job for job in jobs}
+    if len(jobs) != 2 or set(by_name) != {"Goals", "Verify Goals legacy replacement"}:
+        return False
+    if by_name["Goals"]["conclusion"] != "skipped" or by_name["Goals"]["steps"]:
+        return False
+    verification = by_name["Verify Goals legacy replacement"]
+    if active and verification["status"] != "in_progress":
+        return False
+    return any(
+        step["name"] == "Verify the production replacement" and
+        (step["status"] == "in_progress" if active else step["conclusion"] in {"success", "failure"})
+        for step in verification["steps"]
+    )
+
+
+def receipt(self_run=None):
     old = data("api", f"repos/{REPO}/actions/runs/{LEGACY_RUN}")
     if (old["head_sha"], old["run_attempt"], old["status"]) != (LEGACY_REVISION, LEGACY_ATTEMPT, "completed"):
         return None
@@ -81,16 +102,26 @@ def receipt():
     # have started another full read.
     goals = data("run", "list", "-R", REPO, "--workflow", "Goals", "--limit", 100,
                  "--json", "databaseId,status")
+    found_self = self_run is None
     for run in goals:
         if run["databaseId"] == LEGACY_RUN:
             break
-        if run["status"] != "completed":
-            return None
         run_id = run["databaseId"]
-        run_attempt = data("api", f"repos/{REPO}/actions/runs/{run_id}")["run_attempt"]
+        is_self = run_id == self_run
+        if run["status"] != ("in_progress" if is_self else "completed"):
+            return None
+        run_record = data("api", f"repos/{REPO}/actions/runs/{run_id}")
+        run_attempt = run_record["run_attempt"]
         if run_attempt != 1:
             return None
         jobs = data("run", "view", run_id, "-R", REPO, "--attempt", run_attempt, "--json", "jobs")["jobs"]
+        if is_self:
+            if not verifier_only(run_record, jobs, deploy["headSha"], active=True):
+                return None
+            found_self = True
+            continue
+        if verifier_only(run_record, jobs, run_record["head_sha"], active=False):
+            continue
         steps = [step for job in jobs for step in job["steps"]]
         if any(step["name"] == "Run" and step["conclusion"] != "skipped" for step in steps):
             return None
@@ -105,6 +136,8 @@ def receipt():
             return None
     else:
         return None
+    if not found_self:
+        return None
     for ref in ("heads/production", "tags/deployed/production"):
         if data("api", f"repos/{REPO}/git/ref/{ref}")["object"]["sha"] != deploy["headSha"]:
             return None
@@ -118,7 +151,13 @@ def receipt():
 
 if __name__ == "__main__":
     try:
-        result = receipt()
+        self_run = None
+        if len(sys.argv) != 1:
+            if (len(sys.argv) != 2 or not re.fullmatch(r"[1-9][0-9]*", sys.argv[1]) or
+                sys.argv[1] != os.environ.get("GITHUB_RUN_ID") or os.environ.get("GITHUB_ACTIONS") != "true"):
+                raise ValueError("Untrusted self run.")
+            self_run = int(sys.argv[1])
+        result = receipt(self_run)
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
         result = None
     if result is None:
