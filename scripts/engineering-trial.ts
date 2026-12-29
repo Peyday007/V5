@@ -672,10 +672,10 @@ export function registeredPilotCheckpoint(s: Store, root: string, session: strin
   if (!verifyFile(REGISTRY_PATH) || !verifyFile(COORDINATOR_SOURCE)) return false;
   const registry = readRegistry(root);
   const matches = registry.intents.filter((entry) => entry.intentId === 'INT-COORDINATOR');
-  if (matches.length !== 1) return false;
-  const entry = matches[0];
-  const version = entry.versions[0];
-  if (entry.versions.length !== 1 || version.actor !== 'owner' || version.source !== COORDINATOR_SOURCE ||
+  const [entry] = matches;
+  if (matches.length !== 1 || !entry) return false;
+  const [version] = entry.versions;
+  if (entry.versions.length !== 1 || !version || version.actor !== 'owner' || version.source !== COORDINATOR_SOURCE ||
       version.sourceSha256 !== COORDINATOR_SOURCE_SHA || version.digest !== COORDINATOR_INTENT_DIGEST ||
       !version.sourceLocator.endsWith('; session_01QF5Tk6vpgAJKMRgSWfBjsY)')) return false;
   const checked = chainsFromRegistry({ ...registry, intents: [entry] }, root);
