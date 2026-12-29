@@ -1,7 +1,9 @@
 import datetime
+from copy import deepcopy
+from pathlib import Path
 import unittest
 
-from verify_goals_legacy_replacement import MACHINE, replacement_after
+from verify_goals_legacy_replacement import MACHINE, replacement_after, verifier_only
 
 
 def line(timestamp, machine=MACHINE):
@@ -24,6 +26,36 @@ class GoalsLegacyReplacementTest(unittest.TestCase):
                      line(self.later).replace("restarted successfully!", "restart attempted")):
             with self.subTest(text=text):
                 self.assertIsNone(replacement_after(self.launch, text))
+
+    def test_only_exact_running_verifier_may_exclude_itself(self):
+        sha = "a" * 40
+        run = {"event": "workflow_dispatch", "head_branch": "production",
+               "head_sha": sha, "path": ".github/workflows/goals.yml"}
+        jobs = [
+            {"name": "Goals", "conclusion": "skipped", "steps": []},
+            {"name": "Verify Goals legacy replacement", "status": "in_progress",
+             "steps": [{"name": "Verify the production replacement", "status": "in_progress"}]},
+        ]
+        self.assertTrue(verifier_only(run, jobs, sha, active=True))
+        for field, value in (("event", "workflow_run"), ("head_branch", "fork"),
+                             ("head_sha", "b" * 40), ("path", ".github/workflows/deploy.yml")):
+            self.assertFalse(verifier_only({**run, field: value}, jobs, sha, active=True))
+        launched = deepcopy(jobs)
+        launched[0]["conclusion"] = "success"
+        self.assertFalse(verifier_only(run, launched, sha, active=True))
+        waiting = deepcopy(jobs)
+        waiting[1]["steps"][0]["status"] = "queued"
+        self.assertFalse(verifier_only(run, waiting, sha, active=True))
+
+    def test_verifier_is_only_a_read_only_job_in_the_existing_lane(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/goals.yml").read_text()
+        self.assertIn("inputs.command != 'verify-legacy-replacement'", workflow)
+        verify = workflow.split("  verify-legacy-replacement:\n", 1)[1]
+        self.assertIn("actions: read", verify)
+        self.assertIn('verify_goals_legacy_replacement.py "$GITHUB_RUN_ID"', verify)
+        self.assertNotIn("FLY_API_TOKEN", verify)
+        self.assertFalse((root / ".github/workflows/goals-legacy-clearance.yml").exists())
 
 
 if __name__ == "__main__":
