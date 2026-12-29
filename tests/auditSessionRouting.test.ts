@@ -312,7 +312,7 @@ describe('the refire guard', () => {
 describe('assignment', () => {
   it('reaches an admissible bin past the first page of refused ones', async () => {
     const ids: string[] = [];
-    for (let i = 0; i < 30; i += 1) ids.push(await bin(null));
+    for (let i = 0; i < 30; i += 1) ids.push(await bin(await packet('RESEARCHING')));
     const target = ids[ids.length - 1]!;
     const worker = await createWorker({ name: `pager-${tag()}`, createdByType: 'SYSTEM', createdById: 'test' });
     const assigned = await assignNextBin({

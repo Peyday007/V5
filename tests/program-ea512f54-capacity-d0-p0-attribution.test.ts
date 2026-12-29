@@ -167,10 +167,16 @@ describe('a research item no bin owns', () => {
     });
     expect(await getDb().get('SELECT id FROM bins WHERE orchestration_id = ?', [orchestration.id])).toBeUndefined();
     // Another packet's live bin, as Cash Mode 1 always holds: the lane serves the project.
+    const otherRun = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'another packet' });
+    const otherPacket = await createOrchestration({
+      projectId, layerId, runId: otherRun.id, title: 'another packet',
+      assignment: 'another packet', provider: 'WORKER', autoApprove: false,
+    });
     await createBin({
       projectId, kind: 'RESEARCH_PACKET', title: 'another packet', objective: 'another packet',
+      orchestrationId: otherPacket.id,
       manifest: {
-        objective: 'another packet', why: 'test', lineage: { projectId, layerId, goal: 'other', orchestrationId: null },
+        objective: 'another packet', why: 'test', lineage: { projectId, layerId, goal: 'other', orchestrationId: otherPacket.id },
         units: [], acceptableSources: [], excludedSources: [], evidence: [], outputs: [], authorizedActions: [], prohibitedActions: [],
         budgetUnits: 1, retry: { maxAttempts: 3, backoffSeconds: 60 }, stoppingConditions: [],
       },

@@ -560,7 +560,7 @@ describe('the executing account is observed from the dispatch that fired the ses
         objective: 'Arrive and take it.',
         why: 'the fire has to be for something',
         lineage: { projectId, layerId, goal: null, orchestrationId: null },
-        units: [],
+        units: [{ key: 'check', establishes: 'the fixture input was read', input: 'fixture', transform: 'sha256', dependsOn: [] }],
         acceptableSources: [],
         excludedSources: [],
         evidence: [],

@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createOrchestration } from '../server/repos/research.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { cashEventsOfKindInProject } from '../server/repos/cashMode.ts';
 import { listRounds } from '../server/repos/cashDiscovery.ts';
@@ -245,11 +247,13 @@ describe('the abandoned rounds are classified by Brain, not only by the report',
 
   describe('over a real project', () => {
     let projectId = '';
+    let layerId = '';
     let seq = 0;
 
     beforeEach(async () => {
       const fixtureProject = await freshProject();
       projectId = fixtureProject.project.id;
+      layerId = fixtureProject.layers[0]!.id;
       const user = await createUser({
         email: `diagnosis-${Math.random().toString(36).slice(2, 10)}@example.test`,
         displayName: 'Owner',
@@ -287,11 +291,16 @@ describe('the abandoned rounds are classified by Brain, not only by the report',
         idempotencyKey: `legal-${legalRound!.candidateId}-${seq}`, candidateId: legalRound!.candidateId,
       });
       await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' });
+      const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'a legal question' });
+      const orchestration = await createOrchestration({
+        projectId, layerId, runId: run.id, title: 'a legal question',
+        assignment: 'q', provider: 'WORKER', autoApprove: false,
+      });
       const bin = await createBin({
-        projectId, kind: 'RESEARCH_PACKET', title: 'a legal question', objective: 'q', completionContract: 'RESEARCH_PACKET_V1',
+        projectId, layerId, orchestrationId: orchestration.id, kind: 'RESEARCH_PACKET', title: 'a legal question', objective: 'q', completionContract: 'RESEARCH_PACKET_V1',
         createdByType: 'SYSTEM', createdById: 'test', ready: true,
         manifest: {
-          objective: 'q', why: 'q', lineage: { projectId, layerId: null, goal: null, orchestrationId: null }, units: [],
+          objective: 'q', why: 'q', lineage: { projectId, layerId, goal: null, orchestrationId: orchestration.id }, units: [],
           acceptableSources: ['a'], excludedSources: ['b'], evidence: ['c'], outputs: ['d'], authorizedActions: ['e'], prohibitedActions: ['f'],
           budgetUnits: 1, retry: { maxAttempts: 3, backoffSeconds: 30 }, stoppingConditions: ['g'],
         },
