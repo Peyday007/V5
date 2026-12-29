@@ -77,8 +77,8 @@ def receipt():
     restarted = replacement_after(launch, run_logs(deploy_id, attempt))
     if restarted is None:
         return None
-    # Any later Run step (or unclear execution) can supersede this one-time
-    # review boundary. Only the exact read-only path is excluded.
+    # Reject later attempts unless their receipts establish that they could not
+    # have started another full read.
     goals = data("run", "list", "-R", REPO, "--workflow", "Goals", "--limit", 100,
                  "--json", "databaseId,status")
     for run in goals:
@@ -86,12 +86,22 @@ def receipt():
             break
         if run["status"] != "completed":
             return None
-        jobs = data("run", "view", run["databaseId"], "-R", REPO, "--json", "jobs")["jobs"]
-        steps = [step for job in jobs for step in job["steps"]]
-        if not any(step["name"] == "Read historical Goals settlement" and
-                   step["conclusion"] in {"success", "failure"} for step in steps):
+        run_id = run["databaseId"]
+        run_attempt = data("api", f"repos/{REPO}/actions/runs/{run_id}")["run_attempt"]
+        if run_attempt != 1:
             return None
+        jobs = data("run", "view", run_id, "-R", REPO, "--attempt", run_attempt, "--json", "jobs")["jobs"]
+        steps = [step for job in jobs for step in job["steps"]]
         if any(step["name"] == "Run" and step["conclusion"] != "skipped" for step in steps):
+            return None
+        if any(step["name"] == "Read historical Goals settlement" and
+               step["conclusion"] in {"success", "failure"} for step in steps):
+            continue
+        hold = "Hold full Goals reads during recovery"
+        if not any(step["name"] == hold and step["conclusion"] == "failure" for step in steps):
+            return None
+        if exact_event(run_logs(run_id, run_attempt), "Goals", hold,
+                       "GOALS: BLOCKED pending verified machine replacement") is None:
             return None
     else:
         return None
