@@ -28,6 +28,8 @@ import {
   type ClaimRecord, type Finding, type LabelFinding, type OutcomeLabel, type Reading, type TrialVerdict,
 } from '../server/domain/engineeringTrial.ts';
 
+import { chainsFromRegistry, readRegistry, REGISTRY_PATH } from '../server/services/intent/registry.ts';
+
 export const DATA_BRANCH = 'engineering-trial-records';
 
 // ------------------------------------------------------------------------------------------------ store
@@ -383,6 +385,7 @@ interface AssignmentCheckpoint {
   repo: string | null;
   branch: string | null;
   headSha: string | null;
+  sourceRecord?: ClaimRecord['sourceRecord'];
 }
 
 export interface Continuation {
@@ -420,7 +423,10 @@ function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], g
     if (record.cancelled || (holder && holder.session !== l.sessionId)) return null;
     if (!holder && l.sessionId !== origin) return null;
     const workingBranch = git?.branch && (git.branch !== git.canonical || !record.checkpoint?.branch);
+    const sourceRecord = record.checkpoint?.sourceRecord;
+    if (sourceRecord && (!sameRegisteredRequirement(record.checkpoint!, { owner, requirements }))) return null;
     const checkpoint = {
+      ...(sourceRecord ? { sourceRecord } : {}),
       id: `${origin}-checkpoint`, at, owner, requirements,
       repo: git?.repo ?? record.checkpoint?.repo ?? null,
       branch: workingBranch ? git.branch : record.checkpoint?.branch ?? null,
@@ -441,6 +447,11 @@ function claimLeaseAllows(record: Continuation | null, session: string, at: stri
   return !record.cancelled && holder?.session === session && Date.parse(holder.until) > Date.parse(at) + CLAIM_LEASE_MARGIN_MS;
 }
 
+function sameRegisteredRequirement(checkpoint: AssignmentCheckpoint, claim: Pick<ClaimRecord, 'owner' | 'requirements'>): boolean {
+  return JSON.stringify(checkpoint.owner.map(({ text }) => text)) === JSON.stringify(claim.owner.map(({ text }) => text)) &&
+    JSON.stringify(checkpoint.requirements.map(({ text }) => text)) === JSON.stringify(claim.requirements.map(({ text }) => text));
+}
+
 /** Publish the claim and its own findings in one tree, conditional on that tree's live assignment lease. */
 export function admitClaim(
   s: Store, made: ClaimRecord, readings: Reading[], fpId: string | null,
@@ -454,7 +465,11 @@ export function admitClaim(
     if (expectedVersion !== undefined && recordVersion(record) !== expectedVersion) return null;
     if ((checkpointRequired || record?.checkpoint) && !allowCheckpointRaw) return null;
     if (!claimLeaseAllows(record, made.sessionId, now(), checkpointRequired)) return null;
-    const claim = fpId && !get(`claims/${fpId}/verdict.json`) ? { ...made, id: fpId } : made;
+    const sourceRecord = record?.checkpoint?.sourceRecord;
+    if (sourceRecord && !sameRegisteredRequirement(record!.checkpoint!, made)) return null;
+    if (sourceRecord && fpId) return null;
+    const basedClaim = sourceRecord ? { ...made, sourceRecord } : made;
+    const claim = fpId && !get(`claims/${fpId}/verdict.json`) ? { ...basedClaim, id: fpId } : basedClaim;
     // A retry must not replace evidence already read by an independent judge.
     if (get(`claims/${claim.id}/verdict.json`)) return null;
     admitted = claim;
@@ -639,9 +654,71 @@ export function freshScheduledLedger(l: SessionLedger | null): boolean {
   return scheduled && reqs.every((r) => !(r.evidence ?? []).length && !r.wait && !r.block);
 }
 
+const COORDINATOR_SOURCE = 'objectives/programs/coordinator/release-01.md';
+const COORDINATOR_SOURCE_SHA = '4f3009088640d395367c441f1afdc8f2ac774f918a00219bb53eefb1d8f6bf25';
+const COORDINATOR_INTENT_DIGEST = 'd4479ad717f17af2aaae60ca9235c1daf5958dd613c2c84a086f94cedc558354';
+
+function registeredPilotCheckpoint(s: Store, root: string, session: string, at: string): boolean {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(session)) return false;
+  const ref = ghApi(['repos/Peyday007/V5/git/ref/heads/production']);
+  const head = (ref.json as { object?: { sha?: string } } | null)?.object?.sha;
+  if (!ref.ok || !head || !/^[a-f0-9]{40}$/.test(head)) return false;
+  const verifyFile = (file: string) => {
+    const canonical = ghApi([`repos/Peyday007/V5/contents/${file}?ref=${head}`]);
+    const entry = canonical.json as { type?: string; encoding?: string; content?: string } | null;
+    return canonical.ok && entry?.type === 'file' && entry.encoding === 'base64' && !!entry.content &&
+      Buffer.from(entry.content, 'base64').equals(fs.readFileSync(path.join(root, file)));
+  };
+  if (!verifyFile(REGISTRY_PATH) || !verifyFile(COORDINATOR_SOURCE)) return false;
+  const registry = readRegistry(root);
+  const matches = registry.intents.filter((entry) => entry.intentId === 'INT-COORDINATOR');
+  if (matches.length !== 1) return false;
+  const entry = matches[0];
+  const version = entry.versions[0];
+  if (entry.versions.length !== 1 || version.actor !== 'owner' || version.source !== COORDINATOR_SOURCE ||
+      version.sourceSha256 !== COORDINATOR_SOURCE_SHA || version.digest !== COORDINATOR_INTENT_DIGEST ||
+      !version.sourceLocator.endsWith('; session_01QF5Tk6vpgAJKMRgSWfBjsY)')) return false;
+  const checked = chainsFromRegistry({ ...registry, intents: [entry] }, root);
+  if (checked.problems.length || checked.intents.length !== 1) return false;
+  const source = fs.readFileSync(path.join(root, COORDINATOR_SOURCE), 'utf8');
+  const start = source.indexOf('\n8. ');
+  const end = source.indexOf('\n9. ', start + 1);
+  if (start < 0 || end <= start) return false;
+  const requirement = source.slice(start + 1, end).trimEnd();
+  const sourceRecord = { kind: 'registered-owner-intent', intentId: entry.intentId, version: 1,
+    actor: version.actor, source: version.source, locator: version.sourceLocator, canonicalHead: head,
+    sourceSha256: version.sourceSha256, intentDigest: version.digest, pilot: 2024 };
+  const key = 'registered-intake/2024-INT-COORDINATOR-v1.json';
+  const checkpoint = { id: `${session}-checkpoint`, at,
+    owner: [{ at: version.createdAt, text: requirement }],
+    requirements: [{ id: '2024-INT-COORDINATOR-v1-section-8', text: requirement,
+      source: 'owner registered INT-COORDINATOR v1, section 8 (bounded #2024 pilot)' }],
+    repo: 'Peyday007/V5', branch: 'production', headSha: head, sourceRecord };
+  return s.transaction('engineering trial: admit registered coordinator pilot', (get) => {
+    const latest = ghApi([`repos/Peyday007/V5/git/ref/heads/production`]);
+    if (!latest.ok || (latest.json as { object?: { sha?: string } } | null)?.object?.sha !== head) return null;
+    if (get(key) || get(contPath(session))) return null;
+    return {
+      [key]: JSON.stringify({ origin: session, sourceRecord }),
+      [contPath(session)]: JSON.stringify({ origin: session, checkpoint, leases: [{ session, at,
+        until: new Date(Date.parse(at) + CONTINUATION_LEASE_MS).toISOString() }] }),
+    };
+  });
+}
+
 export function main(argv: string[], root = process.cwd(), now = () => new Date().toISOString()): { code: number; out: string } {
   const [cmd, id] = argv;
   const destination = verifyPrivateTrialDestination(root);
+  if (cmd === 'admit-registered-pilot') {
+    if (!destination || argv.length !== 1) return { code: 1, out: 'registered pilot requires a verified private destination and no inputs' };
+    try {
+      const saved = registeredPilotCheckpoint(storeFor(root, true, destination), root, runnerSession(), now());
+      return saved ? { code: 0, out: 'registered pilot checkpoint saved' } :
+        { code: 1, out: 'registered pilot refused: invalid authority, runtime or previous admission' };
+    } catch {
+      return { code: 1, out: 'registered pilot refused: authority or private store unavailable' };
+    }
+  }
   const s = storeFor(root, cmd === 'status', destination);
   const notClaimant = (c: ClaimRecord) => {
     const me = runnerSession();
