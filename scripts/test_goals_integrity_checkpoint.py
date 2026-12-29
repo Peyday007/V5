@@ -20,7 +20,7 @@ class CheckpointGateTest(unittest.TestCase):
             if content is not None:
                 log.write_text(content)
             return subprocess.run(
-                ["bash", ROOT / "scripts/goals-integrity-checkpoint.sh", log, revision],
+                ["bash", ROOT / ".github/scripts/goals-integrity-checkpoint.sh", log, revision],
                 capture_output=True,
                 text=True,
                 check=False,

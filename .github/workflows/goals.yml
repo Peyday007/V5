@@ -252,7 +252,7 @@ jobs:
               gh run download "$GITHUB_RUN_ID" --name "goals-integrity-attempt-$previous" --dir previous-integrity
               # A detached child can outlive the runner. Only the exact
               # revision's terminal incomplete receipt permits continuation.
-              if ! receipt=$(bash scripts/goals-integrity-checkpoint.sh previous-integrity/goals.txt "$G_EXPECTED_REVISION"); then
+              if ! receipt=$(bash .github/scripts/goals-integrity-checkpoint.sh previous-integrity/goals.txt "$G_EXPECTED_REVISION"); then
                 echo "::error::The preceding attempt has no valid terminal continuation."
                 exit 1
               fi
@@ -360,7 +360,7 @@ jobs:
         env:
           G_EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          if bash scripts/goals-integrity-checkpoint.sh goals.txt "$G_EXPECTED_REVISION" >/dev/null; then
+          if bash .github/scripts/goals-integrity-checkpoint.sh goals.txt "$G_EXPECTED_REVISION" >/dev/null; then
             echo 'eligible=true' >> "$GITHUB_OUTPUT"
           fi
 
