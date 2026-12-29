@@ -3466,8 +3466,20 @@ export async function nextLaunchable(
 const RESERVED_STANDING_WINDOW_READ_MS = 5_000;
 let deferReservedStandingLaunch = false;
 
-async function reservedStandingLaunchEntry(): Promise<LaunchWindowEntry | null> {
-  if (!systemCommercialDiscoveryEnabled()) return null;
+type ReservedStandingLaunchCode = 'DISABLED' | 'NO_OPEN_LAUNCHABLE_ROUND' | 'NO_SLOT_GRANT' |
+  'SLOTS_FULL' | 'CANDIDATE_CHANGED' | 'ROUND_ENVELOPE_INVALID' | 'SPEC_ENVELOPE_INVALID' | 'READY';
+
+interface ReservedStandingLaunchRead {
+  code: ReservedStandingLaunchCode;
+  candidateId: string | null;
+  entry: LaunchWindowEntry | null;
+}
+
+/** Same exact read used by the reserved launch turn; never launches or reserves. */
+async function inspectReservedStandingLaunch(): Promise<ReservedStandingLaunchRead> {
+  const declined = (code: Exclude<ReservedStandingLaunchCode, 'READY'>, candidateId: string | null = null): ReservedStandingLaunchRead =>
+    ({ code, candidateId, entry: null });
+  if (!systemCommercialDiscoveryEnabled()) return declined('DISABLED');
   const row = await getDb().get<{ id: string }>(
     `SELECT c.id FROM ${LAUNCHABLE_CANDIDATES} AND c.project_id = ?
        AND EXISTS (
@@ -3479,19 +3491,33 @@ async function reservedStandingLaunchEntry(): Promise<LaunchWindowEntry | null> 
        ) ORDER BY c.created_at, c.rowid LIMIT 1`,
     [SYSTEM_COMMERCIAL_PROJECT_ID],
   );
-  if (!row) return null;
+  if (!row) return declined('NO_OPEN_LAUNCHABLE_ROUND');
 
   const slots = await researchMissionSlots(SYSTEM_COMMERCIAL_PROJECT_ID);
-  if (!slots || slots.live >= slots.cap) return null;
+  if (!slots) return declined('NO_SLOT_GRANT', row.id);
+  if (slots.live >= slots.cap) return declined('SLOTS_FULL', row.id);
   const candidate = await getCandidate(row.id);
-  if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'QUEUED') return null;
+  if (candidate?.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || candidate.state !== 'QUEUED') return declined('CANDIDATE_CHANGED', row.id);
   const round = await industryRoundForCandidate(candidate.id);
   const envelope = systemCommercialRoundEnvelope(candidate, round);
   const spec = candidate.judgment['missionSpec'] as Partial<LaunchWindowEntry['spec']> | null | undefined;
-  if ((round?.purpose !== 'BOOTSTRAP' && round?.purpose !== 'SCAN') ||
-    !envelope || !spec || typeof spec !== 'object' || Array.isArray(spec) ||
-    spec.projectId !== candidate.projectId || spec.envelopeId !== envelope) return null;
-  return { candidateId: candidate.id, followOnOfMissionId: null, fitsFreeSlot: true, spec: spec as LaunchWindowEntry['spec'] };
+  if ((round?.purpose !== 'BOOTSTRAP' && round?.purpose !== 'SCAN') || !envelope)
+    return declined('ROUND_ENVELOPE_INVALID', row.id);
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec) ||
+    spec.projectId !== candidate.projectId || spec.envelopeId !== envelope)
+    return declined('SPEC_ENVELOPE_INVALID', row.id);
+  return { code: 'READY', candidateId: candidate.id,
+    entry: { candidateId: candidate.id, followOnOfMissionId: null, fitsFreeSlot: true, spec: spec as LaunchWindowEntry['spec'] } };
+}
+
+async function reservedStandingLaunchEntry(): Promise<LaunchWindowEntry | null> {
+  return (await inspectReservedStandingLaunch()).entry;
+}
+
+/** Redacted dry observation only. The actual scheduler may defer or refuse this turn. */
+export async function reservedStandingLaunchObservation() {
+  const { code, candidateId } = await inspectReservedStandingLaunch();
+  return { code, candidateId };
 }
 
 /** Give only the launch pass one alternating turn inside its existing window. */

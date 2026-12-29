@@ -36,7 +36,7 @@ import { findingTakesQualifier, isStructuralFinding } from '../../domain/industr
 import { isBrainProject } from '../../domain/binPurpose.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { createWorker, getWorkerByName, grantMembership, listMembershipsForPrincipal } from '../../repos/identity.ts';
-import { CLAIMABLE_SQL, STANDING_PRODUCER_CONTINUATION_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
+import { CLAIMABLE_SQL, STANDING_PRODUCER_CONTINUATION_SQL, STANDING_PRODUCER_EXACT_FAILURE_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
 import { getMissionByOrchestration } from '../../repos/russellMissions.ts';
 import { completeUnleasedBin, getBin, recordBinEvent } from '../../repos/bins.ts';
 import { itemMeters, utf8Bytes, type ItemUsage } from './itemMeter.ts';
@@ -56,6 +56,7 @@ import { readSourceSaved } from '../sources/snapshots.ts';
 import { redactCredentials } from '../effects/failureDetail.ts';
 import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
 import { systemCommercialDiscoveryEnabled } from '../industry/systemCommercialControl.ts';
+import { standingDiscoveryBrief, standingLaneInstruction } from './standingDiscoveryBrief.ts';
 
 /** The research work types the free lane answers, and the tool that answers each. */
 export const FREE_LANE_WORK_TYPES = [
@@ -2090,18 +2091,18 @@ export function searchQueries(question: string, modelPhrases: unknown): string[]
 
 async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<boolean> {
   const frag = (assignment['fragment'] ?? {}) as Record<string, unknown>;
-  const lanes = ((frag['requiredEvidence'] as { id: string; description: string }[] | undefined) ?? []).map((lane) => ({
-    id: lane.id,
-    description: lane.description,
-  }));
   const question = String(frag['question'] ?? '');
   const standing = ctx.claimed.projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
   // The packet's assignment repeats the question for a one-fragment packet (every goal and constructed
-  // round), doubling a brief a small model must read; it is sent only when it says something else.
+  // round). Standing packets retain materially different supplemental context, including prior gaps.
   const packetText = String((assignment['orchestration'] as Record<string, unknown> | undefined)?.['assignment'] ?? '');
+  const evidence = (frag['requiredEvidence'] as { id: string; description: string; necessity?: unknown }[] | undefined) ?? [];
+  const standingBrief = standing ? standingDiscoveryBrief(question, packetText, evidence) : null;
+  const lanes = standingBrief?.lanes ?? evidence.map(({ id, description }) => ({ id, description }));
+  const lanePriority = standingBrief ? standingLaneInstruction(standingBrief.lanes) : '';
   const brief = {
     question,
-    packet: packetText && !packetText.includes(question.slice(0, 400)) ? packetText.slice(0, 4000) : null,
+    packet: standingBrief ? standingBrief.packet : packetText && !packetText.includes(question.slice(0, 400)) ? packetText.slice(0, 4000) : null,
     scope: {
       geography: frag['geography'] ?? null,
       timeframe: frag['timeframe'] ?? null,
@@ -2130,13 +2131,16 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     ctx.config,
     ctx.route ?? ctx.worker.model,
     `Research brief:\n${JSON.stringify(brief, null, 1)}\n\nName up to ${MAX_SOURCES} specific public web pages ` +
-      'most likely to contain primary evidence for this question: pages about the buyers, product or industry the ' +
+      (lanePriority ? `most likely to contain primary evidence for this question. ${lanePriority}` +
+        'Prefer pages that directly state the required facts in the named scope, not generic industry information. ' :
+        'most likely to contain primary evidence for this question: pages about the buyers, product or industry the ' +
       'question names (their own pricing, rates or terms pages, published price lists, trade bodies, regulators), and an ' +
-      'official statistics table or company filing only when it reports on that subject. Never a search interface, a code ' +
+      'official statistics table or company filing only when it reports on that subject. ') + 'Never a search interface, a code ' +
       'directory or an academic paper unless acceptableSourceTypes asks for one. Prefer exact page URLs you are confident exist, and the page that ' +
-      'states the asked fact (a named company\'s own pricing, rates or terms page) over its home, about or contact page. ' +
+      (lanePriority ? 'states the required fact' : 'states the asked fact (a named company\'s own pricing, rates or terms page)') + ' over its home, about or contact page. ' +
       unreachableNote() +
-      'Reply as {"urls":["https://..."],"searches":["two or three short web search phrases, under ten words each, naming the subject the question is about and the fact it asks (a price, rate, term or count)"]}.',
+      'Reply as {"urls":["https://..."],"searches":["two or three short web search phrases, under ten words each, naming the subject the question is about and ' +
+      (lanePriority ? 'the specific fact its required lane asks' : 'the fact it asks (a price, rate, term or count)') + '"]}.',
     standing ? (why) => {
       standingDiscoveryOutage = providerOwnCause(why) === 'provider availability';
       if (standingDiscoveryOutage || why.includes('(standing source discovery;')) ctx.why = why;
@@ -2220,8 +2224,9 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
       ctx,
       `Research brief:\n${JSON.stringify(brief, null, 1)}\n\nBrain could not open these pages (missing, blocked or ` +
         `empty): ${JSON.stringify(failedUrls)}. ${unreachableNote()}Name up to ${MAX_SOURCES} OTHER public pages likely to hold primary ` +
-        'evidence about the buyers, product or industry the question names — prefer the subject\'s own pricing, rates or ' +
-        'terms pages and stable pages of trade bodies and regulators that report on it over guessed deep links, and never a ' +
+        (lanePriority ? `evidence about the required facts. ${lanePriority}Prefer stable primary pages that establish those facts over guessed deep links, and never a ` :
+          'evidence about the buyers, product or industry the question names — prefer the subject\'s own pricing, rates or ' +
+          'terms pages and stable pages of trade bodies and regulators that report on it over guessed deep links, and never a ') +
         'home, about, contact, login or search page or an unrelated statistics table, which states no fact about the question. ' +
         'Reply as {"urls":["https://..."]}.',
       standing ? standingAskOptions(ctx, 'standing source discovery') : undefined,
@@ -2261,6 +2266,7 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     'SOURCE number) and "sentences" (the sentence numbers within that source that state it, e.g. [3,4]); ' +
     'Brain copies those sentences as the quoted evidence, so cite only sentences that say the claim. ' +
     PARTIAL_EVIDENCE +
+    lanePriority +
     'evidence_lane must be one of ' +
     JSON.stringify(lanes.map((l) => l.id)) +
     '; state geography/timeframe limits inside the claim. Include no claim the sources do not support. ' +
@@ -3496,6 +3502,7 @@ type StandingVerifierAdmissionRefusal =
   | 'ROUTE_HELD_OR_COOLING'
   | 'MODEL_FITNESS'
   | 'PREVIOUS_MODEL_FAILURE'
+  | 'PRODUCER_ROUTE_HISTORY_UNAVAILABLE'
   | 'NOT_FREE_LANE_WORK'
   | 'PRODUCER_PRINCIPAL'
   | 'STANDING_AUTHORITY_UNAVAILABLE';
@@ -4275,6 +4282,27 @@ async function takeOneWith(
     let defaultRoute = preferredRoute;
     const standingVerifyRoute = standingRoles?.verifyRoute;
     if (standingFragment) {
+      // The prior exhausted producer's exact charged empty answer is a different
+      // observation from a lease expiry or an unclassified provider failure.
+      // Read only this packet/fragment lineage and existing configured routes,
+      // not arbitrary event history. A replacement item or restart no longer
+      // erases the last known empty-answer failure. This is a preference,
+      // not a permanent hold: if no independent alternate is eligible,
+      // retain native bounded attempts and existing route/fitness probes.
+      const emptyWhy = 'no JSON in a 0-character reply: empty';
+      const history = await getDb().get<{ preferred_empty: number; alternate_empty: number }>(
+        `SELECT CASE WHEN ${STANDING_PRODUCER_EXACT_FAILURE_SQL} THEN 1 ELSE 0 END AS preferred_empty,
+                CASE WHEN ${STANDING_PRODUCER_EXACT_FAILURE_SQL} THEN 1 ELSE 0 END AS alternate_empty
+           FROM work_items replacement
+          WHERE replacement.id = ? AND replacement.project_id = ? AND replacement.orchestration_id = ?
+            AND replacement.fragment_id = ? AND replacement.work_type = 'RESEARCH_FRAGMENT'`,
+        [chargedFailureDetail(preferredRoute, 'RESEARCH_FRAGMENT', emptyWhy),
+          standingVerifyRoute ? chargedFailureDetail(standingVerifyRoute, 'RESEARCH_FRAGMENT', emptyWhy) : null,
+          item.id, item.project_id, item.orchestration_id, item.fragment_id],
+      );
+      if (!history) return refuse('exact standing producer route history no longer has this item', 'PRODUCER_ROUTE_HISTORY_UNAVAILABLE');
+      const preferredLineageEmpty = history.preferred_empty === 1;
+      const alternateLineageEmpty = history.alternate_empty === 1;
       let reason: string;
       if (!standingVerifyRoute) reason = 'NO_INDEPENDENT_ROUTE';
       else if (routeHold(preferredRoute)) reason = 'PREFERRED_CHECKER_ROUTE_HELD';
@@ -4283,10 +4311,12 @@ async function takeOneWith(
       else if (otherHold(standingVerifyRoute)) reason = 'ALTERNATE_HELD_OR_COOLING';
       else if (routeCooled.has(cooldownKey(standingVerifyRoute, item.id))) reason = 'ALTERNATE_PROVIDER_FAILURE_MEMORY';
       else {
-        const preferredFailure = otherHold(preferredRoute) ? 'PREFERRED_COOLING'
+        const preferredFailure = preferredLineageEmpty ? 'PREFERRED_PREVIOUS_LINEAGE_EMPTY'
+          : otherHold(preferredRoute) ? 'PREFERRED_COOLING'
           : routeCooled.has(cooldownKey(preferredRoute, item.id)) ? 'PREFERRED_PROVIDER_FAILURE_MEMORY'
           : await failedHereBefore(item.id, preferredRoute) ? 'PREFERRED_PREVIOUS_ITEM_FAILURE' : null;
         if (!preferredFailure) reason = 'PREFERRED_NO_ITEM_FAILURE';
+        else if (alternateLineageEmpty) reason = 'ALTERNATE_PREVIOUS_LINEAGE_EMPTY';
         else if (await failedHereBefore(item.id, standingVerifyRoute)) reason = 'ALTERNATE_PREVIOUS_ITEM_FAILURE';
         else {
           // A provider failure remains relevant after its timer ends, until the

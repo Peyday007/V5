@@ -1486,7 +1486,7 @@ export async function standingBootstrapLines(projectId: string): Promise<string[
   if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) throw new Error('Standing bootstrap requires the reserved --project.');
   const bootstrap = await standingRoundLineage(projectId, 'BOOTSTRAP');
   const { researchMissionSlots } = await import('../server/services/russell/launch.ts');
-  const { launchableInProject } = await import('../server/services/russell/loop.ts');
+  const { launchableInProject, reservedStandingLaunchObservation, PASS_FAILURE_PREFIX } = await import('../server/services/russell/loop.ts');
   const candidateId = bootstrap?.candidate?.id ?? null;
   const slots = await researchMissionSlots(projectId).catch(() => ({ error: 'STANDING_SLOT_READ_FAILED' }));
   const lookup = (id: string | null) => id === null ? false : launchableInProject(projectId, id)
@@ -1497,10 +1497,42 @@ export async function standingBootstrapLines(projectId: string): Promise<string[
   const scanLine = scan === 'SCAN_LINEAGE_READ_FAILED'
     ? { error: scan }
     : scan ? { ...scan, eligible: await lookup(scan.candidate?.id ?? null) } : null;
+  // The existing eligible bit is a broad queue predicate, not full admission.
+  // Only add the exact reserved-turn dry read and redacted cycle context when
+  // that distinction matters: an open, broadly eligible scan with capacity.
+  const scanReady = scanLine && 'eligible' in scanLine && scanLine.eligible === true &&
+    scanLine.round.state === 'OPEN' && scanLine.candidate && slots && 'cap' in slots && slots.live < slots.cap;
+  let observedScan: unknown = scanLine;
+  if (scanReady && scanLine && 'candidate' in scanLine) {
+    const startedAt = new Date().toISOString();
+    const reserved = await reservedStandingLaunchObservation()
+      .catch(() => ({ code: 'READ_FAILED' as const, candidateId: null }));
+    const cycleRead = await getCycle().then((cycle) => ({ cycle, failed: false }))
+      .catch(() => ({ cycle: null, failed: true }));
+    const cycle = cycleRead.cycle;
+    const watchedPasses = ['renew-reservations', 'park-stopped', 'launch', 'reserved-bootstrap-launch-window'];
+    const errors = cycle?.lastError ?? '';
+    const passFailures = errors.startsWith(PASS_FAILURE_PREFIX)
+      ? watchedPasses.filter((pass) => errors.slice(PASS_FAILURE_PREFIX.length).split(' | ')
+        .some((entry) => entry.startsWith(pass + ': '))) : [];
+    observedScan = { ...scanLine,
+      launchObservation: {
+        kind: 'NON_ATOMIC_DRY_READ', startedAt, endedAt: new Date().toISOString(),
+        reserved,
+        matchesObservedCandidate: reserved.candidateId === null ? null : reserved.candidateId === scanLine.candidate?.id,
+        cycleRead: cycleRead.failed ? 'READ_FAILED' : cycle ? 'PRESENT' : 'MISSING',
+        lastCycle: cycle ? { state: cycle.state, lastRanAt: cycle.lastRanAt,
+          leaseExpiresAt: cycle.leaseExpiresAt, maxLaunchesPerCycle: cycle.maxLaunchesPerCycle,
+          maxEventsPerCycle: cycle.maxEventsPerCycle, recordedErrorPresent: !!cycle.lastError,
+          recordedPassHintKind: 'BEST_EFFORT_DELIMITED_TEXT', lastErrorAtNativeLimit: errors.length >= 2000,
+          recordedWatchedPassHints: passFailures } : null,
+      },
+    };
+  }
   return [
     `GB2 serving revision ${process.env['BRAIN_REVISION'] ?? 'UNKNOWN'}`,
     `GB2_LAUNCH ${JSON.stringify({ projectId, candidateId, slots, eligible })}`,
-    `GB2_SCAN ${JSON.stringify(scanLine)}`,
+    `GB2_SCAN ${JSON.stringify(observedScan)}`,
     `GB2_BOOTSTRAP ${JSON.stringify(bootstrap)}`,
   ];
 }

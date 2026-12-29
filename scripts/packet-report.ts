@@ -458,14 +458,38 @@ async function main(): Promise<void> {
 
   if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
     for (const item of [...live, ...ended].filter((work) => work.workType === 'RESEARCH_VERIFY')) {
-      const latest = await getDb().get<{
+      // A clean refund leaves no failure summary on the queued item. The lease
+      // stores why; expose only fixed classifications, never its private detail.
+      // Keep the existing latest witness and a bounded recent release history.
+      const leaseHistory = await getDb().all<{
         lease_generation: number; worker_id: string; claimed_at: string; last_heartbeat_at: string | null;
         heartbeat_count: number; expires_at: string; ended_at: string | null; outcome: string | null;
+        release_category: string | null;
       }>(
-        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome
-           FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation DESC LIMIT 1`,
-        [item.id],
+        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome,
+                CASE WHEN outcome = 'RELEASED' THEN
+                  CASE
+                    WHEN detail IS NULL OR detail = '' THEN 'DETAIL_MISSING'
+                    WHEN detail LIKE 'free lane: model call failed [provider availability]:%' THEN 'PROVIDER_AVAILABILITY_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [database]:%' THEN 'DATABASE_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [credentials]:%' THEN 'CREDENTIALS_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [task routing]:%' THEN 'TASK_ROUTING_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [broken GPU]:%' THEN 'BROKEN_GPU_TAG'
+                    WHEN detail LIKE 'free lane: model call failed%' THEN 'MODEL_CALL_UNCLASSIFIED'
+                    WHEN detail LIKE 'free lane: no JSON in a 0-character reply:%' THEN 'EMPTY_JSON_REPLY'
+                    WHEN detail IN ('free lane: claimed as Brain shut down; handed back unworked',
+                                    'free lane: Brain shut down before this item was answered; handed back unworked')
+                      THEN 'SHUTDOWN_HAND_BACK'
+                    WHEN detail = 'System commercial discovery authority ended before the next provider action.'
+                      THEN 'AUTHORITY_ENDED'
+                    ELSE 'UNCLASSIFIED_DETAIL'
+                  END
+                END AS release_category
+           FROM work_leases WHERE work_item_id = ? AND project_id = ?
+           ORDER BY lease_generation DESC LIMIT 8`,
+        [item.id, packet.projectId],
       );
+      const latest = leaseHistory[0];
       console.log(
         `      verifier lease ${item.id} item generation ${item.leaseGeneration}` +
           ` · item heartbeat ${item.heartbeatAt ?? '—'} expires ${item.leaseExpiresAt ?? '—'}`,
@@ -475,6 +499,11 @@ async function main(): Promise<void> {
           ` · heartbeat ${latest.last_heartbeat_at ?? '—'} count ${latest.heartbeat_count} expires ${latest.expires_at}` +
           ` · ended ${latest.ended_at ?? '—'} outcome ${latest.outcome ?? '—'}`
         : '        no recorded lease');
+      for (const lease of leaseHistory) {
+        if (lease.release_category !== null) {
+          console.log(`        verifier lease generation ${lease.lease_generation} release reason category ${lease.release_category}`);
+        }
+      }
       console.log(
         `      verifier admission ${item.id} priority ${item.priority} available ${item.availableAt}` +
           ` · target worker ${item.targetWorkerId ?? '—'} required scopes ${item.requiredScopes.join(', ') || '—'}`,
