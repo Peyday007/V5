@@ -34,6 +34,7 @@
  *   watch [secs] [every]  follow the bins from inside the machine until they settle
  *   ramp <n> [units] [secs]  one rung of the concurrency ramp: seed, watch, measure
  */
+import { standingCompletionSummary } from './standing-completion-summary.ts';
 import { initDatabase, getDb } from '../server/db/database.ts';
 import { listPasses } from '../server/repos/research.ts';
 import { auditMatrixVerdict } from '../server/services/research/auditEligibility.ts';
@@ -808,41 +809,6 @@ async function measureBins(ids: string[]): Promise<void> {
   );
 }
 
-/** Full trace exposes only the allowlisted, bounded standing completion facts. */
-function standingCompletionSummary(value: unknown): unknown {
-  const obj = (v: unknown): Record<string, unknown> | null =>
-    v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
-  const integer = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
-  const trace = obj(value);
-  if (!trace || !integer(trace.total) || !Array.isArray(trace.calls) ||
-      trace.calls.length < 1 || trace.calls.length > 12 || trace.total < trace.calls.length) return undefined;
-  const calls: Record<string, unknown>[] = [];
-  let lastOrdinal = 0;
-  for (const raw of trace.calls) {
-    const call = obj(raw);
-    if (!call || (call.phase !== 'standing source discovery' && call.phase !== 'standing claims extraction') ||
-        (call.askAttempt !== 1 && call.askAttempt !== 2) || !integer(call.itemCallOrdinal) ||
-        call.itemCallOrdinal <= lastOrdinal || (call.result !== 'empty' && call.result !== 'nonempty' &&
-        call.result !== 'thrown')) return undefined;
-    lastOrdinal = call.itemCallOrdinal;
-    const safe: Record<string, unknown> = {
-      phase: call.phase, askAttempt: call.askAttempt, result: call.result, itemCallOrdinal: lastOrdinal,
-    };
-    const meta = obj(call.metadata);
-    if (meta && integer(meta.maxTokens) && meta.maxTokens > 0) {
-      const metadata: Record<string, unknown> = { maxTokens: meta.maxTokens };
-      if (meta.finishReason === 'stop' || meta.finishReason === 'length' || meta.finishReason === 'content_filter' ||
-          meta.finishReason === 'tool_calls' || meta.finishReason === 'function_call') metadata.finishReason = meta.finishReason;
-      if (integer(meta.completionTokens) && meta.completionTokens >= 0) metadata.completionTokens = meta.completionTokens;
-      if (meta.wireResponseFormat === 'plain' || meta.wireResponseFormat === 'json_object') {
-        metadata.wireResponseFormat = meta.wireResponseFormat;
-      }
-      safe.metadata = metadata;
-    }
-    calls.push(safe);
-  }
-  return { total: trace.total, calls };
-}
 
 async function main(): Promise<void> {
   await initDatabase();
