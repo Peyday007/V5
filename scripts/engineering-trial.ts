@@ -658,13 +658,13 @@ const COORDINATOR_SOURCE = 'objectives/programs/coordinator/release-01.md';
 const COORDINATOR_SOURCE_SHA = '4f3009088640d395367c441f1afdc8f2ac774f918a00219bb53eefb1d8f6bf25';
 const COORDINATOR_INTENT_DIGEST = 'd4479ad717f17af2aaae60ca9235c1daf5958dd613c2c84a086f94cedc558354';
 
-function registeredPilotCheckpoint(s: Store, root: string, session: string, at: string): boolean {
+export function registeredPilotCheckpoint(s: Store, root: string, session: string, at: string, forge = ghApi): boolean {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(session)) return false;
-  const ref = ghApi(['repos/Peyday007/V5/git/ref/heads/production']);
+  const ref = forge(['repos/Peyday007/V5/git/ref/heads/production']);
   const head = (ref.json as { object?: { sha?: string } } | null)?.object?.sha;
   if (!ref.ok || !head || !/^[a-f0-9]{40}$/.test(head)) return false;
   const verifyFile = (file: string) => {
-    const canonical = ghApi([`repos/Peyday007/V5/contents/${file}?ref=${head}`]);
+    const canonical = forge([`repos/Peyday007/V5/contents/${file}?ref=${head}`]);
     const entry = canonical.json as { type?: string; encoding?: string; content?: string } | null;
     return canonical.ok && entry?.type === 'file' && entry.encoding === 'base64' && !!entry.content &&
       Buffer.from(entry.content, 'base64').equals(fs.readFileSync(path.join(root, file)));
@@ -695,7 +695,7 @@ function registeredPilotCheckpoint(s: Store, root: string, session: string, at: 
       source: 'owner registered INT-COORDINATOR v1, section 8 (bounded #2024 pilot)' }],
     repo: 'Peyday007/V5', branch: 'production', headSha: head, sourceRecord };
   return s.transaction('engineering trial: admit registered coordinator pilot', (get) => {
-    const latest = ghApi([`repos/Peyday007/V5/git/ref/heads/production`]);
+    const latest = forge([`repos/Peyday007/V5/git/ref/heads/production`]);
     if (!latest.ok || (latest.json as { object?: { sha?: string } } | null)?.object?.sha !== head) return null;
     if (get(key) || get(contPath(session))) return null;
     return {
