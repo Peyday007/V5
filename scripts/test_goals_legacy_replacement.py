@@ -2,6 +2,10 @@ import datetime
 from copy import deepcopy
 from pathlib import Path
 import unittest
+import subprocess
+from unittest.mock import patch
+
+import verify_goals_legacy_replacement as verifier
 
 from verify_goals_legacy_replacement import MACHINE, job_steps, replacement_after, verifier_only
 
@@ -55,6 +59,61 @@ class GoalsLegacyReplacementTest(unittest.TestCase):
             with self.subTest(state=state):
                 with self.assertRaises(ValueError):
                     job_steps({**skipped, "conclusion": state})
+
+    def test_legacy_job_receipt_fallback_is_bound_to_exact_attempt_and_step(self):
+        # Historical marker observed in the exact authenticated job log;
+        # API step-time fields below are controlled fixtures, not live receipts.
+        marker = ("2026-12-29T01:53:27.4293510Z GOALS READ LAUNCH: "
+                  f"run={verifier.LEGACY_RUN} attempt=1 machine={MACHINE}\n")
+        echo = "2026-12-29T01:53:27.0176156Z printf 'GOALS READ LAUNCH: run=%s'\n"
+        record = {"id": 162175996530, "run_id": verifier.LEGACY_RUN,
+                  "head_sha": verifier.LEGACY_REVISION, "name": "Goals",
+                  "status": "completed", "conclusion": "failure", "run_attempt": 1,
+                  "steps": [{"name": "Run", "status": "completed", "conclusion": "failure",
+                             "started_at": "2026-12-29T01:53:27Z",
+                             "completed_at": "2026-12-29T02:00:00Z"}]}
+        path = f"repos/{verifier.REPO}/actions/runs/{verifier.LEGACY_RUN}/attempts/1/jobs?per_page=100"
+        log_path = f"repos/{verifier.REPO}/actions/jobs/162175996530/logs"
+
+        def check(payload, raw, projected=None):
+            stages = []
+            project = ({"side_effect": subprocess.CalledProcessError(1, "gh")}
+                       if projected is None else {"return_value": projected})
+            with patch.object(verifier, "run_logs", **project), \
+                    patch.object(verifier, "data", return_value=payload) as data, \
+                    patch.object(verifier, "gh", return_value=raw) as gh:
+                result = verifier.legacy_launch(stages.append)
+                if "LEGACY_JOB_METADATA" in stages:
+                    data.assert_called_once_with("api", path)
+                if "LEGACY_RAW_LOG" in stages:
+                    gh.assert_called_once_with("api", log_path)
+            return result, stages
+
+        good = {"total_count": 1, "jobs": [record]}
+        stamp, stages = check(good, echo + marker)
+        self.assertEqual(stamp.isoformat(), "2026-12-29T01:53:27.429351+00:00")
+        self.assertEqual(stages[-1], "LEGACY_RAW_MARKER")
+        self.assertEqual(check(good, marker, projected="unrecognized projection\n")[0], stamp)
+        projected = "Goals\tRun\t" + marker
+        self.assertEqual(check(good, "", projected=projected)[0], stamp)
+        self.assertIsNone(check(good, marker, projected=projected * 2)[0])
+        for field, invalid in (("id", 99), ("run_id", 99), ("head_sha", "f" * 40),
+                               ("run_attempt", 2), ("name", "Other"),
+                               ("status", "in_progress"), ("conclusion", "success")):
+            with self.subTest(field=field):
+                self.assertIsNone(check({"total_count": 1, "jobs": [{**record, field: invalid}]}, marker)[0])
+        for bad_steps in ([], record["steps"] * 2, [{**record["steps"][0], "conclusion": "skipped"}],
+                          [{**record["steps"][0], "started_at": "2026-12-29T01:53:28Z"}],
+                          [{**record["steps"][0], "completed_at": "2026-12-29T01:53:27Z"}],
+                          [{**record["steps"][0], "started_at": None}]):
+            with self.subTest(steps=bad_steps):
+                self.assertIsNone(check({"total_count": 1, "jobs": [{**record, "steps": bad_steps}]}, marker)[0])
+        self.assertIsNone(check({"total_count": 2, "jobs": [record]}, marker)[0])
+        self.assertIsNone(check({"total_count": 2, "jobs": [record, record]}, marker)[0])
+        for raw in (echo, marker * 2, marker.replace(MACHINE, "8d99e47ae63de9"),
+                    marker.replace("attempt=1", "attempt=2"), marker.replace("run=52426729851", "run=9")):
+            with self.subTest(raw=raw):
+                self.assertIsNone(check(good, raw)[0])
 
     def test_verifier_is_only_a_read_only_job_in_the_existing_lane(self):
         root = Path(__file__).resolve().parents[1]

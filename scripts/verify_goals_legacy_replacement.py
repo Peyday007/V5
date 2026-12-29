@@ -10,6 +10,7 @@ REPO = "Peyday007/V5"
 LEGACY_RUN = 52426729851
 LEGACY_ATTEMPT = 1
 LEGACY_REVISION = "9514c5433397e82e96a8607e069bb579b64711e3"
+LEGACY_JOB = 162175996530
 MACHINE = "8d99e47ae63de8"
 REQUIRED_STEPS = {
     "Record what was released",
@@ -33,13 +34,68 @@ def run_logs(run, attempt):
     return gh("run", "view", run, "-R", REPO, "--attempt", attempt, "--log")
 
 
-def exact_event(log, job, step, text):
+def event_stamps(log, job, step, text):
     pattern = (
         rf"^{re.escape(job)}\t{re.escape(step)}\t"
         rf"(\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}(?:\.\d+)?Z) {re.escape(text)}$"
     )
-    stamps = re.findall(pattern, log, flags=re.MULTILINE)
+    return re.findall(pattern, log, flags=re.MULTILINE)
+
+
+def exact_event(log, job, step, text):
+    stamps = event_stamps(log, job, step, text)
     return datetime.datetime.fromisoformat(stamps[0].replace("Z", "+00:00")) if len(stamps) == 1 else None
+
+
+def legacy_launch(on_stage):
+    """Read the exact historical launch, preserving job/step/attempt binding.
+
+    The gh run log projection can fail independently of the underlying job log.
+    Only fall back for an absent projection, never for ambiguous projected markers.
+    """
+    marker = f"GOALS READ LAUNCH: run={LEGACY_RUN} attempt={LEGACY_ATTEMPT} machine={MACHINE}"
+    on_stage("LEGACY_PROJECTED_LOG")
+    try:
+        stamps = event_stamps(run_logs(LEGACY_RUN, LEGACY_ATTEMPT), "Goals", "Run", marker)
+    except subprocess.CalledProcessError:
+        stamps = []
+    if stamps:
+        return datetime.datetime.fromisoformat(stamps[0].replace("Z", "+00:00")) if len(stamps) == 1 else None
+
+    # This endpoint is scoped to the original run AND attempt; do not enumerate
+    # arbitrary jobs or accept a marker from a different run or step.
+    on_stage("LEGACY_JOB_METADATA")
+    payload = data("api", f"repos/{REPO}/actions/runs/{LEGACY_RUN}/attempts/{LEGACY_ATTEMPT}/jobs?per_page=100")
+    jobs = payload["jobs"]
+    if not isinstance(jobs, list) or payload["total_count"] != 1 or len(jobs) != 1:
+        return None
+    job = jobs[0]
+    if (job["id"], job["run_id"], job["head_sha"], job["name"], job["status"], job["conclusion"]) != (
+        LEGACY_JOB, LEGACY_RUN, LEGACY_REVISION, "Goals", "completed", "failure",
+    ) or job.get("run_attempt", LEGACY_ATTEMPT) != LEGACY_ATTEMPT:
+        return None
+    steps = [step for step in job_steps(job) if step["name"] == "Run"]
+    if len(steps) != 1 or (steps[0]["status"], steps[0]["conclusion"]) != ("completed", "failure"):
+        return None
+    try:
+        start, end = (datetime.datetime.fromisoformat(steps[0][field].replace("Z", "+00:00"))
+                      for field in ("started_at", "completed_at"))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if start.tzinfo is None or end.tzinfo is None or end <= start:
+        return None
+
+    on_stage("LEGACY_RAW_LOG")
+    raw = gh("api", f"repos/{REPO}/actions/jobs/{LEGACY_JOB}/logs")
+    on_stage("LEGACY_RAW_MARKER")
+    stamps = re.findall(
+        rf"^(\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}(?:\.\d+)?Z) {re.escape(marker)}$",
+        raw, flags=re.MULTILINE,
+    )
+    if len(stamps) != 1:
+        return None
+    stamp = datetime.datetime.fromisoformat(stamps[0].replace("Z", "+00:00"))
+    return stamp if start <= stamp <= end else None
 
 
 def replacement_after(launch, deploy_log):
@@ -80,14 +136,11 @@ def verifier_only(run, jobs, revision, active):
 
 
 def receipt(self_run=None, on_stage=lambda stage: None):
-    on_stage("LEGACY_LAUNCH")
+    on_stage("LEGACY_RUN_METADATA")
     old = data("api", f"repos/{REPO}/actions/runs/{LEGACY_RUN}")
     if (old["head_sha"], old["run_attempt"], old["status"]) != (LEGACY_REVISION, LEGACY_ATTEMPT, "completed"):
         return None
-    launch = exact_event(
-        run_logs(LEGACY_RUN, LEGACY_ATTEMPT), "Goals", "Run",
-        f"GOALS READ LAUNCH: run={LEGACY_RUN} attempt={LEGACY_ATTEMPT} machine={MACHINE}",
-    )
+    launch = legacy_launch(on_stage)
     if launch is None:
         return None
     on_stage("PROTECTED_DEPLOY")
