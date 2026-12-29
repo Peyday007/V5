@@ -118,6 +118,24 @@ async function call<T>(name: string, args: Record<string, unknown>): Promise<{ v
   return { value: out.value, ms: performance.now() - t0, bytes: Buffer.byteLength(JSON.stringify(out.value)) };
 }
 
+// A fast local database can conceal reading the same large replay twice. Count the real event query, not latency.
+async function oneCheckReplay<T>(read: () => Promise<T>): Promise<T> {
+  const { getDb } = await import('../server/db/database.ts');
+  const db = getDb() as unknown as Record<'all', (...args: unknown[]) => unknown>;
+  const original = db.all;
+  let checks = 0;
+  db.all = (...args: unknown[]) => {
+    const [sql, params] = args;
+    if (typeof sql === 'string' && sql.includes('FROM workstream_events WHERE workstream_id') && Array.isArray(params) && params[0] === goalId && params[1] === 'PLANNING_CHECK') checks++;
+    return original.apply(db, args);
+  };
+  try {
+    const value = await read();
+    expect(checks).toBe(1);
+    return value;
+  } finally { db.all = original; }
+}
+
 type Page<T> = { total: number; items: T[]; nextOffset: number | null };
 async function pageAll<T>(section: string): Promise<{ items: T[]; slowestMs: number }> {
   const items: T[] = [];
@@ -146,7 +164,7 @@ describe('a worker on a goal with a large planning record (OPERATOR:RECURRING_OP
   }, 120_000);
 
   it('brain_planning_state answers well inside the MCP timeout, fitted to one result', async () => {
-    const r = await call<{ revisions: unknown[]; current: { revisionId: string } | null; compacted?: string[] }>('brain_planning_state', { goal_id: goalId });
+    const r = await oneCheckReplay(() => call<{ revisions: unknown[]; current: { revisionId: string } | null; compacted?: string[] }>('brain_planning_state', { goal_id: goalId }));
     console.info(`brain_planning_state: ${r.ms.toFixed(0)} ms, ${r.bytes} bytes`);
     expect(r.ms).toBeLessThan(Math.min(BOUND_MS, MCP_TIMEOUT_MS));
     expect(r.bytes).toBeLessThanOrEqual(APP_BUDGET);
@@ -154,7 +172,7 @@ describe('a worker on a goal with a large planning record (OPERATOR:RECURRING_OP
   }, 120_000);
 
   it('brain_planning_context answers inside the bound with every mustAccount id and the parent revision', async () => {
-    const r = await call<{ mustAccount: string[]; currentRevision: { revisionId: string; parentRevisionId: string | null } | null; revisionCount: number; contract: { digest: string } | null; compacted?: string[] }>('brain_planning_context', { goal_id: goalId });
+    const r = await oneCheckReplay(() => call<{ mustAccount: string[]; currentRevision: { revisionId: string; parentRevisionId: string | null } | null; revisionCount: number; contract: { digest: string } | null; compacted?: string[] }>('brain_planning_context', { goal_id: goalId }));
     console.info(`brain_planning_context: ${r.ms.toFixed(0)} ms, ${r.bytes} bytes, compacted: ${(r.value.compacted ?? []).length} note(s)`);
     expect(r.ms).toBeLessThan(BOUND_MS);
     expect([...r.value.mustAccount].sort()).toEqual([...ids].sort());

@@ -587,7 +587,7 @@ async function planningContextFull(goalId: string) {
       const run = lastRun;
       return run ? { at: run.at, completed: run.completed, verdict: run.verdict, summary: run.summary, openings: run.openings ?? [], excluded: run.excluded ?? [], scope: run.scope ?? null, nextTest: run.nextTest, inferred: run.inferred ?? [], committee: run.committee ?? null } : null;
     })(),
-    questions: await openQuestions(goalId),
+    questions: await openQuestions(goalId, { read: state }),
     // The openings a revision must account for in `chain` or `excluded` (OPENING_UNACCOUNTED).
     mustAccount: await accountForIds(goalId),
   };
@@ -1073,26 +1073,31 @@ async function withExecutors(steps: PlanStepInput[], members: readonly string[],
 // ------------------------------------------------------------------------------------- research
 
 /** The research questions open on the openings this goal plans with, and what the session returned for each. */
-export async function openQuestions(goalId: string) {
-  const { listNeeds } = await import('../../repos/cashPortfolio.ts');
+export async function openQuestions(goalId: string, options: { read?: Pick<Awaited<ReturnType<typeof planningState>>, 'current'>; needId?: string } = {}) {
+  const { getNeed, listNeeds } = await import('../../repos/cashPortfolio.ts');
   /*
    * The questions of the openings this goal weighs — its own, Brain's weighed ones, and any its latest revision builds
    * on — not of every opening set aside project-wide (production, 2026-11-28, Cash Mode 1: 980 questions, 123 shown).
    */
-  const latest = (await planningState(goalId).catch(() => null))?.current ?? null;
+  const latest = (options.read ?? await planningState(goalId).catch(() => null))?.current ?? null;
   const ids = new Set([...(await accountForIds(goalId)), ...(latest ? [...latest.strategy.opportunityIds, ...(latest.chain ?? []).map((c) => c.opportunityId)] : [])]);
   const goal = await liveGoal(goalId);
   const projectId = goal.target?.projectId ?? goal.projectId;
   if (!projectId) return [];
-  const returned = new Map((await events(goalId, PLANNING_EVENTS.research)).map((e) => [String(e.detail['needId']), e.detail]));
+  const research = await events(goalId, PLANNING_EVENTS.research);
+  const returned = new Map(research.map((e) => [String(e.detail['needId']), e.detail]));
+  const submitted = new Map(research.filter((e) => e.detail['phase'] === 'SUBMITTED').map((e) => [e.detail['needId'], e]));
   // What a verifier judges: the submitted claims as Brain stored them (text, source, passage, acceptance), read from the rows.
   const { listClaimsForFragment } = await import('../../repos/research.ts');
   const submittedClaims = async (needId: string) => {
-    const sub = (await events(goalId, PLANNING_EVENTS.research)).filter((e) => e.detail['needId'] === needId && e.detail['phase'] === 'SUBMITTED').pop();
+    const sub = submitted.get(needId);
     if (!sub?.detail['fragmentId']) return [];
     return (await listClaimsForFragment(String(sub.detail['fragmentId']))).map((c) => ({ claimId: c.id, claim: c.claim, sourceUrl: c.sourceUrl, sourceTitle: c.sourceTitle, sourcePublisher: c.sourcePublisher, sourceDate: c.sourceDate, evidenceExcerpt: c.evidenceExcerpt, evidenceLocator: c.evidenceLocator, sourced: c.sourced, accepted: c.accepted, rejectionReason: c.rejectionReason ?? null }));
   };
-  const rows = (await listNeeds({ projectId, states: ['OPEN'] }))
+  // A verifier asking for one need must not depend on unrelated claims being readable.
+  const exact = options.needId ? await getNeed(options.needId) : null;
+  const needs = options.needId ? (exact?.projectId === projectId && exact.state === 'OPEN' ? [exact] : []) : await listNeeds({ projectId, states: ['OPEN'] });
+  const rows = needs
     .filter((n) => n.opportunityId && ids.has(n.opportunityId) && n.requestKey?.startsWith('question:'))
     .map((n) => ({
       needId: n.id,
@@ -1150,7 +1155,7 @@ export async function answerResearch(input: {
   unanswered?: boolean;
 }) {
   const goal = await liveGoal(input.goalId);
-  const q = (await openQuestions(input.goalId)).find((one) => one.needId === input.needId);
+  const q = (await openQuestions(input.goalId, { needId: input.needId })).find((one) => one.needId === input.needId);
   if (!q) throw new PlanningRefusal(`no open research question ${input.needId} on this goal's openings`, 'planning:research');
   if (!input.method.trim()) throw new PlanningRefusal('a research result states how it was found', 'planning:research');
   const projectId = (goal.target?.projectId ?? goal.projectId)!;
@@ -1934,13 +1939,14 @@ export async function leasedReviewFor(principalId: string, revisionId: string, n
  * The revision `principalId` is reviewing blind: one whose review item it holds a live lease on and on which it has not
  * yet recorded a verdict. Null when it is not reviewing (an author, an operator reading state, a reviewer already done).
  */
-export async function blindReviewOf(goalId: string, principalId: string): Promise<string | null> {
+export async function blindReviewOf(goalId: string, principalId: string, readRevisions?: readonly PlanRevision[]): Promise<string | null> {
   const { getDb } = await import('../../db/database.ts');
   const rows = await getDb().all<{ correlation_id: string }>(
     `SELECT correlation_id FROM work_items WHERE work_type = ? AND state = 'LEASED' AND worker_id = ? AND lease_expires_at > ?`,
     [PLAN_REVIEW_WORK, principalId, new Date().toISOString()],
   );
-  const revs = new Set((await revisions(goalId)).map((r) => r.revisionId));
+  if (!rows.length) return null;
+  const revs = new Set((readRevisions ?? await revisions(goalId)).map((r) => r.revisionId));
   for (const row of rows) {
     const revisionId = row.correlation_id?.startsWith('plan-review:') ? row.correlation_id.slice('plan-review:'.length) : null;
     if (revisionId && revs.has(revisionId) && !(await reviewRecordedBy(goalId, revisionId, principalId))) return revisionId;
@@ -2641,7 +2647,7 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
   const { getNeed } = await import('../../repos/cashPortfolio.ts');
   const { researchAlive, MAX_ASKINGS } = await import('../goals/pathResearch.ts');
   const questions: ContinuationFacts['questions'] = [];
-  for (const q of await openQuestions(goalId)) {
+  for (const q of await openQuestions(goalId, { read: state })) {
     const need = await getNeed(q.needId);
     questions.push({ needId: q.needId, opportunityId: q.opportunityId, field: q.field, parked: q.parked, researchAlive: q.parked ? false : await researchAlive(need?.candidateId ?? null), occurrence: need?.occurrence ?? 1, maxAskings: MAX_ASKINGS });
   }
