@@ -640,23 +640,21 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
     // A plan is only past exploring when it reaches its requirement as a probability on no assumed move (§95); 99% coverage on assumptions is not.
     const defensible = currentReading.reach >= input.required && currentReading.basis === 'PROBABILITY' && !currentReading.changes.some((c) => c.basis === 'ASSUMPTION');
     if (!defensible) {
-      try {
-        // On a pool thread, never the server's loop: a request that waits on many queries must not queue behind the sweep's slices.
-        sweep = await evaluator.sweep({
-          openings: input.openings,
-          portfolio: limits,
-          baseline: input.baseline,
-          required: input.required,
-          ...(input.levers ? { levers: input.levers } : {}),
-          greedy: current,
-          ...(input.held ? { held: [...input.held] } : {}),
-          ...(input.executable ? { executable: [...input.executable] } : {}),
-          ...(input.explore?.sweepMs !== undefined ? { maxMs: input.explore.sweepMs } : {}),
-          ...(input.explore?.maxVariations !== undefined ? { maxVariations: input.explore.maxVariations } : {}),
-        });
-      } catch (error) {
-        console.warn(`variable sweep failed: ${String((error as Error)?.message ?? error)}`);
-      }
+      // On a pool thread, never the server's loop: a request that waits on many queries must not queue behind the sweep's slices.
+      // A failed sweep must not silently substitute a different reconstruction. reconstructionFor reports the failure as degraded
+      // and does not cache a partial reading.
+      sweep = await evaluator.sweep({
+        openings: input.openings,
+        portfolio: limits,
+        baseline: input.baseline,
+        required: input.required,
+        ...(input.levers ? { levers: input.levers } : {}),
+        greedy: current,
+        ...(input.held ? { held: [...input.held] } : {}),
+        ...(input.executable ? { executable: [...input.executable] } : {}),
+        ...(input.explore?.sweepMs !== undefined ? { maxMs: input.explore.sweepMs } : {}),
+        ...(input.explore?.maxVariations !== undefined ? { maxVariations: input.explore.maxVariations } : {}),
+      });
     }
     exploration = await exploreDirections({
       base,

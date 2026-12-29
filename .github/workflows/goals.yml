@@ -80,6 +80,26 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'production') }}
     runs-on: ubuntu-latest
     steps:
+      - name: Hold full Goals reads during recovery
+        # A detached read from 52426729851 may still own the machine.
+        # A later protected replacement must be verified before lifting this hold.
+        if: ${{ (inputs.command || 'check') == 'check' }}
+        env:
+          G_GOAL: ${{ inputs.goal }}
+          G_OTHER: ${{ inputs.other }}
+        run: |
+          if [[ -z "$G_GOAL" && -z "$G_OTHER" ]]; then
+            echo 'GOALS: BLOCKED pending verified machine replacement'
+            exit 1
+          fi
+          # Flag-shaped inputs can disappear during CLI positional parsing.
+          for goal_scope in "$G_GOAL" "$G_OTHER"; do
+            if [[ -n "$goal_scope" && ! "$goal_scope" =~ ^wst_[0-9a-f]{20}$ ]]; then
+              echo 'GOALS: BLOCKED invalid check scope'
+              exit 1
+            fi
+          done
+
       - uses: actions/checkout@v4
 
       - uses: superfly/flyctl-actions/setup-flyctl@master
