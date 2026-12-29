@@ -1648,16 +1648,27 @@ export async function measuredPlanChance(): Promise<PlanReading['measuredChance'
    * ones was a deadlock — they exist only after an accepted plan, and this
    * record is one of the ways a plan is accepted.
    */
+  // The same goal may be read repeatedly as evidence and the clock change;
+  // these are not independent business trials. Count at most one outcome per
+  // workstream. Read every label before the adoption filter so a conflicting
+  // candidate reading, late receipt or invalid link cannot disappear.
+  // Without a verified distinct objective/receipt identity, a retargeted goal
+  // with a changed amount or contradictory history is held for reconciliation.
   const rows = await getDb().all<{ kind: string }>(
-    `SELECT MIN(o.kind) AS kind FROM goal_outcomes o JOIN goal_plan_readings r ON r.id = o.reading_id
-      WHERE r.verdict = 'RECOMMENDABLE' OR r.forecast LIKE ?
-      GROUP BY o.reading_id HAVING COUNT(DISTINCT o.kind) = 1`,
+    `SELECT MIN(o.kind) AS kind FROM goal_outcomes o
+      LEFT JOIN goal_plan_readings r ON r.id = o.reading_id AND r.workstream_id = o.workstream_id
+      WHERE o.workstream_id IS NOT NULL
+      GROUP BY o.workstream_id
+      HAVING COUNT(r.id) = COUNT(*) AND COUNT(o.kind) = COUNT(*)
+        AND COUNT(DISTINCT o.kind) = 1 AND MIN(o.kind) IN ('ACHIEVED','MISSED')
+        AND COUNT(o.target_cents) = COUNT(*) AND COUNT(DISTINCT o.target_cents) = 1
+        AND MAX(CASE WHEN r.verdict = 'RECOMMENDABLE' OR r.forecast LIKE ? THEN 1 ELSE 0 END) = 1`,
     ['%"verdict":"QUANTITATIVELY_CONSTRUCTED"%'],
   );
   if (rows.length < RECOMMENDATION_POLICY.minPlanOutcomes) return null;
   const achieved = rows.filter((one) => one.kind === 'ACHIEVED').length;
   const bounds = wilson(achieved, rows.length);
-  return { estimate: achieved / rows.length, lowerBound: bounds.low, upperBound: bounds.high, sampleSize: rows.length, cohort: 'goal plans this Brain recommended or adopted on evidence, and how they ended' };
+  return { estimate: achieved / rows.length, lowerBound: bounds.low, upperBound: bounds.high, sampleSize: rows.length, cohort: 'distinct goals with a nonconflicting recorded outcome and a recommended or evidence-adopted reading' };
 }
 
 /**

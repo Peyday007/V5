@@ -1,0 +1,275 @@
+{
+  "id": "G3-ADAPT-03o",
+  "parent": "fe57d883240bc246976df65ab1ad23c9bfca0b08",
+  "sourceBefore": "420484808d25fcabef661d5cc3cc7be93ebcbc6b",
+  "sourceAfter": "260dcc585fcf06ef39489ac5fd9ca3d5ecac03f9",
+  "canonical": "9514c5433397e82e96a8607e069bb579b64711e3",
+  "g1": "16836a4980668ebac530c6e5f98ae55ac42b8fa8",
+  "g2": "77af1a6ca83eb5b8583ba8d1b80ddc89fe05ac66",
+  "g4": "387f45647adf887c8ad3492d8e1dd64bc109e5bf",
+  "realEvidence": "Prior actual Neighbor Card 1294 sends/19 bounces/13 replies/448 listed leads, 52382979516 failed SSH, expansion 52294979288 zero exposure. No actual linked independent outcomes or changed settlement receipt; automatic Goals 52426729851 active, no duplicate run.",
+  "replay": "python docs/goal3/2026-12-28-cross-reading-cohort-replay.py EXACT_SOURCE_ROOT red|green",
+  "red": {
+    "pass": 5,
+    "total": 15,
+    "cases": [
+      {
+        "name": "same objective across re-reads only one achievement",
+        "actual": [
+          "ACHIEVED",
+          "ACHIEVED"
+        ],
+        "expected": [
+          "ACHIEVED"
+        ],
+        "pass": false
+      },
+      {
+        "name": "cross-reading conflict held",
+        "actual": [
+          "ACHIEVED",
+          "MISSED"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "conflicting candidate reading cannot be filtered out",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "same-reading duplication retained as one",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [
+          "ACHIEVED"
+        ],
+        "pass": true
+      },
+      {
+        "name": "same-reading conflicting correction held",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "candidate only never admitted",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "separate genuine adopted goals retained",
+        "actual": [
+          "ACHIEVED",
+          "ACHIEVED",
+          "MISSED"
+        ],
+        "expected": [
+          "ACHIEVED",
+          "ACHIEVED",
+          "MISSED"
+        ],
+        "pass": true
+      },
+      {
+        "name": "duplicate constructed and recommended readings counted once",
+        "actual": [
+          "MISSED",
+          "MISSED"
+        ],
+        "expected": [
+          "MISSED"
+        ],
+        "pass": false
+      },
+      {
+        "name": "changed target amount for same workstream not presumed comparable",
+        "actual": [
+          "ACHIEVED",
+          "ACHIEVED"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "mismatched reading owner withheld",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "missing reading holds conflicting receipt",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "invalid kind cannot be a miss",
+        "actual": [
+          "UNKNOWN"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "null kind cannot be silently ignored",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "null target cannot be silently ignored",
+        "actual": [
+          "ACHIEVED",
+          "ACHIEVED"
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "unadopted consistent receipt does not create another observation",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [
+          "ACHIEVED"
+        ],
+        "pass": true
+      }
+    ]
+  },
+  "green": {
+    "pass": 15,
+    "total": 15,
+    "cases": [
+      {
+        "name": "same objective across re-reads only one achievement",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [
+          "ACHIEVED"
+        ],
+        "pass": true
+      },
+      {
+        "name": "cross-reading conflict held",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "conflicting candidate reading cannot be filtered out",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "same-reading duplication retained as one",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [
+          "ACHIEVED"
+        ],
+        "pass": true
+      },
+      {
+        "name": "same-reading conflicting correction held",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "candidate only never admitted",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "separate genuine adopted goals retained",
+        "actual": [
+          "ACHIEVED",
+          "ACHIEVED",
+          "MISSED"
+        ],
+        "expected": [
+          "ACHIEVED",
+          "ACHIEVED",
+          "MISSED"
+        ],
+        "pass": true
+      },
+      {
+        "name": "duplicate constructed and recommended readings counted once",
+        "actual": [
+          "MISSED"
+        ],
+        "expected": [
+          "MISSED"
+        ],
+        "pass": true
+      },
+      {
+        "name": "changed target amount for same workstream not presumed comparable",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "mismatched reading owner withheld",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "missing reading holds conflicting receipt",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "invalid kind cannot be a miss",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "null kind cannot be silently ignored",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "null target cannot be silently ignored",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "unadopted consistent receipt does not create another observation",
+        "actual": [
+          "ACHIEVED"
+        ],
+        "expected": [
+          "ACHIEVED"
+        ],
+        "pass": true
+      }
+    ]
+  },
+  "syntaxDiagnostics": 0,
+  "limitations": "Controlled in-memory SQLite on the exact SQL; no production DB/full native typecheck/independent review, not actual observed plans. Conservative one per workstream, differing amounts and conflict withheld, no explicit distinct objective lineage nor cross-goal cohort independence; no history mutation, no external effects."
+}
