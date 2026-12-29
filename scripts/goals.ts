@@ -18,6 +18,7 @@
  */
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { GoalsReadClaim, GoalsReadIdentity } from '../server/repos/goalsReadAdmission.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { AFTER_VERDICT_GRACE_MS, failureReason, goalsChildHeapMb, MACHINE_MEMORY_GUARD, runBoundedChild, VERDICT_LINE, type MemoryGuard } from './boundedChild.ts';
 
@@ -254,6 +255,66 @@ async function checkInChild(goalId: string, ms: number, io: ReadChildren, report
   return incomplete ? 'INCOMPLETE' : 'FAILED';
 }
 
+interface GoalsAdmission {
+  admit: (identity: GoalsReadIdentity) => Promise<GoalsReadClaim | null>;
+  settle: (claim: GoalsReadClaim) => Promise<boolean>;
+}
+
+/** Release only after checkGoals has joined each spawned child on close. */
+export async function checkGoalsWithAdmission(
+  identity: GoalsReadIdentity, io: ReadChildren, continuation: CheckContinuation, admission: GoalsAdmission,
+): Promise<boolean> {
+  if (identity.revision !== continuation.revision) {
+    io.write('GOALS ADMISSION: UNPROVEN\n');
+    return false;
+  }
+  const claim = await admission.admit(identity);
+  if (!claim) {
+    io.write('GOALS ADMISSION: BLOCKED\n');
+    return false;
+  }
+  let terminal = '';
+  const result = await checkGoals([], {
+    ...io,
+    write(text) {
+      if (text.startsWith('GOALS: ')) terminal = text;
+      else io.write(text);
+    },
+  }, continuation);
+  if (!await admission.settle(claim)) {
+    io.write('GOALS ADMISSION: UNPROVEN\n');
+    return false;
+  }
+  io.write(terminal);
+  return result;
+}
+
+function localAdmission(io: ReadChildren): GoalsAdmission {
+  async function exchange(mode: 'admit' | 'settle', request: GoalsReadIdentity | GoalsReadClaim): Promise<unknown> {
+    const run = await runBoundedChild({
+      args: [...io.execArgv, fileURLToPath(new URL('./goalsReadAdmissionChild.ts', import.meta.url))],
+      env: { ...io.env, GOALS_ADMISSION_MODE: mode, GOALS_ADMISSION_REQUEST: JSON.stringify(request) },
+      ms: 60_000,
+      heapMb: 160,
+      memoryGuard: io.memoryGuard,
+    });
+    if (run.exitCode !== 0 || run.killed) throw new Error('Goals admission storage did not confirm the operation.');
+    const line = run.out.split('\n').find((text) => text.startsWith('GOALS_ADMISSION_RESULT '));
+    if (!line) throw new Error('Goals admission storage returned no receipt.');
+    return JSON.parse(line.slice('GOALS_ADMISSION_RESULT '.length)) as unknown;
+  }
+  return {
+    async admit(identity) {
+      const result = await exchange('admit', identity) as GoalsReadClaim | null;
+      if (result && (!result.id || result.identity.runId !== identity.runId ||
+          result.identity.attempt !== identity.attempt || result.identity.revision !== identity.revision ||
+          result.identity.machine !== identity.machine)) throw new Error('Goals admission receipt mismatched.');
+      return result;
+    },
+    async settle(claim) { return await exchange('settle', claim) === true; },
+  };
+}
+
 /**
  * Ends this process once everything written to stdout has left it. A pipe's
  * writes are queued in this process, and `process.exit` does not wait for
@@ -284,6 +345,26 @@ async function main(): Promise<void> {
     }
     // The verdict is printed; end the process (as the children do, #1158).
     return exitAfterFlush((await planGoal(goalId)) ? 0 : 1);
+  }
+  if (!inChild && command === 'check' && process.env.GOALS_INTEGRITY_ADMISSION_RUN_ID !== undefined) {
+    const io = spawnedHere();
+    const continuation = checkContinuation(io.env);
+    if (rest.length || !continuation) {
+      io.write('GOALS ADMISSION: UNPROVEN\n');
+      return exitAfterFlush(1);
+    }
+    const identity = {
+      runId: process.env.GOALS_INTEGRITY_ADMISSION_RUN_ID,
+      attempt: Number(io.env.GOALS_INTEGRITY_ADMISSION_ATTEMPT),
+      revision: continuation.revision,
+      machine: io.env.FLY_MACHINE_ID ?? '',
+    };
+    try {
+      return exitAfterFlush((await checkGoalsWithAdmission(identity, io, continuation, localAdmission(io))) ? 0 : 1);
+    } catch {
+      io.write('GOALS ADMISSION: UNPROVEN\n');
+      return exitAfterFlush(1);
+    }
   }
   if (!inChild && command === 'check') return exitAfterFlush((await checkGoals(rest)) ? 0 : 1);
   const { run } = await import('./goalsCli.ts');
