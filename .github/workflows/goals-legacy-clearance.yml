@@ -1,0 +1,46 @@
+name: Goals legacy clearance
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: brain-console-goals
+  cancel-in-progress: false
+
+jobs:
+  clear:
+    if: ${{ github.repository == 'Peyday007/V5' && github.ref == 'refs/heads/production' }}
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: ./.github/actions/await-release
+        with:
+          whole-job: 'true'
+      - name: Clear the exact verified legacy hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/production" --jq .object.sha)" = "$GITHUB_SHA"
+          receipt=$(python3 scripts/verify_goals_legacy_replacement.py)
+          test "$(jq -er .deployed_revision <<< "$receipt")" = "$GITHUB_SHA"
+          wire=$(printf '%s' "$receipt" | base64 -w0)
+          [[ "$wire" =~ ^[A-Za-z0-9+/]+={0,2}$ && "${#wire}" -le 4096 ]]
+          app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
+          if ! output=$(timeout 120 flyctl ssh console --app "$app" --machine 8d99e47ae63de8 \
+            -C "sh -c 'cd /app && test \"\$BRAIN_REVISION\" = $GITHUB_SHA && env BRAIN_DATABASE_POOL_SIZE=1 node --import tsx scripts/settleLegacyGoalsRead.ts $wire'" 2>/dev/null); then
+            echo 'GOALS LEGACY REPLACEMENT: UNPROVEN'
+            exit 1
+          fi
+          if ! printf '%s\n' "$output" | tr -d '\r' | grep -qx 'GOALS LEGACY REPLACEMENT: SETTLED'; then
+            echo 'GOALS LEGACY REPLACEMENT: UNPROVEN'
+            exit 1
+          fi
+          echo 'GOALS LEGACY REPLACEMENT: SETTLED'
