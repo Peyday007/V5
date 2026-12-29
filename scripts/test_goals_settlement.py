@@ -39,7 +39,13 @@ class GoalsRecoveryHoldTest(unittest.TestCase):
             with self.subTest(goal=goal, other=other):
                 result = subprocess.run(
                     ["bash", "-c", script],
-                    env={**os.environ, "G_GOAL": goal, "G_OTHER": other},
+                    env={
+                        **os.environ,
+                        "G_GOAL": goal,
+                        "G_OTHER": other,
+                        # Scoped admission settings must never lift the full-read hold.
+                        "G_ADMISSION_ENABLE": "enabled",
+                    },
                     capture_output=True,
                     text=True,
                     check=False,
