@@ -1147,9 +1147,15 @@ export async function ask(
       // allowing the adapter to spend another request if the format is refused.
       strictJson = model === 'groq/openai/gpt-oss-120b' &&
         metadata.maxTokens === 8000 && metadata.completionTokens === 4096;
-      // Keep every numbered source and the original schema. On the existing
-      // retry, direct the available output toward the material claims.
-      asked = `${prompt}\n\nReturn the JSON object directly without commentary. Prioritize material claims supported by the original sources; omit unsupported claims and keep all original scope, citation and schema requirements.`;
+      // Keep every numbered source and the original schema. The exact 8000/4096
+      // pattern repeated even with a strict JSON retry. Limit that retry's
+      // requested task to one partial finding, not an exhaustive extraction.
+      // Other length failures keep their existing repair. No new model call,
+      // route, evidence truncation, or admission/coverage rule is introduced.
+      const scope = strictJson
+        ? ' For this bounded retry, return at most ONE claim. Prefer a credible claim in a required unresolved lane if a numbered sentence supports it; otherwise one other material supported claim is allowed. If none is supported, return {"claims":[]}. This is a partial extraction, not proof that omitted claims or other lanes are absent or satisfied.'
+        : '';
+      asked = `${prompt}\n\nReturn the JSON object directly without commentary. Prioritize material claims supported by the original sources; omit unsupported claims and keep all original scope, citation and schema requirements.${scope}`;
     }
   }
   return null;

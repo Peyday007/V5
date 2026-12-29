@@ -34,6 +34,9 @@ describe('standing completion facts (controlled transport; no provider)', () => 
       expect(sent[0]?.response_format).toBeUndefined();
       expect(sent[1]?.response_format).toEqual({ type: 'json_object' });
       expect(sent[1]?.messages[1]?.content).toContain(original);
+      expect(sent[1]?.messages[1]?.content).toContain('return at most ONE claim');
+      expect(sent[1]?.messages[1]?.content).toContain('required unresolved lane');
+      expect(sent[1]?.messages[1]?.content).toContain('not proof that omitted claims or other lanes are absent or satisfied');
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
@@ -42,7 +45,8 @@ describe('standing completion facts (controlled transport; no provider)', () => 
 
   it('retains separate metadata for empty then valid, with exactly the old two attempts', async () => {
     const seen: unknown[] = []; const failures: string[] = []; let calls = 0;
-    const transport: Completer = async (_c, _m, _s, _p, opts) => {
+    const transport: Completer = async (_c, _m, _s, p, opts) => {
+      expect(p).not.toContain('return at most ONE claim');
       ++calls;
       if (calls === 1) {
         opts?.onCompletionMetadata?.({ maxTokens: 1500, finishReason: 'length', completionTokens: 1500 });
@@ -98,6 +102,29 @@ describe('standing completion facts (controlled transport; no provider)', () => 
     } else {
       expect(prompts[1]).toBe(original);
     }
+  });
+
+  it('replays two capped empty extraction replies without adding a call or inventing an answer', async () => {
+    const prompts: string[] = [];
+    const strict: (boolean | undefined)[] = [];
+    const failures: string[] = [];
+    const original = 'Required lane and original scope. [S1.1] Original evidence sentence. Full claim schema.';
+    const transport: Completer = async (_c, _m, _s, p, opts) => {
+      prompts.push(p);
+      strict.push(opts?.strictJson);
+      opts?.onCompletionMetadata?.({ maxTokens: 8000, completionTokens: 4096, finishReason: 'length' });
+      return '';
+    };
+    expect(await ask(transport, config, model, original, (why) => failures.push(why), {
+      standingResearchPhase: phase, onStandingAttempt: () => undefined,
+    })).toBeNull();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toBe(original);
+    expect(prompts[1]).toContain(original);
+    expect(prompts[1]).toContain('return at most ONE claim');
+    expect(prompts[1]).toContain('If none is supported, return {"claims":[]}');
+    expect(strict).toEqual([undefined, true]);
+    expect(failures).toEqual(Array(2).fill('no JSON in a 0-character reply: empty'));
   });
 
   it('replays the actual gen9 terminal 0-character outcome without inventing metadata', async () => {
