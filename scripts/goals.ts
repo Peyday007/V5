@@ -96,8 +96,21 @@ function spawnedHere(): ReadChildren {
 }
 
 /** A child's own verdict line is the parent's to print, once. */
-function passThrough(io: ReadChildren): (text: string) => void {
-  return (text) => io.write(text.split('\n').filter((line) => !VERDICT_LINE.test(line)).join('\n'));
+function passThrough(io: ReadChildren): { write: (text: string) => void; flush: () => void } {
+  let partial = '';
+  return {
+    write(text) {
+      const lines = (partial + text).split('\n');
+      partial = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!VERDICT_LINE.test(line)) io.write(line + '\n');
+      }
+    },
+    flush() {
+      if (partial && !VERDICT_LINE.test(partial)) io.write(partial + '\n');
+      partial = '';
+    },
+  };
 }
 
 function words(): string[] {
@@ -143,14 +156,19 @@ export async function standingYield(io: ReadChildren = spawnedHere(), ms = 120_0
  * with no verdict at the bound, or one that outgrew its heap, is the failure.
  */
 export async function planGoal(goalId: string, io: ReadChildren = spawnedHere(), ms: number = PLAN_TOTAL_MS): Promise<boolean> {
+  const output = passThrough(io);
+  const errors = passThrough(io);
   const run = await runBoundedChild({
     args: [...io.execArgv, io.script, 'plan', goalId],
     env: { ...io.env, BRAIN_PLAN_CHILD: '1' },
     ms,
     heapMb: io.heapMb,
     memoryGuard: io.memoryGuard,
-    onStdout: passThrough(io),
+    onStdout: output.write,
+    onStderr: errors.write,
   });
+  output.flush();
+  errors.flush();
   if (run.killed === 'AFTER_VERDICT') io.write(`  exit        the read printed its verdict and did not exit; stopped ${Math.round(AFTER_VERDICT_GRACE_MS / 1000)}s after it\n`);
   const ok = run.verdict !== null && /^GOALS: OK/.test(run.verdict);
   if (!ok) io.write(`  error       ${failureReason(run, ms, io.heapMb) ?? `the plan read ended without a passing verdict (${run.verdict})`}\n`);
@@ -181,13 +199,16 @@ export async function checkGoals(
   const continuationDeadline = continuation ? now() + CHECK_CONTINUATION_MS : null;
   let goalIds = checkpoint?.ids ?? ids;
   if (!checkpoint && goalIds.length === 0) {
+    const errors = passThrough(io);
     const listed = await runBoundedChild({
       args: [...io.execArgv, io.script, 'check'],
       env: { ...io.env, BRAIN_CHECK_CHILD: 'list' },
       ms: LIST_MS,
       heapMb: io.heapMb,
       memoryGuard: io.memoryGuard,
+      onStderr: errors.write,
     });
+    errors.flush();
     if (listed.verdict === null || !/^GOALS: OK/.test(listed.verdict)) {
       io.write(`INTEGRITY - ERROR the active goals could not be listed: ${failureReason(listed, LIST_MS, io.heapMb) ?? listed.verdict}\n`);
       io.write('GOALS: INTEGRITY FAILED\n');
@@ -238,14 +259,19 @@ export async function checkGoals(
  * without a verdict is reported as that goal's ERROR. True when it printed GOALS: OK.
  */
 async function checkInChild(goalId: string, ms: number, io: ReadChildren, reportIncomplete: boolean): Promise<'OK' | 'FAILED' | 'INCOMPLETE'> {
+  const output = passThrough(io);
+  const errors = passThrough(io);
   const run = await runBoundedChild({
     args: [...io.execArgv, io.script, 'check', goalId],
     env: { ...io.env, BRAIN_CHECK_CHILD: '1' },
     ms,
     heapMb: io.heapMb,
     memoryGuard: io.memoryGuard,
-    onStdout: passThrough(io),
+    onStdout: output.write,
+    onStderr: errors.write,
   });
+  output.flush();
+  errors.flush();
   const reason = failureReason(run, ms, io.heapMb);
   // A clipped slice timeout or a memory deferral has not exercised the
   // complete per-goal check. Retain it in the pending tail.
@@ -291,13 +317,16 @@ export async function checkGoalsWithAdmission(
 
 function localAdmission(io: ReadChildren): GoalsAdmission {
   async function exchange(mode: 'admit' | 'settle', request: GoalsReadIdentity | GoalsReadClaim): Promise<unknown> {
+    const errors = passThrough(io);
     const run = await runBoundedChild({
       args: [...io.execArgv, fileURLToPath(new URL('./goalsReadAdmissionChild.ts', import.meta.url))],
       env: { ...io.env, GOALS_ADMISSION_MODE: mode, GOALS_ADMISSION_REQUEST: JSON.stringify(request) },
       ms: 60_000,
       heapMb: 160,
       memoryGuard: io.memoryGuard,
+      onStderr: errors.write,
     });
+    errors.flush();
     if (run.exitCode !== 0 || run.killed) throw new Error('Goals admission storage did not confirm the operation.');
     const line = run.out.split('\n').find((text) => text.startsWith('GOALS_ADMISSION_RESULT '));
     if (!line) throw new Error('Goals admission storage returned no receipt.');

@@ -131,7 +131,9 @@ describe('the goals release check and plan, against children that stand in for t
     const source = child('guarded-read', [
       'import { writeFileSync } from "node:fs";',
       "if (process.env.BRAIN_CHECK_CHILD === 'list') { console.log('GOAL g-guarded'); console.log('GOALS: OK'); }",
-      "else { console.log('INTEGRITY g-guarded OK'); console.log('GOALS: OK');",
+      "else { process.stdout.write('INTEG'); setTimeout(() => process.stdout.write('RITY g-guarded OK\\nGO'), 20);",
+      "setTimeout(() => process.stdout.write('ALS: OK\\n'), 50);",
+      "process.stderr.write('diag\\nGOAL'); setTimeout(() => process.stderr.write('S: FAILED\\n'), 30);",
       `setTimeout(() => writeFileSync(${JSON.stringify(closed)}, 'closed'), 100); }`,
     ].join('\n'));
     const identity = { runId: '101', attempt: 1, revision: 'a'.repeat(40), machine: 'a'.repeat(14) };
@@ -140,6 +142,9 @@ describe('the goals release check and plan, against children that stand in for t
     const settle = vi.fn(async () => {
       expect(existsSync(closed)).toBe(true);
       expect(output.text()).not.toContain('GOALS: OK');
+      expect(output.text()).toContain('INTEGRITY g-guarded OK');
+      expect(output.text()).toContain('diag');
+      expect(output.text()).not.toContain('GOALS: FAILED');
       return true;
     });
     expect(await checkGoalsWithAdmission(identity, output, { revision: identity.revision }, {
@@ -147,12 +152,19 @@ describe('the goals release check and plan, against children that stand in for t
     })).toBe(false);
     expect(existsSync(closed)).toBe(false);
     expect(settle).not.toHaveBeenCalled();
+    expect(output.text()).toContain('GOALS ADMISSION: BLOCKED');
     expect(await checkGoalsWithAdmission(identity, output, { revision: identity.revision }, {
       admit: async () => claim, settle,
     })).toBe(true);
     expect(settle).toHaveBeenCalledTimes(1);
     expect(settle).toHaveBeenCalledWith(claim);
     expect(output.text().trimEnd().endsWith('GOALS: OK')).toBe(true);
+    const unproven = { ...io(), script: source };
+    expect(await checkGoalsWithAdmission(identity, unproven, { revision: identity.revision }, {
+      admit: async () => claim, settle: async () => false,
+    })).toBe(false);
+    expect(unproven.text()).not.toContain('GOALS: OK');
+    expect(unproven.text().trimEnd().endsWith('GOALS ADMISSION: UNPROVEN')).toBe(true);
   });
 
   it('passes a check whose reads all pass', async () => {

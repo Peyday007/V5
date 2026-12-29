@@ -53,6 +53,7 @@ export interface BoundedChildOptions {
   graceMs?: number;
   /** Each chunk of the child's stdout, as it arrives. */
   onStdout?: (text: string) => void;
+  onStderr?: (text: string) => void;
   /** The child's V8 heap cap, `--max-old-space-size`, in MB. Replaces any cap in `args`. */
   heapMb?: number;
   /**
@@ -198,8 +199,10 @@ function runSpawned(options: BoundedChildOptions, started: number): Promise<Boun
     // Passed through as it arrives (heartbeats, traces); the tail is kept to recognise a heap death.
     let errTail = '';
     child.stderr.on('data', (chunk: Buffer) => {
-      process.stderr.write(chunk);
-      errTail = (errTail + chunk.toString('utf8')).slice(-8192);
+      const text = chunk.toString('utf8');
+      if (options.onStderr) options.onStderr(text);
+      else process.stderr.write(chunk);
+      errTail = (errTail + text).slice(-8192);
     });
     let verdict: string | null = null;
     let killed: BoundedChildResult['killed'] = null;
