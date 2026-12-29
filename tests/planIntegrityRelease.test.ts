@@ -40,6 +40,17 @@ describe('the release checks the plans it released', () => {
     expect(goals).toContain("grep -q '^GOALS: OK' goals.txt");
   });
 
+  it('requires guarded admission on the exact hosted revision and uploads only settled checkpoints', () => {
+    const goals = read('.github/workflows/goals.yml');
+    expect(goals).toContain('GOALS_INTEGRITY_ADMISSION_RUN_ID=$GITHUB_RUN_ID');
+    expect(goals).toContain('GOALS_INTEGRITY_ADMISSION_ATTEMPT=$GITHUB_RUN_ATTEMPT');
+    expect(goals).toContain('test -r /app/scripts/goalsReadAdmissionChild.ts || exit 1;');
+    expect(goals).toContain('$integrity_guard $integrity_env nohup');
+    expect(goals).toContain("'GOALS ADMISSION: BLOCKED'|'GOALS ADMISSION: UNPROVEN') break");
+    expect(goals).toContain('steps.goals_read.outputs.checkpoint');
+    expect(goals).toContain(`echo 'checkpoint=true' >> "$GITHUB_OUTPUT"`);
+  });
+
   it('ends the check process once its verdict is printed, so a pass is never reported as a timeout', () => {
     // 2026-11-19 22:22: GOALS: OK printed, then background work held the process to the 30-minute step timeout.
     const script = read('scripts/goalsCli.ts');

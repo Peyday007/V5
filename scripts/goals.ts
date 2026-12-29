@@ -97,18 +97,30 @@ function spawnedHere(): ReadChildren {
 
 /** A child's own verdict line is the parent's to print, once. */
 function passThrough(io: ReadChildren): { write: (text: string) => void; flush: () => void } {
+  const maxLineLength = 64 * 1024;
   let partial = '';
+  let discarding = false;
+  const reserved = (line: string): boolean => VERDICT_LINE.test(line) ||
+    line.startsWith('GOALS ADMISSION: ') || line.startsWith('GOALS_INTEGRITY_');
+  function emit() {
+    if (!discarding && !reserved(partial)) io.write(partial + '\n');
+    partial = '';
+    discarding = false;
+  }
   return {
     write(text) {
-      const lines = (partial + text).split('\n');
-      partial = lines.pop() ?? '';
-      for (const line of lines) {
-        if (!VERDICT_LINE.test(line)) io.write(line + '\n');
+      const lines = text.replace(/\r/g, '').split('\n');
+      for (const [index, line] of lines.entries()) {
+        if (!discarding && partial.length + line.length <= maxLineLength) partial += line;
+        else {
+          partial = '';
+          discarding = true;
+        }
+        if (index + 1 < lines.length) emit();
       }
     },
     flush() {
-      if (partial && !VERDICT_LINE.test(partial)) io.write(partial + '\n');
-      partial = '';
+      if (partial || discarding) emit();
     },
   };
 }
@@ -300,10 +312,12 @@ export async function checkGoalsWithAdmission(
     return false;
   }
   let terminal = '';
+  let footer = '';
   const result = await checkGoals([], {
     ...io,
     write(text) {
       if (text.startsWith('GOALS: ')) terminal = text;
+      else if (text.startsWith('GOALS_INTEGRITY_CHECKPOINT ') || text.startsWith('GOALS_INTEGRITY_COVERAGE ')) footer = text;
       else io.write(text);
     },
   }, continuation);
@@ -311,7 +325,7 @@ export async function checkGoalsWithAdmission(
     io.write('GOALS ADMISSION: UNPROVEN\n');
     return false;
   }
-  io.write(terminal);
+  io.write('GOALS ADMISSION: SETTLED\n' + footer + terminal);
   return result;
 }
 

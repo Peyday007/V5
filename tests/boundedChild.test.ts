@@ -133,7 +133,8 @@ describe('the goals release check and plan, against children that stand in for t
       "if (process.env.BRAIN_CHECK_CHILD === 'list') { console.log('GOAL g-guarded'); console.log('GOALS: OK'); }",
       "else { process.stdout.write('INTEG'); setTimeout(() => process.stdout.write('RITY g-guarded OK\\nGO'), 20);",
       "setTimeout(() => process.stdout.write('ALS: OK\\n'), 50);",
-      "process.stderr.write('diag\\nGOAL'); setTimeout(() => process.stderr.write('S: FAILED\\n'), 30);",
+      "process.stderr.write('diag\\nGOAL'); setTimeout(() => process.stderr.write('S:\\r FAILED\\n'), 30);",
+      "setTimeout(() => process.stderr.write('x'.repeat(70 * 1024) + 'GOALS: FAILED\\nafter oversize\\n'), 60);",
       `setTimeout(() => writeFileSync(${JSON.stringify(closed)}, 'closed'), 100); }`,
     ].join('\n'));
     const identity = { runId: '101', attempt: 1, revision: 'a'.repeat(40), machine: 'a'.repeat(14) };
@@ -144,7 +145,10 @@ describe('the goals release check and plan, against children that stand in for t
       expect(output.text()).not.toContain('GOALS: OK');
       expect(output.text()).toContain('INTEGRITY g-guarded OK');
       expect(output.text()).toContain('diag');
+      expect(output.text()).toContain('after oversize');
+      expect(output.text()).not.toContain('x'.repeat(100));
       expect(output.text()).not.toContain('GOALS: FAILED');
+      expect(output.text()).not.toContain('GOALS ADMISSION: SETTLED');
       return true;
     });
     expect(await checkGoalsWithAdmission(identity, output, { revision: identity.revision }, {
