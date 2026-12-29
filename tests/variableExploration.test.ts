@@ -8,8 +8,8 @@
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { evaluateGoalPortfolio } from '../server/services/goals/portfolio.ts';
-import { reconstructPlan, renderReconstruction } from '../server/services/goals/reconstruction.ts';
-import { compile, fastReading, type Limits } from '../server/services/goals/reasoning/variables.ts';
+import { buildOperators, reconstructPlan, renderReconstruction } from '../server/services/goals/reconstruction.ts';
+import { compile, fastReading, sweepVariables, type Limits } from '../server/services/goals/reasoning/variables.ts';
 import { recentExplorations, recordExploration } from '../server/services/goals/reasoning/learning.ts';
 import { inlineEvaluator, openEvaluator } from '../server/services/goals/reasoning/evaluatorPool.ts';
 import { freshProject, teardown } from './helpers.ts';
@@ -148,14 +148,36 @@ describe('§102 mechanics', () => {
     expect(threaded.directions.map((d) => d.signature)).toEqual(inline.directions.map((d) => d.signature));
   });
 
-  it('a time bound is shared between stages: a slow machine still searches locally and moves the world', async () => {
-    // Production, 2026-11-11 (Goals plan 43003547180): one bound let the factorial take all 49 s; local search and conditions read nothing.
-    const quick = await reconstructPlan({ openings: GOAL_10K_OPENINGS, portfolio: portfolioInput, baseline, required: 0.9, explore: { maxMs: 1, sweepMs: 2_000 } }); // a budget a loaded CI runner can still split between stages (600 ms read 0 local moves on Deploy 43617963012)
-    const s = quick.exploration!.sweep!;
-    expect(s.stopped).toBe('TIME');
-    expect(s.factorial).toBeGreaterThan(0);
-    expect(s.local).toBeGreaterThan(0);
-    expect(s.conditionReads).toBeGreaterThan(1000);
+  it('shares work between stages deterministically, and returns no strategy if the deadline prevents completion', async () => {
+    // Production-shaped cold/fresh plan reads used to vary with runner speed, even on identical inputs.
+    // A stage stops at its work share, never at the elapsed-time share that made the result speed-dependent.
+    const base = { openings: GOAL_10K_OPENINGS, committed: 0, changes: [] };
+    const input = { openings: GOAL_10K_OPENINGS, portfolio: portfolioInput, baseline, required: 0.9 };
+    const contactsPerDay = { value: GOAL_10K_LIMITS.measuredCapacity.perDay, low: GOAL_10K_LIMITS.measuredCapacity.perDay, high: GOAL_10K_LIMITS.measuredCapacity.perDay, provenance: 'EVIDENCE', source: null, note: 'fixture measured capacity' } as ModelInput;
+    const read = (step: number, maxMs = 1_000_000, maxVariations = 5_000) => {
+      let tick = 0;
+      return sweepVariables({
+        base, greedy: base, operators: buildOperators({ input, base }), operatorsFor: (target) => buildOperators({ input, base, target }),
+        remaining: portfolioInput.remaining, daysLeft: portfolioInput.daysLeft, required: 0.9, contactsPerDay, limits: portfolioInput,
+        maxVariations, maxMs, now: () => (tick += step),
+      });
+    };
+    const fast = await read(1);
+    const slow = await read(5);
+    expect(slow.elapsedMs).not.toBe(fast.elapsedMs);
+    expect({ ...slow, elapsedMs: 0 }).toEqual({ ...fast, elapsedMs: 0 });
+    expect(fast.factorial).toBeGreaterThan(0);
+    expect(fast.local).toBeGreaterThan(0);
+    expect(fast.conditionReads).toBeGreaterThan(1000);
+    expect(fast.requirements).toHaveLength(8);
+    expect(fast.variations).toBeLessThanOrEqual(5_000);
+    await expect(read(5, 100)).rejects.toThrow(/variable sweep deadline exceeded/);
+    await expect(read(1, 1_000_000, 20)).rejects.toThrow(/budget cannot cover its required evidence reads/);
+  });
+
+  it('propagates the sweep deadline instead of silently returning a different reconstruction', async () => {
+    await expect(reconstructPlan({ openings: GOAL_10K_OPENINGS, portfolio: portfolioInput, baseline, required: 0.9, explore: { maxMs: 1, sweepMs: 1 } }))
+      .rejects.toThrow(/variable sweep deadline exceeded/);
   });
 
   it('a second goal with nothing in common sweeps its own variables', async () => {

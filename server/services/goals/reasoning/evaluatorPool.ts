@@ -266,7 +266,7 @@ export function openEvaluator(threads = threadsAvailable(), options: { evaluatio
       }
     },
     revision: (job) => onThread<RevisionEvaluation>({ kind: 'revision', job }, evaluationTimeoutMs, (error) => Promise.reject(error)),
-    // A sweep is never run inline: it holds a loop for up to a minute. A failed one is no sweep, and the plan reads without it.
+    // A sweep is never run inline: it holds a loop for up to a minute. A failed sweep rejects so the plan can report degraded reconstruction.
     sweep: (job) => onThread<VariableSweep>({ kind: 'sweep', job }, (job.maxMs ?? DEFAULT_SWEEP_MS) + 120_000, (error) => Promise.reject(new Error(`variable sweep abandoned: ${error.message}`))),
     // A failed construction is composed inline, handing the loop back every 25 ms (§109): its result is the plan's arrangements.
     construct: (job) => onThread<ConstructedArrangement[]>({ kind: 'construct', job }, CONSTRUCTION_TIMEOUT_MS, () => inline.construct!(job)),
