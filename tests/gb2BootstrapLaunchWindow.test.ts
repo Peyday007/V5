@@ -7,7 +7,7 @@ import { createGoal, releaseReservation, reserve, revokeGoal } from '../server/r
 import { createCandidate, getCandidate, recordJudgment } from '../server/repos/russellCandidates.ts';
 import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
-import { nextLaunchable, withReservedBootstrapLaunchTurn } from '../server/services/russell/loop.ts';
+import { hungRussellPasses, nextLaunchable, withReservedBootstrapLaunchTurn } from '../server/services/russell/loop.ts';
 import { judgeCandidate } from '../server/services/russell/planning.ts';
 import { freshProject, teardown } from './helpers.ts';
 
@@ -101,6 +101,7 @@ async function exerciseStandingLaunchWindow(purpose: 'BOOTSTRAP' | 'SCAN'): Prom
   vi.stubEnv('BRAIN_GB2_STOP', undefined);
   expect(report.passFailures).toEqual([]);
 
+  const launchPass = 'reserved-bootstrap-launch-window';
   let releaseLookup!: () => void;
   const blocked = new Promise<undefined>((resolve) => { releaseLookup = () => resolve(undefined); });
   const get = db.get.bind(db);
@@ -109,15 +110,19 @@ async function exerciseStandingLaunchWindow(purpose: 'BOOTSTRAP' | 'SCAN'): Prom
   try {
     expect(await withReservedBootstrapLaunchTurn(report, ordinary, windowLimit, 20)).toBe(ordinary);
     expect(report.passFailures).toEqual([
-      { pass: 'reserved-bootstrap-launch-window', error: expect.stringContaining('did not settle') },
+      { pass: launchPass, error: expect.stringContaining('did not settle') },
     ]);
     expect(await withReservedBootstrapLaunchTurn(report, ordinary, windowLimit, 20)).toBe(ordinary);
     expect(read).toHaveBeenCalledTimes(1);
   } finally {
     releaseLookup();
     read.mockRestore();
+    // Releasing the mocked query does not settle the guarded pass synchronously.
+    await vi.waitFor(() => expect(hungRussellPasses()).not.toContain(launchPass));
   }
+  const failuresBeforeRevocation = report.passFailures.length;
   expect(await revokeGoal({ goalId: grant!.grantId, actorUserId: owner.id, reason: 'Fixture revoked authority' })).toBe(true);
   expect(await withReservedBootstrapLaunchTurn(report, ordinary, windowLimit)).toBe(ordinary);
+  expect(report.passFailures).toHaveLength(failuresBeforeRevocation);
   expect(await getCandidate(candidateId)).toMatchObject({ state: 'QUEUED' });
 }

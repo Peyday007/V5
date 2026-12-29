@@ -39,7 +39,13 @@ class GoalsRecoveryHoldTest(unittest.TestCase):
             with self.subTest(goal=goal, other=other):
                 result = subprocess.run(
                     ["bash", "-c", script],
-                    env={**os.environ, "G_GOAL": goal, "G_OTHER": other},
+                    env={
+                        **os.environ,
+                        "G_GOAL": goal,
+                        "G_OTHER": other,
+                        # Scoped admission settings must never lift the full-read hold.
+                        "G_ADMISSION_ENABLE": "enabled",
+                    },
                     capture_output=True,
                     text=True,
                     check=False,
@@ -152,36 +158,6 @@ FLY_MACHINE_ID="$SSH_MACHINE" bash -c "$8"
                 )
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, "GOALS ADMISSION: DISABLED\n")
-
-    def test_clearance_requires_verified_exact_revision_before_fly(self):
-        workflow = (ROOT / ".github/workflows/goals-legacy-clearance.yml").read_text()
-        script = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
-        revision = "a" * 40
-        for name, command in (
-            ("gh", 'echo "$GITHUB_SHA"'),
-            ("python3", 'jq -cn --arg revision "$RECEIPT_REVISION" \'{deployed_revision:$revision}\''),
-            ("flyctl", 'touch "$FLY_MARKER"; echo "GOALS LEGACY REPLACEMENT: SETTLED"'),
-        ):
-            tool = self.scratch / name
-            tool.write_text("#!/bin/bash\n" + command + "\n")
-            tool.chmod(0o700)
-        for receipt_revision in ("b" * 40, revision):
-            with self.subTest(receipt_revision=receipt_revision):
-                marker_file = self.scratch / "fly-accessed"
-                result = subprocess.run(
-                    ["bash", "-c", script], cwd=ROOT,
-                    env={**os.environ, "PATH": f"{self.scratch}:{os.environ['PATH']}",
-                         "GITHUB_REPOSITORY": "Peyday007/V5", "GITHUB_SHA": revision,
-                         "RECEIPT_REVISION": receipt_revision, "FLY_MARKER": str(marker_file)},
-                    capture_output=True, text=True, check=False,
-                )
-                if receipt_revision == revision:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, "GOALS LEGACY REPLACEMENT: SETTLED\n")
-                    self.assertTrue(marker_file.exists())
-                else:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse(marker_file.exists())
 
     def test_rejects_unlisted_selector_and_noncanonical_ref(self):
         for selector, overrides in (

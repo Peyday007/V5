@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
+import { binForOrchestration, createBin, recordBinEvent } from '../server/repos/bins.ts';
 import { createWorker } from '../server/repos/identity.ts';
+import { reserveOperation } from '../server/repos/idempotency.ts';
 import { createFragments, createOrchestration } from '../server/repos/research.ts';
+import { createProject } from '../server/repos/projects.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { cancelWork, claimWork, enqueueWork, getWorkItem, heartbeatWork, listLeases, listWorkItemsForOrchestration, releaseWork } from '../server/repos/workQueue.ts';
@@ -13,6 +16,7 @@ import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/
 import { workType } from '../server/services/queue/workTypes.ts';
 import { launch, type LaunchInput } from '../server/services/russell/launch.ts';
 import { judgeCandidate } from '../server/services/russell/planning.ts';
+import { STANDING_PRODUCER_METADATA_SQL, STANDING_PRODUCER_LEASES_SQL, standingProducerMetadata, standingProducerLeaseWitnessQuery, standingProducerLeaseKey } from '../scripts/standing-completion-summary.ts';
 import { freshProject, teardown, testDatabaseKind } from './helpers.ts';
 
 afterEach(async () => {
@@ -92,11 +96,32 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   expect(refunded).toContain('outcome RELEASED');
   expect(refunded).not.toContain('no recorded lease');
   expect(refunded).not.toContain('PRIVATE_FIXTURE_RELEASE');
+  expect(refunded).toContain('verifier lease generation 1 release reason category UNCLASSIFIED_DETAIL');
 
-  expect(await cancelWork(item.id, 'Fixture cleanup')).toMatchObject({ ok: true, item: { leaseGeneration: 2 } });
+  const [retryLease] = await claimWork({
+    workerId, systemCommercialFreeLane: true, orchestrationId,
+    workTypes: ['RESEARCH_VERIFY'], scopes: [{ projectId, scopes: [...workType('RESEARCH_VERIFY').requiredScopes] }],
+  });
+  expect(retryLease).toMatchObject({ workItemId: item.id, leaseGeneration: 2 });
+  expect(await releaseWork({ ...retryLease!, workerId }, 'free lane: model call failed [provider availability]: PRIVATE_PROVIDER_MESSAGE')).toMatchObject({
+    ok: true, item: { state: 'QUEUED', attemptCount: 0, leaseGeneration: 2 },
+  });
+  await getDb().run(
+    `INSERT INTO work_leases (id, work_item_id, project_id, attempt_number, lease_generation, worker_id, claimed_at, expires_at, ended_at, outcome, detail)
+     VALUES ('wls_verifier_scope_fixture', ?, ?, 1, 100, ?, ?, ?, ?, 'RELEASED', 'free lane: model call failed [credentials]: PRIVATE_WRONG_VERIFIER_PROJECT')`,
+    [item.id, fixture.project.id, workerId, '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z', '2026-01-01T00:00:01.000Z'],
+  );
+  const reasons = read();
+  expect(reasons).toContain('verifier lease generation 2 release reason category PROVIDER_AVAILABILITY_TAG');
+  expect(reasons).toContain('verifier lease generation 1 release reason category UNCLASSIFIED_DETAIL');
+  expect(reasons).not.toContain('PRIVATE_PROVIDER_MESSAGE');
+  expect(reasons).not.toContain('PRIVATE_WRONG_VERIFIER_PROJECT');
+  expect(reasons).not.toContain('release reason category CREDENTIALS_TAG');
+  expect(reasons).not.toContain('latest lease generation 100');
+  expect(await cancelWork(item.id, 'Fixture cleanup')).toMatchObject({ ok: true, item: { leaseGeneration: 3 } });
   const fenced = read();
-  expect(fenced).toContain(`verifier lease ${item.id} item generation 2 · item heartbeat — expires —`);
-  expect(fenced).toContain(`latest lease generation 1 worker ${workerId}`);
+  expect(fenced).toContain(`verifier lease ${item.id} item generation 3 · item heartbeat — expires —`);
+  expect(fenced).toContain(`latest lease generation 2 worker ${workerId}`);
   expect(fenced).toContain('outcome RELEASED');
   expect(fenced).toContain(
     `verifier producer lineage ${queued.id} fragment ${queued.fragmentId} · prior research lease workers none recorded for this packet fragment`,
@@ -133,7 +158,18 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   const oldResearch = await claimResearch(queued.fragmentId!, oldProducer.id);
   expect(await releaseWork(oldResearch, 'PRIVATE_OLD_RESEARCH')).toMatchObject({ ok: true });
   const unrelatedResearch = await claimResearch(unrelated!.id, replacementProducer!.workerId);
+  // Simulate interruption after the queue.release reservation but before an attempt row.
+  const reservedRelease = await reserveOperation({
+    scopeHash: 'fixture-release-scope', keyFingerprint: 'fixture-release-key', namespace: 'queue.release',
+    namespaceVersion: 1, projectId, requestFingerprint: 'fixture-release-request', fingerprintVersion: 1,
+    createdByType: 'WORKER', createdById: unrelatedResearch.workerId, workItemId: unrelatedResearch.workItemId,
+    leaseGeneration: unrelatedResearch.leaseGeneration,
+  });
+  expect(reservedRelease.outcome).toBe('RESERVED');
   const reportBeforeReplacement = read();
+  expect(reportBeforeReplacement).toContain(`release reservation generation 1 · attempts started 0 · attempt rows 0 · reserved ${reservedRelease.operation.reservedAt} · started — · recover after — · completed —`);
+  expect(reportBeforeReplacement).not.toContain('fixture-release-key');
+  expect(reportBeforeReplacement).not.toContain('fixture-release-request');
   expect(reportBeforeReplacement).toContain(`producer queue ${unrelatedResearch.workItemId} LEASED · queue ready no`);
   expect(reportBeforeReplacement).toContain(`producer lease ${unrelatedResearch.workItemId} item generation 1`);
   expect(reportBeforeReplacement).toContain(
@@ -157,7 +193,66 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
      VALUES ('wls_scope_fixture', ?, ?, 1, 100, ?, ?, ?)`,
     [unrelatedResearch.workItemId, fixture.project.id, oldProducer.id, '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z'],
   );
+  const bin = (await binForOrchestration(orchestrationId))!;
+  const standingProducerRoute = {
+    preferred: 'fixture-a', alternate: 'fixture-b', selected: 'fixture-a',
+    reason: 'PREFERRED_NO_ITEM_FAILURE', leaseGeneration: 1, rawPrompt: 'PRIVATE_ROUTE_PAYLOAD',
+  };
+  const standingCompletion = {
+    total: 1, calls: [{
+      phase: 'standing claims extraction', askAttempt: 1, itemCallOrdinal: 1, result: 'empty',
+      metadata: { maxTokens: 8000, completionTokens: 4096, finishReason: 'length', wireResponseFormat: 'plain',
+        rawReply: 'PRIVATE_COMPLETION_PAYLOAD' },
+      rawPrompt: 'PRIVATE_COMPLETION_PROMPT',
+    }],
+  };
+  await recordBinEvent({
+    binId: bin.id, projectId, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    outcome: 'FAILED_RETRYABLE', reason: 'PRIVATE_EVENT_REASON', measures: { standingProducerRoute, standingCompletion },
+  });
+  await recordBinEvent({
+    binId: bin.id, projectId: fixture.project.id, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    reason: 'PRIVATE_CROSS_PROJECT_EVENT', measures: {
+      standingProducerRoute: { ...standingProducerRoute, selected: 'WRONG_SCOPE_ROUTE' }, standingCompletion,
+    },
+  });
+  await recordBinEvent({
+    binId: bin.id, projectId, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    reason: 'PRIVATE_UNMATCHED_LEASE', measures: {
+      standingProducerRoute: { ...standingProducerRoute, leaseGeneration: 999, selected: 'UNMATCHED_GENERATION' }, standingCompletion,
+    },
+  });
+  await recordBinEvent({
+    binId: bin.id, projectId, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    reason: 'PRIVATE_OUT_OF_RANGE_LEASE', measures: {
+      standingProducerRoute: { ...standingProducerRoute, leaseGeneration: 2147483648, selected: 'OUT_OF_RANGE_GENERATION' }, standingCompletion,
+    },
+  });
+  for (const [reason, selected] of [
+    ['PREFERRED_PREVIOUS_LINEAGE_EMPTY', 'fixture-b'],
+    ['ALTERNATE_PREVIOUS_LINEAGE_EMPTY', 'fixture-a'],
+    ['PRIVATE_UNRECOGNIZED_ROUTE_REASON', 'DENIED_ROUTE'],
+  ]) {
+    await recordBinEvent({
+      binId: bin.id, projectId, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+      outcome: 'FAILED_RETRYABLE', measures: {
+        standingProducerRoute: { ...standingProducerRoute, reason, selected }, standingCompletion,
+      },
+    });
+  }
   const final = read();
+  expect(final).toContain('"reason":"PREFERRED_PREVIOUS_LINEAGE_EMPTY"');
+  expect(final).toContain('"reason":"ALTERNATE_PREVIOUS_LINEAGE_EMPTY"');
+  expect(final).not.toContain('PRIVATE_UNRECOGNIZED_ROUTE_REASON');
+  expect(final).not.toContain('DENIED_ROUTE');
+  expect(final).toContain(`producer metadata ${replacementResearch.workItemId} event=`);
+  expect(final).toContain('"leaseGeneration":1');
+  expect(final).toContain('"wireResponseFormat":"plain"');
+  expect(final).toContain('producer metadata (current bin only): 3 ledger-generation matched, 1 unmatched lease, 2 unavailable/malformed, 0 older omitted; other bins not inspected');
+  expect(final).toContain(`producer lease history ${replacementResearch.workItemId} gen=1 attempt=1`);
+  expect(final).not.toContain('gen=100');
+  for (const secret of ['PRIVATE_ROUTE_PAYLOAD', 'PRIVATE_COMPLETION_PAYLOAD', 'PRIVATE_COMPLETION_PROMPT',
+    'PRIVATE_EVENT_REASON', 'PRIVATE_CROSS_PROJECT_EVENT', 'WRONG_SCOPE_ROUTE', 'PRIVATE_UNMATCHED_LEASE', 'UNMATCHED_GENERATION', 'PRIVATE_OUT_OF_RANGE_LEASE', 'OUT_OF_RANGE_GENERATION']) expect(final).not.toContain(secret);
   expect(final).toContain('producer queue receipts 8 shown, 8 omitted');
   expect(final.split('\n').filter((line) => /^      producer queue wki_/.test(line))).toHaveLength(8);
   expect(final).not.toContain('latest lease generation 100');
@@ -195,4 +290,110 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   expect(ordinaryReport).toContain(`RESEARCH_VERIFY ${ordinaryVerifier.id} QUEUED`);
   expect(ordinaryReport).not.toContain('verifier producer lineage');
   expect(ordinaryReport).not.toContain('producer queue');
+  expect(ordinaryReport).not.toContain('producer metadata');
+  expect(ordinaryReport).not.toContain('producer lease history');
+}, 30_000);
+
+// The report subprocess above is SQLite-only: it cannot use a test's isolated
+// Postgres schema. Exercise its exact three query contracts using the native
+// Postgres test connection, not a second report or a mock SQL implementation.
+it.skipIf(testDatabaseKind !== 'postgres')('binds producer metadata to exact packet and lease generation in native Postgres', async () => {
+  const fixture = await freshProject();
+  const projectId = fixture.project.id;
+  const otherProject = (await createProject({ name: 'Independent query fixture' })).id;
+  const layerId = (await fixture.layerByName('Monetization Logic')).id;
+  const makePacket = async () => {
+    const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'Fixture only' });
+    const packet = await createOrchestration({
+      projectId, layerId, runId: run.id, title: 'Fixture only', assignment: 'Fixture only', provider: 'WORKER',
+    });
+    const bin = await createBin({
+      projectId, layerId, orchestrationId: packet.id, kind: 'DETERMINISTIC_CHECK',
+      title: 'Fixture only', objective: 'Exercise scoped query contracts',
+      manifest: {
+        objective: 'Fixture only', why: 'No provider or external action',
+        lineage: { projectId, layerId, goal: null, orchestrationId: packet.id },
+        units: [{ key: 'fixture', establishes: 'Local value', input: 'fixture', transform: 'sha256', dependsOn: [] }],
+        acceptableSources: [], excludedSources: [], evidence: [], outputs: [],
+        authorizedActions: [], prohibitedActions: ['external effects'],
+        budgetUnits: 1, retry: { maxAttempts: 1, backoffSeconds: 30 }, stoppingConditions: ['fixture done'],
+      },
+      completionContract: 'DETERMINISTIC_UNITS_V1', createdByType: 'SYSTEM', ready: false,
+    });
+    return { packet, bin };
+  };
+  const { packet, bin } = await makePacket();
+  const other = await makePacket();
+  const enqueue = (orchestrationId: string, workType: 'RESEARCH_FRAGMENT' | 'RESEARCH_VERIFY') =>
+    enqueueWork({ projectId, orchestrationId, workType, createdByType: 'SYSTEM' });
+  const producer = await enqueue(packet.id, 'RESEARCH_FRAGMENT');
+  const verifier = await enqueue(packet.id, 'RESEARCH_VERIFY');
+  const otherProducer = await enqueue(other.packet.id, 'RESEARCH_FRAGMENT');
+  const worker = await createWorker({ name: 'query-fixture-worker', createdByType: 'SYSTEM', createdById: 'fixture' });
+  const db = getDb();
+  // Historical synthetic ledger rows, deliberately not a new queue claim.
+  // The corrupted-scope row has the same work ID but the wrong project.
+  const addLease = async (id: string, itemId: string, scope: string, generation: number, second: string) => {
+    await db.run(
+      `INSERT INTO work_leases (id, work_item_id, project_id, attempt_number, lease_generation, worker_id, claimed_at, expires_at)
+       VALUES (?, ?, ?, 1, ?, ?, ?, ?)`,
+      [id, itemId, scope, generation, worker.id, `2026-01-01T00:00:${second}.000Z`, '2026-01-01T00:01:00.000Z'],
+    );
+  };
+  await addLease('wls_pg_old', producer.id, projectId, 1, '01');
+  await addLease('wls_pg_new', producer.id, projectId, 2, '02');
+  await addLease('wls_pg_verify', verifier.id, projectId, 1, '03');
+  await addLease('wls_pg_other', otherProducer.id, projectId, 1, '04');
+  await addLease('wls_pg_wrong_scope', producer.id, otherProject, 99, '05');
+  const event = async (reason: string, itemId: string, generation: number, second: string,
+    scope = projectId, binId = bin.id, eventType = 'FREE_LANE_ITEM') => {
+    await recordBinEvent({ binId, projectId: scope, workItemId: itemId, eventType, reason, measures: {
+      standingProducerRoute: {
+        preferred: 'fixture-a', alternate: 'fixture-b', selected: 'fixture-a', reason: 'PREFERRED_NO_ITEM_FAILURE',
+        leaseGeneration: generation, rawPrompt: 'PRIVATE_ROUTE_FIXTURE',
+      },
+    } });
+    // The event writer intentionally swallows failures. Prove each adversarial
+    // row really exists and give timestamps unambiguous ordering.
+    expect((await db.run('UPDATE bin_events SET at=? WHERE bin_id=? AND reason=?',
+      [`2026-01-01T00:00:${second}.000Z`, binId, reason])).changes).toBe(1);
+  };
+  await event('old-matched', producer.id, 1, '01');
+  await event('new-matched', producer.id, 2, '02');
+  await event('unmatched', producer.id, 3, '03');
+  await event('out-of-range', producer.id, 2147483648, '04');
+  await event('wrong-packet', otherProducer.id, 1, '05');
+  await event('wrong-work-type', verifier.id, 1, '06');
+  await event('wrong-project', producer.id, 99, '07', otherProject);
+  await event('wrong-bin', producer.id, 99, '08', projectId, other.bin.id);
+  await event('wrong-event-type', producer.id, 99, '09', projectId, bin.id, 'BIN_ITEM_CLAIMED');
+
+  const rows = await db.all<{ work_item_id: string; measures: unknown; total: number | string }>(
+    STANDING_PRODUCER_METADATA_SQL, [bin.id, projectId, packet.id, 64]);
+  expect(rows).toHaveLength(4);
+  expect(rows.every(row => row.work_item_id === producer.id && Number(row.total) === 4)).toBe(true);
+  const parsed = rows.map(row => standingProducerMetadata(row.measures));
+  expect(parsed.map(value => value?.route.leaseGeneration)).toEqual([undefined, 3, 2, 1]);
+  expect(JSON.stringify(parsed)).not.toContain('PRIVATE_ROUTE_FIXTURE');
+  const limited = await db.all<{ total: number | string }>(STANDING_PRODUCER_METADATA_SQL, [bin.id, projectId, packet.id, 1]);
+  expect(limited).toHaveLength(1);
+  expect(Number(limited[0]!.total)).toBe(4);
+
+  const latest = await db.all<{ work_item_id: string; lease_generation: number; total: number | string }>(
+    STANDING_PRODUCER_LEASES_SQL, [projectId, packet.id, 1]);
+  expect(latest).toHaveLength(1);
+  expect(latest[0]).toMatchObject({ work_item_id: producer.id, lease_generation: 2 });
+  expect(Number(latest[0]!.total)).toBe(2);
+  const query = standingProducerLeaseWitnessQuery([
+    ...parsed.flatMap(value => value ? [{ workItemId: producer.id, generation: value.route.leaseGeneration }] : []),
+    { workItemId: producer.id, generation: 99 },
+    { workItemId: verifier.id, generation: 1 },
+    { workItemId: otherProducer.id, generation: 1 },
+  ], projectId, packet.id)!;
+  const witnessed = await db.all<{ work_item_id: string; lease_generation: number }>(query.sql, query.params);
+  expect(witnessed.map(row => standingProducerLeaseKey(row.work_item_id, row.lease_generation)).sort()).toEqual([
+    standingProducerLeaseKey(producer.id, 1), standingProducerLeaseKey(producer.id, 2),
+  ].sort());
+  expect(standingProducerLeaseWitnessQuery([], projectId, packet.id)).toBeNull();
+  expect(() => standingProducerLeaseWitnessQuery([{ workItemId: producer.id, generation: 2147483648 }], projectId, packet.id)).toThrow();
 }, 30_000);
