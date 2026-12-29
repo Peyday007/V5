@@ -73,3 +73,19 @@ it('clears only the exact legacy sentinel once and keeps its replacement evidenc
   expect(await settleLegacyGoalsRead(receipt)).toBe(false);
   expect(await admitGoalsRead(second)).toBeNull();
 });
+
+it('binds the protected verifier output to the exact serving revision', async () => {
+  const { parseReplacementReceipt } = await import('../scripts/settleLegacyGoalsRead.ts');
+  const revision = 'b'.repeat(40);
+  const wire = Buffer.from(JSON.stringify({
+    legacy_run: 52426729851, legacy_attempt: 1, legacy_revision: 'a'.repeat(40),
+    machine: 'a'.repeat(14), launch_at: '2026-12-29T01:53:27.429Z',
+    replacement_at: '2026-12-29T06:29:22.676Z', deploy_run: 52459774615,
+    deploy_attempt: 1, deployed_revision: revision,
+  })).toString('base64');
+  expect(parseReplacementReceipt(wire, revision)).toMatchObject({
+    legacyRun: '52426729851', deployRun: '52459774615', deployedRevision: revision,
+  });
+  expect(() => parseReplacementReceipt(wire, 'c'.repeat(40))).toThrow();
+  expect(() => parseReplacementReceipt('invalid!', revision)).toThrow();
+});
