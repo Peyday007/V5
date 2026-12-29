@@ -16,6 +16,18 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string): string => readFileSync(path, 'utf8');
 
 describe('the release checks the plans it released', () => {
+  it('holds automatic and unscoped full Goals checks before any remote work', () => {
+    const workflow = read('.github/workflows/goals.yml');
+    const hold = workflow.indexOf('name: Hold full Goals reads during recovery');
+    const checkout = workflow.indexOf('uses: actions/checkout@v4');
+    expect(hold).toBeGreaterThan(-1);
+    expect(checkout).toBeGreaterThan(hold);
+    const step = workflow.slice(hold, checkout);
+    expect(step).toContain("(inputs.command || 'check') == 'check' && !inputs.goal && !inputs.other");
+    expect(step).toContain('GOALS: BLOCKED pending verified machine replacement');
+    expect(step).toContain('exit 1');
+  });
+
   it('runs the check after a Deploy a person dispatched (workflow_run)', () => {
     const goals = read('.github/workflows/goals.yml');
     expect(goals).toMatch(/^  workflow_run:\n    workflows: \[Deploy\]\n    types: \[completed\]/m);
