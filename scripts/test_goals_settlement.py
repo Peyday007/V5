@@ -17,6 +17,38 @@ TARGETS = {
 }
 
 
+class GoalsRecoveryHoldTest(unittest.TestCase):
+    def test_only_retained_goal_ids_allow_check_to_proceed(self):
+        workflow = (ROOT / ".github/workflows/goals.yml").read_text()
+        hold = workflow.split("      - name: Hold full Goals reads during recovery\n", 1)[1]
+        script = textwrap.dedent(hold.split("      - uses:", 1)[0].split("        run: |\n", 1)[1])
+        primary = "wst_0123456789abcdef0123"
+        secondary = "wst_a987654321fedcba0987"
+        for goal, other, allowed in (
+            ("", "", False),
+            (primary, "", True),
+            ("", secondary, True),
+            (primary, secondary, True),
+            ("--scope", "", False),
+            ("", "--scope", False),
+            ("--scope", secondary, False),
+            (primary, "--scope", False),
+            ("wst_short", "", False),
+            (primary + " ", "", False),
+        ):
+            with self.subTest(goal=goal, other=other):
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    env={**os.environ, "G_GOAL": goal, "G_OTHER": other},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0 if allowed else 1)
+                if not allowed:
+                    self.assertIn("GOALS: BLOCKED", result.stdout)
+
+
 class GoalsSettlementTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
