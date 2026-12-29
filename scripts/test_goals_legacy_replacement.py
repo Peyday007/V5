@@ -128,6 +128,26 @@ class GoalsLegacyReplacementTest(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertIsNone(check(good, raw)[0])
 
+    def test_hold_uses_attempt_archive_only_when_projected_marker_is_absent(self):
+        hold = {"name": "Hold full Goals reads during recovery", "conclusion": "failure",
+                "started_at": "2026-12-29T13:05:42Z", "completed_at": "2026-12-29T13:05:42Z"}
+        jobs = [{"name": "Goals", "run_id": 42, "steps": [hold]}]
+        marker = "GOALS: BLOCKED pending verified machine replacement"
+        raw = f"2026-12-29T13:05:42.123Z {marker}\n"
+        with patch.object(verifier, "run_logs", return_value="") as logs, \
+                patch.object(verifier, "data", return_value={"jobs": jobs}), \
+                patch.object(verifier, "legacy_archive_log", return_value=raw) as archive:
+            self.assertTrue(verifier.held_goals_run(42, 1, jobs))
+            archive.assert_called_once_with(42, 1)
+            archive.return_value = raw * 2
+            self.assertFalse(verifier.held_goals_run(42, 1, jobs))
+            archive.return_value = raw.replace("42.123Z", "43Z")
+            self.assertFalse(verifier.held_goals_run(42, 1, jobs))
+            archive.reset_mock()
+            logs.return_value = f"Goals\t{hold['name']}\t{raw}" * 2
+            self.assertFalse(verifier.held_goals_run(42, 1, jobs))
+            archive.assert_not_called()
+
     def test_legacy_attempt_archive_accepts_only_one_bounded_goals_job_member(self):
         def archive(*members):
             content = io.BytesIO()
