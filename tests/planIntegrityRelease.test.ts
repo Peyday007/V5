@@ -42,6 +42,9 @@ describe('the release checks the plans it released', () => {
 
   it('requires guarded admission on the exact hosted revision and uploads only settled checkpoints', () => {
     const goals = read('.github/workflows/goals.yml');
+    expect(goals).toContain('vars.GOALS_DURABLE_ADMISSION');
+    expect(goals).toContain('if [ "$G_ADMISSION_ENABLE" != enabled ]; then');
+    expect(goals.indexOf("'GOALS ADMISSION: DISABLED'")).toBeLessThan(goals.indexOf('$integrity_guard $integrity_env nohup'));
     expect(goals).toContain('GOALS_INTEGRITY_ADMISSION_RUN_ID=$GITHUB_RUN_ID');
     expect(goals).toContain('GOALS_INTEGRITY_ADMISSION_ATTEMPT=$GITHUB_RUN_ATTEMPT');
     expect(goals).toContain('test -r /app/scripts/goalsReadAdmissionChild.ts || exit 1;');

@@ -92,6 +92,35 @@ FLY_MACHINE_ID="$SSH_MACHINE" bash -c "$8"
                     self.assertEqual(result.stdout, "GOALS SETTLEMENT: UNPROVEN\n")
             log.unlink()
 
+    def test_disabled_full_check_exits_before_any_fly_invocation(self):
+        workflow = (ROOT / ".github/workflows/goals.yml").read_text()
+        step = workflow.split("      - name: Run\n", 1)[1]
+        script = textwrap.dedent(step.split("      - name:", 1)[0].split("        run: |\n", 1)[1])
+        cli = self.scratch / "flyctl"
+        cli.write_text("#!/bin/bash\nprintf 'unexpected Fly invocation\\n'\nexit 99\n")
+        cli.chmod(0o700)
+        for setting in ("", "unexpected"):
+            with self.subTest(setting=setting):
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=ROOT,
+                    env={
+                        **os.environ,
+                        **{f"G_{key}": "" for key in (
+                            "GOAL", "OTHER", "PURPOSE", "REASON", "COMMITMENT",
+                            "DUE", "PROJECT", "ADMIN", "RESOURCES",
+                        )},
+                        "PATH": f"{self.scratch}:{os.environ['PATH']}",
+                        "G_COMMAND": "check",
+                        "G_ADMISSION_ENABLE": setting,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "GOALS ADMISSION: DISABLED\n")
+
     def test_rejects_unlisted_selector_and_noncanonical_ref(self):
         for selector, overrides in (
             ("unlisted", {}),

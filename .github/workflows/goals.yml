@@ -182,6 +182,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           G_EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
           G_COMMAND: ${{ inputs.command || 'check' }}
+          G_ADMISSION_ENABLE: ${{ vars.GOALS_DURABLE_ADMISSION }}
           G_GOAL: ${{ inputs.goal }}
           G_OTHER: ${{ inputs.other }}
           G_PURPOSE: ${{ inputs.purpose }}
@@ -243,6 +244,12 @@ jobs:
           integrity_env=''
           integrity_guard=''
           if [ "$G_COMMAND" = check ] && [ -z "$G_GOAL" ] && [ -z "$G_OTHER" ]; then
+            # Rollout is independent of publishing the code. Read-only
+            # settlement selectors run in their own step and remain available.
+            if [ "$G_ADMISSION_ENABLE" != enabled ]; then
+              echo 'GOALS ADMISSION: DISABLED'
+              exit 1
+            fi
             # The remote child checks this against its own image before listing
             # goals. The runner must never attach a previous release's receipt.
             if ! [[ "$G_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]]; then
