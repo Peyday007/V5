@@ -44,3 +44,36 @@ export async function settleClosedGoalsRead(claim: GoalsReadClaim): Promise<bool
   );
   return settled.changes === 1;
 }
+
+export interface VerifiedLegacyGoalsReplacement {
+  legacyRun: string;
+  legacyAttempt: number;
+  legacyRevision: string;
+  machine: string;
+  launchedAt: string;
+  replacedAt: string;
+  deployRun: string;
+  deployAttempt: number;
+  deployedRevision: string;
+}
+
+/** The protected caller must verify the receipt against GitHub and Fly first. */
+export async function settleLegacyGoalsRead(receipt: VerifiedLegacyGoalsReplacement): Promise<boolean> {
+  const launchedAt = Date.parse(receipt.launchedAt);
+  const replacedAt = Date.parse(receipt.replacedAt);
+  if (receipt.legacyRun !== '52426729851' || receipt.legacyAttempt !== 1 ||
+      receipt.legacyRevision !== '9514c5433397e82e96a8607e069bb579b64711e3' ||
+      receipt.machine !== '8d99e47ae63de8' || !(replacedAt > launchedAt) ||
+      !/^[1-9][0-9]*$/.test(receipt.deployRun) || receipt.deployRun === receipt.legacyRun ||
+      !Number.isSafeInteger(receipt.deployAttempt) || receipt.deployAttempt < 1 ||
+      !/^[a-f0-9]{40}$/.test(receipt.deployedRevision)) {
+    throw new Error('Invalid legacy Goals replacement receipt.');
+  }
+  const settled = await getDb().run(
+    `UPDATE goals_read_admission SET settled_at = ?, replacement_receipt = ?
+      WHERE id = 'legacy-hold' AND run_id = '' AND run_attempt = 0
+        AND revision = '' AND machine = '' AND settled_at IS NULL AND replacement_receipt IS NULL`,
+    [nowIso(), JSON.stringify(receipt)],
+  );
+  return settled.changes === 1;
+}

@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from 'vitest';
 import { getDb } from '../server/db/database.ts';
-import { admitGoalsRead, settleClosedGoalsRead } from '../server/repos/goalsReadAdmission.ts';
+import { admitGoalsRead, settleClosedGoalsRead, settleLegacyGoalsRead } from '../server/repos/goalsReadAdmission.ts';
 import { freshProject } from './helpers.ts';
 
 const first = { runId: '101', attempt: 1, revision: 'a'.repeat(40), machine: 'a'.repeat(14) };
@@ -46,4 +46,30 @@ it('rejects replay after closing and prevents stale settlement of a new claim', 
   expect(await admitGoalsRead(second)).toBeNull();
   expect(await settleClosedGoalsRead(next)).toBe(true);
   expect(await admitGoalsRead(second)).not.toBeNull();
+});
+
+it('clears only the exact legacy sentinel once and keeps its replacement evidence', async () => {
+  const receipt = {
+    legacyRun: '52426729851',
+    legacyAttempt: 1,
+    legacyRevision: '9514c5433397e82e96a8607e069bb579b64711e3',
+    machine: '8d99e47ae63de8',
+    launchedAt: '2026-12-29T01:53:27.429Z',
+    replacedAt: '2026-12-29T06:29:22.676Z',
+    deployRun: '52459774615',
+    deployAttempt: 1,
+    deployedRevision: 'bb7708738e9efcd3f6709b49219ce9775d547813',
+  };
+  await expect(settleLegacyGoalsRead({ ...receipt, machine: second.machine })).rejects.toThrow('Invalid legacy');
+  await expect(settleLegacyGoalsRead({ ...receipt, replacedAt: receipt.launchedAt })).rejects.toThrow('Invalid legacy');
+  expect(await admitGoalsRead(first)).toBeNull();
+  const results = await Promise.all([settleLegacyGoalsRead(receipt), settleLegacyGoalsRead(receipt)]);
+  expect(results.filter(Boolean)).toHaveLength(1);
+  const stored = await getDb().get<{ replacement_receipt: string }>(
+    "SELECT replacement_receipt FROM goals_read_admission WHERE id = 'legacy-hold'",
+  );
+  expect(JSON.parse(stored!.replacement_receipt)).toEqual(receipt);
+  expect(await admitGoalsRead(first)).not.toBeNull();
+  expect(await settleLegacyGoalsRead(receipt)).toBe(false);
+  expect(await admitGoalsRead(second)).toBeNull();
 });

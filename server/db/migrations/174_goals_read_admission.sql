@@ -6,6 +6,7 @@ CREATE TABLE goals_read_admission (
   machine TEXT NOT NULL,
   slot INTEGER NOT NULL DEFAULT 1 CHECK (slot = 1),
   settled_at TEXT,
+  replacement_receipt TEXT,
   UNIQUE (run_id, run_attempt)
 );
 
