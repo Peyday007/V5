@@ -409,7 +409,7 @@ export function checkpointSupersedesClaim(checkpoint: AssignmentCheckpoint, clai
     || JSON.stringify(requirements(checkpoint.requirements)) !== JSON.stringify(requirements(claim.requirements));
 }
 
-function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], git: Parameters<typeof claimFrom>[2] | null, at: string): boolean {
+export function writeCheckpoint(s: Store, l: LedgerLike, owner: ClaimRecord['owner'], git: Parameters<typeof claimFrom>[2] | null, at: string): boolean {
   const origin = typeof l.continuation?.origin === 'string' ? l.continuation.origin : l.sessionId;
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(origin)) return false;
   const cancelled = l.status === 'CANCELLED';
