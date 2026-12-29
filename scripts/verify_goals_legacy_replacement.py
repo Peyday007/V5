@@ -50,6 +50,15 @@ def replacement_after(launch, deploy_log):
     return restarted if restarted is not None and restarted > launch else None
 
 
+def job_steps(job):
+    steps = job["steps"]
+    if steps is None and job["status"] == "completed" and job["conclusion"] == "skipped":
+        return []
+    if not isinstance(steps, list):
+        raise ValueError("Invalid job steps.")
+    return steps
+
+
 def verifier_only(run, jobs, revision, active):
     if (run["event"], run["head_branch"], run["head_sha"], run["path"]) != (
         "workflow_dispatch", "production", revision, ".github/workflows/goals.yml",
@@ -58,7 +67,7 @@ def verifier_only(run, jobs, revision, active):
     by_name = {job["name"]: job for job in jobs}
     if len(jobs) != 2 or set(by_name) != {"Goals", "Verify Goals legacy replacement"}:
         return False
-    if by_name["Goals"]["conclusion"] != "skipped" or by_name["Goals"]["steps"]:
+    if by_name["Goals"]["conclusion"] != "skipped" or job_steps(by_name["Goals"]):
         return False
     verification = by_name["Verify Goals legacy replacement"]
     if active and verification["status"] != "in_progress":
@@ -66,11 +75,12 @@ def verifier_only(run, jobs, revision, active):
     return any(
         step["name"] == "Verify the production replacement" and
         (step["status"] == "in_progress" if active else step["conclusion"] in {"success", "failure"})
-        for step in verification["steps"]
+        for step in job_steps(verification)
     )
 
 
-def receipt(self_run=None):
+def receipt(self_run=None, on_stage=lambda stage: None):
+    on_stage("LEGACY_LAUNCH")
     old = data("api", f"repos/{REPO}/actions/runs/{LEGACY_RUN}")
     if (old["head_sha"], old["run_attempt"], old["status"]) != (LEGACY_REVISION, LEGACY_ATTEMPT, "completed"):
         return None
@@ -80,6 +90,7 @@ def receipt(self_run=None):
     )
     if launch is None:
         return None
+    on_stage("PROTECTED_DEPLOY")
     latest = data("run", "list", "-R", REPO, "--workflow", "Deploy", "--limit", 1,
                   "--json", "databaseId,headSha,status,conclusion,createdAt")
     if not latest or latest[0]["conclusion"] != "success":
@@ -100,6 +111,7 @@ def receipt(self_run=None):
         return None
     # Reject later attempts unless their receipts establish that they could not
     # have started another full read.
+    on_stage("GOALS_HISTORY")
     goals = data("run", "list", "-R", REPO, "--workflow", "Goals", "--limit", 100,
                  "--json", "databaseId,status")
     found_self = self_run is None
@@ -122,7 +134,7 @@ def receipt(self_run=None):
             continue
         if verifier_only(run_record, jobs, run_record["head_sha"], active=False):
             continue
-        steps = [step for job in jobs for step in job["steps"]]
+        steps = [step for job in jobs for step in job_steps(job)]
         if any(step["name"] == "Run" and step["conclusion"] != "skipped" for step in steps):
             return None
         if any(step["name"] == "Read historical Goals settlement" and
@@ -138,6 +150,7 @@ def receipt(self_run=None):
         return None
     if not found_self:
         return None
+    on_stage("CANONICAL_DEPLOYED_REFS")
     for ref in ("heads/production", "tags/deployed/production"):
         if data("api", f"repos/{REPO}/git/ref/{ref}")["object"]["sha"] != deploy["headSha"]:
             return None
@@ -150,6 +163,7 @@ def receipt(self_run=None):
 
 
 if __name__ == "__main__":
+    stages = ["INVOCATION"]
     try:
         self_run = None
         if len(sys.argv) != 1:
@@ -157,10 +171,10 @@ if __name__ == "__main__":
                 sys.argv[1] != os.environ.get("GITHUB_RUN_ID") or os.environ.get("GITHUB_ACTIONS") != "true"):
                 raise ValueError("Untrusted self run.")
             self_run = int(sys.argv[1])
-        result = receipt(self_run)
+        result = receipt(self_run, stages.append)
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
         result = None
     if result is None:
-        print("GOALS LEGACY REPLACEMENT: UNPROVEN")
+        print(f"GOALS LEGACY REPLACEMENT: UNPROVEN ({stages[-1]})", file=sys.stderr)
         sys.exit(1)
     print(json.dumps(result, sort_keys=True))

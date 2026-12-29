@@ -3,7 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import unittest
 
-from verify_goals_legacy_replacement import MACHINE, replacement_after, verifier_only
+from verify_goals_legacy_replacement import MACHINE, job_steps, replacement_after, verifier_only
 
 
 def line(timestamp, machine=MACHINE):
@@ -32,7 +32,7 @@ class GoalsLegacyReplacementTest(unittest.TestCase):
         run = {"event": "workflow_dispatch", "head_branch": "production",
                "head_sha": sha, "path": ".github/workflows/goals.yml"}
         jobs = [
-            {"name": "Goals", "conclusion": "skipped", "steps": []},
+            {"name": "Goals", "status": "completed", "conclusion": "skipped", "steps": None},
             {"name": "Verify Goals legacy replacement", "status": "in_progress",
              "steps": [{"name": "Verify the production replacement", "status": "in_progress"}]},
         ]
@@ -46,6 +46,15 @@ class GoalsLegacyReplacementTest(unittest.TestCase):
         waiting = deepcopy(jobs)
         waiting[1]["steps"][0]["status"] = "queued"
         self.assertFalse(verifier_only(run, waiting, sha, active=True))
+
+    def test_actual_skipped_sibling_has_null_steps(self):
+        skipped = {"name": "Verify Goals legacy replacement", "status": "completed",
+                   "conclusion": "skipped", "steps": None}
+        self.assertEqual(job_steps(skipped), [])
+        for state in ("success", "failure", None):
+            with self.subTest(state=state):
+                with self.assertRaises(ValueError):
+                    job_steps({**skipped, "conclusion": state})
 
     def test_verifier_is_only_a_read_only_job_in_the_existing_lane(self):
         root = Path(__file__).resolve().parents[1]
