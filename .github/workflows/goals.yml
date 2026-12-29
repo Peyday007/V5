@@ -148,7 +148,7 @@ jobs:
         # for the app's own mark that the rebuild finished (`goals.sh ready`),
         # up to 20 minutes, and then runs anyway: a stuck rebuild must not
         # disable the check, and the children's heap cap still bounds it.
-        if: ${{ (inputs.command || 'check') == 'check' }}
+        if: ${{ (inputs.command || 'check') == 'check' && (inputs.goal || inputs.other || vars.GOALS_DURABLE_ADMISSION == 'enabled') }}
         timeout-minutes: 22
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

@@ -136,7 +136,7 @@ describe('the release checks the plans it released', () => {
     // 2026-11-21 21:08:22Z: the app was OOM-killed while a check's reads ran beside its post-boot rebuild.
     const goals = read('.github/workflows/goals.yml');
     const wait = goals.slice(goals.indexOf("name: Wait for the Brain's boot rebuild"), goals.indexOf('- name: Run'));
-    expect(wait).toContain("if: ${{ (inputs.command || 'check') == 'check' }}");
+    expect(wait).toContain("if: ${{ (inputs.command || 'check') == 'check' && (inputs.goal || inputs.other || vars.GOALS_DURABLE_ADMISSION == 'enabled') }}");
     expect(wait).toContain('/healthz');
     expect(wait).toContain('sh /app/scripts/goals.sh ready');
     expect(read('scripts/goals.sh')).toContain('brain-derived-state-rebuilt');
