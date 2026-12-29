@@ -23,7 +23,7 @@ describe('the release checks the plans it released', () => {
     expect(hold).toBeGreaterThan(-1);
     expect(checkout).toBeGreaterThan(hold);
     const step = workflow.slice(hold, checkout);
-    expect(step).toContain("(inputs.command || 'check') == 'check' && !inputs.goal && !inputs.other");
+    expect(step).toContain("if: ${{ (inputs.command || 'check') == 'check' }}");
     expect(step).toContain('GOALS: BLOCKED pending verified machine replacement');
     expect(step).toContain('exit 1');
   });
