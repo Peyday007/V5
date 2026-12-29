@@ -2146,8 +2146,9 @@ const fingerprint = (value: unknown): string => createHash('sha256').update(JSON
 
 async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
   const goal = await liveGoal(goalId);
+  const now = new Date();
   // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
-  const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId);
+  const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId, now);
   const openings: Record<string, string> = {};
   const ids = [...new Set(opportunityIds)].sort();
   const records = await openingRecords(ids);
@@ -2168,8 +2169,8 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
     // An existing expense can become attributable to the goal by a changed
     // pursuit link, even if the ledger, forecast cards and owner words are
     // untouched. Bind the exact material scope used by the spending guard.
-    const now = new Date();
-    const scopedFunding = goal.target ? await goalFundingBasis(goal, await readTarget(goal, now), now, ids) : null;
+    const currentTarget = goal.target ? await readTarget(goal, now) : null;
+    const scopedFunding = goal.target ? await goalFundingBasis(goal, currentTarget, now, ids) : null;
     financialFeedback = createHash('sha256').update(JSON.stringify({
       ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, terms.currency),
       deployable: position?.deployableCents ?? null,
@@ -2177,6 +2178,10 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
       executionStartedAt: goal.executionStartedAt ?? null,
       weeklyCapital: goal.target?.capitalPerWeekCents ?? null,
       ...(scopedFunding ? { scopedFunding } : {}),
+      // The trailing run-rate window can lose unclassified receipts with
+      // no new money row and unchanged conservative progress. Bind the exact
+      // attribution state, not the wall clock, so a held review goes stale.
+      ...(currentTarget?.recurringAttribution ? { recurringAttribution: currentTarget.recurringAttribution } : {}),
     })).digest('hex');
   }
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings, ...(financialFeedback ? { financialFeedback } : {}) };

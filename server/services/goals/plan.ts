@@ -5046,8 +5046,10 @@ export function continuationOf(input: { achieved: boolean; daysLeft: number | nu
       ? { continues: true, reason: 'the target is collected, and it is a minimum, not a stop: discovery, constructed rounds and portfolio needs continue while the window is open, and what is collected above it finances successors', surplusForSuccessors }
       : { continues: false, reason: 'the target is collected and the goal\'s window has closed; surplus finances successor goals', surplusForSuccessors };
   }
-  if (input.outcomeRecorded) return { continues: false, reason: 'the goal\'s outcome is already on the record', surplusForSuccessors };
-  if (!open) return { continues: false, reason: 'the goal\'s deadline has passed', surplusForSuccessors };
+  // A historic achievement is not a current balance. A refund can reverse
+  // it before the window closes; resume the ordinary current-goal decision
+  // without deleting the outcome or treating a stale success as authority.
+  if (!open) return { continues: false, reason: input.outcomeRecorded ? 'the goal\'s outcome is already on the record' : 'the goal\'s deadline has passed', surplusForSuccessors };
   if (input.acceptance === 'NOT_SUPPORTED') {
     return input.instantOnly === true
       ? { continues: true, reason: 'only an instantly settling opening could still reach the goal, so the search for one continues', surplusForSuccessors }

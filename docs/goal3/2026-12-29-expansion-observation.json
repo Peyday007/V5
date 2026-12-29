@@ -1,0 +1,10 @@
+{
+  "run": 52535938140,
+  "job": 162541128288,
+  "source": "GitHub authenticated job log timestamped provider report lines only",
+  "lines": [
+    "2026-12-29T13:58:33.5719139Z   grant-prospects: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+    "2026-12-29T13:58:33.5721225Z   bid-digest: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+    "2026-12-29T13:58:33.5722276Z   access-audit: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out"
+  ]
+}

@@ -1,0 +1,16 @@
+PASS actual recurring target holds unclassified receipts with equal conservative zero
+PASS unchanged current attribution does not invalidate on clock alone
+PASS actual trailing receipt expiry changes amounts but not ledger aggregate or progress
+PASS same-ledger trailing expiry invalidates persisted basis
+PASS existing actual basisChanges holds the persisted forecast based on prior recurring attribution
+PASS a fresh check remains current while no further input changes
+PASS ordinary target genuine payment/proof remains readable
+PASS ordinary clock-only condition does not invalidate
+PASS unreadable target basis fails closed
+PASS same actual remaining target after refund resumes eligible search during open window
+PASS recorded prior achievement cannot override current open accepted plan
+PASS ordinary infeasibility remains a stop after reversal
+PASS instant-only infeasibility remains a bounded search
+PASS closed deadline stays stopped despite historic outcome or current achievement
+PASS current achieved open window continues unchanged
+{"pass":15,"fail":0}

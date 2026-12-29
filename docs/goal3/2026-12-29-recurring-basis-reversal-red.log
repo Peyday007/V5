@@ -1,0 +1,30 @@
+PASS actual recurring target holds unclassified receipts with equal conservative zero
+PASS unchanged current attribution does not invalidate on clock alone
+PASS actual trailing receipt expiry changes amounts but not ledger aggregate or progress
+FAIL same-ledger trailing expiry invalidates persisted basis Expected "actual" to be strictly unequal to:
+
+'440dc5f4a3ecd4de7429ffc77f47eb24d2a28563c00912cdb487a2d6d28d6fdd'
+FAIL existing actual basisChanges holds the persisted forecast based on prior recurring attribution The expression evaluated to a falsy value:
+
+  assert.ok((await api.basisChanges('g',{...before,quantProjectId:'p',quantEvidence:evidence},{strategy:{opportunityIds:['o']}},true)).some(s=>s.includes('target proof basis changed')))
+
+PASS a fresh check remains current while no further input changes
+PASS ordinary target genuine payment/proof remains readable
+PASS ordinary clock-only condition does not invalidate
+PASS unreadable target basis fails closed
+FAIL same actual remaining target after refund resumes eligible search during open window Expected values to be strictly equal:
+
+false !== true
+
+FAIL recorded prior achievement cannot override current open accepted plan Expected values to be strictly equal:
+
+false !== true
+
+PASS ordinary infeasibility remains a stop after reversal
+FAIL instant-only infeasibility remains a bounded search Expected values to be strictly equal:
+
+false !== true
+
+PASS closed deadline stays stopped despite historic outcome or current achievement
+PASS current achieved open window continues unchanged
+{"pass":10,"fail":5}
