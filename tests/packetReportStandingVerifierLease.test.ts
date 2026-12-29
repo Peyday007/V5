@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDb } from '../server/db/database.ts';
+import { binForOrchestration, recordBinEvent } from '../server/repos/bins.ts';
 import { createWorker } from '../server/repos/identity.ts';
+import { reserveOperation } from '../server/repos/idempotency.ts';
 import { createFragments, createOrchestration } from '../server/repos/research.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
@@ -133,7 +135,18 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   const oldResearch = await claimResearch(queued.fragmentId!, oldProducer.id);
   expect(await releaseWork(oldResearch, 'PRIVATE_OLD_RESEARCH')).toMatchObject({ ok: true });
   const unrelatedResearch = await claimResearch(unrelated!.id, replacementProducer!.workerId);
+  // Simulate interruption after the queue.release reservation but before an attempt row.
+  const reservedRelease = await reserveOperation({
+    scopeHash: 'fixture-release-scope', keyFingerprint: 'fixture-release-key', namespace: 'queue.release',
+    namespaceVersion: 1, projectId, requestFingerprint: 'fixture-release-request', fingerprintVersion: 1,
+    createdByType: 'WORKER', createdById: unrelatedResearch.workerId, workItemId: unrelatedResearch.workItemId,
+    leaseGeneration: unrelatedResearch.leaseGeneration,
+  });
+  expect(reservedRelease.outcome).toBe('RESERVED');
   const reportBeforeReplacement = read();
+  expect(reportBeforeReplacement).toContain(`release reservation generation 1 · attempts started 0 · attempt rows 0 · reserved ${reservedRelease.operation.reservedAt} · started — · recover after — · completed —`);
+  expect(reportBeforeReplacement).not.toContain('fixture-release-key');
+  expect(reportBeforeReplacement).not.toContain('fixture-release-request');
   expect(reportBeforeReplacement).toContain(`producer queue ${unrelatedResearch.workItemId} LEASED · queue ready no`);
   expect(reportBeforeReplacement).toContain(`producer lease ${unrelatedResearch.workItemId} item generation 1`);
   expect(reportBeforeReplacement).toContain(
@@ -157,7 +170,50 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
      VALUES ('wls_scope_fixture', ?, ?, 1, 100, ?, ?, ?)`,
     [unrelatedResearch.workItemId, fixture.project.id, oldProducer.id, '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z'],
   );
+  const bin = (await binForOrchestration(orchestrationId))!;
+  const standingProducerRoute = {
+    preferred: 'fixture-a', alternate: 'fixture-b', selected: 'fixture-a',
+    reason: 'PREFERRED_NO_ITEM_FAILURE', leaseGeneration: 1, rawPrompt: 'PRIVATE_ROUTE_PAYLOAD',
+  };
+  const standingCompletion = {
+    total: 1, calls: [{
+      phase: 'standing claims extraction', askAttempt: 1, itemCallOrdinal: 1, result: 'empty',
+      metadata: { maxTokens: 8000, completionTokens: 4096, finishReason: 'length', wireResponseFormat: 'plain',
+        rawReply: 'PRIVATE_COMPLETION_PAYLOAD' },
+      rawPrompt: 'PRIVATE_COMPLETION_PROMPT',
+    }],
+  };
+  await recordBinEvent({
+    binId: bin.id, projectId, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    outcome: 'FAILED_RETRYABLE', reason: 'PRIVATE_EVENT_REASON', measures: { standingProducerRoute, standingCompletion },
+  });
+  await recordBinEvent({
+    binId: bin.id, projectId: fixture.project.id, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    reason: 'PRIVATE_CROSS_PROJECT_EVENT', measures: {
+      standingProducerRoute: { ...standingProducerRoute, selected: 'WRONG_SCOPE_ROUTE' }, standingCompletion,
+    },
+  });
+  await recordBinEvent({
+    binId: bin.id, projectId, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    reason: 'PRIVATE_UNMATCHED_LEASE', measures: {
+      standingProducerRoute: { ...standingProducerRoute, leaseGeneration: 999, selected: 'UNMATCHED_GENERATION' }, standingCompletion,
+    },
+  });
+  await recordBinEvent({
+    binId: bin.id, projectId, workItemId: replacementResearch.workItemId, eventType: 'FREE_LANE_ITEM',
+    reason: 'PRIVATE_OUT_OF_RANGE_LEASE', measures: {
+      standingProducerRoute: { ...standingProducerRoute, leaseGeneration: 2147483648, selected: 'OUT_OF_RANGE_GENERATION' }, standingCompletion,
+    },
+  });
   const final = read();
+  expect(final).toContain(`producer metadata ${replacementResearch.workItemId} event=`);
+  expect(final).toContain('"leaseGeneration":1');
+  expect(final).toContain('"wireResponseFormat":"plain"');
+  expect(final).toContain('producer metadata (current bin only): 1 ledger-generation matched, 1 unmatched lease, 1 unavailable/malformed, 0 older omitted; other bins not inspected');
+  expect(final).toContain(`producer lease history ${replacementResearch.workItemId} gen=1 attempt=1`);
+  expect(final).not.toContain('gen=100');
+  for (const secret of ['PRIVATE_ROUTE_PAYLOAD', 'PRIVATE_COMPLETION_PAYLOAD', 'PRIVATE_COMPLETION_PROMPT',
+    'PRIVATE_EVENT_REASON', 'PRIVATE_CROSS_PROJECT_EVENT', 'WRONG_SCOPE_ROUTE', 'PRIVATE_UNMATCHED_LEASE', 'UNMATCHED_GENERATION', 'PRIVATE_OUT_OF_RANGE_LEASE', 'OUT_OF_RANGE_GENERATION']) expect(final).not.toContain(secret);
   expect(final).toContain('producer queue receipts 8 shown, 8 omitted');
   expect(final.split('\n').filter((line) => /^      producer queue wki_/.test(line))).toHaveLength(8);
   expect(final).not.toContain('latest lease generation 100');
@@ -195,4 +251,6 @@ it.skipIf(testDatabaseKind !== 'sqlite')('reports exact standing verifier lease 
   expect(ordinaryReport).toContain(`RESEARCH_VERIFY ${ordinaryVerifier.id} QUEUED`);
   expect(ordinaryReport).not.toContain('verifier producer lineage');
   expect(ordinaryReport).not.toContain('producer queue');
+  expect(ordinaryReport).not.toContain('producer metadata');
+  expect(ordinaryReport).not.toContain('producer lease history');
 }, 30_000);
