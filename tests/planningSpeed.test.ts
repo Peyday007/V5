@@ -199,6 +199,9 @@ describe('a plan read on production\'s shape', () => {
     const warm = await read();
     console.info(`production shape: cold ${Math.round(cold.ms)} ms, fresh process ${Math.round(fresh.ms)} ms, warm ${Math.round(warm.ms)} ms`);
     // The same plan however it was reached: composed, reused from the library, or held.
+    for (const result of [cold, fresh, warm]) {
+      expect(result.reading.reconstruction?.exploration?.sweep).toEqual(expect.any(Object));
+    }
     expect(plan(fresh.reading)).toEqual(plan(cold.reading));
     expect(plan(warm.reading)).toEqual(plan(cold.reading));
     // Budgets with room for a slower runner: 25 s cold and 1.8 s warm on a 4-core machine.
