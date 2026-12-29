@@ -49,8 +49,8 @@ def exact_event(log, job, step, text):
     return datetime.datetime.fromisoformat(stamps[0].replace("Z", "+00:00")) if len(stamps) == 1 else None
 
 
-def legacy_archive_log():
-    path = f"repos/{REPO}/actions/runs/{LEGACY_RUN}/attempts/{LEGACY_ATTEMPT}/logs"
+def legacy_archive_log(run=LEGACY_RUN, attempt=LEGACY_ATTEMPT):
+    path = f"repos/{REPO}/actions/runs/{run}/attempts/{attempt}/logs"
     raw = subprocess.run(["gh", "api", path], check=True, capture_output=True).stdout
     return legacy_archive_member(raw)
 
@@ -110,6 +110,10 @@ def legacy_launch(on_stage):
         on_stage("LEGACY_ATTEMPT_ARCHIVE")
         raw = legacy_archive_log()
     on_stage("LEGACY_RAW_MARKER")
+    return raw_event_in_window(raw, marker, start, end)
+
+
+def raw_event_in_window(raw, marker, start, end, exclusive_end=False):
     stamps = re.findall(
         rf"^(\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}(?:\.\d+)?Z) {re.escape(marker)}$",
         raw, flags=re.MULTILINE,
@@ -117,7 +121,38 @@ def legacy_launch(on_stage):
     if len(stamps) != 1:
         return None
     stamp = datetime.datetime.fromisoformat(stamps[0].replace("Z", "+00:00"))
-    return stamp if start <= stamp <= end else None
+    return stamp if start <= stamp <= end and (not exclusive_end or stamp < end) else None
+
+
+def held_goals_run(run, attempt, jobs):
+    hold = "Hold full Goals reads during recovery"
+    marker = "GOALS: BLOCKED pending verified machine replacement"
+    goals = [job for job in jobs if job["name"] == "Goals"]
+    if len(goals) != 1:
+        return False
+    holds = [step for step in job_steps(goals[0]) if step["name"] == hold]
+    if len(holds) != 1 or holds[0]["conclusion"] != "failure":
+        return False
+    try:
+        stamps = event_stamps(run_logs(run, attempt), "Goals", hold, marker)
+    except subprocess.CalledProcessError:
+        stamps = []
+    if stamps:
+        return len(stamps) == 1
+    # The run and attempt are already fixed, and the archive must contain a
+    # single Goals job member. Bound the marker to the failed hold step.
+    payload = data("api", f"repos/{REPO}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100")
+    exact_goals = [job for job in payload["jobs"] if job["name"] == "Goals"]
+    if len(exact_goals) != 1 or exact_goals[0]["run_id"] != run:
+        return False
+    exact_holds = [step for step in job_steps(exact_goals[0]) if step["name"] == hold]
+    if len(exact_holds) != 1 or exact_holds[0]["conclusion"] != "failure":
+        return False
+    start, end = (datetime.datetime.fromisoformat(exact_holds[0][field].replace("Z", "+00:00"))
+                  for field in ("started_at", "completed_at"))
+    # REST step timestamps have whole-second precision.
+    end += datetime.timedelta(seconds=1)
+    return start < end and raw_event_in_window(legacy_archive_log(run, attempt), marker, start, end, exclusive_end=True) is not None
 
 
 def replacement_after(launch, deploy_log):
@@ -215,11 +250,7 @@ def receipt(self_run=None, on_stage=lambda stage: None):
         if any(step["name"] == "Read historical Goals settlement" and
                step["conclusion"] in {"success", "failure"} for step in steps):
             continue
-        hold = "Hold full Goals reads during recovery"
-        if not any(step["name"] == hold and step["conclusion"] == "failure" for step in steps):
-            return None
-        if exact_event(run_logs(run_id, run_attempt), "Goals", hold,
-                       "GOALS: BLOCKED pending verified machine replacement") is None:
+        if not held_goals_run(run_id, run_attempt, jobs):
             return None
     else:
         return None
