@@ -250,15 +250,11 @@ jobs:
             if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
               previous=$(( GITHUB_RUN_ATTEMPT - 1 ))
               gh run download "$GITHUB_RUN_ID" --name "goals-integrity-attempt-$previous" --dir previous-integrity
-              previous_log=previous-integrity/goals.txt
-              test "$(head -n 1 "$previous_log")" = "SERVING_REVISION $G_EXPECTED_REVISION"
-              # Resume only after the previous check emitted its terminal
-              # incomplete verdict. A disconnected runner can leave a child
-              # alive, so an unterminated snapshot cannot start another one.
-              test "$(tail -n 1 "$previous_log")" = 'GOALS: INTEGRITY INCOMPLETE'
-              receipt=$(tail -n 2 "$previous_log" | head -n 1 | sed -n 's/^GOALS_INTEGRITY_CHECKPOINT //p')
-              if [ -z "$receipt" ] || [ "${#receipt}" -gt 24000 ]; then
-                echo "::error::No usable continuation was recorded by the preceding attempt."; exit 1
+              # A detached child can outlive the runner. Only the exact
+              # revision's terminal incomplete receipt permits continuation.
+              if ! receipt=$(bash scripts/goals-integrity-checkpoint.sh previous-integrity/goals.txt "$G_EXPECTED_REVISION"); then
+                echo "::error::The preceding attempt has no valid terminal continuation."
+                exit 1
               fi
               resume=$(printf '%s' "$receipt" | base64 -w0)
               integrity_env="$integrity_env GOALS_INTEGRITY_RESUME=$resume"
@@ -358,8 +354,19 @@ jobs:
           path: goals.txt
           overwrite: true
 
-      - uses: actions/upload-artifact@v4
+      - name: Check terminal checkpoint before publication
+        id: checkpoint
         if: ${{ always() && (inputs.command || 'check') == 'check' && !inputs.goal && !inputs.other }}
+        env:
+          G_EXPECTED_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if bash scripts/goals-integrity-checkpoint.sh goals.txt "$G_EXPECTED_REVISION" >/dev/null; then
+            echo 'eligible=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.checkpoint.outputs.eligible == 'true' }}
         with:
           name: goals-integrity-attempt-${{ github.run_attempt }}
           path: goals.txt
+          if-no-files-found: error
