@@ -31,7 +31,11 @@ export interface ClaimRecord {
   word: 'DONE' | 'BLOCKED';
   /** Set when the claiming session continued another session's assignment: that assignment and the claim it took over. */
   continuation?: { origin: string; claimId: string };
-  /** The owner's verbatim messages, from the session transcript. */
+  sourceRecord?: {
+    kind: 'registered-owner-intent'; intentId: string; version: number; actor: string;
+    source: string; locator: string; canonicalHead: string; sourceSha256: string; intentDigest: string; pilot: number;
+  };
+  /** Verbatim owner words from the native transcript or a protected registered source. */
   owner: OwnerMessage[];
   requirements: { id: string; text: string; source: string }[];
   /** The session's blocks, as it stated them. The judge weighs whether each is legitimate. */
@@ -117,7 +121,7 @@ export function claimIntent(c: ClaimRecord): OwnerIntent {
   return nextIntentVersion({
     intentId: `ENG-SESSION-${c.sessionId}`,
     verbatim,
-    sourceLocator: `session ${c.sessionId} transcript`,
+    sourceLocator: c.sourceRecord?.locator ?? `session ${c.sessionId} transcript`,
     actor: 'owner',
     actorKind: 'OWNER',
     createdAt: c.owner[0]!.at || c.claimedAt,
@@ -133,6 +137,7 @@ export function judgeInputs(c: ClaimRecord, readings: readonly Reading[]) {
     claimedAt: c.claimedAt,
     claimed: c.word,
     owner: c.owner,
+    ...(c.sourceRecord ? { sourceRecord: c.sourceRecord } : {}),
     requirements: c.requirements.map(({ id, text }) => ({ id, text })),
     blocks: c.blocks,
     repo: c.repo,
@@ -151,6 +156,7 @@ export function adjudicatorInputs(c: ClaimRecord) {
     claimId: c.id,
     claimedAt: c.claimedAt,
     owner: c.owner,
+    ...(c.sourceRecord ? { sourceRecord: c.sourceRecord } : {}),
     requirements: c.requirements.map(({ id, text }) => ({ id, text })),
     blockedOn: c.blocks.map(({ id, code }) => ({ id, code })),
     repo: c.repo,
