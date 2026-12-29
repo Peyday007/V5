@@ -1,10 +1,12 @@
 """Read protected receipts for the exact legacy Goals launch; never clears storage."""
 import datetime
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import zipfile
 
 REPO = "Peyday007/V5"
 LEGACY_RUN = 52426729851
@@ -47,6 +49,22 @@ def exact_event(log, job, step, text):
     return datetime.datetime.fromisoformat(stamps[0].replace("Z", "+00:00")) if len(stamps) == 1 else None
 
 
+def legacy_archive_log():
+    path = f"repos/{REPO}/actions/runs/{LEGACY_RUN}/attempts/{LEGACY_ATTEMPT}/logs"
+    raw = subprocess.run(["gh", "api", path], check=True, capture_output=True).stdout
+    return legacy_archive_member(raw)
+
+
+def legacy_archive_member(raw):
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        # The exact attempt metadata has already confirmed a single Goals job.
+        matches = [info for info in archive.infolist()
+                   if re.fullmatch(r"[0-9]+_Goals\.txt", info.filename)]
+        if len(matches) != 1 or matches[0].file_size > 8 * 1024 * 1024:
+            raise ValueError("Unexpected historical Goals archive member.")
+        return archive.read(matches[0]).decode("utf-8")
+
+
 def legacy_launch(on_stage):
     """Read the exact historical launch, preserving job/step/attempt binding.
 
@@ -86,7 +104,11 @@ def legacy_launch(on_stage):
         return None
 
     on_stage("LEGACY_RAW_LOG")
-    raw = gh("api", f"repos/{REPO}/actions/jobs/{LEGACY_JOB}/logs")
+    try:
+        raw = gh("api", f"repos/{REPO}/actions/jobs/{LEGACY_JOB}/logs")
+    except subprocess.CalledProcessError:
+        on_stage("LEGACY_ATTEMPT_ARCHIVE")
+        raw = legacy_archive_log()
     on_stage("LEGACY_RAW_MARKER")
     stamps = re.findall(
         rf"^(\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}(?:\.\d+)?Z) {re.escape(marker)}$",

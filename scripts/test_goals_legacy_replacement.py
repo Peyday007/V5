@@ -1,8 +1,10 @@
 import datetime
+import io
 from copy import deepcopy
 from pathlib import Path
 import unittest
 import subprocess
+import zipfile
 from unittest.mock import patch
 
 import verify_goals_legacy_replacement as verifier
@@ -75,24 +77,35 @@ class GoalsLegacyReplacementTest(unittest.TestCase):
         path = f"repos/{verifier.REPO}/actions/runs/{verifier.LEGACY_RUN}/attempts/1/jobs?per_page=100"
         log_path = f"repos/{verifier.REPO}/actions/jobs/162175996530/logs"
 
-        def check(payload, raw, projected=None):
+        def check(payload, raw, projected=None, archive=None):
             stages = []
             project = ({"side_effect": subprocess.CalledProcessError(1, "gh")}
                        if projected is None else {"return_value": projected})
-            with patch.object(verifier, "run_logs", **project), \
+            raw_response = ({"side_effect": subprocess.CalledProcessError(1, "gh")}
+                            if archive is not None else {"return_value": raw})
+            with patch.object(verifier, "legacy_archive_log", return_value=archive) as fallback, \
+                    patch.object(verifier, "run_logs", **project), \
                     patch.object(verifier, "data", return_value=payload) as data, \
-                    patch.object(verifier, "gh", return_value=raw) as gh:
+                    patch.object(verifier, "gh", **raw_response) as gh:
                 result = verifier.legacy_launch(stages.append)
                 if "LEGACY_JOB_METADATA" in stages:
                     data.assert_called_once_with("api", path)
                 if "LEGACY_RAW_LOG" in stages:
                     gh.assert_called_once_with("api", log_path)
+                if "LEGACY_ATTEMPT_ARCHIVE" in stages:
+                    fallback.assert_called_once_with()
+                else:
+                    fallback.assert_not_called()
             return result, stages
 
         good = {"total_count": 1, "jobs": [record]}
         stamp, stages = check(good, echo + marker)
         self.assertEqual(stamp.isoformat(), "2026-12-29T01:53:27.429351+00:00")
         self.assertEqual(stages[-1], "LEGACY_RAW_MARKER")
+        recovered, stages = check(good, None, archive=echo + marker)
+        self.assertEqual(recovered, stamp)
+        self.assertIn("LEGACY_ATTEMPT_ARCHIVE", stages)
+        self.assertIsNone(check(good, None, archive=marker * 2)[0])
         self.assertEqual(check(good, marker, projected="unrecognized projection\n")[0], stamp)
         projected = "Goals\tRun\t" + marker
         self.assertEqual(check(good, "", projected=projected)[0], stamp)
@@ -114,6 +127,25 @@ class GoalsLegacyReplacementTest(unittest.TestCase):
                     marker.replace("attempt=1", "attempt=2"), marker.replace("run=52426729851", "run=9")):
             with self.subTest(raw=raw):
                 self.assertIsNone(check(good, raw)[0])
+
+    def test_legacy_attempt_archive_accepts_only_one_bounded_goals_job_member(self):
+        def archive(*members):
+            content = io.BytesIO()
+            with zipfile.ZipFile(content, "w") as zipped:
+                for name, text in members:
+                    zipped.writestr(name, text)
+            return content.getvalue()
+
+        self.assertEqual(verifier.legacy_archive_member(
+            archive(("0_Goals.txt", "marker"), ("Goals/system.txt", "other"))), "marker")
+        for members in ((("Other/0_Goals.txt", "marker"),),
+                        (("0_Goals.txt", "first"), ("1_Goals.txt", "second")),
+                        (("0_Goals.txt", b"x" * (8 * 1024 * 1024 + 1)),)):
+            with self.subTest(names=[name for name, _ in members]):
+                with self.assertRaises(ValueError):
+                    verifier.legacy_archive_member(archive(*members))
+        with self.assertRaises(zipfile.BadZipFile):
+            verifier.legacy_archive_member(b"not a zip")
 
     def test_verifier_is_only_a_read_only_job_in_the_existing_lane(self):
         root = Path(__file__).resolve().parents[1]
