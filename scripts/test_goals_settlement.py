@@ -13,6 +13,7 @@ MACHINE = "8d99e47ae63de8"
 TARGETS = {
     "settle-attempt-5": ("52221553896-5", "bf61000c007447271d79affd186e9d24a64faeaa"),
     "settle-52388957523-attempt-2": ("52388957523-2", "124bbaec940a588f80d72453db2145588361f5eb"),
+    "settle-52412839684-attempt-1": ("52412839684-1", "61a085f3b03a6b37ef6fc64da43c6654c7d24ecc"),
 }
 
 
@@ -56,7 +57,7 @@ FLY_MACHINE_ID="$SSH_MACHINE" bash -c "$8"
             check=False,
         )
 
-    def test_both_selectors_execute_the_remote_command(self):
+    def test_all_selectors_execute_the_remote_command(self):
         verdicts = {
             "GOALS: OK": "TERMINAL_OK",
             "GOALS: INTEGRITY INCOMPLETE": "TERMINAL_INCOMPLETE",
@@ -72,7 +73,7 @@ FLY_MACHINE_ID="$SSH_MACHINE" bash -c "$8"
                     self.assertEqual(result.stdout, f"GOALS SETTLEMENT: {marker}\n")
             log.unlink()
 
-    def test_both_selectors_fail_closed(self):
+    def test_all_selectors_fail_closed(self):
         for selector, (attempt, revision) in TARGETS.items():
             log = self.scratch / f"goals-{attempt}.log"
             cases = (
