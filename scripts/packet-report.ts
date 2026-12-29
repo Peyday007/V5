@@ -47,6 +47,7 @@ import { listDocuments } from '../server/repos/documents.ts';
 import { authorityNow } from '../server/repos/russellAuthority.ts';
 import { getActiveSystemCommercialDiscoveryGrant } from '../server/services/industry/systemCommercialAuthority.ts';
 import { readStandingVerificationRecovery } from '../server/services/research/packetRunner.ts';
+import { standingProducerMetadata, standingProducerLeaseWitnessQuery, standingProducerLeaseKey, STANDING_PRODUCER_METADATA_SQL, STANDING_PRODUCER_LEASES_SQL } from './standing-completion-summary.ts';
 
 function flag(name: string): string | null {
   const argv = process.argv.slice(2);
@@ -147,6 +148,44 @@ async function reportStandingProducerQueue(packet: ResearchOrchestration): Promi
         ` · ended ${row.ended_at ?? '—'} outcome ${row.outcome ?? '—'}`
       : '        no producer lease recorded');
   }
+}
+
+/** Scope to this standing packet's exact producer rows; never print event reasons or full measures. */
+async function reportStandingProducerMetadata(packet: ResearchOrchestration, binId: string): Promise<void> {
+  const rows = await getDb().all<{
+    id: string; at: string; work_item_id: string; measures: unknown; total: number | string;
+  }>(STANDING_PRODUCER_METADATA_SQL, [binId, packet.projectId, packet.id, 64]);
+  const leases = await getDb().all<{
+    work_item_id: string; attempt_number: number; lease_generation: number; claimed_at: string;
+    last_heartbeat_at: string | null; heartbeat_count: number; expires_at: string;
+    ended_at: string | null; outcome: string | null; total: number | string;
+  }>(STANDING_PRODUCER_LEASES_SQL, [packet.projectId, packet.id, 64]);
+  for (const l of leases) {
+    console.log(`      producer lease history ${l.work_item_id} gen=${l.lease_generation} attempt=${l.attempt_number}` +
+      ` claimed=${l.claimed_at} heartbeat=${l.last_heartbeat_at ?? '—'} count=${l.heartbeat_count}` +
+      ` expires=${l.expires_at} ended=${l.ended_at ?? '—'} outcome=${l.outcome ?? '—'}`);
+  }
+  console.log(`      producer lease history: ${leases.length} shown, ${leases.length ? Number(leases[0]!.total) - leases.length : 0} older omitted; historical availability-at-claim not recorded`);
+  if (!rows.length) {
+    console.log('      producer metadata (current bin only): no matched events; other bins not inspected');
+    return;
+  }
+  const parsed = rows.flatMap(row => {
+    const safe = standingProducerMetadata(row.measures);
+    return safe ? [{ row, safe }] : [];
+  });
+  const query = standingProducerLeaseWitnessQuery(parsed.map(({ row, safe }) => ({
+    workItemId: row.work_item_id, generation: safe.route.leaseGeneration,
+  })), packet.projectId, packet.id);
+  const matches = query ? await getDb().all<{work_item_id: string; lease_generation: number}>(query.sql, query.params) : [];
+  const witnessed = new Set(matches.map(l => standingProducerLeaseKey(l.work_item_id, l.lease_generation)));
+  let printed = 0;
+  for (const { row, safe } of parsed) {
+    if (!witnessed.has(standingProducerLeaseKey(row.work_item_id, safe.route.leaseGeneration))) continue;
+    console.log(`      producer metadata ${row.work_item_id} event=${row.id} at=${row.at} ${JSON.stringify(safe)}`);
+    printed++;
+  }
+  console.log(`      producer metadata (current bin only): ${printed} ledger-generation matched, ${parsed.length - printed} unmatched lease, ${rows.length - parsed.length} unavailable/malformed, ${Number(rows[0]!.total) - rows.length} older omitted; other bins not inspected`);
 }
 
 /** Show the current authority rows for this packet, even when the hold no longer counts. */
@@ -419,14 +458,38 @@ async function main(): Promise<void> {
 
   if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) {
     for (const item of [...live, ...ended].filter((work) => work.workType === 'RESEARCH_VERIFY')) {
-      const latest = await getDb().get<{
+      // A clean refund leaves no failure summary on the queued item. The lease
+      // stores why; expose only fixed classifications, never its private detail.
+      // Keep the existing latest witness and a bounded recent release history.
+      const leaseHistory = await getDb().all<{
         lease_generation: number; worker_id: string; claimed_at: string; last_heartbeat_at: string | null;
         heartbeat_count: number; expires_at: string; ended_at: string | null; outcome: string | null;
+        release_category: string | null;
       }>(
-        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome
-           FROM work_leases WHERE work_item_id = ? ORDER BY lease_generation DESC LIMIT 1`,
-        [item.id],
+        `SELECT lease_generation, worker_id, claimed_at, last_heartbeat_at, heartbeat_count, expires_at, ended_at, outcome,
+                CASE WHEN outcome = 'RELEASED' THEN
+                  CASE
+                    WHEN detail IS NULL OR detail = '' THEN 'DETAIL_MISSING'
+                    WHEN detail LIKE 'free lane: model call failed [provider availability]:%' THEN 'PROVIDER_AVAILABILITY_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [database]:%' THEN 'DATABASE_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [credentials]:%' THEN 'CREDENTIALS_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [task routing]:%' THEN 'TASK_ROUTING_TAG'
+                    WHEN detail LIKE 'free lane: model call failed [broken GPU]:%' THEN 'BROKEN_GPU_TAG'
+                    WHEN detail LIKE 'free lane: model call failed%' THEN 'MODEL_CALL_UNCLASSIFIED'
+                    WHEN detail LIKE 'free lane: no JSON in a 0-character reply:%' THEN 'EMPTY_JSON_REPLY'
+                    WHEN detail IN ('free lane: claimed as Brain shut down; handed back unworked',
+                                    'free lane: Brain shut down before this item was answered; handed back unworked')
+                      THEN 'SHUTDOWN_HAND_BACK'
+                    WHEN detail = 'System commercial discovery authority ended before the next provider action.'
+                      THEN 'AUTHORITY_ENDED'
+                    ELSE 'UNCLASSIFIED_DETAIL'
+                  END
+                END AS release_category
+           FROM work_leases WHERE work_item_id = ? AND project_id = ?
+           ORDER BY lease_generation DESC LIMIT 8`,
+        [item.id, packet.projectId],
       );
+      const latest = leaseHistory[0];
       console.log(
         `      verifier lease ${item.id} item generation ${item.leaseGeneration}` +
           ` · item heartbeat ${item.heartbeatAt ?? '—'} expires ${item.leaseExpiresAt ?? '—'}`,
@@ -436,6 +499,11 @@ async function main(): Promise<void> {
           ` · heartbeat ${latest.last_heartbeat_at ?? '—'} count ${latest.heartbeat_count} expires ${latest.expires_at}` +
           ` · ended ${latest.ended_at ?? '—'} outcome ${latest.outcome ?? '—'}`
         : '        no recorded lease');
+      for (const lease of leaseHistory) {
+        if (lease.release_category !== null) {
+          console.log(`        verifier lease generation ${lease.lease_generation} release reason category ${lease.release_category}`);
+        }
+      }
       console.log(
         `      verifier admission ${item.id} priority ${item.priority} available ${item.availableAt}` +
           ` · target worker ${item.targetWorkerId ?? '—'} required scopes ${item.requiredScopes.join(', ') || '—'}`,
@@ -495,7 +563,13 @@ async function main(): Promise<void> {
         `  item ${operation.workItemId ?? '—'}`,
     );
     console.log(`      created ${operation.createdAt}  correlation ${operation.correlationId ?? '—'}`);
-    for (const attempt of await listAttempts(operation.id)) {
+    const attempts = await listAttempts(operation.id);
+    if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID && operation.projectId === packet.projectId &&
+        operation.namespace === 'queue.release') {
+      console.log(`      release reservation generation ${operation.leaseGeneration ?? '—'} · attempts started ${operation.attemptCount} · attempt rows ${attempts.length}` +
+        ` · reserved ${operation.reservedAt} · started ${operation.startedAt ?? '—'} · recover after ${operation.recoverAfter ?? '—'} · completed ${operation.completedAt ?? '—'}`);
+    }
+    for (const attempt of attempts) {
       console.log(
         `      attempt ${attempt.attemptNumber}  ${attempt.phase}` +
           `  ${attempt.outcome ?? 'open'}  started ${attempt.startedAt}` +
@@ -532,6 +606,7 @@ async function main(): Promise<void> {
     );
     console.log(`  ready ${bin.readyAt ?? '—'}  not before ${bin.dispatchNotBefore ?? '—'}`);
     if (bin.terminalReason) console.log(`  terminal ${bin.terminalReason.slice(0, 200)}`);
+    if (packet.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) await reportStandingProducerMetadata(packet, bin.id);
     const deliverable = live.length > 0 && TERMINAL_BIN.has(bin.state);
     if (deliverable) {
       console.log(
