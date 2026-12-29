@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: 'show | file | pause | resume | cancel | reinstate | depends | terms | create | target | plan | check | construct | industry | census | report | inventory | settle-attempt-5 | settle-52388957523-attempt-2'
+        description: 'show | file | pause | resume | cancel | reinstate | depends | terms | create | target | plan | check | construct | industry | census | report | inventory | settle-attempt-5 | settle-52388957523-attempt-2 | settle-52412839684-attempt-1'
         required: true
         default: show
       goal:
@@ -87,7 +87,7 @@ jobs:
       - uses: ./.github/actions/await-release
 
       - name: Read historical Goals settlement
-        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.command == 'settle-attempt-5' || inputs.command == 'settle-52388957523-attempt-2') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.command == 'settle-attempt-5' || inputs.command == 'settle-52388957523-attempt-2' || inputs.command == 'settle-52412839684-attempt-1') }}
         timeout-minutes: 3
         env:
           SETTLEMENT_COMMAND: ${{ inputs.command }}
@@ -105,6 +105,10 @@ jobs:
             settle-52388957523-attempt-2)
               log=/tmp/goals-52388957523-2.log
               revision=124bbaec940a588f80d72453db2145588361f5eb
+              ;;
+            settle-52412839684-attempt-1)
+              log=/tmp/goals-52412839684-1.log
+              revision=61a085f3b03a6b37ef6fc64da43c6654c7d24ecc
               ;;
             *) exit 1 ;;
           esac
@@ -166,7 +170,7 @@ jobs:
           echo "::warning::The app did not mark its boot rebuild finished within 20 minutes; running the check anyway."
 
       - name: Run
-        if: ${{ inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' }}
+        if: ${{ inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' && inputs.command != 'settle-52412839684-attempt-1' }}
         # An SSH session a deploy restarts under hangs until GitHub's six-hour job
         # limit and holds every later read behind it (2026-11-02, twice). admin.yml
         # bounds the same step the same way.
@@ -336,7 +340,7 @@ jobs:
 
       # The output, published as notices, so it can be read without the log.
       - name: Publish the output as annotations
-        if: ${{ always() && inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' }}
+        if: ${{ always() && inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' && inputs.command != 'settle-52412839684-attempt-1' }}
         run: |
           [ -f goals.txt ] || exit 0
           python3 - <<'PY'
@@ -348,7 +352,7 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' }}
+        if: ${{ always() && inputs.command != 'settle-attempt-5' && inputs.command != 'settle-52388957523-attempt-2' && inputs.command != 'settle-52412839684-attempt-1' }}
         with:
           name: goals
           path: goals.txt
