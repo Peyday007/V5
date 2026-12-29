@@ -87,9 +87,8 @@ jobs:
         env:
           G_GOAL: ${{ inputs.goal }}
           G_OTHER: ${{ inputs.other }}
-          G_ADMISSION_ENABLE: ${{ vars.GOALS_DURABLE_ADMISSION }}
         run: |
-          if [[ -z "$G_GOAL" && -z "$G_OTHER" && "$G_ADMISSION_ENABLE" != enabled ]]; then
+          if [[ -z "$G_GOAL" && -z "$G_OTHER" ]]; then
             echo 'GOALS: BLOCKED pending verified machine replacement'
             exit 1
           fi
