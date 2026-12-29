@@ -1,0 +1,21 @@
+{
+  "parent": "41f9ed64b7858369b9719e2e7eb2a0ba2b65ca0a",
+  "sourceBefore": "151ac657924ab90603ed8c1f5464e588ada21c44",
+  "sourceAfter": "a9bde79e5d5e0c53f188825282e56127ef1117db",
+  "test": "controlled exact source extraction with mocked IO",
+  "red": {
+    "passed": 2,
+    "failed": 3,
+    "sha256": "c1e1ff24455d5dbf6f20c0a405df7b3cc302d244da402e3a71641c768b72f89d"
+  },
+  "green": {
+    "passed": 5,
+    "failed": 0,
+    "sha256": "aefcc2859c20c72c87ee8b9babe579708ea13632f269adf42aa04f075f69c696"
+  },
+  "limitations": [
+    "no full native typecheck or live forecast/database/actual recurring receipts",
+    "no independent challenge",
+    "existing persisted approval revalidation not yet established"
+  ]
+}

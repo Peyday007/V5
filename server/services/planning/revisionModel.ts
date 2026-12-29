@@ -104,6 +104,12 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
   const measured = await instantlyCapacity().catch(() => null);
   const grounds: GroundedGap[] = [];
   const gap = (one: GroundedGap) => grounds.push(one);
+  // A finite one-off execution schedule cannot establish a monthly run-rate
+  // while actual collections and service periods remain unattributed. Keep
+  // candidate research available, but do not certify this objective's forecast.
+  if (target.recurringAttribution?.status === 'UNRESOLVED') {
+    gap(grounded('SOFTWARE_LIMITATION', 'Monthly recurring objective: payment and settlement attribution to recurring contracts and earned service periods is unresolved; this fixed-execution forecast cannot establish recurring run-rate.'));
+  }
   const json = <T>(id: string, field: string, valid: (v: any) => boolean): T | null => {
     const f = knowledge.facts.find((x) => x.opportunityId === id && x.field === field && x.kind === 'EVIDENCE');
     if (!f || !validSource(f.claimId)) return null;
@@ -129,7 +135,7 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
   const stated = statedContactsPerDay(target.resources);
   const { missingPermissions } = await import('../goals/plan.ts');
   const permissionsMissing = await missingPermissions(target.projectId);
-  return { legs, permissionsMissing, actualFinancial, daysAvailable: target.daysLeft, contactsPerDay: stated ?? measured?.perDay ?? null, gaps: grounds.map((g) => g.detail), grounds, identity: digestOf({ outreachPolicy: OUTREACH_EVIDENCE_POLICY, goal: goal.intent, contract: contract.digest, actualFinancial, facts: knowledge.watermark, sources: [...knowledge.sources].sort(([a], [b]) => a.localeCompare(b)), claimStates: [...profileClaims].sort((a, b) => a.id.localeCompare(b.id)), models: legs.map((l) => ({ model: l.model, capacity: l.capacity, fees: l.fees, success: l.executionSuccess?.used })) }) };
+  return { legs, permissionsMissing, actualFinancial, daysAvailable: target.daysLeft, contactsPerDay: stated ?? measured?.perDay ?? null, gaps: grounds.map((g) => g.detail), grounds, identity: digestOf({ outreachPolicy: OUTREACH_EVIDENCE_POLICY, goal: goal.intent, contract: contract.digest, actualFinancial, ...(target.recurringAttribution ? { recurringAttribution: target.recurringAttribution } : {}), facts: knowledge.watermark, sources: [...knowledge.sources].sort(([a], [b]) => a.localeCompare(b)), claimStates: [...profileClaims].sort((a, b) => a.id.localeCompare(b.id)), models: legs.map((l) => ({ model: l.model, capacity: l.capacity, fees: l.fees, success: l.executionSuccess?.used })) }) };
 }
 
 /** Snapshot dependencies in batches, including comparables and claim validity, not just selected cards. */
