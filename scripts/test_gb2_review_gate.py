@@ -145,7 +145,7 @@ class GateTests(unittest.TestCase):
         b=bundle();req,record=self.actual_comment(b)
         body,identity=gate.comment_response(record,req)
         receipt=gate.external_receipt(b,req,body,identity,CTX)
-        self.assertEqual(gate.assert_authenticated(b,req,receipt,CTX,'read-token',fetch=lambda *a:record)[1],6)
+        self.assertEqual(gate.assert_authenticated(b,req,receipt,CTX,'read-token',fetch=lambda path,_: [record] if '?' in path else record)[1],6)
         for changed in [dict(record,user={'id':41898282}),dict(record,user={'id':1}),
                         dict(record,updated_at='2026-12-25T00:01:00Z'),
                         dict(record,created_at='2026-12-24T23:59:59Z',updated_at='2026-12-24T23:59:59Z'),
@@ -156,6 +156,20 @@ class GateTests(unittest.TestCase):
         bad=copy.deepcopy(receipt);bad['reviewer_identity']['id']=123
         with self.assertRaisesRegex(ValueError,'differs'):
             gate.assert_authenticated(b,req,bad,CTX,'read-token',fetch=lambda *a:record)
+
+    def test_competing_receipt_after_initial_review_blocks_both_paths(self):
+        b=bundle();req,record=self.actual_comment(b)
+        body,identity=gate.comment_response(record,req)
+        saved=gate.external_receipt(b,req,body,identity,CTX)
+        competing=dict(record,id=43)
+
+        def fetch(path,token):
+            return [record,competing] if '?' in path else record
+
+        for verify in (gate.assert_authenticated,gate.assert_native_prepare_authenticated):
+            with self.subTest(path=verify.__name__):
+                with self.assertRaisesRegex(ValueError,'ambiguous multiple independent receipts'):
+                    verify(b,req,saved,CTX,'read-token',fetch=fetch)
 
     def test_no_auth_on_self_reported_identity_or_stale_request(self):
         b=bundle();req,record=self.actual_comment(b)
@@ -180,10 +194,10 @@ class GateTests(unittest.TestCase):
         b=bundle(1);req,record=self.actual_comment(b)
         body,identity=gate.comment_response(record,req)
         received=gate.external_receipt(b,req,body,identity,CTX)
-        with self.assertRaisesRegex(ValueError,'insufficient'):
-            gate.assert_authenticated(b,req,received,CTX,'test-only',fetch=lambda *a:record)
         def fetch(path,token):
             return [record] if 'comments?' in path else record
+        with self.assertRaisesRegex(ValueError,'insufficient'):
+            gate.assert_authenticated(b,req,received,CTX,'test-only',fetch=fetch)
         admitted,count=gate.assert_native_prepare_authenticated(b,req,received,CTX,'test-only',fetch=fetch)
         value=gate.native_prepare_summary(b,received,admitted,count)
         self.assertEqual(count,1)
