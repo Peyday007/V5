@@ -7,13 +7,13 @@
  * step's 30-minute timeout. A child that prints its verdict and never exits is
  * the first case below: waiting for it to exit, as `plan` did, never returns.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { childArgs, failureReason, finishesWithin, goalsChildHeapMb, memoryDeferral, procAvailableMb, runBoundedChild, type MemoryGuard } from '../scripts/boundedChild.ts';
-import { checkGoals, planGoal, type ReadChildren } from '../scripts/goals.ts';
+import { checkGoals, checkGoalsWithAdmission, planGoal, type ReadChildren } from '../scripts/goals.ts';
 
 /** Holds everything it allocates, so it can only end at its heap cap. */
 const GROWS = "const held = [];\nfor (;;) held.push(new Array(1e5).fill({ x: Math.random() }));\n";
@@ -124,6 +124,51 @@ describe('the goals release check and plan, against children that stand in for t
     expect(text.trimEnd().split('\n').at(-1)).toBe('GOALS: INTEGRITY FAILED');
     expect(text.match(/^GOALS: /gm)).toHaveLength(1);
     expect(Date.now() - started).toBeLessThan(60_000);
+  });
+
+  it('guards launch and settles after child close, before publishing the terminal verdict', async () => {
+    const closed = join(dir, 'guarded-child-closed');
+    const source = child('guarded-read', [
+      'import { writeFileSync } from "node:fs";',
+      "if (process.env.BRAIN_CHECK_CHILD === 'list') { console.log('GOAL g-guarded'); console.log('GOALS: OK'); }",
+      "else { process.stdout.write('INTEG'); setTimeout(() => process.stdout.write('RITY g-guarded OK\\nGO'), 20);",
+      "setTimeout(() => process.stdout.write('ALS: OK\\n'), 50);",
+      "process.stderr.write('diag\\nGOAL'); setTimeout(() => process.stderr.write('S:\\r FAILED\\n'), 30);",
+      "setTimeout(() => process.stderr.write('x'.repeat(70 * 1024) + 'GOALS: FAILED\\nafter oversize\\n'), 60);",
+      `setTimeout(() => writeFileSync(${JSON.stringify(closed)}, 'closed'), 100); }`,
+    ].join('\n'));
+    const identity = { runId: '101', attempt: 1, revision: 'a'.repeat(40), machine: 'a'.repeat(14) };
+    const claim = { id: 'test-claim', identity };
+    const output = { ...io(), script: source };
+    const settle = vi.fn(async () => {
+      expect(existsSync(closed)).toBe(true);
+      expect(output.text()).not.toContain('GOALS: OK');
+      expect(output.text()).toContain('INTEGRITY g-guarded OK');
+      expect(output.text()).toContain('diag');
+      expect(output.text()).toContain('after oversize');
+      expect(output.text()).not.toContain('x'.repeat(100));
+      expect(output.text()).not.toContain('GOALS: FAILED');
+      expect(output.text()).not.toContain('GOALS ADMISSION: SETTLED');
+      return true;
+    });
+    expect(await checkGoalsWithAdmission(identity, output, { revision: identity.revision }, {
+      admit: async () => null, settle,
+    })).toBe(false);
+    expect(existsSync(closed)).toBe(false);
+    expect(settle).not.toHaveBeenCalled();
+    expect(output.text()).toContain('GOALS ADMISSION: BLOCKED');
+    expect(await checkGoalsWithAdmission(identity, output, { revision: identity.revision }, {
+      admit: async () => claim, settle,
+    })).toBe(true);
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledWith(claim);
+    expect(output.text().trimEnd().endsWith('GOALS: OK')).toBe(true);
+    const unproven = { ...io(), script: source };
+    expect(await checkGoalsWithAdmission(identity, unproven, { revision: identity.revision }, {
+      admit: async () => claim, settle: async () => false,
+    })).toBe(false);
+    expect(unproven.text()).not.toContain('GOALS: OK');
+    expect(unproven.text().trimEnd().endsWith('GOALS ADMISSION: UNPROVEN')).toBe(true);
   });
 
   it('passes a check whose reads all pass', async () => {

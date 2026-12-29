@@ -18,6 +18,7 @@
  */
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { GoalsReadClaim, GoalsReadIdentity } from '../server/repos/goalsReadAdmission.ts';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../server/domain/systemCommercialScope.ts';
 import { AFTER_VERDICT_GRACE_MS, failureReason, goalsChildHeapMb, MACHINE_MEMORY_GUARD, runBoundedChild, VERDICT_LINE, type MemoryGuard } from './boundedChild.ts';
 
@@ -95,8 +96,33 @@ function spawnedHere(): ReadChildren {
 }
 
 /** A child's own verdict line is the parent's to print, once. */
-function passThrough(io: ReadChildren): (text: string) => void {
-  return (text) => io.write(text.split('\n').filter((line) => !VERDICT_LINE.test(line)).join('\n'));
+function passThrough(io: ReadChildren): { write: (text: string) => void; flush: () => void } {
+  const maxLineLength = 64 * 1024;
+  let partial = '';
+  let discarding = false;
+  const reserved = (line: string): boolean => VERDICT_LINE.test(line) ||
+    line.startsWith('GOALS ADMISSION: ') || line.startsWith('GOALS_INTEGRITY_');
+  function emit() {
+    if (!discarding && !reserved(partial)) io.write(partial + '\n');
+    partial = '';
+    discarding = false;
+  }
+  return {
+    write(text) {
+      const lines = text.replace(/\r/g, '').split('\n');
+      for (const [index, line] of lines.entries()) {
+        if (!discarding && partial.length + line.length <= maxLineLength) partial += line;
+        else {
+          partial = '';
+          discarding = true;
+        }
+        if (index + 1 < lines.length) emit();
+      }
+    },
+    flush() {
+      if (partial || discarding) emit();
+    },
+  };
 }
 
 function words(): string[] {
@@ -142,14 +168,19 @@ export async function standingYield(io: ReadChildren = spawnedHere(), ms = 120_0
  * with no verdict at the bound, or one that outgrew its heap, is the failure.
  */
 export async function planGoal(goalId: string, io: ReadChildren = spawnedHere(), ms: number = PLAN_TOTAL_MS): Promise<boolean> {
+  const output = passThrough(io);
+  const errors = passThrough(io);
   const run = await runBoundedChild({
     args: [...io.execArgv, io.script, 'plan', goalId],
     env: { ...io.env, BRAIN_PLAN_CHILD: '1' },
     ms,
     heapMb: io.heapMb,
     memoryGuard: io.memoryGuard,
-    onStdout: passThrough(io),
+    onStdout: output.write,
+    onStderr: errors.write,
   });
+  output.flush();
+  errors.flush();
   if (run.killed === 'AFTER_VERDICT') io.write(`  exit        the read printed its verdict and did not exit; stopped ${Math.round(AFTER_VERDICT_GRACE_MS / 1000)}s after it\n`);
   const ok = run.verdict !== null && /^GOALS: OK/.test(run.verdict);
   if (!ok) io.write(`  error       ${failureReason(run, ms, io.heapMb) ?? `the plan read ended without a passing verdict (${run.verdict})`}\n`);
@@ -180,13 +211,16 @@ export async function checkGoals(
   const continuationDeadline = continuation ? now() + CHECK_CONTINUATION_MS : null;
   let goalIds = checkpoint?.ids ?? ids;
   if (!checkpoint && goalIds.length === 0) {
+    const errors = passThrough(io);
     const listed = await runBoundedChild({
       args: [...io.execArgv, io.script, 'check'],
       env: { ...io.env, BRAIN_CHECK_CHILD: 'list' },
       ms: LIST_MS,
       heapMb: io.heapMb,
       memoryGuard: io.memoryGuard,
+      onStderr: errors.write,
     });
+    errors.flush();
     if (listed.verdict === null || !/^GOALS: OK/.test(listed.verdict)) {
       io.write(`INTEGRITY - ERROR the active goals could not be listed: ${failureReason(listed, LIST_MS, io.heapMb) ?? listed.verdict}\n`);
       io.write('GOALS: INTEGRITY FAILED\n');
@@ -237,14 +271,19 @@ export async function checkGoals(
  * without a verdict is reported as that goal's ERROR. True when it printed GOALS: OK.
  */
 async function checkInChild(goalId: string, ms: number, io: ReadChildren, reportIncomplete: boolean): Promise<'OK' | 'FAILED' | 'INCOMPLETE'> {
+  const output = passThrough(io);
+  const errors = passThrough(io);
   const run = await runBoundedChild({
     args: [...io.execArgv, io.script, 'check', goalId],
     env: { ...io.env, BRAIN_CHECK_CHILD: '1' },
     ms,
     heapMb: io.heapMb,
     memoryGuard: io.memoryGuard,
-    onStdout: passThrough(io),
+    onStdout: output.write,
+    onStderr: errors.write,
   });
+  output.flush();
+  errors.flush();
   const reason = failureReason(run, ms, io.heapMb);
   // A clipped slice timeout or a memory deferral has not exercised the
   // complete per-goal check. Retain it in the pending tail.
@@ -252,6 +291,71 @@ async function checkInChild(goalId: string, ms: number, io: ReadChildren, report
   if (reason) io.write(`INTEGRITY ${goalId} ${incomplete && reportIncomplete ? 'INCOMPLETE' : 'ERROR'} ${reason}\n`);
   if (run.verdict !== null && /^GOALS: OK/.test(run.verdict)) return 'OK';
   return incomplete ? 'INCOMPLETE' : 'FAILED';
+}
+
+interface GoalsAdmission {
+  admit: (identity: GoalsReadIdentity) => Promise<GoalsReadClaim | null>;
+  settle: (claim: GoalsReadClaim) => Promise<boolean>;
+}
+
+/** Release only after checkGoals has joined each spawned child on close. */
+export async function checkGoalsWithAdmission(
+  identity: GoalsReadIdentity, io: ReadChildren, continuation: CheckContinuation, admission: GoalsAdmission,
+): Promise<boolean> {
+  if (identity.revision !== continuation.revision) {
+    io.write('GOALS ADMISSION: UNPROVEN\n');
+    return false;
+  }
+  const claim = await admission.admit(identity);
+  if (!claim) {
+    io.write('GOALS ADMISSION: BLOCKED\n');
+    return false;
+  }
+  let terminal = '';
+  let footer = '';
+  const result = await checkGoals([], {
+    ...io,
+    write(text) {
+      if (text.startsWith('GOALS: ')) terminal = text;
+      else if (text.startsWith('GOALS_INTEGRITY_CHECKPOINT ') || text.startsWith('GOALS_INTEGRITY_COVERAGE ')) footer = text;
+      else io.write(text);
+    },
+  }, continuation);
+  if (!await admission.settle(claim)) {
+    io.write('GOALS ADMISSION: UNPROVEN\n');
+    return false;
+  }
+  io.write('GOALS ADMISSION: SETTLED\n' + footer + terminal);
+  return result;
+}
+
+function localAdmission(io: ReadChildren): GoalsAdmission {
+  async function exchange(mode: 'admit' | 'settle', request: GoalsReadIdentity | GoalsReadClaim): Promise<unknown> {
+    const errors = passThrough(io);
+    const run = await runBoundedChild({
+      args: [...io.execArgv, fileURLToPath(new URL('./goalsReadAdmissionChild.ts', import.meta.url))],
+      env: { ...io.env, GOALS_ADMISSION_MODE: mode, GOALS_ADMISSION_REQUEST: JSON.stringify(request) },
+      ms: 60_000,
+      heapMb: 160,
+      memoryGuard: io.memoryGuard,
+      onStderr: errors.write,
+    });
+    errors.flush();
+    if (run.exitCode !== 0 || run.killed) throw new Error('Goals admission storage did not confirm the operation.');
+    const line = run.out.split('\n').find((text) => text.startsWith('GOALS_ADMISSION_RESULT '));
+    if (!line) throw new Error('Goals admission storage returned no receipt.');
+    return JSON.parse(line.slice('GOALS_ADMISSION_RESULT '.length)) as unknown;
+  }
+  return {
+    async admit(identity) {
+      const result = await exchange('admit', identity) as GoalsReadClaim | null;
+      if (result && (!result.id || result.identity.runId !== identity.runId ||
+          result.identity.attempt !== identity.attempt || result.identity.revision !== identity.revision ||
+          result.identity.machine !== identity.machine)) throw new Error('Goals admission receipt mismatched.');
+      return result;
+    },
+    async settle(claim) { return await exchange('settle', claim) === true; },
+  };
 }
 
 /**
@@ -284,6 +388,26 @@ async function main(): Promise<void> {
     }
     // The verdict is printed; end the process (as the children do, #1158).
     return exitAfterFlush((await planGoal(goalId)) ? 0 : 1);
+  }
+  if (!inChild && command === 'check' && process.env.GOALS_INTEGRITY_ADMISSION_RUN_ID !== undefined) {
+    const io = spawnedHere();
+    const continuation = checkContinuation(io.env);
+    if (rest.length || !continuation) {
+      io.write('GOALS ADMISSION: UNPROVEN\n');
+      return exitAfterFlush(1);
+    }
+    const identity = {
+      runId: process.env.GOALS_INTEGRITY_ADMISSION_RUN_ID,
+      attempt: Number(io.env.GOALS_INTEGRITY_ADMISSION_ATTEMPT),
+      revision: continuation.revision,
+      machine: io.env.FLY_MACHINE_ID ?? '',
+    };
+    try {
+      return exitAfterFlush((await checkGoalsWithAdmission(identity, io, continuation, localAdmission(io))) ? 0 : 1);
+    } catch {
+      io.write('GOALS ADMISSION: UNPROVEN\n');
+      return exitAfterFlush(1);
+    }
   }
   if (!inChild && command === 'check') return exitAfterFlush((await checkGoals(rest)) ? 0 : 1);
   const { run } = await import('./goalsCli.ts');

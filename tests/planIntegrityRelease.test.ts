@@ -52,6 +52,20 @@ describe('the release checks the plans it released', () => {
     expect(goals).toContain("grep -q '^GOALS: OK' goals.txt");
   });
 
+  it('requires guarded admission on the exact hosted revision and uploads only settled checkpoints', () => {
+    const goals = read('.github/workflows/goals.yml');
+    expect(goals).toContain('vars.GOALS_DURABLE_ADMISSION');
+    expect(goals).toContain('if [ "$G_ADMISSION_ENABLE" != enabled ]; then');
+    expect(goals.indexOf("'GOALS ADMISSION: DISABLED'")).toBeLessThan(goals.indexOf('$integrity_guard $integrity_env nohup'));
+    expect(goals).toContain('GOALS_INTEGRITY_ADMISSION_RUN_ID=$GITHUB_RUN_ID');
+    expect(goals).toContain('GOALS_INTEGRITY_ADMISSION_ATTEMPT=$GITHUB_RUN_ATTEMPT');
+    expect(goals).toContain('test -r /app/scripts/goalsReadAdmissionChild.ts || exit 1;');
+    expect(goals).toContain('$integrity_guard $integrity_env nohup');
+    expect(goals).toContain("'GOALS ADMISSION: BLOCKED'|'GOALS ADMISSION: UNPROVEN') break");
+    expect(goals).toContain('steps.goals_read.outputs.checkpoint');
+    expect(goals).toContain(`echo 'checkpoint=true' >> "$GITHUB_OUTPUT"`);
+  });
+
   it('ends the check process once its verdict is printed, so a pass is never reported as a timeout', () => {
     // 2026-11-19 22:22: GOALS: OK printed, then background work held the process to the 30-minute step timeout.
     const script = read('scripts/goalsCli.ts');
@@ -134,7 +148,7 @@ describe('the release checks the plans it released', () => {
     // 2026-11-21 21:08:22Z: the app was OOM-killed while a check's reads ran beside its post-boot rebuild.
     const goals = read('.github/workflows/goals.yml');
     const wait = goals.slice(goals.indexOf("name: Wait for the Brain's boot rebuild"), goals.indexOf('- name: Run'));
-    expect(wait).toContain("if: ${{ (inputs.command || 'check') == 'check' }}");
+    expect(wait).toContain("if: ${{ (inputs.command || 'check') == 'check' && (inputs.goal || inputs.other || vars.GOALS_DURABLE_ADMISSION == 'enabled') }}");
     expect(wait).toContain('/healthz');
     expect(wait).toContain('sh /app/scripts/goals.sh ready');
     expect(read('scripts/goals.sh')).toContain('brain-derived-state-rebuilt');
