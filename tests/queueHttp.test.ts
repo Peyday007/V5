@@ -284,6 +284,30 @@ describe('creating work', () => {
     expect(result.status).toBe(400);
   });
 
+  it('refuses research items without their server-owned packet before enqueue', async () => {
+    const route = `/api/projects/${projectA}/work`;
+    const correlationId = 'generic-orphan-research-regression';
+    for (const [workType, payload] of [
+      ['RESEARCH_PLAN', {}],
+      ['RESEARCH_FRAGMENT', {}],
+      ['RESEARCH_VERIFY', {}],
+      ['RESEARCH_SYNTHESIZE', {}],
+      ['RESEARCH_AUDIT', { role: 'PRIMARY' }],
+    ] as const) {
+      const result = await call('POST', route, {
+        cookie: adminCookie,
+        body: { workType, payload, correlationId, orchestrationId: 'orc_fake', fragmentId: 'frg_fake' },
+      });
+      expect(result.status, workType).toBe(400);
+      expect(JSON.stringify(result.body)).toContain('research packet workflow');
+    }
+    const queue = await call<{ items: { correlationId: string | null }[] }>('GET', route, {
+      cookie: adminCookie,
+    });
+    expect(queue.status).toBe(200);
+    expect(queue.body.items.some((item) => item.correlationId === correlationId)).toBe(false);
+  });
+
   it('keeps only the fields the work type declares', async () => {
     const created = await call<{ item: { id: string; payload: Record<string, unknown> } }>(
       'POST',
