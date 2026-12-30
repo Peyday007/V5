@@ -1,0 +1,37 @@
+{
+  "mode": "controlled exact-source replay, SQLite memory, no operational effects",
+  "node": "v24.24.0",
+  "g3_parent": "a42b361c6706a5b502907cf77c43eaf1e39b0e7f",
+  "g6_projection_before_plan": "38822a0225f8a300b539067f959a2364df9ee883",
+  "patch_sha256": "170a20f060831b14bbc55292868107b1c6bb4121b37c882bdec36e9a2a8512ad",
+  "harness_sha256": "89f6604964fb51a1dad66d4c6af758e1a3002d54bfeaa27fdbc8eb822bf69038",
+  "results": {
+    "red": {
+      "plan": "c73f80b37e74121feb03f4eb71490f9ee85742ec",
+      "passed": 19,
+      "tests": 24,
+      "failures": [
+        "evict formerly achieved reading",
+        "invalidate evidence stamp",
+        "refresh on first eligible tick even with same row count",
+        "partial settlement invalidates previously adopted read",
+        "unreadable target evicts stale reading"
+      ],
+      "exit": 1
+    },
+    "green": {
+      "plan": "eeeea246282e981c84e2798b2fe2c2854496af02",
+      "passed": 24,
+      "tests": 24,
+      "failures": [],
+      "exit": 0
+    },
+    "g6_projection": {
+      "plan": "4bafbaf304c3500d7acbeb3baed637b7cb1e6613",
+      "passed": 24,
+      "tests": 24,
+      "failures": [],
+      "exit": 0
+    }
+  }
+}

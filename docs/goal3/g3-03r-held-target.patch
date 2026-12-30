@@ -1,0 +1,60 @@
+diff --git a/server/services/goals/plan.ts b/server/services/goals/plan.ts
+index c73f80b37e74121feb03f4eb71490f9ee85742ec..eeeea246282e981c84e2798b2fe2c2854496af02 100644
+--- a/server/services/goals/plan.ts
++++ b/server/services/goals/plan.ts
+@@ -6781,17 +6781,21 @@ export function openingsToPursue(reading: Pick<PlanReading, 'acceptance'>, chose
+  * target is reached or the due date passes. Failures stay in the record —
+  * they are half of what any later success rate is computed from.
+  */
+-export async function recordGoalOutcome(goalId: string, now: Date = new Date()): Promise<'ACHIEVED' | 'MISSED' | null> {
++export async function recordGoalOutcome(goalId: string, now: Date = new Date(), observeOpen?: (target: TargetReading | null) => void): Promise<'ACHIEVED' | 'MISSED' | null> {
+   const goal = await getWorkstream(goalId);
+-  if (!goal?.target) return null;
++  if (!goal?.target) { observeOpen?.(null); return null; }
+   const due = goal.dueAt ? Date.parse(goal.dueAt) : null;
+-  if (!Number.isFinite(now.getTime()) || due !== null && !Number.isFinite(due)) return null;
++  if (!Number.isFinite(now.getTime()) || due !== null && !Number.isFinite(due)) { observeOpen?.(null); return null; }
+   // Goal-plan learning is about collecting in time. On a later receipt pass,
+   // attribute only occurrences inside the objective window, but retain the
+   // current knowledge cutoff. A delayed timely receipt can change the known
+   // result; cash actually occurring after the deadline cannot.
+   const occurrenceThrough = new Date(due === null ? now.getTime() : Math.min(now.getTime(), due)).toISOString();
+-  const target = await readTarget(goal, now, { occurrenceThrough });
++  const target = await readTarget(goal, now, { occurrenceThrough }).catch((error: unknown) => {
++    observeOpen?.(null);
++    throw error;
++  });
++  if (due === null || now.getTime() <= due) observeOpen?.(target);
+   // A deduction-only recurring reading is a spending/progress hold, not a
+   // measured recurring outcome. A passed deadline does not resolve missing
+   // attribution, and recording MISSED here would teach subsequent plans a
+@@ -6828,6 +6832,20 @@ const lastReadings = new Map<string, PlanReading>();
+ export function heldReading(goalId: string): PlanReading | null {
+   return lastReadings.get(goalId) ?? null;
+ }
++
++// A refund can reverse an open goal without producing a new outcome row.
++// Evict the stale cache before route, top-up, pause or read-limit decisions.
++// Leave the refresh floor, busy guard and repair accounting untouched.
++function reconcileHeldTarget(id: string, current: TargetReading | null): void {
++  const prior = lastReadings.get(id)?.target;
++  if (!prior) return;
++  if (current && prior.projectId === current.projectId && prior.currency === current.currency &&
++      prior.metric === current.metric && prior.targetCents === current.targetCents &&
++      prior.achievedCents === current.achievedCents && prior.achieved === current.achieved &&
++      prior.proven === current.proven && prior.recurringAttribution?.status === current.recurringAttribution?.status) return;
++  lastReadings.delete(id);
++  lastInputs.delete(id);
++}
+ const lastTopUp = new Map<string, number>();
+ /** A top-up between refreshes at most this often per goal: rounds settle in minutes, not seconds. */
+ export const GOAL_TOP_UP_MS = 5 * 60_000;
+@@ -7840,7 +7858,7 @@ export async function advanceGoalPlans(
+       // Before commercial execution starts the deadline is a full window away, never past (§119).
+       const dueAt = effectiveDueAtOfRow(row, now);
+       onPhase?.('CHECK_OUTCOME', id);
+-      if (await recordGoalOutcome(id, now)) {
++      if (await recordGoalOutcome(id, now, (current) => reconcileHeldTarget(id, current))) {
+         outcomes += 1;
+         // A new outcome invalidates the held reading: the next read decides by the continuation rule whether the
+         // search continues — a missed goal stops (C-10); an achieved one with its window open keeps working (S-0199).
