@@ -892,7 +892,9 @@ function latestDecision(events: readonly CashDecisionEvent[], scope: { projectId
       kind?: unknown; source?: unknown; transitionId?: unknown; agreementId?: unknown } | null;
     if (d?.decisionCurrency !== scope.currency || !Number.isSafeInteger(d.decisionRevision) || d.decisionRevision! <= 0) continue;
     const eventOrigin = event.kind === 'exception.detected' || event.kind === 'exception.corrected'
-      ? JSON.stringify([event.kind, d.kind, d.source, d.transitionId, d.agreementId]) : null;
+      ? JSON.stringify([event.kind, d.kind, d.source, d.transitionId, d.agreementId])
+      : event.kind === 'rehearsal.traced' || event.kind === 'rehearsal.refused'
+        ? JSON.stringify([event.kind, event.detail]) : null;
     if (d.decisionRevision! > revision) {
       revision = d.decisionRevision!;
       fingerprint = typeof d.fingerprint === 'string' ? d.fingerprint : null;

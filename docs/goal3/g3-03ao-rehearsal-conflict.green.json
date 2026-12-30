@@ -1,0 +1,62 @@
+{
+  "passed": 8,
+  "total": 8,
+  "results": [
+    {
+      "name": "ordinary unchanged trace",
+      "expected": false,
+      "actual": false,
+      "revision": null,
+      "pass": true
+    },
+    {
+      "name": "same exact duplicate",
+      "expected": false,
+      "actual": false,
+      "revision": null,
+      "pass": true
+    },
+    {
+      "name": "conflicting same-version kind",
+      "expected": true,
+      "actual": true,
+      "revision": 2,
+      "pass": true
+    },
+    {
+      "name": "conflicting same-version detail",
+      "expected": true,
+      "actual": true,
+      "revision": 2,
+      "pass": true
+    },
+    {
+      "name": "conflict plus repeated original",
+      "expected": true,
+      "actual": true,
+      "revision": 2,
+      "pass": true
+    },
+    {
+      "name": "different scope conflict",
+      "expected": false,
+      "actual": false,
+      "revision": null,
+      "pass": true
+    },
+    {
+      "name": "new valid revision resolves old conflict",
+      "expected": false,
+      "actual": false,
+      "revision": null,
+      "pass": true
+    },
+    {
+      "name": "empty prior",
+      "expected": true,
+      "actual": true,
+      "revision": 1,
+      "pass": true
+    }
+  ]
+}
