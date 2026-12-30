@@ -100,6 +100,7 @@ export const JOURNEY_STAGES = [
   'DELIVERED',
   'SETTLED',
   'COMPLETE',
+  'COLLECTION_RECONCILIATION',
   'ENDED_WITHOUT_SALE',
 ] as const;
 export type JourneyStage = (typeof JOURNEY_STAGES)[number];
@@ -631,11 +632,37 @@ export async function dealPosition(input: {
   const fulfilling = liveObligations.some((one) => one.fulfillment !== null && !one.complete);
   const responded = observations.some((one) => one.kind.startsWith('BUYER_') && one.kind !== 'BUYER_SILENT');
 
+  const pnl: DealPnl = {
+    currency,
+    agreedRevenueCents: agreedRevenue,
+    unbackedAgreedCents: Math.max(0, ledgerAgreed - agreedRevenue),
+    invoicedCents: invoiced,
+    customerPaymentsCents: payments,
+    paidNetCents: paidNet,
+    refundsCents: refunds,
+    settledCashCents: Math.min(settled, paidNet),
+    unsettledCents: Math.max(0, paidNet - settled),
+    incrementalCostsCents: costs,
+    unpaidCommitmentsCents: unpaid,
+    heldCommitmentsCents: held,
+    contributionCents: contributionFrom({ payments, refunds, costs, unpaidCommitments: unpaid, owedBack }),
+    creditedPaymentsCents: creditedNet,
+    creditedGrossCents: credited,
+    owedBackCents: owedBack,
+    owedByBuyerCents: owed,
+    invoiceableCents: receiptPending ? 0 : invoiceable,
+    uncoveredPendingCents: uncoveredPending,
+  };
+
   let stage: JourneyStage;
   if (opportunity.state === 'DECLINED' || opportunity.state === 'ARCHIVED') {
     stage = opportunity.state === 'ARCHIVED' && delivered && paymentState === 'SETTLED' ? 'COMPLETE' : 'ENDED_WITHOUT_SALE';
-  } else if (opportunity.state === 'COLLECTED') stage = 'COMPLETE';
-  else if (delivered && paymentState === 'SETTLED') stage = 'SETTLED';
+  } else if (opportunity.state === 'COLLECTED') {
+    // Lifecycle history remains COLLECTED. Its earlier conclusion is not
+    // current proof when later admitted payment/delivery receipts reverse it.
+    stage = collectable({ pnl, delivered, receiptPending, paymentInFlight }).ok
+      ? 'COMPLETE' : 'COLLECTION_RECONCILIATION';
+  } else if (delivered && paymentState === 'SETTLED') stage = 'SETTLED';
   else if (delivered) stage = 'DELIVERED';
   else if (fulfilling) stage = 'FULFILLING';
   else if (paidNet > 0) stage = 'PAID';
@@ -649,27 +676,7 @@ export async function dealPosition(input: {
     opportunityId: opportunity.id,
     stage,
     paymentState,
-    pnl: {
-      currency,
-      agreedRevenueCents: agreedRevenue,
-      unbackedAgreedCents: Math.max(0, ledgerAgreed - agreedRevenue),
-      invoicedCents: invoiced,
-      customerPaymentsCents: payments,
-      paidNetCents: paidNet,
-      refundsCents: refunds,
-      settledCashCents: Math.min(settled, paidNet),
-      unsettledCents: Math.max(0, paidNet - settled),
-      incrementalCostsCents: costs,
-      unpaidCommitmentsCents: unpaid,
-      heldCommitmentsCents: held,
-      contributionCents: contributionFrom({ payments, refunds, costs, unpaidCommitments: unpaid, owedBack }),
-      creditedPaymentsCents: creditedNet,
-      creditedGrossCents: credited,
-      owedBackCents: owedBack,
-      owedByBuyerCents: owed,
-      invoiceableCents: receiptPending ? 0 : invoiceable,
-      uncoveredPendingCents: uncoveredPending,
-    },
+    pnl,
     agreements,
     invoices,
     // The reconciliation/deduplication owner still sees every existing row;
@@ -693,7 +700,7 @@ export async function dealPosition(input: {
  * and settled, nothing billed is owed, and the work was accepted — never an
  * intention, never a settlement alone.
  */
-export function collectable(position: DealPosition): { ok: true } | { ok: false; reason: string } {
+export function collectable(position: Pick<DealPosition, 'pnl' | 'delivered' | 'receiptPending' | 'paymentInFlight'>): { ok: true } | { ok: false; reason: string } {
   const p = position.pnl;
   if (position.receiptPending || position.paymentInFlight) {
     return { ok: false, reason: 'A payment or refund is unresolved; reconcile its receipt or external effect before collecting this deal.' };

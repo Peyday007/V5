@@ -1,0 +1,183 @@
+{
+  "classification": "CONTROLLED native source stage/next/collection predicate; not actual market outcome",
+  "sources": {
+    "server/services/cash/journey/position.ts": "d510592bb0251dc19df6d23cc4f7c60eef02af5b",
+    "server/services/cash/journey/view.ts": "e03e4ac25e930ec8abd66eaf42f79d1de744c748",
+    "client/src/russell/CashJourney.tsx": "7d71f261a4e8efc36c968c23257df5eba1ea488f"
+  },
+  "passed": 15,
+  "total": 31,
+  "failed": 16,
+  "results": [
+    {
+      "label": "verified collected no reversal",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "verified collected no reversal",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "verified collected no reversal",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "late refund reverses paid amount",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "late refund reverses paid amount",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "late refund reverses paid amount",
+      "name": "safe next step only, never auto repeat",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "supplier/delivery acceptance revoked",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "supplier/delivery acceptance revoked",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "supplier/delivery acceptance revoked",
+      "name": "safe next step only, never auto repeat",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "duplicate payment owed back",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "duplicate payment owed back",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "duplicate payment owed back",
+      "name": "safe next step only, never auto repeat",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "settlement reversal unpaid cash",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "settlement reversal unpaid cash",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "settlement reversal unpaid cash",
+      "name": "safe next step only, never auto repeat",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "unresolved receipt",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "unresolved receipt",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "unresolved receipt",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "payment in flight unknown",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "payment in flight unknown",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "payment in flight unknown",
+      "name": "safe next step only, never auto repeat",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "agreement released",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "agreement released",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "agreement released",
+      "name": "safe next step only, never auto repeat",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "billed remains owed",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "billed remains owed",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "billed remains owed",
+      "name": "safe next step only, never auto repeat",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "economics changed but paid/delivered true",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "economics changed but paid/delivered true",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "economics changed but paid/delivered true",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "name": "readback UI explicit label",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert(client.includes(\"COLLECTION_RECONCILIATION: 'Previously collected\"))\n"
+    }
+  ]
+}

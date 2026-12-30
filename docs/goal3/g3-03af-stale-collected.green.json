@@ -1,0 +1,167 @@
+{
+  "classification": "CONTROLLED native source stage/next/collection predicate; not actual market outcome",
+  "sources": {
+    "server/services/cash/journey/position.ts": "2f45d13870f386d69fe33b3d8d982bf007b15b37",
+    "server/services/cash/journey/view.ts": "934b6148d56a9dea6c89ec853b9eaf3ff02e773f",
+    "client/src/russell/CashJourney.tsx": "e3b211e9f3904f9d7b5878f4658e1afe4628ab7a"
+  },
+  "passed": 31,
+  "total": 31,
+  "failed": 0,
+  "results": [
+    {
+      "label": "verified collected no reversal",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "verified collected no reversal",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "verified collected no reversal",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "late refund reverses paid amount",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "late refund reverses paid amount",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "late refund reverses paid amount",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "supplier/delivery acceptance revoked",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "supplier/delivery acceptance revoked",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "supplier/delivery acceptance revoked",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "duplicate payment owed back",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "duplicate payment owed back",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "duplicate payment owed back",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "settlement reversal unpaid cash",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "settlement reversal unpaid cash",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "settlement reversal unpaid cash",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "unresolved receipt",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "unresolved receipt",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "unresolved receipt",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "payment in flight unknown",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "payment in flight unknown",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "payment in flight unknown",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "agreement released",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "agreement released",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "agreement released",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "billed remains owed",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "billed remains owed",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "billed remains owed",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "label": "economics changed but paid/delivered true",
+      "name": "expected current collection predicate",
+      "pass": true
+    },
+    {
+      "label": "economics changed but paid/delivered true",
+      "name": "current stage preserves history and reflects reversal",
+      "pass": true
+    },
+    {
+      "label": "economics changed but paid/delivered true",
+      "name": "safe next step only, never auto repeat",
+      "pass": true
+    },
+    {
+      "name": "readback UI explicit label",
+      "pass": true
+    }
+  ]
+}

@@ -10,7 +10,7 @@
  * send path would refuse.
  */
 import { formatMoney } from '../figures.ts';
-import { dealPosition, type DealPosition } from './position.ts';
+import { collectable, dealPosition, type DealPosition } from './position.ts';
 import type { CashLesson } from './learning.ts';
 import type { ExecutionRecord } from '../record.ts';
 import type { CashOpportunity } from '../../../domain/types.ts';
@@ -83,7 +83,16 @@ export function nextFor(position: DealPosition, record: ExecutionRecord | undefi
     out.push({ step: 'Reconcile the unresolved payment or refund receipt.', owner: 'PERSON',
       why: 'Recorded but not admitted at this decision, or the invoice names no verified payment in this deal. Do not bill or mark collected until reconciled.', kind: 'PAYMENT_UNKNOWN' });
   }
-  if (state === 'COLLECTED' || state === 'DECLINED' || state === 'ARCHIVED') return out;
+  if (state === 'COLLECTED') {
+    const reading = collectable(position);
+    if (!reading.ok && !position.receiptPending) out.push({
+      step: 'Reconcile the changed evidence for this previously collected deal.',
+      owner: 'PERSON', why: reading.reason + ' The historical collection remains recorded; do not infer new payment, repeat fulfillment or retry an external effect.',
+      kind: 'COLLECT',
+    });
+    return out;
+  }
+  if (state === 'DECLINED' || state === 'ARCHIVED') return out;
   if (!position.contacted) {
     if (position.receiptPending) return out;
     const c = performable(record, 'CONTACT_BUYER');
