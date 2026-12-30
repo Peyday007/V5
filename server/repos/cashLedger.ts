@@ -638,6 +638,8 @@ export async function entriesOfKinds(input: {
   kinds: readonly CashMoneyKind[];
   /** Optional receipt-knowledge and occurrence boundary, matching totalsByKind. */
   asOf?: string;
+  /** Existing rows outside this boundary can still reserve an external action. */
+  onExcludedReceipt?: () => void;
 }): Promise<CashMoneyEntry[]> {
   const asOf = input.asOf === undefined ? undefined : canonicalMoneyOccurrence(input.asOf);
   if (asOf === null) throw new Error('The money snapshot has an invalid occurrence timestamp boundary.');
@@ -653,7 +655,7 @@ export async function entriesOfKinds(input: {
   const known: CashMoneyEntry[] = [];
   for (const row of rows) {
     const occurred = knownMoneyOccurrence(row, asOf);
-    if (occurred === null || occurred > asOf) continue;
+    if (occurred === null || occurred > asOf) { input.onExcludedReceipt?.(); continue; }
     known.push({ ...mapEntry(row), amountCents: addKnownMoneyCents(0, row.amount_cents) });
   }
   return known;

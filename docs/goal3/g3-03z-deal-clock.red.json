@@ -1,0 +1,86 @@
+{
+  "kind": "controlled_native_sqlite_deal_position_clock",
+  "sources": {
+    "ledger": "2669b901d1ab7215611fad5d8d8c27ecf02beac8",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+    "position": "29807124e805cbf2b75131156e911de8f0068025",
+    "view": "6899cbc6dd17795aeec5994ca760f92936cfae67"
+  },
+  "passed": 3,
+  "total": 15,
+  "failed": 12,
+  "cases": [
+    {
+      "name": "future-occurring paid and settled receipt cannot advance native collectable",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 0\n"
+    },
+    {
+      "name": "late-known payment/settlement cannot mark prior sale complete",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 0\n"
+    },
+    {
+      "name": "future settlement is not available, existing current payment still credited",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 100\n"
+    },
+    {
+      "name": "future refund does not rewrite current booked and received cash but holds new billing/closure",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 100\n"
+    },
+    {
+      "name": "future supplier release and late cost change contribution only upon admission",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n20 !== 0\n"
+    },
+    {
+      "name": "future named invoice receipt cannot make known provider payment an excess duplicate",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 0\n"
+    },
+    {
+      "name": "unadmitted receipt holds fresh invoice rather than permitting a possible double bill",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n150 !== 50\n"
+    },
+    {
+      "name": "unattributed display includes only admitted exact money rows; reconciliation query unchanged",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    'm000002',\n+   'm000003'\n  ]\n"
+    },
+    {
+      "name": "ordinary known current paid settled and accepted sale still collectible",
+      "pass": true
+    },
+    {
+      "name": "existing unknown external payment retains admission hold",
+      "pass": true
+    },
+    {
+      "name": "known malformed occurrence fails closed before using unknown payment",
+      "pass": false,
+      "error": "Missing expected rejection."
+    },
+    {
+      "name": "unrelated opening future receipt does not prevent real exact scope completion",
+      "pass": true
+    },
+    {
+      "name": "existing paid marker without a scoped payment receipt holds collection and invoice guidance",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'PARTIALLY_PAID'\n- 'PAYMENT_PENDING'\n     ^\n"
+    },
+    {
+      "name": "unadmitted money suppresses drafted invoice recommendation without concealing existing obligation",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert.ok(steps.some(x=>x.kind==='PAYMENT_UNKNOWN'))\n"
+    },
+    {
+      "name": "previously settled known cash does not authorize terminal closure during a second unknown external payment",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    }
+  ]
+}

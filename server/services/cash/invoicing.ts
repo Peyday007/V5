@@ -165,8 +165,8 @@ export async function requestInvoice(input: {
   const position = await dealPosition({ opportunity, currency: mode.currency });
   if (position.paymentState === 'PAYMENT_PENDING') {
     return refuse(
-      'Brain’s own charge for this piece is still unresolved, and if it went through the buyer has paid. ' +
-        'An invoice is requested once the provider has answered.',
+      'A payment or refund for this piece is still unresolved. ' +
+        'Reconcile the receipt or external effect before requesting an invoice.',
     );
   }
   const amountCents = Math.min(entry.amountCents, position.pnl.invoiceableCents);
@@ -519,7 +519,7 @@ export async function issueOne(invoice: CashInvoice, pass: InvoicingPass): Promi
     if (claim.pending) {
       await holdWithReason(
         invoice,
-        'Brain’s own charge for this piece is still unresolved; the invoice is sent once the provider has answered, or voided if it went through.',
+        'A payment or refund for this piece is still unresolved; reconcile it before sending or voiding the invoice.',
         pass,
       );
       return;

@@ -79,13 +79,19 @@ function performable(record: ExecutionRecord | undefined, action: string): { bra
 export function nextFor(position: DealPosition, record: ExecutionRecord | undefined, state: string): JourneyNext[] {
   const out: JourneyNext[] = [];
   const p = position.pnl;
+  if (position.receiptPending) {
+    out.push({ step: 'Reconcile the unresolved payment or refund receipt.', owner: 'PERSON',
+      why: 'Recorded but not admitted at this decision, or the invoice names no verified payment in this deal. Do not bill or mark collected until reconciled.', kind: 'PAYMENT_UNKNOWN' });
+  }
   if (state === 'COLLECTED' || state === 'DECLINED' || state === 'ARCHIVED') return out;
   if (!position.contacted) {
+    if (position.receiptPending) return out;
     const c = performable(record, 'CONTACT_BUYER');
     out.push({ step: 'Reach the buyer with the offer on the card.', owner: c.brain ? 'BRAIN' : 'PERSON', why: c.why, kind: 'CONTACT' });
     return out;
   }
   if (p.agreedRevenueCents <= 0) {
+    if (position.receiptPending) return out;
     const silent = position.observations.some((one) => one.kind === 'BUYER_SILENT');
     const accepted = position.observations.find((one) => one.kind === 'BUYER_ACCEPTED' || one.kind === 'BUYER_COUNTERED');
     if (accepted) {
@@ -108,7 +114,7 @@ export function nextFor(position: DealPosition, record: ExecutionRecord | undefi
     return out;
   }
   const drafted = position.invoices.filter((one) => one.state === 'DRAFTED');
-  if (p.invoiceableCents > 0) {
+  if (p.invoiceableCents > 0 && !position.receiptPending) {
     out.push({
       step: `Request the invoice for the ${formatMoney(p.invoiceableCents, p.currency)} agreed: who is billed, the tax treatment and the due date.`,
       owner: 'PERSON',
@@ -116,7 +122,7 @@ export function nextFor(position: DealPosition, record: ExecutionRecord | undefi
       kind: 'INVOICE_TERMS',
     });
   }
-  if (drafted.length > 0) {
+  if (drafted.length > 0 && !position.receiptPending) {
     const i = performable(record, 'QUOTE_AND_INVOICE');
     out.push({
       step: 'Issue the drafted invoice.',
@@ -126,7 +132,7 @@ export function nextFor(position: DealPosition, record: ExecutionRecord | undefi
     });
   }
   const overdue = position.invoices.filter((one) => one.state === 'ISSUED' && one.dueDate < new Date().toISOString().slice(0, 10));
-  if (overdue.length > 0) {
+  if (overdue.length > 0 && !position.receiptPending) {
     out.push({
       step: `${overdue.length === 1 ? 'An invoice is' : `${overdue.length} invoices are`} past due and unpaid.`,
       owner: 'PERSON',
@@ -134,7 +140,7 @@ export function nextFor(position: DealPosition, record: ExecutionRecord | undefi
       kind: 'OVERDUE',
     });
   }
-  if (p.owedByBuyerCents > 0 && !position.paymentInFlight) {
+  if (p.owedByBuyerCents > 0 && !position.paymentInFlight && !position.receiptPending) {
     out.push({
       step: `The buyer pays the ${formatMoney(p.owedByBuyerCents, p.currency)} billed.`,
       owner: 'BUYER',
@@ -142,7 +148,7 @@ export function nextFor(position: DealPosition, record: ExecutionRecord | undefi
       kind: 'PAYMENT',
     });
   }
-  if (position.paymentInFlight) {
+  if (position.paymentInFlight && !position.receiptPending) {
     out.push({ step: 'A payment attempt is in flight or its outcome is unknown.', owner: 'PERSON', why: 'An unknown outcome is settled by checking the provider, never by sending again.', kind: 'PAYMENT_UNKNOWN' });
   }
   // Each live agreement's obligation says what it is waiting on, in its own

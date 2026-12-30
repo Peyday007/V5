@@ -111,7 +111,7 @@ export const PAYMENT_STATES = [
   'NOT_INVOICED',
   /** Billed and unpaid. */
   'OUTSTANDING',
-  /** A take-payment attempt is in flight or its outcome is unknown. */
+  /** A take-payment attempt or named payment/refund receipt is unresolved. */
   'PAYMENT_PENDING',
   /** Some of what is billed has been paid. */
   'PARTIALLY_PAID',
@@ -205,6 +205,9 @@ export interface DealPosition {
   delivered: boolean;
   /** Whether a take-payment attempt is in flight or unknown. */
   paymentInFlight: boolean;
+  /** A payment/refund receipt falls outside the decision cutoff or an invoice
+   * names no admitted payment. Collection/new billing must reconcile it first. */
+  receiptPending?: boolean;
 }
 
 /** Invoices for a live agreement, and what was paid on a released one's invoices. */
@@ -263,6 +266,16 @@ export async function owedBackReading(input: {
   /** Receipt boundary shared with the project funding calculation. */
   asOf?: string;
 }): Promise<OwedBackReading> {
+  return (await owedBackWithReceipts(input)).reading;
+}
+
+/** One scoped receipt reading for owed-back money and deal payment attribution. */
+async function owedBackWithReceipts(input: {
+  projectId: string;
+  opportunityId: string;
+  currency: string;
+  asOf?: string;
+}): Promise<{ reading: OwedBackReading; knownPaymentIds: Set<string>; receiptPending: boolean }> {
   const agreements = (await agreementsFor(input.opportunityId)).filter((one) => one.currency === input.currency);
   const live = agreements.filter((one) => one.state === 'AGREED');
   const entries = await entriesFor(agreements);
@@ -274,7 +287,11 @@ export async function owedBackReading(input: {
   const invoices = (await listInvoices({ projectId: input.projectId, opportunityId: input.opportunityId })).filter(
     (one) => one.currency === input.currency,
   );
-  const money = await entriesOfKinds({ ...input, kinds: ['CUSTOMER_PAYMENT', 'REFUND'] });
+  let receiptPending = false;
+  const money = await entriesOfKinds({
+    ...input, kinds: ['CUSTOMER_PAYMENT', 'REFUND'],
+    onExcludedReceipt: () => { receiptPending = true; },
+  });
   const payments = money.filter((one) => one.kind === 'CUSTOMER_PAYMENT');
   // An invoice's mutable PAID marker cannot replace the receipt it names.
   // Preserve existing unbounded readers; a bounded position only credits
@@ -282,6 +299,14 @@ export async function owedBackReading(input: {
   const knownPaymentIds = new Set(payments.map((one) => one.id));
   const knownInvoicePayment = (id: string | null | undefined): boolean =>
     !!id && (input.asOf === undefined || knownPaymentIds.has(id));
+  if (input.asOf !== undefined) {
+    // A mutable paid marker naming no admitted payment is unresolved even if
+    // the missing row is absent or belongs to another deal/currency.
+    receiptPending ||= invoices.some((one) =>
+      (one.paymentEntryId != null || one.state === 'PAID' || one.state === 'SETTLED')
+      && !knownInvoicePayment(one.paymentEntryId),
+    );
+  }
   const refunds = money.filter((one) => one.kind === 'REFUND');
   const paid = payments.reduce((sum, one) => sum + one.amountCents, 0);
 
@@ -323,7 +348,7 @@ export async function owedBackReading(input: {
   for (const entry of payments) {
     if (!entry.idempotencyKey?.startsWith('invoice-payment:')) continue;
     const invoice = invoices.find((one) => `invoice-payment:${one.id}` === entry.idempotencyKey);
-    if (!invoice || !invoice.paymentEntryId || invoice.paymentEntryId === entry.id) continue;
+    if (!invoice || !knownInvoicePayment(invoice.paymentEntryId) || invoice.paymentEntryId === entry.id) continue;
     duplicates += entry.amountCents;
     duplicateOwed.push({ agreementId: agreementOfEntry.get(invoice.pipelineEntryId ?? '')?.id ?? null, cents: entry.amountCents });
   }
@@ -408,11 +433,15 @@ export async function owedBackReading(input: {
   const refunded = refunds.reduce((sum, one) => sum + one.amountCents, 0);
   const other = refunded - toOwed;
   return {
-    grossCents: gross,
-    owedBackCents: owedBack,
-    otherRefundsCents: other,
-    creditedGrossCents: Math.max(0, paid - gross),
-    creditedNetCents: Math.max(0, paid - gross - other),
+    reading: {
+      grossCents: gross,
+      owedBackCents: owedBack,
+      otherRefundsCents: other,
+      creditedGrossCents: Math.max(0, paid - gross),
+      creditedNetCents: Math.max(0, paid - gross - other),
+    },
+    knownPaymentIds,
+    receiptPending,
   };
 }
 
@@ -481,13 +510,14 @@ export async function dealPosition(input: {
   currency: string;
 }): Promise<DealPosition> {
   const { opportunity, currency } = input;
+  const asOf = new Date().toISOString();
   const [agreements, invoices, observations, actions, totals, operations, commitments] =
     await Promise.all([
       agreementsFor(opportunity.id),
       listInvoices({ projectId: opportunity.projectId, opportunityId: opportunity.id }),
       observationsFor(opportunity.id),
       actionsFor(opportunity.id),
-      totalsByKind({ projectId: opportunity.projectId, opportunityId: opportunity.id, currency }),
+      totalsByKind({ projectId: opportunity.projectId, opportunityId: opportunity.id, currency, asOf }),
       commercialOperationsFor(opportunity.projectId, opportunity.id),
       listCommitments(opportunity.projectId),
     ]);
@@ -529,7 +559,9 @@ export async function dealPosition(input: {
   // three, so no reader can count the owed-back money as payment.
   // Owed back: a second payment of an already-paid invoice, and money paid on
   // an agreement that was since released.
-  const reading = await owedBackReading({ projectId: opportunity.projectId, opportunityId: opportunity.id, currency });
+  const { reading, knownPaymentIds, receiptPending } = await owedBackWithReceipts({
+    projectId: opportunity.projectId, opportunityId: opportunity.id, currency, asOf,
+  });
   const overpaidInvoices = reading.grossCents;
   const credited = reading.creditedGrossCents;
   const creditedNet = reading.creditedNetCents;
@@ -547,7 +579,7 @@ export async function dealPosition(input: {
   // rule) over-billed whenever money arrived outside an invoice and a second
   // agreement was invoiced afterwards.
   const paidAgainstInvoices = ours
-    .filter((one) => one.paymentEntryId && BILLED_INVOICE_STATES.includes(one.state))
+    .filter((one) => one.paymentEntryId && knownPaymentIds.has(one.paymentEntryId) && BILLED_INVOICE_STATES.includes(one.state))
     .reduce((sum, one) => sum + one.amountCents, 0);
   // A payment against an invoice names it: the provider's read, Brain's own
   // take-payment for that amount, a person who said which, or a person's later
@@ -566,8 +598,8 @@ export async function dealPosition(input: {
   );
 
   let paymentState: PaymentState;
-  if (agreedRevenue <= 0 && payments <= 0) paymentState = 'NOTHING_OWED';
-  else if (paymentInFlight) paymentState = 'PAYMENT_PENDING';
+  if (receiptPending || paymentInFlight) paymentState = 'PAYMENT_PENDING';
+  else if (agreedRevenue <= 0 && payments <= 0) paymentState = 'NOTHING_OWED';
   else if (creditedNet > 0 && creditedNet >= agreedRevenue && owed === 0) {
     paymentState = settled >= paidNet ? 'SETTLED' : 'PAID_UNSETTLED';
   } else if (payments > 0) paymentState = 'PARTIALLY_PAID';
@@ -616,17 +648,21 @@ export async function dealPosition(input: {
       creditedGrossCents: credited,
       owedBackCents: owedBack,
       owedByBuyerCents: owed,
-      invoiceableCents: invoiceable,
+      invoiceableCents: receiptPending ? 0 : invoiceable,
       uncoveredPendingCents: uncoveredPending,
     },
     agreements,
     invoices,
-    unattributedPayments: await unattributedPersonPayments(opportunity.id, currency),
+    // The reconciliation/deduplication owner still sees every existing row;
+    // only this decision's display is filtered to admitted money.
+    unattributedPayments: (await unattributedPersonPayments(opportunity.id, currency))
+      .filter((one) => knownPaymentIds.has(one.id)),
     obligations,
     observations,
     contacted,
     delivered,
     paymentInFlight,
+    receiptPending,
   };
 }
 
@@ -640,6 +676,9 @@ export async function dealPosition(input: {
  */
 export function collectable(position: DealPosition): { ok: true } | { ok: false; reason: string } {
   const p = position.pnl;
+  if (position.receiptPending || position.paymentInFlight) {
+    return { ok: false, reason: 'A payment or refund is unresolved; reconcile its receipt or external effect before collecting this deal.' };
+  }
   if (!position.delivered) {
     return {
       ok: false,
