@@ -222,9 +222,19 @@ jobs:
           }
           gpu_report() {
             price=$(printf '%s' "${RUNPOD_USD_PER_HOUR:-}" | tr -cd '0-9.')
-            flyctl ssh console --app "$brain" -C "env BRAIN_RUNPOD_USD_PER_HOUR=${price:-0} sh /app/scripts/runpod-report.sh --hours ${HOURS:-6}" | tee report.txt || true
+            if [ "${1:-full}" = health ]; then
+              # Bound the scheduled runner wait; the serving script must explicitly acknowledge the health-only mode.
+              rc=0
+              (set -o pipefail; timeout --signal=TERM --kill-after=30 720 flyctl ssh console --app "$brain" -C "env BRAIN_RUNPOD_USD_PER_HOUR=${price:-0} sh /app/scripts/runpod-report.sh --hours ${HOURS:-6} --health-only" | tee report.txt) || rc=$?
+              if [ "$rc" -ne 0 ] || ! grep -Eq '^RUNPOD-REPORT: HEALTH_OK[[:space:]]*$' report.txt; then
+                echo "::error title=runpod::Scheduled health report incomplete (exit $rc or missing HEALTH_OK); counts are partial, not current plan proof."
+                return 1
+              fi
+            else
+              flyctl ssh console --app "$brain" -C "env BRAIN_RUNPOD_USD_PER_HOUR=${price:-0} sh /app/scripts/runpod-report.sh --hours ${HOURS:-6}" | tee report.txt || true
+              grep -q 'RUNPOD-REPORT: OK' report.txt || echo "::warning title=runpod::The report did not finish (no RUNPOD-REPORT: OK); its counts are partial."
+            fi
             fb=$(flyctl logs --app "$brain" --no-tail 2>&1 | grep -c '\[runpod\] fallback' || true)
-            grep -q 'RUNPOD-REPORT: OK' report.txt || echo "::warning title=runpod::The report did not finish (no RUNPOD-REPORT: OK); its counts are partial."
             echo "GPU fallbacks in the recent log: $fb"
             q=$(grep -A20 '^RESEARCH QUALITY' report.txt | grep 'runpod/' | head -1 | sed 's/^ *//' || true)
             [ -z "$q" ] || echo "::notice title=runpod quality::$q"
@@ -503,7 +513,7 @@ jobs:
                   echo "::notice title=runpod::Pod $pod_id is $pod_state; its proxy answers 404 until it runs. Brain starts it, or moves it to another host, when research waits."
                 elif probe; then :
                 else echo "::warning title=runpod::The pod is RUNNING but vLLM did not pass the probe; the lines above say which check."; fi
-                gpu_report
+                gpu_report health
                 # Refused starts with nothing started or moved since are an outage, not a notice:
                 # the run goes red so it cannot sit unnoticed (2026-11-15: 109 refusals, every run green).
                 counts=$(grep '^POD stopped' report.txt | head -1 || true)

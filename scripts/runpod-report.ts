@@ -40,6 +40,7 @@ import { launchableByProject } from '../server/services/russell/loop.ts';
 const argv = process.argv.slice(2);
 const at = argv.indexOf('--hours');
 const hours = at >= 0 ? Math.max(1, Number(argv[at + 1]) || 6) : 6;
+const healthOnly = argv.includes('--health-only');
 
 async function main(): Promise<void> {
   await initDatabase();
@@ -206,8 +207,41 @@ async function main(): Promise<void> {
   await capacitySection();
   await queueSection(since, hours);
   await pressureSection(since, hours);
+  await reportGoals(since, hours, healthOnly);
+}
+
+/** Scheduled health must not recompute every live plan. The full manual report remains available. */
+async function reportGoals(since: string, hours: number, health: boolean): Promise<void> {
+  if (health) {
+    await storedGoalSection();
+    console.log('RUNPOD-REPORT: HEALTH_OK');
+    return;
+  }
   await goalSection(since, hours);
   console.log('RUNPOD-REPORT: OK');
+}
+
+/** Historical metadata only: no scenarios, forecast payloads or live plan validation. */
+async function storedGoalSection(): Promise<void> {
+  const goals = await getDb().all<{
+    id: string; title: string; reading_id: string | null; read_at: string | null; verdict: string | null;
+  }>(
+    `SELECT g.id, g.title, r.id AS reading_id, r.created_at AS read_at, r.verdict
+       FROM workstreams g
+       LEFT JOIN goal_plan_readings r ON r.id = (
+         SELECT r2.id FROM goal_plan_readings r2 WHERE r2.workstream_id = g.id
+         ORDER BY r2.created_at DESC, r2.id DESC LIMIT 1
+       )
+       WHERE g.target_metric IS NOT NULL AND g.archived_at IS NULL AND g.cancelled_at IS NULL
+       ORDER BY g.id`,
+  );
+  console.log(`GOAL_STORED_COUNT ${goals.length} (historical readings only; NOT_RECOMPUTED; not current plan approval)`);
+  for (const goal of goals) {
+    console.log(`GOAL_STORED ${goal.id} ${goal.reading_id
+      ? `reading ${goal.reading_id} at ${goal.read_at} historical verdict ${goal.verdict}`
+      : 'no stored reading; current status unknown'} · NOT_RECOMPUTED · ${goal.title.slice(0, 80)}`);
+  }
+  console.log('Full goal research-to-plan validation: governed Goals integrity or explicit runpod-report.');
 }
 
 /** The $10K-style goals: does research, and the GPU's in particular, reach the plan? */
