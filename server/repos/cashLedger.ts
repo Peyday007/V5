@@ -402,6 +402,29 @@ export async function currenciesInLedger(projectId: string): Promise<string[]> {
   return rows.map((row) => row.currency);
 }
 
+/** Common append-only ledger snapshot rule. Normalize historical offsets;
+ * an unresolved known instant holds rather than appearing as zero money.
+ * Future-known rows cannot inform a past decision, even if they describe an
+ * earlier occurrence. Positive and adverse rows use the same knowledge rule. */
+function knownMoneyOccurrence(row: { created_at: string; occurred_at: string }, asOf: string): string | null {
+  const knownAt = canonicalMoneyOccurrence(row.created_at);
+  if (knownAt === null) throw new Error('A ledger recording timestamp is unresolved; reconcile it before using this goal reading.');
+  if (knownAt > asOf) return null;
+  const occurred = canonicalMoneyOccurrence(row.occurred_at);
+  if (occurred === null) throw new Error('A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.');
+  return occurred;
+}
+
+function addKnownMoneyCents(total: number, rawAmount: unknown): number {
+  const amount = typeof rawAmount === 'number' ? rawAmount
+    : typeof rawAmount === 'string' && /^\d+$/.test(rawAmount) ? Number(rawAmount) : NaN;
+  const sum = total + amount;
+  if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(sum)) {
+    throw new Error('A known ledger amount is invalid or exceeds safe integer cents; reconcile it before using this goal reading.');
+  }
+  return sum;
+}
+
 /**
  * The totals per kind, summed in the database.
  *
@@ -477,21 +500,11 @@ export async function totalsByKind(input: {
         );
       for (const row of page) {
         rowCount += 1;
-        const knownAt = canonicalMoneyOccurrence(row.created_at);
-        if (knownAt === null) throw new Error('A ledger recording timestamp is unresolved; reconcile it before using this goal reading.');
-        if (knownAt > asOf) { allKnown = false; continue; } // not available to this decision
-        const occurred = canonicalMoneyOccurrence(row.occurred_at);
-        if (occurred === null) throw new Error('A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.');
+        const occurred = knownMoneyOccurrence(row, asOf);
+        if (occurred === null) { allKnown = false; continue; }
         if (occurred > through || since !== null && occurred < since) continue;
         const kind = row.kind as CashMoneyKind;
-        const rawAmount: unknown = row.amount_cents;
-        const amount = typeof rawAmount === 'number' ? rawAmount
-          : typeof rawAmount === 'string' && /^\d+$/.test(rawAmount) ? Number(rawAmount) : NaN;
-        const sum = (out[kind] ?? 0) + amount;
-        if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(sum)) {
-          throw new Error('A known ledger amount is invalid or exceeds safe integer cents; reconcile it before using this goal reading.');
-        }
-        out[kind] = sum;
+        out[kind] = addKnownMoneyCents(out[kind] ?? 0, row.amount_cents);
       }
       if (page.length < pageSize) { input.onAsOfScope?.({ rowCount, allKnown }); return out; }
       const next = page[page.length - 1].id;
@@ -517,30 +530,50 @@ export async function totalsByKind(input: {
 }
 
 /** Material goal money by exact opening, project and currency, with separate
- * cumulative cost and proof windows. Aggregate all rows (not a capped recent
- * history) in bounded ID batches; no conversion or unattributed project costs. */
+ * cumulative cost and proof windows. All three readings share the same
+ * decision-as-of as readTarget. The all-time bucket holds existing liabilities
+ * even before this goal started, but a future release cannot remove them.
+ * Page only the selected scope and material kinds, not the project's entire
+ * ledger. Canonicalize legacy instants rather than lexical date filtering. */
 export async function scopedGoalMoneyTotals(input: {
-  projectId: string; currency: string; opportunityIds: readonly string[]; goalSince: string; proofSince: string;
+  projectId: string; currency: string; opportunityIds: readonly string[]; goalSince: string; proofSince: string; asOf: string;
 }): Promise<Map<string, { all: Partial<Record<CashMoneyKind, number>>; goal: Partial<Record<CashMoneyKind, number>>; proof: Partial<Record<CashMoneyKind, number>> }>> {
+  const asOf = canonicalMoneyOccurrence(input.asOf);
+  const goalSince = canonicalMoneyOccurrence(input.goalSince);
+  const proofSince = canonicalMoneyOccurrence(input.proofSince);
+  if (asOf === null || goalSince === null || proofSince === null) {
+    throw new Error('The scoped goal money snapshot has an invalid timestamp boundary.');
+  }
   const ids = [...new Set(input.opportunityIds)];
   const out = new Map(ids.map(id => [id, { all: {}, goal: {}, proof: {} }] as const)) as Map<string, { all: Partial<Record<CashMoneyKind, number>>; goal: Partial<Record<CashMoneyKind, number>>; proof: Partial<Record<CashMoneyKind, number>> }>;
-  for (let i=0; i<ids.length; i+=300) {
-    const slice=ids.slice(i,i+300);
-    const rows=await getDb().all<{ opportunity_id: string; kind: CashMoneyKind; total: number|string; goal_total: number|string; proof_total: number|string }>(
-      `SELECT opportunity_id, kind, COALESCE(SUM(amount_cents), 0) AS total,
-              COALESCE(SUM(CASE WHEN occurred_at >= ? THEN amount_cents ELSE 0 END), 0) AS goal_total,
-              COALESCE(SUM(CASE WHEN occurred_at >= ? THEN amount_cents ELSE 0 END), 0) AS proof_total
-         FROM cash_money_entries
-        WHERE project_id = ? AND currency = ? AND opportunity_id IN (${slice.map(() => '?').join(', ')})
-          AND kind IN ('COST','CUSTOMER_PAYMENT','REFUND','UNPAID_COMMITMENT','COMMITMENT_PAID','COMMITMENT_RELEASED')
-        GROUP BY opportunity_id, kind`,
-      [input.goalSince,input.proofSince,input.projectId,input.currency,...slice],
-    );
-    for (const row of rows) {
-      const entry=out.get(row.opportunity_id)!;
-      entry.all[row.kind]=Number(row.total);
-      entry.goal[row.kind]=Number(row.goal_total);
-      entry.proof[row.kind]=Number(row.proof_total);
+  const pageSize = 500;
+  for (let i = 0; i < ids.length; i += 300) {
+    const slice = ids.slice(i, i + 300);
+    let after: string | null = null;
+    for (;;) {
+      const page: { id: string; opportunity_id: string; kind: CashMoneyKind; amount_cents: number | string; occurred_at: string; created_at: string }[] =
+        await getDb().all<{ id: string; opportunity_id: string; kind: CashMoneyKind; amount_cents: number | string; occurred_at: string; created_at: string }>(
+          `SELECT id, opportunity_id, kind, amount_cents, occurred_at, created_at
+             FROM cash_money_entries
+            WHERE project_id = ? AND currency = ? AND opportunity_id IN (${slice.map(() => '?').join(', ')})
+              AND kind IN ('COST','CUSTOMER_PAYMENT','REFUND','UNPAID_COMMITMENT','COMMITMENT_PAID','COMMITMENT_RELEASED')
+              ${after === null ? '' : 'AND id > ?'}
+            ORDER BY id ASC LIMIT ${pageSize}`,
+          [input.projectId, input.currency, ...slice, ...(after === null ? [] : [after])],
+        );
+      for (const row of page) {
+        const occurred = knownMoneyOccurrence(row, asOf);
+        if (occurred === null || occurred > asOf) continue;
+        const entry = out.get(row.opportunity_id)!;
+        const kind = row.kind;
+        entry.all[kind] = addKnownMoneyCents(entry.all[kind] ?? 0, row.amount_cents);
+        if (occurred >= goalSince) entry.goal[kind] = addKnownMoneyCents(entry.goal[kind] ?? 0, row.amount_cents);
+        if (occurred >= proofSince) entry.proof[kind] = addKnownMoneyCents(entry.proof[kind] ?? 0, row.amount_cents);
+      }
+      if (page.length < pageSize) break;
+      const next = page[page.length - 1].id;
+      if (next === after) throw new Error('The scoped goal money snapshot could not advance its ledger page.');
+      after = next;
     }
   }
   return out;

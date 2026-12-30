@@ -1,0 +1,60 @@
+/** Exact native target, spending and ledger source against controlled SQLite
+ * money receipts. No real payment, commitment, provider or authorization. */
+import { DatabaseSync } from 'node:sqlite';
+import { stripTypeScriptTypes } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+const root=process.argv[2]||'.', mode=process.argv[3]||'green';
+const read=p=>readFileSync(resolve(root,p),'utf8');
+const ledger=read('server/repos/cashLedger.ts'), spending=read('server/services/goals/spending.ts'), target=read('server/services/goals/target.ts');
+const strip=s=>stripTypeScriptTypes(s,{mode:'transform'}), sha=s=>createHash('sha1').update('blob '+Buffer.byteLength(s)+'\0'+s).digest('hex');
+for(const s of [ledger,spending,target])strip(s);
+const source=[ledger.slice(ledger.indexOf('export function ledgerNow')),target.slice(target.indexOf('export const GOAL_METRIC_LABEL'),target.indexOf('export type SetTargetResult')),spending.slice(spending.indexOf('const WEEK ='))].join('\n').replace(/^export /gm,'');
+let db,api,seq,goal,opening,holds,tableRows,queries;
+const getDb=()=>({all:async(q,p=[])=>{queries++;return db.prepare(q).all(...p)}});
+const t='2026-12-29T10:00:00.000Z', earlier='2026-12-29T08:00:00.000Z', start='2026-12-29T06:00:00.000Z', later='2026-12-29T12:00:00.000Z';
+const deps={getDb,getWorkstream:async id=>id===goal.id?goal:null, listLinks:async()=>[{kind:'OPPORTUNITY',ref:'o',relation:'PURSUES'}], workstreamsForRef:async()=>[goal.id], publishedOpeningGoalIds:async()=>[], publishedGoalOpeningScope:async()=>({latest:[],historical:[]}), getOpportunity:async id=>id===opening.id?opening:null, getOpportunitiesByIds:async()=>new Map([['o',opening]]), listCommitments:async()=>holds,actionsFor:async()=>[],readObjective:()=>({recurring:null,capitalAssumed:null,capitalCents:null,hoursPerWeek:null,industry:null}),daysLeftOf:()=>30,workstreamEventsOfKind:async()=>[]};
+const nativeTable=read('server/db/migrations/109_cash_post_sale.sql').match(/CREATE TABLE cash_money_entries_rebuilt \([\s\S]*?\n\);/)[0].replace('cash_money_entries_rebuilt','cash_money_entries');
+function reset(){
+ db?.close();db=new DatabaseSync(':memory:');db.exec("CREATE TABLE projects(id TEXT PRIMARY KEY); INSERT INTO projects VALUES('p'),('foreign');");db.exec(nativeTable);
+ db.exec('CREATE INDEX idx_cash_money_project ON cash_money_entries(project_id, occurred_at); CREATE INDEX idx_cash_money_opportunity ON cash_money_entries(opportunity_id, occurred_at)');
+ seq=0;queries=0;holds=[{id:'held',projectId:'p',currency:'USD',opportunityId:'o',state:'HELD',amountCents:150,createdAt:earlier}];
+ goal={id:'g',projectId:'p',title:'CONTROLLED target',intent:'CONTROLLED objective',target:{projectId:'p',metric:'COLLECTED_CASH',currency:'USD',amountCents:10000,setAt:start,capitalBeforeProofCents:100,capitalCeilingCents:null,capitalPerWeekCents:null,hoursCeiling:null,resources:null}};
+ opening={id:'o',projectId:'p',currency:'USD',state:'READY_TO_TEST',peakFundingCents:0};
+ api=Function(...Object.keys(deps),strip(source)+'\nreturn {readTarget,scopedGoalMoneyTotals,goalFundingBasis,goalCommitmentRefusal,goalSpendingRefusal,totalsByKind};')(...Object.values(deps));
+}
+const money=(kind,cents,occurred=earlier,known=earlier,scope={})=>{const o={project:'p',opening:'o',currency:'USD',...scope};db.prepare('INSERT INTO cash_money_entries(id,project_id,opportunity_id,kind,amount_cents,currency,occurred_at,created_at,recorded_by) VALUES(?,?,?,?,?,?,?,?,?)').run('m'+String(++seq).padStart(6,'0'),o.project,o.opening,kind,cents,o.currency,occurred,known,'CONTROLLED')};
+const readTarget=(at=t)=>api.readTarget(goal,new Date(at));
+const basis=async(at=t)=>api.goalFundingBasis(goal,await readTarget(at),new Date(at));
+const hold=(at=t)=>api.goalCommitmentRefusal({opportunity:opening,currency:'USD',now:new Date(at)});
+const startHold=(at=t)=>api.goalSpendingRefusal({opportunity:opening,neededCents:150,now:new Date(at)});
+const scoped=(at=t,ids=['o'],opts={})=>api.scopedGoalMoneyTotals({projectId:'p',currency:'USD',opportunityIds:ids,goalSince:start,proofSince:start,asOf:at,...opts});
+const row=async(at=t)=>(await basis(at)).rows.find(r=>r.id==='o');
+const unrelated=()=>money('CUSTOMER_PAYMENT',300,earlier,earlier,{opening:'u'});
+const cases=[];
+async function test(name,f){reset();try{await f();cases.push({name,pass:true})}catch(e){cases.push({name,pass:false,error:e.message})}}
+await test('unrelated genuine payment + future occurring scoped payment cannot release pre-proof limits',async()=>{unrelated();money('CUSTOMER_PAYMENT',50,later,earlier);assert.equal((await readTarget()).proven,true);assert.equal((await basis()).proven,false);assert.match(await hold(),/pre-proof limit/);assert.match(await startHold(),/pre-proof limit/);assert.equal((await basis(later)).proven,true);assert.equal(await hold(later),null)});
+await test('delayed known scoped receipt cannot backfill earlier decision',async()=>{unrelated();money('CUSTOMER_PAYMENT',50,earlier,later);assert.equal((await readTarget()).proven,true);assert.equal((await basis()).proven,false);assert.match(await hold(),/pre-proof limit/);assert.equal((await basis(later)).proven,true);assert.equal(await hold(later),null)});
+await test('late-known timely refund reverses next decision but not earlier proof',async()=>{unrelated();money('CUSTOMER_PAYMENT',80);money('REFUND',80,earlier,later);assert.equal((await basis()).proven,true);assert.equal(await hold(),null);assert.equal((await basis(later)).proven,false);assert.match(await hold(later),/pre-proof limit/);assert.match(await startHold(later),/pre-proof limit/);assert.equal((await readTarget(later)).proven,true)});
+await test('future occurring refund does not retroactively revoke known proof',async()=>{unrelated();money('CUSTOMER_PAYMENT',80);money('REFUND',80,later,earlier);assert.equal((await basis()).proven,true);assert.equal(await hold(),null);assert.equal((await basis(later)).proven,false);assert.match(await hold(later),/pre-proof limit/)});
+await test('future release cannot free currently owed supplier commitment',async()=>{goal.target.capitalCeilingCents=300;goal.target.capitalBeforeProofCents=null;money('UNPAID_COMMITMENT',240);money('COMMITMENT_RELEASED',240,later,earlier);assert.equal((await row()).unpaid,240);assert.match(await hold(),/actual held and unpaid/);assert.equal((await row(later)).unpaid,0);assert.equal(await hold(later),null)});
+await test('future-known paid receipt cannot remove existing obligation',async()=>{goal.target.capitalCeilingCents=300;goal.target.capitalBeforeProofCents=null;money('UNPAID_COMMITMENT',240);money('COMMITMENT_PAID',240,earlier,later);assert.equal((await row()).unpaid,240);assert.match(await hold(),/actual held and unpaid/);assert.equal((await row(later)).unpaid,0)});
+await test('future cost is not already incurred exposure; known cost later holds',async()=>{holds[0].amountCents=10;money('COST',150,later,earlier);assert.equal((await row()).spent,0);assert.equal(await hold(),null);assert.equal((await row(later)).spent,150);assert.match(await hold(later),/pre-proof limit/)});
+await test('legacy offset transaction crosses goal start by actual instant, not spelling',async()=>{money('CUSTOMER_PAYMENT',80,'2026-12-29T03:00:00-05:00','2026-12-29T03:30:00-05:00');assert.equal((await readTarget()).proven,true);assert.equal((await basis()).proven,true);assert.equal(await hold(),null)});
+await test('legacy offset recording after cutoff does not leak future knowledge',async()=>{unrelated();money('CUSTOMER_PAYMENT',80,earlier,'2026-12-29T06:00:00-05:00');assert.equal((await basis()).proven,false);assert.match(await hold(),/pre-proof limit/)});
+await test('old cost and receipt windows use actual instants; old liability retained',async()=>{unrelated();money('COST',50,'2026-12-29T07:00:00+02:00',earlier);money('UNPAID_COMMITMENT',22,'2026-12-29T07:00:00+02:00',earlier);money('CUSTOMER_PAYMENT',80,'2026-12-29T07:00:00+02:00',earlier);const r=await row();assert.equal(r.spent,0);assert.equal(r.payments,0);assert.equal(r.unpaid,22)});
+await test('inclusive start and cutoff receipt allowed; no unrelated proof',async()=>{money('CUSTOMER_PAYMENT',80,start,t);assert.equal((await basis()).proven,true);assert.equal(await hold(),null)});
+await test('legacy known malformed occurrence fails closed at scoped read',async()=>{money('CUSTOMER_PAYMENT',80,'2026-12-30T25:00:00Z',earlier);await assert.rejects(scoped(),/occurrence timestamp/);assert.match(await hold(),/could not be reconciled/)});
+await test('legacy malformed recording time fails closed at scoped read',async()=>{money('CUSTOMER_PAYMENT',80,earlier,'not-a-date');await assert.rejects(scoped(),/recording timestamp/);assert.match(await hold(),/could not be reconciled/)});
+await test('not-yet-known malformed occurrence does not block prior reading',async()=>{money('CUSTOMER_PAYMENT',80,'not-a-date',later);assert.deepEqual((await scoped()).get('o'),{all:{},goal:{},proof:{}});await assert.rejects(scoped(later),/occurrence timestamp/)});
+await test('unsafe aggregate cents held, not rounded',async()=>{money('COST',Number.MAX_SAFE_INTEGER);money('COST',1);await assert.rejects(scoped(),/safe integer cents/)});
+await test('scope isolation, no double count on duplicate ID, empty scope',async()=>{money('CUSTOMER_PAYMENT',80);money('CUSTOMER_PAYMENT',400,earlier,earlier,{opening:'u'});money('CUSTOMER_PAYMENT',600,earlier,earlier,{project:'foreign'});money('CUSTOMER_PAYMENT',900,earlier,earlier,{currency:'EUR'});assert.equal((await scoped(t,['o','o'])).get('o').proof.CUSTOMER_PAYMENT,80);assert.equal((await scoped(t,[])).size,0)});
+await test('full native read across page and ID batch',async()=>{for(let i=0;i<501;i++)money('COST',1);const ids=['o',...Array.from({length:300},(_,i)=>'scope'+i)];money('COST',2,earlier,earlier,{opening:'scope299'});const r=await scoped(t,ids);assert.equal(r.size,301);assert.equal(r.get('o').goal.COST,501);assert.equal(r.get('scope299').goal.COST,2)});
+await test('invalid snapshot boundary refused',async()=>{money('COST',10);await assert.rejects(scoped('invalid'),/snapshot.*boundary/)});
+await test('clock-only drift retains same scoped funding basis',async()=>{money('CUSTOMER_PAYMENT',80);assert.deepEqual(await basis(),await basis(later))});
+await test('existing closed-window scope receipt counts future-known rows while excluding late knowledge',async()=>{money('CUSTOMER_PAYMENT',80);money('REFUND',80,earlier,later);money('COST',50,later,earlier);let scope;assert.deepEqual(await api.totalsByKind({projectId:'p',currency:'USD',since:start,asOf:t,onAsOfScope:s=>scope=s}),{CUSTOMER_PAYMENT:80});assert.deepEqual(scope,{rowCount:3,allKnown:false});assert.deepEqual(await api.totalsByKind({projectId:'p',currency:'USD',since:start,asOf:later,occurredThrough:t,onAsOfScope:s=>scope=s}),{CUSTOMER_PAYMENT:80,REFUND:80});assert.deepEqual(scope,{rowCount:3,allKnown:true})});
+await test('existing target decision rejects malformed known occurrence; future-known bad occurrence remains withheld',async()=>{money('CUSTOMER_PAYMENT',80,'not-a-date',later);assert.equal((await readTarget()).proven,false);await assert.rejects(readTarget(later),/occurrence timestamp/)});
+await test('known future occurrence does not change target before cutoff; offset under goal start excluded',async()=>{money('CUSTOMER_PAYMENT',80,later,earlier);money('CUSTOMER_PAYMENT',10,'2026-12-29T07:00:00+02:00',earlier);assert.equal((await readTarget()).achievedCents,0);assert.equal((await readTarget(later)).achievedCents,80)});
+const failed=cases.filter(x=>!x.pass).length;console.log(JSON.stringify({kind:'controlled_native_sqlite_scoped_funding_decision',sources:{ledger:sha(ledger),spending:sha(spending),target:sha(target)},passed:cases.length-failed,total:cases.length,failed,cases},null,2));if(mode==='green'&&failed)process.exitCode=1;

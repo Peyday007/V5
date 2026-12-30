@@ -60,7 +60,7 @@ async function fundingOpeningScope(goalId: string, opportunityId?: string, selec
   return { historical };
 }
 
-async function goalFundingReading(goal: GoalRow, target: TargetReading, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>) {
+async function goalFundingReading(goal: GoalRow, target: TargetReading, now: Date, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>) {
   const { historical } = scope ?? await fundingOpeningScope(goal.id, opportunity?.id);
   const openings = await getOpportunitiesByIds([...historical]);
   if (opportunity) openings.set(opportunity.id, opportunity);
@@ -80,7 +80,7 @@ async function goalFundingReading(goal: GoalRow, target: TargetReading, opportun
   }
   const [holds, totals] = await Promise.all([listCommitments(target.projectId), scopedGoalMoneyTotals({
     projectId: target.projectId, currency: target.currency, opportunityIds: scoped.map(o=>o.id),
-    goalSince: goal.target!.setAt, proofSince: target.since,
+    goalSince: goal.target!.setAt, proofSince: target.since, asOf: now.toISOString(),
   })]);
   const byOpening = [];
   for (const opening of scoped) {
@@ -117,7 +117,7 @@ export async function goalFundingBasis(goal: GoalRow, target: TargetReading | nu
   if (!goal.target) return null;
   if (!target) throw new Error('missing live financial target');
   if (target.capitalBeforeProofCents === null && target.capitalCeilingCents === null && target.capitalPerWeekCents === null) return null;
-  const actual = await goalFundingReading(goal, target, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds));
+  const actual = await goalFundingReading(goal, target, now, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds));
   const rows = actual.byOpening.map(row => ({
     id: row.opening.id, spent: row.spent, held: row.held, unpaid: row.unpaid,
     payments: row.payments, refunds: row.refunds,
@@ -139,10 +139,11 @@ function preProofReason(title: string, actual: number, limit: number, currency: 
  * guard. Settlement/release/history are never held by this check. */
 export async function goalCommitmentRefusal(input: { opportunity: CashOpportunity; currency: string; now?: Date }): Promise<string | null> {
   try {
+    const now = input.now ?? new Date();
     for (const goalId of await linkedFundingGoals(input.opportunity.id)) {
       const goal = await getWorkstream(goalId);
       if (!goal || goal.archivedAt || goal.cancelledAt || !goal.target || goal.target.projectId !== input.opportunity.projectId) continue;
-      const target = await readTarget(goal, input.now ?? new Date());
+      const target = await readTarget(goal, now);
       if (!target) throw new Error('missing live financial target');
       if (target.achieved) continue;
       if (target.currency !== input.currency || input.opportunity.currency !== target.currency) return 'Goal funding currency does not match the commitment; no conversion is assumed.';
@@ -150,7 +151,7 @@ export async function goalCommitmentRefusal(input: { opportunity: CashOpportunit
       const total = target.capitalCeilingCents;
       const weekly = target.capitalPerWeekCents;
       if (limit === null && total === null && weekly === null) continue;
-      const actual = await goalFundingReading(goal, target, input.opportunity);
+      const actual = await goalFundingReading(goal, target, now, input.opportunity);
       const title = goal.title.slice(0,80);
       if (total !== null) {
         const held = sumCents(actual.byOpening.map(row => sumCents([row.held, row.unpaid])));
@@ -161,7 +162,7 @@ export async function goalCommitmentRefusal(input: { opportunity: CashOpportunit
         if (exposure > cents(limit)) return preProofReason(title, exposure, limit, target.currency);
       }
       if (weekly !== null) {
-        const newlyCommitted = sumCents(weeklyCommitments(goal, target, actual, input.now ?? new Date()).map(h => cents(h.amountCents)));
+        const newlyCommitted = sumCents(weeklyCommitments(goal, target, actual, now).map(h => cents(h.amountCents)));
         if (newlyCommitted > cents(weekly)) return `The goal "${title}" may newly tie up at most ${weekly} cents ${target.currency} in seven days; actual new commitments would be ${newlyCommitted} cents.`;
       }
     }
@@ -212,7 +213,7 @@ export async function goalSpendingRefusal(input: {
       }
       if (beforeProof !== null) {
         try {
-          const actual = await goalFundingReading(goal, target, input.opportunity, scope);
+          const actual = await goalFundingReading(goal, target, now, input.opportunity, scope);
           if (!actual.proven) {
             // An active opening's projected peak may already include its actual
             // costs/holds. Take the larger, never add overlapping estimates.

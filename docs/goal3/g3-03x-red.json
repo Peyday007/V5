@@ -1,0 +1,116 @@
+{
+  "kind": "controlled_native_sqlite_scoped_funding_decision",
+  "sources": {
+    "ledger": "fc943773a6731532c28bfb53f453b2b5bd81b7f7",
+    "spending": "7de8e83aa3a487c3d4172b1af010099a410fac06",
+    "target": "8fefa158de746161e4a429151fa6d2e3043a8595"
+  },
+  "passed": 7,
+  "total": 22,
+  "failed": 15,
+  "cases": [
+    {
+      "name": "unrelated genuine payment + future occurring scoped payment cannot release pre-proof limits",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "delayed known scoped receipt cannot backfill earlier decision",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "late-known timely refund reverses next decision but not earlier proof",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\nfalse !== true\n"
+    },
+    {
+      "name": "future occurring refund does not retroactively revoke known proof",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\nfalse !== true\n"
+    },
+    {
+      "name": "future release cannot free currently owed supplier commitment",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 240\n"
+    },
+    {
+      "name": "future-known paid receipt cannot remove existing obligation",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 240\n"
+    },
+    {
+      "name": "future cost is not already incurred exposure; known cost later holds",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n150 !== 0\n"
+    },
+    {
+      "name": "legacy offset transaction crosses goal start by actual instant, not spelling",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\nfalse !== true\n"
+    },
+    {
+      "name": "legacy offset recording after cutoff does not leak future knowledge",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "old cost and receipt windows use actual instants; old liability retained",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n50 !== 0\n"
+    },
+    {
+      "name": "inclusive start and cutoff receipt allowed; no unrelated proof",
+      "pass": true
+    },
+    {
+      "name": "legacy known malformed occurrence fails closed at scoped read",
+      "pass": false,
+      "error": "Missing expected rejection."
+    },
+    {
+      "name": "legacy malformed recording time fails closed at scoped read",
+      "pass": false,
+      "error": "Missing expected rejection."
+    },
+    {
+      "name": "not-yet-known malformed occurrence does not block prior reading",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   all: {\n+     CUSTOMER_PAYMENT: 80\n+   },\n+   goal: {\n+     CUSTOMER_PAYMENT: 80\n+   },\n+   proof: {\n+     CUSTOMER_PAYMENT: 80\n+   }\n-   all: {},\n-   goal: {},\n-   proof: {}\n  }\n"
+    },
+    {
+      "name": "unsafe aggregate cents held, not rounded",
+      "pass": false,
+      "error": "The input did not match the regular expression /safe integer cents/. Input:\n\n'RangeError: Value is too large to be represented as a JavaScript number: 9007199254740992'\n"
+    },
+    {
+      "name": "scope isolation, no double count on duplicate ID, empty scope",
+      "pass": true
+    },
+    {
+      "name": "full native read across page and ID batch",
+      "pass": true
+    },
+    {
+      "name": "invalid snapshot boundary refused",
+      "pass": false,
+      "error": "Missing expected rejection."
+    },
+    {
+      "name": "clock-only drift retains same scoped funding basis",
+      "pass": true
+    },
+    {
+      "name": "existing closed-window scope receipt counts future-known rows while excluding late knowledge",
+      "pass": true
+    },
+    {
+      "name": "existing target decision rejects malformed known occurrence; future-known bad occurrence remains withheld",
+      "pass": true
+    },
+    {
+      "name": "known future occurrence does not change target before cutoff; offset under goal start excluded",
+      "pass": true
+    }
+  ]
+}

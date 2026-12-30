@@ -1,0 +1,277 @@
+diff --git a/server/repos/cashLedger.ts b/server/repos/cashLedger.ts
+index fc94377..ffc67ff 100644
+--- a/server/repos/cashLedger.ts
++++ b/server/repos/cashLedger.ts
+@@ -402,6 +402,29 @@ export async function currenciesInLedger(projectId: string): Promise<string[]> {
+   return rows.map((row) => row.currency);
+ }
+ 
++/** Common append-only ledger snapshot rule. Normalize historical offsets;
++ * an unresolved known instant holds rather than appearing as zero money.
++ * Future-known rows cannot inform a past decision, even if they describe an
++ * earlier occurrence. Positive and adverse rows use the same knowledge rule. */
++function knownMoneyOccurrence(row: { created_at: string; occurred_at: string }, asOf: string): string | null {
++  const knownAt = canonicalMoneyOccurrence(row.created_at);
++  if (knownAt === null) throw new Error('A ledger recording timestamp is unresolved; reconcile it before using this goal reading.');
++  if (knownAt > asOf) return null;
++  const occurred = canonicalMoneyOccurrence(row.occurred_at);
++  if (occurred === null) throw new Error('A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.');
++  return occurred;
++}
++
++function addKnownMoneyCents(total: number, rawAmount: unknown): number {
++  const amount = typeof rawAmount === 'number' ? rawAmount
++    : typeof rawAmount === 'string' && /^\d+$/.test(rawAmount) ? Number(rawAmount) : NaN;
++  const sum = total + amount;
++  if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(sum)) {
++    throw new Error('A known ledger amount is invalid or exceeds safe integer cents; reconcile it before using this goal reading.');
++  }
++  return sum;
++}
++
+ /**
+  * The totals per kind, summed in the database.
+  *
+@@ -477,21 +500,11 @@ export async function totalsByKind(input: {
+         );
+       for (const row of page) {
+         rowCount += 1;
+-        const knownAt = canonicalMoneyOccurrence(row.created_at);
+-        if (knownAt === null) throw new Error('A ledger recording timestamp is unresolved; reconcile it before using this goal reading.');
+-        if (knownAt > asOf) { allKnown = false; continue; } // not available to this decision
+-        const occurred = canonicalMoneyOccurrence(row.occurred_at);
+-        if (occurred === null) throw new Error('A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.');
++        const occurred = knownMoneyOccurrence(row, asOf);
++        if (occurred === null) { allKnown = false; continue; }
+         if (occurred > through || since !== null && occurred < since) continue;
+         const kind = row.kind as CashMoneyKind;
+-        const rawAmount: unknown = row.amount_cents;
+-        const amount = typeof rawAmount === 'number' ? rawAmount
+-          : typeof rawAmount === 'string' && /^\d+$/.test(rawAmount) ? Number(rawAmount) : NaN;
+-        const sum = (out[kind] ?? 0) + amount;
+-        if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(sum)) {
+-          throw new Error('A known ledger amount is invalid or exceeds safe integer cents; reconcile it before using this goal reading.');
+-        }
+-        out[kind] = sum;
++        out[kind] = addKnownMoneyCents(out[kind] ?? 0, row.amount_cents);
+       }
+       if (page.length < pageSize) { input.onAsOfScope?.({ rowCount, allKnown }); return out; }
+       const next = page[page.length - 1].id;
+@@ -517,30 +530,50 @@ export async function totalsByKind(input: {
+ }
+ 
+ /** Material goal money by exact opening, project and currency, with separate
+- * cumulative cost and proof windows. Aggregate all rows (not a capped recent
+- * history) in bounded ID batches; no conversion or unattributed project costs. */
++ * cumulative cost and proof windows. All three readings share the same
++ * decision-as-of as readTarget. The all-time bucket holds existing liabilities
++ * even before this goal started, but a future release cannot remove them.
++ * Page only the selected scope and material kinds, not the project's entire
++ * ledger. Canonicalize legacy instants rather than lexical date filtering. */
+ export async function scopedGoalMoneyTotals(input: {
+-  projectId: string; currency: string; opportunityIds: readonly string[]; goalSince: string; proofSince: string;
++  projectId: string; currency: string; opportunityIds: readonly string[]; goalSince: string; proofSince: string; asOf: string;
+ }): Promise<Map<string, { all: Partial<Record<CashMoneyKind, number>>; goal: Partial<Record<CashMoneyKind, number>>; proof: Partial<Record<CashMoneyKind, number>> }>> {
++  const asOf = canonicalMoneyOccurrence(input.asOf);
++  const goalSince = canonicalMoneyOccurrence(input.goalSince);
++  const proofSince = canonicalMoneyOccurrence(input.proofSince);
++  if (asOf === null || goalSince === null || proofSince === null) {
++    throw new Error('The scoped goal money snapshot has an invalid timestamp boundary.');
++  }
+   const ids = [...new Set(input.opportunityIds)];
+   const out = new Map(ids.map(id => [id, { all: {}, goal: {}, proof: {} }] as const)) as Map<string, { all: Partial<Record<CashMoneyKind, number>>; goal: Partial<Record<CashMoneyKind, number>>; proof: Partial<Record<CashMoneyKind, number>> }>;
+-  for (let i=0; i<ids.length; i+=300) {
+-    const slice=ids.slice(i,i+300);
+-    const rows=await getDb().all<{ opportunity_id: string; kind: CashMoneyKind; total: number|string; goal_total: number|string; proof_total: number|string }>(
+-      `SELECT opportunity_id, kind, COALESCE(SUM(amount_cents), 0) AS total,
+-              COALESCE(SUM(CASE WHEN occurred_at >= ? THEN amount_cents ELSE 0 END), 0) AS goal_total,
+-              COALESCE(SUM(CASE WHEN occurred_at >= ? THEN amount_cents ELSE 0 END), 0) AS proof_total
+-         FROM cash_money_entries
+-        WHERE project_id = ? AND currency = ? AND opportunity_id IN (${slice.map(() => '?').join(', ')})
+-          AND kind IN ('COST','CUSTOMER_PAYMENT','REFUND','UNPAID_COMMITMENT','COMMITMENT_PAID','COMMITMENT_RELEASED')
+-        GROUP BY opportunity_id, kind`,
+-      [input.goalSince,input.proofSince,input.projectId,input.currency,...slice],
+-    );
+-    for (const row of rows) {
+-      const entry=out.get(row.opportunity_id)!;
+-      entry.all[row.kind]=Number(row.total);
+-      entry.goal[row.kind]=Number(row.goal_total);
+-      entry.proof[row.kind]=Number(row.proof_total);
++  const pageSize = 500;
++  for (let i = 0; i < ids.length; i += 300) {
++    const slice = ids.slice(i, i + 300);
++    let after: string | null = null;
++    for (;;) {
++      const page: { id: string; opportunity_id: string; kind: CashMoneyKind; amount_cents: number | string; occurred_at: string; created_at: string }[] =
++        await getDb().all<{ id: string; opportunity_id: string; kind: CashMoneyKind; amount_cents: number | string; occurred_at: string; created_at: string }>(
++          `SELECT id, opportunity_id, kind, amount_cents, occurred_at, created_at
++             FROM cash_money_entries
++            WHERE project_id = ? AND currency = ? AND opportunity_id IN (${slice.map(() => '?').join(', ')})
++              AND kind IN ('COST','CUSTOMER_PAYMENT','REFUND','UNPAID_COMMITMENT','COMMITMENT_PAID','COMMITMENT_RELEASED')
++              ${after === null ? '' : 'AND id > ?'}
++            ORDER BY id ASC LIMIT ${pageSize}`,
++          [input.projectId, input.currency, ...slice, ...(after === null ? [] : [after])],
++        );
++      for (const row of page) {
++        const occurred = knownMoneyOccurrence(row, asOf);
++        if (occurred === null || occurred > asOf) continue;
++        const entry = out.get(row.opportunity_id)!;
++        const kind = row.kind;
++        entry.all[kind] = addKnownMoneyCents(entry.all[kind] ?? 0, row.amount_cents);
++        if (occurred >= goalSince) entry.goal[kind] = addKnownMoneyCents(entry.goal[kind] ?? 0, row.amount_cents);
++        if (occurred >= proofSince) entry.proof[kind] = addKnownMoneyCents(entry.proof[kind] ?? 0, row.amount_cents);
++      }
++      if (page.length < pageSize) break;
++      const next = page[page.length - 1].id;
++      if (next === after) throw new Error('The scoped goal money snapshot could not advance its ledger page.');
++      after = next;
+     }
+   }
+   return out;
+diff --git a/server/services/goals/spending.ts b/server/services/goals/spending.ts
+index 7de8e83..51e1e77 100644
+--- a/server/services/goals/spending.ts
++++ b/server/services/goals/spending.ts
+@@ -60,7 +60,7 @@ async function fundingOpeningScope(goalId: string, opportunityId?: string, selec
+   return { historical };
+ }
+ 
+-async function goalFundingReading(goal: GoalRow, target: TargetReading, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>) {
++async function goalFundingReading(goal: GoalRow, target: TargetReading, now: Date, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>) {
+   const { historical } = scope ?? await fundingOpeningScope(goal.id, opportunity?.id);
+   const openings = await getOpportunitiesByIds([...historical]);
+   if (opportunity) openings.set(opportunity.id, opportunity);
+@@ -80,7 +80,7 @@ async function goalFundingReading(goal: GoalRow, target: TargetReading, opportun
+   }
+   const [holds, totals] = await Promise.all([listCommitments(target.projectId), scopedGoalMoneyTotals({
+     projectId: target.projectId, currency: target.currency, opportunityIds: scoped.map(o=>o.id),
+-    goalSince: goal.target!.setAt, proofSince: target.since,
++    goalSince: goal.target!.setAt, proofSince: target.since, asOf: now.toISOString(),
+   })]);
+   const byOpening = [];
+   for (const opening of scoped) {
+@@ -117,7 +117,7 @@ export async function goalFundingBasis(goal: GoalRow, target: TargetReading | nu
+   if (!goal.target) return null;
+   if (!target) throw new Error('missing live financial target');
+   if (target.capitalBeforeProofCents === null && target.capitalCeilingCents === null && target.capitalPerWeekCents === null) return null;
+-  const actual = await goalFundingReading(goal, target, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds));
++  const actual = await goalFundingReading(goal, target, now, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds));
+   const rows = actual.byOpening.map(row => ({
+     id: row.opening.id, spent: row.spent, held: row.held, unpaid: row.unpaid,
+     payments: row.payments, refunds: row.refunds,
+@@ -139,10 +139,11 @@ function preProofReason(title: string, actual: number, limit: number, currency:
+  * guard. Settlement/release/history are never held by this check. */
+ export async function goalCommitmentRefusal(input: { opportunity: CashOpportunity; currency: string; now?: Date }): Promise<string | null> {
+   try {
++    const now = input.now ?? new Date();
+     for (const goalId of await linkedFundingGoals(input.opportunity.id)) {
+       const goal = await getWorkstream(goalId);
+       if (!goal || goal.archivedAt || goal.cancelledAt || !goal.target || goal.target.projectId !== input.opportunity.projectId) continue;
+-      const target = await readTarget(goal, input.now ?? new Date());
++      const target = await readTarget(goal, now);
+       if (!target) throw new Error('missing live financial target');
+       if (target.achieved) continue;
+       if (target.currency !== input.currency || input.opportunity.currency !== target.currency) return 'Goal funding currency does not match the commitment; no conversion is assumed.';
+@@ -150,7 +151,7 @@ export async function goalCommitmentRefusal(input: { opportunity: CashOpportunit
+       const total = target.capitalCeilingCents;
+       const weekly = target.capitalPerWeekCents;
+       if (limit === null && total === null && weekly === null) continue;
+-      const actual = await goalFundingReading(goal, target, input.opportunity);
++      const actual = await goalFundingReading(goal, target, now, input.opportunity);
+       const title = goal.title.slice(0,80);
+       if (total !== null) {
+         const held = sumCents(actual.byOpening.map(row => sumCents([row.held, row.unpaid])));
+@@ -161,7 +162,7 @@ export async function goalCommitmentRefusal(input: { opportunity: CashOpportunit
+         if (exposure > cents(limit)) return preProofReason(title, exposure, limit, target.currency);
+       }
+       if (weekly !== null) {
+-        const newlyCommitted = sumCents(weeklyCommitments(goal, target, actual, input.now ?? new Date()).map(h => cents(h.amountCents)));
++        const newlyCommitted = sumCents(weeklyCommitments(goal, target, actual, now).map(h => cents(h.amountCents)));
+         if (newlyCommitted > cents(weekly)) return `The goal "${title}" may newly tie up at most ${weekly} cents ${target.currency} in seven days; actual new commitments would be ${newlyCommitted} cents.`;
+       }
+     }
+@@ -212,7 +213,7 @@ export async function goalSpendingRefusal(input: {
+       }
+       if (beforeProof !== null) {
+         try {
+-          const actual = await goalFundingReading(goal, target, input.opportunity, scope);
++          const actual = await goalFundingReading(goal, target, now, input.opportunity, scope);
+           if (!actual.proven) {
+             // An active opening's projected peak may already include its actual
+             // costs/holds. Take the larger, never add overlapping estimates.
+diff --git a/tests/goal3ScopedFundingClock.test.ts b/tests/goal3ScopedFundingClock.test.ts
+new file mode 100644
+index 0000000..1757fe8
+--- /dev/null
++++ b/tests/goal3ScopedFundingClock.test.ts
+@@ -0,0 +1,70 @@
++import { beforeEach, describe, expect, it } from 'vitest';
++import { getDb } from '../server/db/database.ts';
++import { scopedGoalMoneyTotals, totalsByKind } from '../server/repos/cashLedger.ts';
++import type { CashMoneyKind } from '../server/domain/types.ts';
++import { freshProject } from './helpers.ts';
++
++const start = '2026-12-29T06:00:00.000Z';
++const earlier = '2026-12-29T08:00:00.000Z';
++const first = '2026-12-29T10:00:00.000Z';
++const later = '2026-12-29T12:00:00.000Z';
++let projectId: string;
++let seq: number;
++beforeEach(async () => {
++  projectId = (await freshProject()).project.id;
++  seq = 0;
++});
++
++/** Controlled durable rows, including legacy offset and delayed receipt
++ * shapes. No provider, live grant, or actual business action. */
++async function record(kind: CashMoneyKind, amount: number, occurred: string, known: string, opening = 'controlled-opening', currency = 'USD') {
++  await getDb().run(
++    `INSERT INTO cash_money_entries
++       (id, project_id, opportunity_id, kind, amount_cents, currency, occurred_at, created_at, recorded_by)
++     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'controlled-test')`,
++    [projectId + '-controlled-' + ++seq, projectId, opening, kind, amount, currency, occurred, known],
++  );
++}
++async function totals(asOf: string) {
++  return (await scopedGoalMoneyTotals({
++    projectId, currency: 'USD', opportunityIds: ['controlled-opening', 'controlled-opening'],
++    goalSince: start, proofSince: start, asOf,
++  })).get('controlled-opening')!;
++}
++
++describe('Goal 3 scoped funding uses the exact target decision clock', () => {
++  it('keeps future-known scoped payment and refund outside a prior known decision', async () => {
++    await record('CUSTOMER_PAYMENT', 300, earlier, earlier, 'unrelated-opening');
++    await record('CUSTOMER_PAYMENT', 80, earlier, later);
++    expect((await totalsByKind({ projectId, currency: 'USD', since: start, asOf: first })).CUSTOMER_PAYMENT).toBe(300);
++    expect((await totals(first)).proof.CUSTOMER_PAYMENT ?? 0).toBe(0);
++    expect((await totals(later)).proof.CUSTOMER_PAYMENT).toBe(80);
++    await record('REFUND', 80, earlier, '2026-12-29T13:00:00.000Z');
++    expect((await totals(later)).proof.REFUND ?? 0).toBe(0);
++    expect((await totals('2026-12-29T13:00:00.000Z')).proof.REFUND).toBe(80);
++    expect((await totals(later)).proof.REFUND ?? 0).toBe(0);
++  });
++
++  it('does not remove a real obligation for a future occurrence, or mix scope/currency', async () => {
++    await record('UNPAID_COMMITMENT', 240, earlier, earlier);
++    await record('COMMITMENT_RELEASED', 240, later, earlier);
++    await record('COMMITMENT_RELEASED', 100, earlier, earlier, 'other');
++    await record('COMMITMENT_RELEASED', 100, earlier, earlier, 'controlled-opening', 'EUR');
++    const before = (await totals(first)).all;
++    expect(before.UNPAID_COMMITMENT).toBe(240);
++    expect(before.COMMITMENT_RELEASED ?? 0).toBe(0);
++    expect((await totals(later)).all.COMMITMENT_RELEASED).toBe(240);
++  });
++
++  it('normalizes a valid historical offset against the true start/cutoff and holds malformed known records', async () => {
++    await record('CUSTOMER_PAYMENT', 80, '2026-12-29T03:00:00-05:00', earlier);
++    await record('COST', 10, '2026-12-29T07:00:00+02:00', earlier);
++    const held = await totals(first);
++    expect(held.proof.CUSTOMER_PAYMENT).toBe(80);
++    expect(held.all.COST).toBe(10);
++    expect(held.goal.COST ?? 0).toBe(0);
++    await record('COST', 10, 'invalid', later);
++    expect((await totals(first)).all.COST).toBe(10);
++    await expect(totals(later)).rejects.toThrow(/occurrence timestamp/);
++  });
++});
