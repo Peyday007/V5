@@ -1,0 +1,103 @@
+{
+  "classification": "CONTROLLED exact full native realization.ts with mocked dependencies, no new market evidence",
+  "source": "4aedf32d3d46929fe8b6f4cda802283591c1a0c0",
+  "passed": 5,
+  "total": 18,
+  "results": [
+    {
+      "case": "valid follow-up",
+      "count": 1,
+      "pass": true
+    },
+    {
+      "case": "valid prior follow-up then released",
+      "count": 1,
+      "storedAftercare": 1,
+      "pass": false
+    },
+    {
+      "case": "EUR agreements read as USD",
+      "count": 1,
+      "measures": "repeat business (follow up request) stated with this payer in USD",
+      "pass": false
+    },
+    {
+      "case": "acceptance reversed before later agreement",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "acceptance later reversed, former row remains",
+      "count": 1,
+      "storedAftercare": 1,
+      "pass": false
+    },
+    {
+      "case": "later agreement amount changed",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "acceptance has no evidence",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "prior agreement released",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "later opportunity is foreign",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "later agreement wrong currency",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "redelivery not yet accepted",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "valid redelivery accepted before follow-up",
+      "count": 1,
+      "pass": true
+    },
+    {
+      "case": "repeated observation stable",
+      "count": 1,
+      "storedAftercare": 1,
+      "pass": true
+    },
+    {
+      "case": "explicit manual same currency retained",
+      "count": 1,
+      "pass": true
+    },
+    {
+      "case": "explicit manual different currency held",
+      "count": 1,
+      "pass": false
+    },
+    {
+      "case": "legacy auto with exact agreement currency and live evidence retained",
+      "count": 1,
+      "pass": true
+    },
+    {
+      "case": "legacy manually stated price without currency held, history retained",
+      "count": 1,
+      "history": 1,
+      "pass": false
+    },
+    {
+      "case": "foreign acceptance event cannot support prior opening",
+      "count": 1,
+      "pass": false
+    }
+  ]
+}

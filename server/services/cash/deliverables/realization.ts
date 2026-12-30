@@ -607,6 +607,8 @@ export async function readDealRealization(input: { projectId: string; opportunit
 interface StoredAftercare extends AftercareRecord {
   recordKey: string;
   payer: string | null;
+  /** Currency of the opening when this receipt was recorded. */
+  currency?: string;
 }
 
 /** The aftercare records on file for one deal, as `recordAftercare` reads them. */
@@ -665,7 +667,7 @@ export async function recordAftercareEvent(input: {
   if (checked.refused.length > 0) return { ok: false, reason: checked.refused.join('; ') };
   const existing = await cashEventsOfKind(opportunity.id, AFTERCARE_EVENT);
   if (existing.some((e) => (e.detail as { recordKey?: unknown } | null)?.recordKey === input.recordKey)) return { ok: true, created: false };
-  const stored: StoredAftercare = { ...input.record, recordKey: input.recordKey, payer: opportunity.payer };
+  const stored: StoredAftercare = { ...input.record, recordKey: input.recordKey, payer: opportunity.payer, currency: opportunity.currency };
   await recordCashEvent({
     projectId: input.projectId,
     opportunityId: opportunity.id,
@@ -678,6 +680,59 @@ export async function recordAftercareEvent(input: {
 }
 
 /**
+ * Current support for the automatic repeat signal. Use the native fulfillment
+ * insertion order (clock ties are not a reason to reorder rows), and require
+ * the standing full delivery and its later evidenced acceptance. A released
+ * or rejected obligation, later unaccepted delivery or failed work is not
+ * positive support. Historical aftercare remains readable as history.
+ */
+async function currentRepeatSignals(
+  opportunity: import('../../../domain/types.ts').CashOpportunity,
+  currency: string,
+  all: Awaited<ReturnType<typeof import('../../../repos/cashJourney.ts').agreementsInProject>>,
+): Promise<StoredAftercare[]> {
+  if (opportunity.currency !== currency || !normName(opportunity.payer)) return [];
+  const { getOpportunity } = await import('../../../repos/cashPortfolio.ts');
+  const { fulfillmentForAgreement, fulfillmentEvents } = await import('../../../repos/cashFulfillment.ts');
+  const scoped = all.filter((a) => a.projectId === opportunity.projectId && a.currency === currency && a.state === 'AGREED');
+  let acceptedAt: string | null = null;
+  for (const agreement of scoped.filter((a) => a.opportunityId === opportunity.id)) {
+    const fulfillment = await fulfillmentForAgreement(agreement.id);
+    if (!fulfillment || fulfillment.projectId !== opportunity.projectId || fulfillment.opportunityId !== opportunity.id ||
+        fulfillment.agreementId !== agreement.id) continue;
+    const events = (await fulfillmentEvents(fulfillment.id)).filter((e) =>
+      e.projectId === opportunity.projectId && e.opportunityId === opportunity.id && e.fulfillmentId === fulfillment.id);
+    let delivery = -1;
+    let decision = -1;
+    events.forEach((e, i) => {
+      if (e.kind === 'DELIVERED') delivery = i;
+      if (e.kind === 'ACCEPTED' || e.kind === 'REJECTED') decision = i;
+    });
+    if (delivery < 0 || decision <= delivery || events[decision]!.kind !== 'ACCEPTED' ||
+        !events[delivery]!.evidenceRef?.trim() || !events[decision]!.evidenceRef?.trim() ||
+        events.some((e) => e.kind === 'FAILED' || e.kind === 'SUPPLIER_FAILED' || e.kind === 'ABANDONED')) continue;
+    const at = events[decision]!.createdAt;
+    if (!Number.isFinite(Date.parse(at)) || !Number.isFinite(Date.parse(events[delivery]!.createdAt)) ||
+        Date.parse(at) < Date.parse(events[delivery]!.createdAt)) continue;
+    if (!acceptedAt || at < acceptedAt) acceptedAt = at;
+  }
+  if (!acceptedAt) return [];
+  const payers = new Map<string, string | null>();
+  for (const a of scoped) {
+    if (payers.has(a.opportunityId)) continue;
+    const opening = await getOpportunity(a.opportunityId);
+    payers.set(a.opportunityId, opening?.projectId === opportunity.projectId && opening.currency === currency ? opening.payer : null);
+  }
+  return repeatSignalsFromRows({
+    deal: { opportunityId: opportunity.id, payer: opportunity.payer, acceptedAt },
+    laterAgreements: scoped.filter((a) => !!a.evidenceRef?.trim()).map((a) => ({
+      id: a.id, opportunityId: a.opportunityId, payer: payers.get(a.opportunityId) ?? null,
+      amountCents: a.amountCents, evidenceRef: a.evidenceRef, createdAt: a.createdAt, state: a.state,
+    })),
+  });
+}
+
+/**
  * The journey tick's consumer of LIFE-29-2, for one deal with an agreement:
  * record repeat-business signals the rows show (once each), then append the
  * realization reading when it differs from the last one on record.
@@ -685,33 +740,17 @@ export async function recordAftercareEvent(input: {
 export async function recordRealization(input: { projectId: string; opportunityId: string; currency: string }): Promise<{ recorded: boolean; aftercare: number }> {
   const { getOpportunity } = await import('../../../repos/cashPortfolio.ts');
   const { agreementsInProject } = await import('../../../repos/cashJourney.ts');
-  const { fulfillmentForAgreement, fulfillmentEvents } = await import('../../../repos/cashFulfillment.ts');
   const { cashEventsOfKind, recordCashEvent } = await import('../../../repos/cashMode.ts');
   const opportunity = await getOpportunity(input.opportunityId);
   if (!opportunity || opportunity.projectId !== input.projectId) return { recorded: false, aftercare: 0 };
 
-  // When this deal's buyer accepted a delivery: the earliest ACCEPTED event on any of its obligations.
-  const all = await agreementsInProject(input.projectId);
-  let acceptedAt: string | null = null;
-  for (const agreement of all.filter((a) => a.opportunityId === opportunity.id)) {
-    const f = await fulfillmentForAgreement(agreement.id);
-    for (const e of f ? await fulfillmentEvents(f.id) : []) {
-      if (e.kind === 'ACCEPTED' && (!acceptedAt || e.createdAt < acceptedAt)) acceptedAt = e.createdAt;
-    }
-  }
+  // Reuse the same current-support reader when writing and reading automatic
+  // aftercare. Never delete the old record when its support later changes.
   let aftercare = 0;
-  if (acceptedAt) {
-    const payers = new Map<string, string | null>();
-    for (const a of all) if (!payers.has(a.opportunityId)) payers.set(a.opportunityId, (await getOpportunity(a.opportunityId))?.payer ?? null);
-    const signals = repeatSignalsFromRows({
-      deal: { opportunityId: opportunity.id, payer: opportunity.payer, acceptedAt },
-      laterAgreements: all.map((a) => ({ id: a.id, opportunityId: a.opportunityId, payer: payers.get(a.opportunityId) ?? null, amountCents: a.amountCents, evidenceRef: a.evidenceRef, createdAt: a.createdAt, state: a.state })),
-    });
-    for (const s of signals) {
-      const { recordKey, payer: _payer, ...record } = s;
-      const done = await recordAftercareEvent({ projectId: input.projectId, opportunityId: opportunity.id, record, recordKey, actorRef: 'BRAIN' });
-      if (done.ok && done.created) aftercare += 1;
-    }
+  for (const signal of await currentRepeatSignals(opportunity, input.currency, await agreementsInProject(input.projectId))) {
+    const { recordKey, payer: _payer, ...record } = signal;
+    const done = await recordAftercareEvent({ projectId: input.projectId, opportunityId: opportunity.id, record, recordKey, actorRef: 'BRAIN' });
+    if (done.ok && done.created) aftercare += 1;
   }
 
   const reading = await readDealRealization(input);
@@ -740,12 +779,37 @@ export async function recordRealization(input: { projectId: string; opportunityI
  */
 export async function repeatBusinessObservations(projectId: string, currency: string): Promise<import('../../../domain/quant.ts').Observation[]> {
   const { cashEventsOfKindInProject } = await import('../../../repos/cashMode.ts');
+  const { getOpportunity } = await import('../../../repos/cashPortfolio.ts');
+  const { agreementsInProject } = await import('../../../repos/cashJourney.ts');
   const events = await cashEventsOfKindInProject(projectId, AFTERCARE_EVENT);
   const out: import('../../../domain/quant.ts').Observation[] = [];
+  let all: Awaited<ReturnType<typeof agreementsInProject>> | undefined;
+  const signals = new Map<string, StoredAftercare[]>();
   for (const e of events) {
     const d = e.detail as unknown as StoredAftercare | null;
-    if (!d || !REPEAT_KINDS.has(d.kind) || !validCents(d.valueCents) || d.valueCents === 0 || !normName(d.payer)) continue;
+    if (!d || e.projectId !== projectId || !e.opportunityId || !REPEAT_KINDS.has(d.kind) ||
+        !validCents(d.valueCents) || d.valueCents === 0 || !normName(d.payer)) continue;
     if (recordAftercare([d]).refused.length > 0) continue;
+    const opening = await getOpportunity(e.opportunityId);
+    if (!opening || opening.projectId !== projectId || opening.currency !== currency || normName(opening.payer) !== normName(d.payer) ||
+        (d.currency !== undefined && d.currency !== currency)) continue;
+    if (typeof d.recordKey !== 'string') continue;
+    if (d.recordKey.startsWith('repeat:')) {
+      if (!signals.has(opening.id)) {
+        all ??= await agreementsInProject(projectId);
+        signals.set(opening.id, await currentRepeatSignals(opening, currency, all));
+      }
+      // Match the exact joined agreement, amount, chronology and evidence
+      // that generated the historical row. Ambiguity/reversal holds it.
+      const valid = signals.get(opening.id)!.filter((s) =>
+        s.recordKey === d.recordKey && s.at === d.at && s.kind === d.kind &&
+        s.partyId === d.partyId && s.valueCents === d.valueCents && s.evidence === d.evidence);
+      if (valid.length !== 1) continue;
+    } else if (d.currency !== currency) {
+      // Legacy stated prices lack immutable currency provenance; retain the
+      // receipt but do not relabel the amount as the requested currency.
+      continue;
+    }
     out.push({
       id: `aftercare:${e.id}`,
       value: { kind: 'POINT', value: d.valueCents / 100 },
