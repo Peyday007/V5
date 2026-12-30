@@ -12,6 +12,7 @@
  * connected (§104), sites with no address the plain reader found go to
  * Sellbird, then (shells only) to Browser Use.
  */
+import { neighborCardClosed } from '../server/domain/neighborCardWindow.ts';
 import { closeDatabase, initDatabase } from '../server/db/database.ts';
 import { countIntegrationUsage, recordIntegrationEvent } from '../server/repos/integrationEvents.ts';
 import { defaultAgents, defaultDeps, runNeighborCard } from '../server/services/cash/neighborCard.ts';
@@ -30,7 +31,7 @@ process.env.BRAIN_DATABASE_POOL_SIZE ??= '1';
 
 const deps = defaultDeps();
 let database = false;
-if (signingKey()) {
+if (!neighborCardClosed() && signingKey()) {
   try {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([

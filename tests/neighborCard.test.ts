@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  STEPS, PUBLISHER_ADDRESS, bestEmail, hasMailServer, campaignDefinition, extractEmails, isLocationSubpage, isPlausibleEmail,
+  CAMPAIGN_NAME, PERSONAL_CAMPAIGN_NAME, runNeighborCard, STEPS, PUBLISHER_ADDRESS, bestEmail, hasMailServer, campaignDefinition, extractEmails, isLocationSubpage, isPlausibleEmail,
   shapeProblems, syncCampaign, OSM_TILES, committedElsewhere, instantly, RATE_WINDOW_MS, type Deps,
 } from '../server/services/cash/neighborCard.ts';
 
@@ -212,4 +212,23 @@ describe("Instantly's per-minute limit", () => {
     expect(slept).toEqual([RATE_WINDOW_MS, RATE_WINDOW_MS * 2]);
     expect(slept.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(60_000);
   });
+});
+
+it('reports an expired active campaign without syncing, resuming or adding leads', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime('2026-12-29T18:00:00Z');
+    const d = deps((method, path) => {
+      if (method === 'GET' && path.startsWith('/campaigns?')) return json({ items: [
+        { id: 'main', name: CAMPAIGN_NAME, status: 3 }, { id: 'variant', name: PERSONAL_CAMPAIGN_NAME, status: 1 },
+      ] });
+      if (method === 'GET' && path.startsWith('/campaigns/analytics')) return json([{ reply_count_unique: 3 }]);
+      throw new Error('Unexpected campaign operation');
+    });
+    const result = await runNeighborCard(d);
+    expect(result.ok).toBe(false);
+    expect(result.lines.join(' ')).toContain('3 replied');
+    expect(d.calls).toEqual([expect.stringMatching(/^GET \/campaigns\?/), 'GET /campaigns/analytics?id=main',
+      expect.stringMatching(/^GET \/campaigns\?/), 'GET /campaigns/analytics?id=variant']);
+  } finally { vi.useRealTimers(); }
 });

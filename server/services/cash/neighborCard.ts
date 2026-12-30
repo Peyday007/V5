@@ -40,6 +40,7 @@
  * Nothing here holds a secret: the Instantly key is read from the deployment's
  * environment by `secretValue`, as the provider does (§54, §94).
  */
+import { neighborCardClosed } from '../../domain/neighborCardWindow.ts';
 import { promises as dns } from 'node:dns';
 import { secretValue } from './providers/config.ts';
 import { INSTANTLY_API } from './providers/instantly.ts';
@@ -1051,6 +1052,34 @@ export async function deliveryReport(deps: Deps, campaignId: string): Promise<{ 
 
 /** Sync, refill and report, each independent: one failing never stops the others. */
 export async function runNeighborCard(deps: Deps = defaultDeps(), options: { refill?: boolean; slot?: number; maxSites?: number } = {}): Promise<{ ok: boolean; lines: string[] }> {
+  if (neighborCardClosed()) {
+    // Reporting remains available. Do not edit, resume, seed or refill an expired
+    // offer. A pre-existing remote queue has its own independent state.
+    const lines = ['Booking closed Dec 9, 2026. No campaign sync or refill.'];
+    try {
+      let quiet = true;
+      for (const name of [CAMPAIGN_NAME, PERSONAL_CAMPAIGN_NAME]) {
+        const result = await instantly(deps, 'GET', `/campaigns?limit=100&search=${encodeURIComponent(name)}`);
+        if (!Array.isArray(result.items) || result.next_starting_after) throw new Error('Incomplete campaign list');
+        const matches = itemsOf(result).filter((c) => c.name === name);
+        if (!matches.length && name === PERSONAL_CAMPAIGN_NAME) continue;
+        const campaign = matches[0];
+        if (!campaign?.id || matches.length !== 1) throw new Error('Ambiguous campaign');
+        const status = typeof campaign.status === 'number' ? campaign.status : NaN;
+        lines.push(`${name}: ${STATUS_WORDS[status] ?? 'unknown'} (unchanged).`);
+        if (![0, 2, 3].includes(status)) quiet = false;
+        const rows = await instantly(deps, 'GET', `/campaigns/analytics?id=${encodeURIComponent(String(campaign.id))}`);
+        const replies: unknown = Array.isArray(rows) ? rows[0]?.reply_count_unique : undefined;
+        if (typeof replies !== 'number' || !Number.isSafeInteger(replies) || replies < 0) throw new Error('Incomplete analytics');
+        lines.push(`Historical delivery: ${replies} replied.`);
+      }
+      // Keep ATTENTION visible if either remote campaign can still send.
+      return { ok: quiet, lines };
+    } catch {
+      lines.push('Delivery report unavailable.');
+    }
+    return { ok: false, lines };
+  }
   const lines: string[] = [];
   let ok = true;
   let id: string | null = null;
