@@ -1,3 +1,7 @@
+const throwCategories = new Set([
+  'credentials', 'task routing', 'broken GPU', 'provider availability', 'database', 'unclassified',
+]);
+
 export function standingCompletionSummary(value: unknown): unknown {
   const obj = (v: unknown): Record<string, unknown> | null =>
     v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
@@ -27,6 +31,14 @@ export function standingCompletionSummary(value: unknown): unknown {
         metadata.wireResponseFormat = meta.wireResponseFormat;
       }
       safe.metadata = metadata;
+    }
+    const failure = call.result === 'thrown' ? obj(call.failure) : null;
+    if (failure && typeof failure.category === 'string' && throwCategories.has(failure.category)) {
+      const bounded: Record<string, unknown> = { category: failure.category };
+      if (integer(failure.httpStatus) && failure.httpStatus >= 400 && failure.httpStatus <= 599) {
+        bounded.httpStatus = failure.httpStatus;
+      }
+      safe.failure = bounded;
     }
     calls.push(safe);
   }

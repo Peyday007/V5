@@ -1038,6 +1038,7 @@ type StandingCompletionAttempt = {
   askAttempt: number;
   result: 'empty' | 'nonempty' | 'thrown';
   metadata?: CompletionMetadata;
+  failure?: { category: RouteFailureCause; httpStatus?: number };
 };
 const MAX_STANDING_COMPLETION_TRACE = 12;
 
@@ -1080,10 +1081,10 @@ export async function ask(
     const record = phase && options.onStandingAttempt;
     let metadata: CompletionMetadata | undefined;
     let callbacks = 0;
-    const observe = (result: StandingCompletionAttempt['result']) => {
+    const observe = (result: StandingCompletionAttempt['result'], failure?: StandingCompletionAttempt['failure']) => {
       if (record && phase) {
         try {
-          record({ phase, askAttempt: attempt + 1, result, ...(metadata ? { metadata } : {}) });
+          record({ phase, askAttempt: attempt + 1, result, ...(metadata ? { metadata } : {}), ...(failure ? { failure } : {}) });
         } catch {
           // Telemetry must not change the answer, retry, or authority decision.
         }
@@ -1101,8 +1102,16 @@ export async function ask(
         } } : {}),
       });
     } catch (error) {
-      observe('thrown');
       const message = String((error as { message?: unknown } | null | undefined)?.message ?? error);
+      const isGpuDown = gpuDown(model);
+      const failure = modelCallFailure(message, isGpuDown);
+      if (record) {
+        const httpStatus = Number(/^cheap lane HTTP ([45]\d{2})\b/.exec(message)?.[1]);
+        observe('thrown', {
+          category: providerOwnCause(failure) ?? 'unclassified',
+          ...(Number.isInteger(httpStatus) ? { httpStatus } : {}),
+        });
+      }
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
       // calls are failing, that is the cause, and the reason says so.
@@ -1112,11 +1121,10 @@ export async function ask(
         // cannot help, and cutting its evidence would change what was asked.
         onFail(modelCallFailure(
           `${message} (${options.standingResearchPhase}; ${characters} input characters; 8000 requested completion tokens before fitting)`,
-          gpuDown(model),
+          isGpuDown,
         ));
         return null;
       }
-      const failure = modelCallFailure(message, gpuDown(model));
       if (options.standingResearchPhase && providerOwnCause(failure) === 'provider availability') {
         // Let the existing lease refund and route cooldown see an outage
         // before spending another full deadline on the same route and input.

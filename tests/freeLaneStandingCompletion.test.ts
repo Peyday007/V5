@@ -2,11 +2,36 @@ import { describe, expect, it, vi } from 'vitest';
 import { ask, chargedFailureDetail, classifyItemFailure, refundedReleasesSoFar, refundsFailure } from '../server/services/freeLane/worker.ts';
 import { httpCompleter, type Completer, type CompletionMetadata, type LaneConfig } from '../server/services/cheap/lane.ts';
 
+import { standingCompletionSummary } from '../scripts/standing-completion-summary.ts';
+
 const config: LaneConfig = { url: 'http://unused.invalid', key: null, models: ['groq/openai/gpt-oss-120b'], dailyBudget: 1, timeoutMs: 1000 };
 const model = config.models[0]!;
 const phase = 'standing claims extraction' as const;
 
 describe('standing completion facts (controlled transport; no provider)', () => {
+  it('reports only bounded facts about provider throws and preserves the existing call limit', async () => {
+    const call = vi.fn<Completer>().mockRejectedValue(new Error('cheap lane HTTP 429 private text'));
+    const calls: unknown[] = [];
+    expect(await ask(call, config, model, 'brief', undefined, {
+      standingResearchPhase: phase,
+      onStandingAttempt: (attempt) => calls.push({
+        ...attempt, itemCallOrdinal: calls.length + 1, failure: { ...attempt.failure, message: 'private text' },
+      }),
+    })).toBeNull();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(standingCompletionSummary({ total: 1, calls })).toEqual({
+      total: 1,
+      calls: [{ phase, askAttempt: 1, result: 'thrown', itemCallOrdinal: 1,
+        failure: { category: 'provider availability', httpStatus: 429 } }],
+    });
+    expect(standingCompletionSummary({ total: 1, calls: [{
+      phase, askAttempt: 1, result: 'thrown', itemCallOrdinal: 1,
+      failure: { category: 'unexpected response text', httpStatus: 429 },
+    }] })).toEqual({
+      total: 1, calls: [{ phase, askAttempt: 1, result: 'thrown', itemCallOrdinal: 1 }],
+    });
+  });
+
   it.each([200, 400, 422])('constrains only the existing retry after the observed Groq exhaustion (%i)', async (status) => {
     const source = 'S1.1 The dated announcement is open. S2.3 An independent source confirms the date.';
     const original = `Brief and full claim schema. ${source.repeat(245)}`;
