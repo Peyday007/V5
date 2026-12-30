@@ -1,0 +1,117 @@
+{
+  "classification": "Controlled actual native source slices of lesson and batched ledger-admission reader. Prior native 03ae saved delayed-refund receipt timeline reused; controlled SQL row adapter, explicit type erasure, not actual SQLite/PG or commercial receipt.",
+  "passed": 5,
+  "total": 10,
+  "results": [
+    {
+      "name": "original recorded",
+      "stored": 100,
+      "held": false,
+      "cents": 100,
+      "reads": 0,
+      "expectedHeld": false,
+      "expectedCents": 100,
+      "pass": true,
+      "priorFixtureAdmittedContributionCents": 100
+    },
+    {
+      "name": "first admitted refund before writer",
+      "stored": 100,
+      "held": false,
+      "cents": 100,
+      "reads": 0,
+      "expectedHeld": true,
+      "expectedCents": 0,
+      "pass": false,
+      "priorFixtureAdmittedContributionCents": 80
+    },
+    {
+      "name": "first correction after writer",
+      "stored": 80,
+      "held": false,
+      "cents": 80,
+      "reads": 0,
+      "expectedHeld": false,
+      "expectedCents": 80,
+      "pass": true,
+      "priorFixtureAdmittedContributionCents": 80
+    },
+    {
+      "name": "second admitted refund before writer",
+      "stored": 80,
+      "held": false,
+      "cents": 80,
+      "reads": 0,
+      "expectedHeld": true,
+      "expectedCents": 0,
+      "pass": false,
+      "priorFixtureAdmittedContributionCents": 50
+    },
+    {
+      "name": "second correction after writer",
+      "stored": 50,
+      "held": false,
+      "cents": 50,
+      "reads": 0,
+      "expectedHeld": false,
+      "expectedCents": 50,
+      "pass": true,
+      "priorFixtureAdmittedContributionCents": 50
+    },
+    {
+      "name": "unrelated scope and currency",
+      "stored": 50,
+      "held": false,
+      "cents": 50,
+      "reads": 0,
+      "expectedHeld": false,
+      "expectedCents": 50,
+      "pass": true,
+      "priorFixtureAdmittedContributionCents": 50
+    },
+    {
+      "name": "new admitted cash cost before writer",
+      "stored": 50,
+      "held": false,
+      "cents": 50,
+      "reads": 0,
+      "expectedHeld": true,
+      "expectedCents": 0,
+      "pass": false,
+      "priorFixtureAdmittedContributionCents": 50
+    },
+    {
+      "name": "new admitted unpaid obligation before writer",
+      "stored": 50,
+      "held": false,
+      "cents": 50,
+      "reads": 0,
+      "expectedHeld": true,
+      "expectedCents": 0,
+      "pass": false,
+      "priorFixtureAdmittedContributionCents": 50
+    },
+    {
+      "name": "new receipt not known yet",
+      "stored": 50,
+      "held": false,
+      "cents": 50,
+      "reads": 0,
+      "expectedHeld": false,
+      "expectedCents": 50,
+      "pass": true,
+      "priorFixtureAdmittedContributionCents": 50
+    },
+    {
+      "name": "scoped receipt read unavailable",
+      "stored": 50,
+      "held": false,
+      "cents": 50,
+      "reads": 0,
+      "expectedHeld": true,
+      "expectedCents": 0,
+      "pass": false,
+      "priorFixtureAdmittedContributionCents": 50
+    }
+  ]
+}

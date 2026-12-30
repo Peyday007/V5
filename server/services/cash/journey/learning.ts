@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto';
 import { actionsFor } from '../../../repos/cashActions.ts';
 import { insertOutcome, journeyNow, observationsFor, outcomesFor } from '../../../repos/cashJourney.ts';
-import { entriesOfKinds } from '../../../repos/cashLedger.ts';
+import { entriesOfKinds, scopedGoalMoneyTotals } from '../../../repos/cashLedger.ts';
 import { serializeCash } from '../../../repos/cashLock.ts';
 import { getOpportunity } from '../../../repos/cashPortfolio.ts';
 import { dealPosition, type DealPosition } from './position.ts';
@@ -353,6 +353,21 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
 }
 
+/** Compare the raw admitted inputs used by dealPosition's economic reading.
+ * A mismatch invalidates the saved contribution until the ordinary writer
+ * reconciles. Equality is not fresh proof of receipt attribution or delivery. */
+function matchesLastReconciledMoney(snapshot: EconomicSnapshot, totals: {
+  CUSTOMER_PAYMENT?: number; REFUND?: number; COST?: number;
+  UNPAID_COMMITMENT?: number; COMMITMENT_PAID?: number; COMMITMENT_RELEASED?: number;
+} | undefined): boolean {
+  if (!totals) return false;
+  const unpaid = Math.max(0, (totals.UNPAID_COMMITMENT ?? 0) - (totals.COMMITMENT_PAID ?? 0) - (totals.COMMITMENT_RELEASED ?? 0));
+  return snapshot.pnl.customerPaymentsCents === (totals.CUSTOMER_PAYMENT ?? 0) &&
+    snapshot.pnl.refundsCents === (totals.REFUND ?? 0) &&
+    snapshot.pnl.incrementalCostsCents === (totals.COST ?? 0) &&
+    snapshot.pnl.unpaidCommitmentsCents === unpaid;
+}
+
 /** Measured outcomes, grouped by mechanism and channel, with the sample shown. */
 export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[]> {
   const rows = await outcomesFor({ projectId });
@@ -363,6 +378,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
   const moneyByOpportunity = new Map<string, CashOutcome[]>();
   for (const row of financial) moneyByOpportunity.set(row.opportunityId, [...(moneyByOpportunity.get(row.opportunityId) ?? []), row]);
   const currentMoney: CashOutcome[] = [];
+  const snapshots = new Map<string, EconomicSnapshot>();
   const held = new Map<string, CashOutcome>();
   const hold = (history: CashOutcome[]) => { for (const row of history) held.set(`${row.mechanism ?? ''}\u0000${row.channel ?? ''}`, row); };
   for (const history of moneyByOpportunity.values()) {
@@ -374,13 +390,33 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     const chain = economicChain(history, currency);
     if (chain.invalid) { hold(history); continue; }
     const current = chain.row ?? legacyContribution(history, currency);
-    if (current) currentMoney.push(current); else hold(history);
+    if (current) {
+      currentMoney.push(current);
+      if (chain.latest) snapshots.set(current.opportunityId, chain.latest.snapshot);
+    } else hold(history);
   }
   // A lesson's cents have no conversion contract. Do not pool currencies
   // across openings in a single project; hold the economic aggregate.
   const projectCurrencies = new Set(currentMoney.map(row => row.currency));
-  const usableMoney = projectCurrencies.size <= 1 ? currentMoney : [];
+  let usableMoney = projectCurrencies.size <= 1 ? currentMoney : [];
+  const currency = currentMoney[0]?.currency;
   if (projectCurrencies.size > 1) hold(currentMoney);
+  else if (snapshots.size && currency) {
+    // The ledger can admit a delayed receipt before the next ordinary tick
+    // appends a revised outcome. Do not present the previous contribution
+    // as current in that gap. One existing batched read per currency, no
+    // per-opening position read, outcome write or effect.
+    const asOf = journeyNow();
+    const totals = await scopedGoalMoneyTotals({
+      projectId, currency, opportunityIds: [...snapshots.keys()], goalSince: asOf, proofSince: asOf, asOf,
+    }).catch(() => null);
+    usableMoney = currentMoney.filter(row => {
+      const snapshot = snapshots.get(row.opportunityId);
+      if (!snapshot || matchesLastReconciledMoney(snapshot, totals?.get(row.opportunityId)?.all)) return true;
+      hold([row]);
+      return false;
+    });
+  }
   for (const row of [...rows.filter(row => !MONEY_OUTCOME_SET.has(row.kind)), ...usableMoney]) {
     const key = `${row.mechanism ?? ''}\u0000${row.channel ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);

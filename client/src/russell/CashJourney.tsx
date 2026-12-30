@@ -83,7 +83,7 @@ export function JourneyLessons({ journey, currency }: { journey: JourneyView; cu
             {lesson.channel ? ` via ${lesson.channel.toLowerCase().replace(/_/g, ' ')}` : ''}: {lesson.answered} of{' '}
             {lesson.contacts} contacted answered, {lesson.agreements} agreed, {lesson.completed} terminal economic readings,{' '}
             {lesson.economicReadingHeld ? 'economic total held pending reconciliation'
-              : `${money(lesson.realizedContributionCents, lesson.currency ?? currency)} earned after costs`}
+              : `${money(lesson.realizedContributionCents, lesson.currency ?? currency)} last recorded contribution after costs`}
             {lesson.anecdote ? ' — one result so far, not yet a pattern.' : '.'}
           </li>
         ))}
