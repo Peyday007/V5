@@ -7069,7 +7069,7 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
 /**
  * The parts of `planInputsFingerprint` only arriving evidence moves: the
  * project's opening count and the newest opening's `created_at` (positions 0
- * and 2), and the count and newest `created_at` of construction facts filed
+ * and 2), the append-only project money entry count (position 5), and the count and newest `created_at` of construction facts filed
  * from research claims (positions 7 and 8), and the admitted scoped funding
  * set (position 11), and the goal's append-only forecast correction event count (position 12). The pass cannot consume an arrival, correction or
  * withdrawal that comes while the reading is running.
@@ -7081,8 +7081,8 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
  * NOT_SUPPORTED, was never read at all): production's runpod-report on
  * 04b754ce traced 5 accepted goal claims with "no plan evaluation since".
  */
-// Admitted restructuring (11) and durable correction notes (12) can arrive during a read.
-const ARRIVAL_PARTS = new Set([0, 2, 7, 8, 11, 12]);
+// Money receipts (5), admitted restructuring (11) and durable correction notes (12) can arrive during a read.
+const ARRIVAL_PARTS = new Set([0, 2, 5, 7, 8, 11, 12]);
 
 /**
  * The inputs a reading was actually taken over. Pure.
@@ -7092,7 +7092,7 @@ const ARRIVAL_PARTS = new Set([0, 2, 7, 8, 11, 12]);
  * count and newest `created_at`) comes from `before`, taken before the read,
  * and an opening filed during the read still reads as new evidence on the next
  * pass instead of waiting out the half-hour. What the pass's own writes move
- * (the openings' and value layers' `updated_at`, the money entries, the goal
+ * (the openings' and value layers' `updated_at`, the goal
  * row) comes from `after`, taken once the pass is over, so the plan's own
  * research on its openings never causes a perpetual re-read. Duplicate or late
  * triggers stay bounded by the evidence floor and the one scenario slot.

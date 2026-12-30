@@ -1,0 +1,410 @@
+{
+  "classification": "controlled exact G2 scoped reader + G3 fingerprint/due/compose source slices; native Node 24 SHA256; stub scoped rows and aggregate read; no DB/effects or actual market outcome",
+  "red": {
+    "name": "needs-122.ts",
+    "pass": 14,
+    "total": 28,
+    "baseReads": 16,
+    "scopeReads": 20,
+    "checks": [
+      {
+        "name": "admissible positive changes digest",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "new positive wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "refuted positive removes projection",
+        "actual": [
+          {
+            "id": "same-pos",
+            "denies": false,
+            "term": 30,
+            "restricted": null
+          }
+        ],
+        "expected": [],
+        "pass": false
+      },
+      {
+        "name": "refuted positive returns empty hash",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+        "pass": false
+      },
+      {
+        "name": "refuted positive wakes",
+        "actual": null,
+        "expected": "EVIDENCE",
+        "pass": false
+      },
+      {
+        "name": "mid-read refutation stays pending",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "explicit invalidation restores empty hash",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+        "pass": false
+      },
+      {
+        "name": "explicit invalidation wakes",
+        "actual": null,
+        "expected": "EVIDENCE",
+        "pass": false
+      },
+      {
+        "name": "accepted denial changes digest",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "accepted denial wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "refuted denial restores positive-only digest",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||40badf4ba25a955763f38936f81c6c1b81fd1cfdde6fd41fdea14b8694cb1d5c|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": false
+      },
+      {
+        "name": "refuted denial wakes",
+        "actual": null,
+        "expected": "EVIDENCE",
+        "pass": false
+      },
+      {
+        "name": "mid-read denial resolution stays pending",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||40badf4ba25a955763f38936f81c6c1b81fd1cfdde6fd41fdea14b8694cb1d5c|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||40badf4ba25a955763f38936f81c6c1b81fd1cfdde6fd41fdea14b8694cb1d5c|0",
+        "pass": true
+      },
+      {
+        "name": "withdrawn denial restores positive-only digest",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||40badf4ba25a955763f38936f81c6c1b81fd1cfdde6fd41fdea14b8694cb1d5c|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": false
+      },
+      {
+        "name": "same-term account restriction arrives",
+        "actual": false,
+        "expected": true,
+        "pass": false
+      },
+      {
+        "name": "same-term restriction retained scope marker",
+        "actual": [
+          {
+            "id": "same-pos",
+            "denies": false,
+            "term": 30,
+            "restricted": null
+          }
+        ],
+        "expected": [
+          {
+            "id": "same-pos",
+            "denies": false,
+            "term": 30,
+            "restricted": null
+          },
+          {
+            "id": "same-restrict",
+            "denies": true,
+            "term": null,
+            "restricted": 30
+          }
+        ],
+        "pass": false
+      },
+      {
+        "name": "same-term restriction wakes",
+        "actual": null,
+        "expected": "EVIDENCE",
+        "pass": false
+      },
+      {
+        "name": "restriction held refresh unsuppressed",
+        "actual": null,
+        "expected": "REFRESH",
+        "pass": false
+      },
+      {
+        "name": "reverse duplicate stable",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "restriction refutation restores prior",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "foreign goal denied from hash",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "distinct buyer advance changes hash",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "buyer refutation restores supplier-only",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||a3ebdd3b51da5092685b54fa1399d6159cac57d1452882b9aab92c60556d41c6|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": false
+      },
+      {
+        "name": "unchanged not second wake",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "evidence floor remains",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "compose uses exact restriction marker",
+        "actual": null,
+        "expected": 30,
+        "pass": false
+      },
+      {
+        "name": "same read failure propagates scheduler and portfolio",
+        "actual": 2,
+        "expected": 2,
+        "pass": true
+      },
+      {
+        "name": "successful retry returns prior evidence",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      }
+    ]
+  },
+  "green": {
+    "name": "needs-123.ts",
+    "pass": 28,
+    "total": 28,
+    "baseReads": 16,
+    "scopeReads": 20,
+    "checks": [
+      {
+        "name": "admissible positive changes digest",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "new positive wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "refuted positive removes projection",
+        "actual": [],
+        "expected": [],
+        "pass": true
+      },
+      {
+        "name": "refuted positive returns empty hash",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+        "pass": true
+      },
+      {
+        "name": "refuted positive wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "mid-read refutation stays pending",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "explicit invalidation restores empty hash",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+        "pass": true
+      },
+      {
+        "name": "explicit invalidation wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "accepted denial changes digest",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "accepted denial wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "refuted denial restores positive-only digest",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "refuted denial wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "mid-read denial resolution stays pending",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||40badf4ba25a955763f38936f81c6c1b81fd1cfdde6fd41fdea14b8694cb1d5c|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||40badf4ba25a955763f38936f81c6c1b81fd1cfdde6fd41fdea14b8694cb1d5c|0",
+        "pass": true
+      },
+      {
+        "name": "withdrawn denial restores positive-only digest",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "same-term account restriction arrives",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "same-term restriction retained scope marker",
+        "actual": [
+          {
+            "id": "same-pos",
+            "denies": false,
+            "term": 30,
+            "restricted": null
+          },
+          {
+            "id": "same-restrict",
+            "denies": true,
+            "term": null,
+            "restricted": 30
+          }
+        ],
+        "expected": [
+          {
+            "id": "same-pos",
+            "denies": false,
+            "term": 30,
+            "restricted": null
+          },
+          {
+            "id": "same-restrict",
+            "denies": true,
+            "term": null,
+            "restricted": 30
+          }
+        ],
+        "pass": true
+      },
+      {
+        "name": "same-term restriction wakes",
+        "actual": "EVIDENCE",
+        "expected": "EVIDENCE",
+        "pass": true
+      },
+      {
+        "name": "restriction held refresh unsuppressed",
+        "actual": "REFRESH",
+        "expected": "REFRESH",
+        "pass": true
+      },
+      {
+        "name": "reverse duplicate stable",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||b277524844d71567457f66666b81c1dfcda6807356907a7ad37d1fd8452b6204|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||b277524844d71567457f66666b81c1dfcda6807356907a7ad37d1fd8452b6204|0",
+        "pass": true
+      },
+      {
+        "name": "restriction refutation restores prior",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "foreign goal denied from hash",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "distinct buyer advance changes hash",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "buyer refutation restores supplier-only",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||73abebbe7351d1896496de1f7cc98d010e95e3b06727b635cc2b3aae6974fe95|0",
+        "pass": true
+      },
+      {
+        "name": "unchanged not second wake",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "evidence floor remains",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "compose uses exact restriction marker",
+        "actual": 30,
+        "expected": 30,
+        "pass": true
+      },
+      {
+        "name": "same read failure propagates scheduler and portfolio",
+        "actual": 2,
+        "expected": 2,
+        "pass": true
+      },
+      {
+        "name": "successful retry returns prior evidence",
+        "actual": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||b277524844d71567457f66666b81c1dfcda6807356907a7ad37d1fd8452b6204|0",
+        "expected": "1|2026-12-30T20:00:00Z|2026-12-30T20:00:00Z|0||0|2026-12-30T20:00:00Z|0||0||b277524844d71567457f66666b81c1dfcda6807356907a7ad37d1fd8452b6204|0",
+        "pass": true
+      }
+    ]
+  }
+}
