@@ -78,10 +78,19 @@ export function standingProducerMetadata(value: unknown): StandingProducerMetada
   return route ? {route,...(completion ? {completion}: {})} : undefined;
 }
 
-/** Lease history joined back to the exact standing packet, without detail/credential/request fields. */
+/** Project only fixed release classes for the exact standing packet. Never return raw detail. */
 export const STANDING_PRODUCER_LEASES_SQL = `
 SELECT l.work_item_id, l.attempt_number, l.lease_generation, l.claimed_at,
        l.last_heartbeat_at, l.heartbeat_count, l.expires_at, l.ended_at, l.outcome,
+       CASE WHEN l.outcome = 'RELEASED' THEN
+         CASE
+           WHEN SUBSTR(l.detail, 1, LENGTH('free lane: model call failed')) = 'free lane: model call failed' THEN 'MODEL_CALL_FAILED'
+           WHEN SUBSTR(l.detail, 1, LENGTH('free lane: no JSON ')) = 'free lane: no JSON ' OR SUBSTR(l.detail, 1, LENGTH('free lane: the model returned no usable JSON')) = 'free lane: the model returned no usable JSON' THEN 'NO_JSON'
+           WHEN SUBSTR(l.detail, 1, LENGTH('free lane: no readable source among ')) = 'free lane: no readable source among ' THEN 'NO_READABLE_SOURCE'
+           WHEN SUBSTR(l.detail, 1, LENGTH('free lane: the answer did not survive Brain')) = 'free lane: the answer did not survive Brain' THEN 'ANSWER_REFUSED'
+           ELSE 'UNCLASSIFIED'
+         END
+       END AS release_category,
        COUNT(*) OVER () AS total
   FROM work_leases l JOIN work_items w ON w.id=l.work_item_id AND w.project_id=l.project_id
  WHERE l.project_id=? AND w.orchestration_id=? AND w.work_type='RESEARCH_FRAGMENT'

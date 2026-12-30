@@ -379,10 +379,21 @@ it.skipIf(testDatabaseKind !== 'postgres')('binds producer metadata to exact pac
   expect(limited).toHaveLength(1);
   expect(Number(limited[0]!.total)).toBe(4);
 
+  await db.run('UPDATE work_leases SET outcome=?, detail=? WHERE id=?',
+    ['RELEASED', 'free lane: the answer did not survive Brain: PRIVATE_LEASE_FIXTURE', 'wls_pg_new']);
+  await db.run('UPDATE work_leases SET outcome=?, detail=? WHERE id=?',
+    ['RELEASED', 'Free Lane: model call failed: PRIVATE_LEASE_FIXTURE', 'wls_pg_old']);
   const latest = await db.all<{ work_item_id: string; lease_generation: number; total: number | string }>(
     STANDING_PRODUCER_LEASES_SQL, [projectId, packet.id, 1]);
   expect(latest).toHaveLength(1);
-  expect(latest[0]).toMatchObject({ work_item_id: producer.id, lease_generation: 2 });
+  expect(latest[0]).toMatchObject({ work_item_id: producer.id, lease_generation: 2, release_category: 'ANSWER_REFUSED' });
+  const history = await db.all<{ release_category: string | null }>(STANDING_PRODUCER_LEASES_SQL, [projectId, packet.id, 64]);
+  expect(history.map(row => row.release_category)).toEqual(['ANSWER_REFUSED', 'UNCLASSIFIED']);
+  await db.run('UPDATE work_leases SET outcome=?, detail=? WHERE id=?',
+    ['EXPIRED', 'free lane: model call failed: PRIVATE_LEASE_FIXTURE', 'wls_pg_old']);
+  const withExpiry = await db.all<{ release_category: string | null }>(STANDING_PRODUCER_LEASES_SQL, [projectId, packet.id, 64]);
+  expect(withExpiry.map(row => row.release_category)).toEqual(['ANSWER_REFUSED', null]);
+  expect(JSON.stringify(history)).not.toContain('PRIVATE_LEASE_FIXTURE');
   expect(Number(latest[0]!.total)).toBe(2);
   const query = standingProducerLeaseWitnessQuery([
     ...parsed.flatMap(value => value ? [{ workItemId: producer.id, generation: value.route.leaseGeneration }] : []),
