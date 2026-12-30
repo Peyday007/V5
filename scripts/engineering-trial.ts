@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { PRIVATE_TRIAL_REMOTE, privateTrialGitArgs, verifyPrivateTrialDestination } from './engineering-trial-destination.mjs';
 import {
   ADJUDICATION_DELAY_MS, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance,
@@ -228,6 +229,7 @@ interface LedgerLike {
   lastCheck?: { word: string; rows: { id: string; status: string; detail: string }[] } | null;
   continuation?: { origin?: unknown; claimId?: unknown } | null;
   trialPrivateDestinationId?: string;
+  trial?: { returned?: { claimId: string } | null };
 }
 
 /** The claim a finish check just made, as the trial records it. */
@@ -448,8 +450,7 @@ function claimLeaseAllows(record: Continuation | null, session: string, at: stri
 }
 
 function sameRegisteredRequirement(checkpoint: AssignmentCheckpoint, claim: Pick<ClaimRecord, 'owner' | 'requirements'>): boolean {
-  return JSON.stringify(checkpoint.owner.map(({ text }) => text)) === JSON.stringify(claim.owner.map(({ text }) => text)) &&
-    JSON.stringify(checkpoint.requirements.map(({ text }) => text)) === JSON.stringify(claim.requirements.map(({ text }) => text));
+  return isDeepStrictEqual(checkpoint.owner, claim.owner) && isDeepStrictEqual(checkpoint.requirements, claim.requirements);
 }
 
 /** Publish the claim and its own findings in one tree, conditional on that tree's live assignment lease. */
@@ -466,8 +467,30 @@ export function admitClaim(
     if ((checkpointRequired || record?.checkpoint) && !allowCheckpointRaw) return null;
     if (!claimLeaseAllows(record, made.sessionId, now(), checkpointRequired)) return null;
     const sourceRecord = record?.checkpoint?.sourceRecord;
-    if (sourceRecord && !sameRegisteredRequirement(record!.checkpoint!, made)) return null;
-    if (sourceRecord && fpId) return null;
+    if (record?.checkpoint && sourceRecord) {
+      const selected = record.leases.at(-1)?.checkpointId;
+      if (!sameRegisteredRequirement(record.checkpoint, made) ||
+          (selected && made.continuation?.claimId !== selected)) return null;
+      // Never take a caller-selected ID or replace any part of an earlier registered claim.
+      if (fpId || get(claimPath(made.id)) || get(`claims/${made.id}/readings.json`) || get(`claims/${made.id}/label.json`)) return null;
+      const prior = record.terminalClaim;
+      if (prior) {
+        const verdict: TrialVerdict | null = JSON.parse(get(`claims/${prior.id}/verdict.json`) ?? 'null');
+        const verdictAt = Date.parse(verdict?.at ?? '');
+        const priorAt = Date.parse(prior.at), claimedAt = Date.parse(made.claimedAt);
+        if (!(priorAt <= verdictAt && verdictAt <= claimedAt && priorAt < claimedAt && claimedAt <= Date.parse(now()))) return null;
+        if (verdict?.claimId !== prior.id || !['REJECT', 'INSUFFICIENT_EVIDENCE'].includes(verdict.word) ||
+            !verdict.judgeSession || verdict.judgeSession === origin || verdict.judgeSession === prior.session ||
+            record.leases.some(lease => lease.session === verdict.judgeSession)) return null;
+        // A fresh correction lease starts from the returned claim. A continuing holder keeps its original parent.
+        if (!selected) {
+          const previous: ClaimRecord | null = JSON.parse(get(claimPath(prior.id)) ?? 'null');
+          if (previous?.id !== prior.id || previous.sessionId !== prior.session || previous.claimedAt !== prior.at) return null;
+          const parent = prior.session === made.sessionId ? previous.continuation?.claimId : prior.id;
+          if (made.continuation?.claimId !== parent) return null;
+        }
+      }
+    }
     const basedClaim = sourceRecord ? { ...made, sourceRecord } : made;
     const claim = fpId && !get(`claims/${fpId}/verdict.json`) ? { ...basedClaim, id: fpId } : basedClaim;
     // A retry must not replace evidence already read by an independent judge.
@@ -767,7 +790,31 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
     // Readings use the exact claim's scope, not a later claim's. Neither the claim nor its evidence
     // is visible until the same-base conditional transaction commits both.
-    const fpId = fp ? `${l.sessionId}-${fp.slice(0, 12)}` : null;
+    const source = assignment?.checkpoint?.sourceRecord;
+    if (assignment && source) {
+      // The finish hook always passes --fp. Verify its checksum, then derive a separate,
+      // source-bound key here. A registered caller never supplies the storage path.
+      const returned = l.trial?.returned?.claimId;
+      const digest = createHash('sha256').update(JSON.stringify([
+        made.word, (made.sessionEvidence ?? []).map(r => [r.id, r.status]), ...(returned ? [returned] : []),
+      ])).digest('hex');
+      if (fp !== undefined && fp !== digest.slice(0, 16)) return { code: 1, out: 'claim refused: finish fingerprint mismatch' };
+      const key = createHash('sha256').update(JSON.stringify([origin, source, digest])).digest('hex');
+      made.id = `${me}-registered-${key}`;
+      const prior = assignment.terminalClaim;
+      if (prior?.id === made.id) {
+        // Recover a lost acknowledgement without retaking readings or changing the claim time.
+        const saved = read<ClaimRecord>(s, claimPath(prior.id));
+        const observed = read<Reading[]>(s, `claims/${prior.id}/readings.json`);
+        if (prior.session !== me || !Array.isArray(observed) ||
+            !isDeepStrictEqual(saved, { ...made, claimedAt: prior.at, sourceRecord: source })) {
+          return { code: 1, out: 'claim refused: registered receipt mismatch' };
+        }
+        return { code: 0, out: `captured ${made.id} (${made.word}, ${made.requirements.length} requirements, ${observed.length} readings)` };
+      }
+      if (returned !== prior?.id) return { code: 1, out: 'claim refused: registered correction does not match the latest claim' };
+    }
+    const fpId = fp && !source ? `${l.sessionId}-${fp.slice(0, 12)}` : null;
     const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(made, root, now);
     const claim = admitClaim(s, made, readings, fpId, now, checkpointRequired,
       checkpointRequired || assignment?.checkpoint ? recordVersion(assignment) : undefined, recordAuthorized);

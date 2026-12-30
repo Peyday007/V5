@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, it } from 'vitest';
-import { admitClaim, claimFrom, dirStore, registeredPilotCheckpoint, writeCheckpoint } from '../scripts/engineering-trial.ts';
+import { expect, it, vi } from 'vitest';
+import { admitClaim, claimFrom, dirStore, main, registeredPilotCheckpoint, takeLease, unfinished, writeCheckpoint } from '../scripts/engineering-trial.ts';
 
 const head = 'a'.repeat(40);
 const at = '2026-12-29T16:55:00.000Z';
@@ -88,6 +89,88 @@ it('continues to update and admit native checkpoints without registered provenan
     const admitted = admitClaim(store, claim, [], 'prior-claim', () => at, true);
     expect(admitted).toEqual({ ...claim, id: 'prior-claim' });
   } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+it('captures the registered continuation with the finish hook fingerprint and cannot rewrite its receipt', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'registered-finish-'));
+  try {
+    vi.stubEnv('ENGINEERING_TRIAL_STORE', temp);
+    vi.stubEnv('ENGINEERING_TRIAL_OFFLINE', '1');
+    vi.stubEnv('ENGINEERING_TRIAL_CHECKPOINTS', '1');
+    vi.stubEnv('ENGINEERING_TRIAL_PRIVATE_REPO', undefined);
+    vi.stubEnv('ENGINEERING_TRIAL_PRIVATE_REPO_ID', undefined);
+    vi.stubEnv('CLAUDE_CODE_SESSION_ID', undefined);
+    vi.stubEnv('CODEX_THREAD_ID', 'worker');
+    const store = dirStore(temp);
+    expect(registeredPilotCheckpoint(store, process.cwd(), 'first', at, forgeAtHead())).toBe(true);
+    const time = '2026-12-29T23:00:00.000Z';
+    const lease = takeLease(store, 'first', 'worker', Date.parse(time), time, undefined, 'first-checkpoint')!;
+    const { owner, requirements, id: claimId } = lease.checkpoint!;
+    const rows = [{ id: requirements[0]!.id, status: 'done', detail: 'fixture' }];
+    const input = { sessionId: 'worker', owner, requirements, git, continuation: { origin: 'first', claimId },
+      lastCheck: { word: 'DONE', rows } };
+    const file = path.join(temp, 'ledger.json');
+    const capture = (payload: unknown, returned?: string, timeAt = '2026-12-29T23:01:00.000Z') => {
+      fs.writeFileSync(file, JSON.stringify(payload));
+      // Same 16-character fingerprint as captureClaim in finish-job.mjs.
+      const fp = createHash('sha256').update(JSON.stringify(['DONE', rows.map(r => [r.id, r.status]),
+        ...(returned ? [returned] : [])])).digest('hex').slice(0, 16);
+      return main(['capture', '--ledger', file, '--fp', fp], temp, () => timeAt);
+    };
+    expect(capture(input, 'forged').code).toBe(1);
+    expect(capture({ ...input, sessionId: 'first' }).code).toBe(1);
+    expect(capture({ ...input, continuation: { origin: 'first', claimId: 'other' } }).code).toBe(1);
+    expect(capture({ ...input, owner: [{ ...owner[0], text: 'changed' }] }).code).toBe(1);
+    expect(capture(input, undefined, '2026-12-30T05:00:00.000Z').code).toBe(1);
+    expect(capture({ ...input, requirements: [{ ...requirements[0], id: 'wrong' }] }).code).toBe(1);
+    expect(store.list('claims')).toEqual([]);
+    expect(capture(input).code).toBe(0);
+    const [id] = store.list('claims');
+    const key = 'claims/' + id + '/claim.json';
+    const saved = store.get(key)!;
+    expect(JSON.parse(saved)).toMatchObject({ sessionId: 'worker', continuation: input.continuation,
+      sourceRecord: lease.checkpoint!.sourceRecord, owner, requirements });
+    const receipt = store.get('continuations/first.json');
+    const readings = 'claims/' + id + '/readings.json';
+    store.put(readings, '[{"id":"T1"}]', 'earlier observation');
+    const later = '2026-12-29T23:04:00.000Z';
+    expect(capture(input, undefined, later).code).toBe(0);
+    expect(capture({ ...input, git: { ...git, head: 'b'.repeat(40) } }).code).toBe(1);
+    const corrected = { ...input, trial: { returned: { claimId: id } } };
+    expect(capture(corrected, id, later).code).toBe(1);
+    expect(store.get('continuations/first.json')).toBe(receipt);
+    expect(store.list('claims')).toEqual([id]);
+    const verdictKey = 'claims/' + id + '/verdict.json';
+    const returned = { claimId: id, word: 'REJECT', judgeSession: 'judge', at: '2026-12-29T23:02:00.000Z' };
+    for (const invalid of [{ judgeSession: 'worker' }, { judgeSession: 'first' }, { word: 'ACCEPT' },
+      { at: undefined }, { at: time }, { at: '2026-12-29T23:05:00.000Z' }]) {
+      store.put(verdictKey, JSON.stringify({ ...returned, ...invalid }), 'invalid return fixture');
+      expect(capture(corrected, id, later).code).toBe(1);
+    }
+    store.put(verdictKey, JSON.stringify(returned), 'independent return fixture');
+    expect(capture(corrected, id, later).code).toBe(0);
+    expect(store.list('claims')).toHaveLength(2);
+    expect(capture(input).code).toBe(1);
+    const second = store.list('claims').find(c => c !== id)!;
+    store.put('claims/' + second + '/verdict.json', JSON.stringify({ ...returned, claimId: second,
+      at: '2026-12-29T23:05:00.000Z', word: 'INSUFFICIENT_EVIDENCE' }), 'second return');
+    const takeover = '2026-12-30T01:06:00.000Z';
+    const u = unfinished(store, Date.parse(takeover))[0]!;
+    expect(u.claimId).toBe(second);
+    expect(takeLease(store, u.origin, 'next', Date.parse(takeover), takeover, u.leaseEndedBy, undefined, u.recordVersion)?.origin).toBe('first');
+    vi.stubEnv('CODEX_THREAD_ID', 'next');
+    const fresh = { ...input, sessionId: 'next', trial: { returned: { claimId: second } } };
+    expect(capture(fresh, second, takeover).code).toBe(1);
+    const resumed = { ...fresh, continuation: { origin: 'first', claimId: second } };
+    expect(capture(resumed, second, takeover).code).toBe(0);
+    expect(capture(resumed, second, takeover).code).toBe(0);
+    expect(store.list('claims')).toHaveLength(3);
+    expect(store.get(key)).toBe(saved);
+    expect(store.get(readings)).toBe('[{"id":"T1"}]');
+  } finally {
+    vi.unstubAllEnvs();
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
