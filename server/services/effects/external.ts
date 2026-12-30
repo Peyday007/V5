@@ -74,6 +74,9 @@ export interface ExternalRunInput {
   /** Negative authorization at the new-send boundary; null only means this
    * additional dependency did not refuse. Never called for replay/reconciliation. */
   beforeNewSend?: () => Promise<string | null>;
+  /** Fresh read of the same negative dependency after durable attempt bookkeeping,
+   * immediately before actual provider invocation. Unlike the early gate, it must not write intent. */
+  recheckBeforeSend?: () => Promise<string | null>;
 }
 
 /**
@@ -307,7 +310,9 @@ export async function runExternalEffect(input: ExternalRunInput): Promise<Extern
   // If this process dies between here and recording what came back, the next
   // caller must be able to take over and ask the provider — never wait for
   // ever, and never send again blind. See `armRecovery`.
-  await armRecovery(operation.id, nextLease());
+  const armedUntil = nextLease();
+  const armed = await armRecovery(operation.id, armedUntil);
+  if (input.recheckBeforeSend && !armed) throw new OperationInProgress(operation);
   const providerKey = deriveProviderKey({
     adapter: input.adapter,
     operationId: operation.id,
@@ -327,6 +332,32 @@ export async function runExternalEffect(input: ExternalRunInput): Promise<Extern
   });
 
   await markAttemptSent(attempt.id);
+
+  if (input.recheckBeforeSend) {
+    // Receipt/permission can change while the operation, cash intent, lease
+    // and attempt marker above are persisted. No await after this successful
+    // recheck and before invoking the provider. This narrows that window;
+    // it does not serialize a concurrent receipt writer with external IO.
+    let held: string | null;
+    try {
+      held = await input.recheckBeforeSend();
+    } catch {
+      held = 'The current authorization dependency could not be rechecked; no new effect was sent.';
+    }
+    // A very slow dependency read must not send, or rewrite an attempt a
+    // recoverer can now own. Leave its conservative SENT marker for recovery.
+    if (operationNow() >= armedUntil) throw new OperationInProgress(operation);
+    if (held !== null) {
+      // We know this attempt never invoked the provider. Retain the closed
+      // intent (not a provider failure), so neither the circuit nor recovery
+      // mistakes it for a send. In particular, an earlier possibly-sent
+      // native-idempotent attempt must remain visible to withholdNewSend.
+      await closeAttempt(attempt.id, {
+        phase: 'INTENT', outcome: 'FAILED', detail: 'Withheld before provider invocation: ' + held,
+      });
+      return await withholdNewSend(held, 'NOT_AUTHORIZED');
+    }
+  }
 
   let outcome: SendOutcome;
   let timedOut = false;

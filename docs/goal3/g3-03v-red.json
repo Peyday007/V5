@@ -1,0 +1,96 @@
+{
+  "kind": "controlled_native_sqlite_effect_gate",
+  "sourceBlobs": {
+    "repo": "a6e9c81fd02697b90b9d37765c1770d6d6990fd4",
+    "external": "e1d0ad9d6bdc67bf53caba07cff21ac132a6b623",
+    "cash": "9263fa81491e47f0f19305da820d9923cae891a1",
+    "admission": "3594cda086d326591f0f351452142b4210f1ba6c",
+    "posture": "19e7a8ad02d178f3f0c48e2e53d35d6c2ebf8db3"
+  },
+  "total": 17,
+  "passed": 4,
+  "failed": 13,
+  "cases": [
+    {
+      "name": "fresh checked plan sends once; replay bypasses gate even after change",
+      "pass": true
+    },
+    {
+      "name": "known stale publication refuses before effect attempt, including provider health",
+      "pass": true
+    },
+    {
+      "name": "receipt arrives while recording commercial intent",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "receipt arrives during beginAttempt durable write",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "receipt arrives during openAttempt durable write",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "receipt arrives at SENT marker, late guard refuses and classifies only intent",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "revoked grant at SENT marker holds contact before provider invocation",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "replacement grant is not substituted at final boundary",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "new contact prohibition after early grant validation is enforced",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "failed current planning read at final boundary holds instead of sending",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "thrown late grant read is a negative authorization result",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "expired reservation during final dependency read cannot invoke provider",
+      "pass": false,
+      "error": "Missing expected rejection."
+    },
+    {
+      "name": "late refusal can retry only after actual revalidation; same logical intent no duplicate",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'FAILED'\n"
+    },
+    {
+      "name": "recoverable native-idempotent prior possible send remains uncertain after late hold",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'UNCERTAIN'\n"
+    },
+    {
+      "name": "late hold may reconcile an actual earlier confirmed provider receipt; never another send",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'CONFIRMED'\n- 'RECONCILED'\n"
+    },
+    {
+      "name": "circuit hold precedes any contact intent or provider call",
+      "pass": true
+    },
+    {
+      "name": "generic noncontact/no authorization hook path is unchanged",
+      "pass": true
+    }
+  ]
+}

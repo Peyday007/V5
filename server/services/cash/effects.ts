@@ -528,7 +528,22 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
       },
     });
   };
-  // Contacts write intent only when the final dependency gate permits a new
+  // This one contact dependency gate is read both before opening a new
+  // durable attempt and again after attempt bookkeeping, before provider IO.
+  // Keep the original grant identity; the second read writes no new intent.
+  const currentContactHold = async (): Promise<string | null> => {
+    const earlier = await intentFor(input.opportunityId, correlationId);
+    if (earlier && earlier.authorityId !== input.authorityId) return 'The earlier contact intent belongs to a different grant; reconcile it before a new send.';
+    const { publishedPlanContactHold } = await import('../planning/contactAdmission.ts');
+    const hold = await publishedPlanContactHold(input);
+    if (hold) return hold;
+    const { liveAuthority } = await import('../../repos/cashAuthority.ts');
+    const live = await liveAuthority(input.projectId);
+    if (!live || live.id !== input.authorityId || !live.allowedActions.includes('CONTACT_BUYER') ||
+        live.prohibitions.includes('CONTACT_BUYER')) return 'The checked commercial grant no longer authorizes this contact.';
+    return null;
+  };
+  // Contacts write intent only when the initial dependency gate permits a new
   // attempt. Replay/reconciliation must still read the original intent.
   if (input.action !== 'CONTACT_BUYER') await recordIntent();
   const key = commercialEffectKey(input.action, input.opportunityId, input.occurrence, input.retry ?? 0);
@@ -549,21 +564,15 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
     principalType: 'SYSTEM',
     principalId: principalIdFor(input.action),
     correlationId,
-    ...(input.action === 'CONTACT_BUYER' ? { beforeNewSend: async () => {
-      const { publishedPlanContactHold } = await import('../planning/contactAdmission.ts');
-      const hold = await publishedPlanContactHold(input);
-      if (hold) return hold;
-      // The original commercial judgment still governs. Check that the same
-      // grant survives the plan read, not a silently substituted replacement.
-      const { liveAuthority } = await import('../../repos/cashAuthority.ts');
-      const live = await liveAuthority(input.projectId);
-      if (!live || live.id !== input.authorityId || !live.allowedActions.includes('CONTACT_BUYER') ||
-          live.prohibitions.includes('CONTACT_BUYER')) return 'The checked commercial grant no longer authorizes this contact.';
-      const earlier = await intentFor(input.opportunityId, correlationId);
-      if (earlier && earlier.authorityId !== input.authorityId) return 'The earlier contact intent belongs to a different grant; reconcile it before a new send.';
-      await recordIntent();
-      return null;
-    } } : {}),
+    ...(input.action === 'CONTACT_BUYER' ? {
+      beforeNewSend: async () => {
+        const hold = await currentContactHold();
+        if (hold) return hold;
+        await recordIntent();
+        return null;
+      },
+      recheckBeforeSend: currentContactHold,
+    } : {}),
   });
 }
 
