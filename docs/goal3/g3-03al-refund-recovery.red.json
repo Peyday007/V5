@@ -1,0 +1,103 @@
+{
+  "classification": "CONTROLLED exact native approved remedy path with mocked effect call, no actual financial action or new outcome",
+  "source": "d36d82ebb42d8b7f65f47faa65dbc4196f472e5d",
+  "passed": 1,
+  "total": 5,
+  "checks": [
+    {
+      "name": "confirmed exact receipt",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "pending authorization",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "unknown outcome",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "provider failed",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "no exact authorization receipt",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    }
+  ]
+}
