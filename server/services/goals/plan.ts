@@ -6842,7 +6842,10 @@ function reconcileHeldTarget(id: string, current: TargetReading | null): void {
   if (current && prior.projectId === current.projectId && prior.currency === current.currency &&
       prior.metric === current.metric && prior.targetCents === current.targetCents &&
       prior.achievedCents === current.achievedCents && prior.achieved === current.achieved &&
-      prior.proven === current.proven && prior.recurringAttribution?.status === current.recurringAttribution?.status) return;
+      prior.proven === current.proven && prior.recurringAttribution?.status === current.recurringAttribution?.status &&
+      prior.recurringAttribution?.unclassifiedCustomerPaymentCents === current.recurringAttribution?.unclassifiedCustomerPaymentCents &&
+      prior.recurringAttribution?.unclassifiedSettlementCents === current.recurringAttribution?.unclassifiedSettlementCents &&
+      (current.recurringAttribution !== undefined || prior.since === current.since)) return;
   lastReadings.delete(id);
   lastInputs.delete(id);
 }

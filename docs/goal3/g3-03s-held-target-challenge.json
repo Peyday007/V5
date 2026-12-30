@@ -1,0 +1,25 @@
+{
+  "mode": "controlled exact-source SQLite replay, no real market observation or live effects",
+  "parent": "f2d9d86949927b18c68f3424491e921a403650d1",
+  "source_target": "7e031540afb5687cfa5621facc8ae7a9fa520348",
+  "source_ledger": "1d2886a0dea06f1090c94b9a00dc0c44fb9c5337",
+  "harness_sha256": "494339cc8ad2981d8bae0bdd6cd0c022814e66bdc22c5fd7c6f3d4c25ae8a980",
+  "independent_prior_g6_evidence": "https://github.com/Peyday007/V4/tree/133c8966593c626790bd0727b70c3f7146c9ff9c/experiments/glass_ball/g6_04",
+  "red": {
+    "plan": "eeeea246282e981c84e2798b2fe2c2854496af02",
+    "passed": 29,
+    "tests": 33,
+    "failures": [
+      "rolling attribution change must evict held plan and stamp",
+      "new unclassified payment must evict even with stable conservative zero",
+      "settlement-only change evicts held plan and stamp",
+      "same numeric progress and target amount with revised target origin must evict"
+    ]
+  },
+  "green": {
+    "plan": "f3ca0007a6b8bfeb950c8c5524accdfc81ae3e4b",
+    "passed": 33,
+    "tests": 33,
+    "failures": []
+  }
+}
