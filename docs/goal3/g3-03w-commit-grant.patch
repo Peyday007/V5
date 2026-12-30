@@ -1,0 +1,127 @@
+diff --git a/server/repos/cashAuthority.ts b/server/repos/cashAuthority.ts
+index 434a822..738b899 100644
+--- a/server/repos/cashAuthority.ts
++++ b/server/repos/cashAuthority.ts
+@@ -201,7 +201,7 @@ export interface CommitOutcome {
+   reason: string;
+   /** True when this call collided with an equivalent one that already held it. */
+   replayed: boolean;
+-  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL' | 'GOAL_LIMIT' | 'PLAN_HOLD';
++  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL' | 'GOAL_LIMIT' | 'PLAN_HOLD' | 'AUTHORITY_CHANGED';
+ }
+ 
+ /**
+@@ -521,6 +521,32 @@ export async function commit(input: {
+       const mine = (
+         await getDb().all<CashCommitmentRow>('SELECT * FROM cash_commitments WHERE id = ?', [id])
+       )[0];
++
++      // The cash lock serializes money, not revokeAuthority's separate row
++      // update. A grant may have expired or been withdrawn while this new
++      // commitment waited for the lock or the budget/evidence reads above.
++      // Lock and compare the original live grant at the end of this same
++      // transaction (no grant fields change). PostgreSQL holds this row lock
++      // until commit, so revocation either wins and rolls this hold back, or
++      // follows the admitted commitment. Existing equivalent replay returned
++      // earlier and does not acquire this new-admission lock.
++      const admittedAt = input.at ?? cashAuthorityNow();
++      const grantFence = await getDb().run(
++        `UPDATE cash_authorities SET policy_version = policy_version
++          WHERE id = ? AND project_id = ? AND currency = ? AND policy_version = ?
++            AND state = 'ACTIVE' AND starts_at <= ? AND (expires_at IS NULL OR expires_at > ?)
++            AND max_per_action_cents = ? AND max_committed_cents = ?`,
++        [
++          input.authorityId, input.projectId, input.currency, authority.policyVersion,
++          admittedAt, admittedAt, authority.maxPerActionCents, authority.maxCommittedCents,
++        ],
++      );
++      if (grantFence.changes !== 1) {
++        throw new CommitRefused(
++          'The original commercial grant changed, expired or was withdrawn before the new commitment was admitted.',
++          'AUTHORITY_CHANGED',
++        );
++      }
+       return {
+         ok: true,
+         commitment: mine ? mapCommitment(mine) : null,
+diff --git a/tests/goal3CommitGrantFence.test.ts b/tests/goal3CommitGrantFence.test.ts
+new file mode 100644
+index 0000000..1117f17
+--- /dev/null
++++ b/tests/goal3CommitGrantFence.test.ts
+@@ -0,0 +1,75 @@
++import { beforeEach, describe, expect, it } from 'vitest';
++import { activeDatabaseConfig, getDb } from '../server/db/database.ts';
++import { createUser } from '../server/repos/identity.ts';
++import { commit, createAuthority, getAuthority, listCommitments, revokeAuthority } from '../server/repos/cashAuthority.ts';
++import { freshProject } from './helpers.ts';
++
++let projectId: string;
++let userId: string;
++beforeEach(async () => {
++  projectId = (await freshProject()).project.id;
++  userId = (await createUser({ email: `commit-fence-${Math.random().toString(36).slice(2)}@example.test`, displayName: 'Controlled Owner', password: 'correct horse battery staple' })).id;
++});
++
++function grant() {
++  return createAuthority({
++    projectId, ownerUserId: userId, createdByUserId: userId, name: 'Controlled commercial authority',
++    allowedActions: ['QUOTE_AND_INVOICE'], prohibitions: [], maxCommittedCents: 1000,
++    maxPerActionCents: 1000, maxConcurrent: 1, currency: 'USD',
++  });
++}
++function reserve(authorityId: string, goalLimitAfter?: () => Promise<string | null>) {
++  return commit({ authorityId, projectId, amountCents: 50, currency: 'USD', purpose: 'controlled',
++    expectedResult: 'controlled', stopCondition: 'controlled', idempotencyKey: 'controlled-grant-fence',
++    createdBy: userId, goalLimitAfter });
++}
++
++describe('Goal 3 new-commitment original-grant fence', () => {
++  it('serializes on the original live grant without changing its data; existing holds survive revocation', async () => {
++    const a = await grant();
++    const before = await getAuthority(a.id);
++    expect((await reserve(a.id)).ok).toBe(true);
++    expect(await getAuthority(a.id)).toEqual(before);
++    expect(await revokeAuthority({ authorityId: a.id, actorUserId: userId, reason: 'controlled' })).toBe(true);
++    expect((await listCommitments(projectId)).map(c => c.state)).toEqual(['HELD']);
++  });
++
++  it('rolls back on a changed original grant after the earlier budget gate', async () => {
++    const a = await grant();
++    const decision = await reserve(a.id, async () => {
++      await getDb().run('UPDATE cash_authorities SET policy_version = policy_version + 1 WHERE id = ?', [a.id]);
++      return null;
++    });
++    expect(decision).toMatchObject({ ok: false, refusedBy: 'AUTHORITY_CHANGED' });
++    expect(await listCommitments(projectId)).toHaveLength(0);
++    expect(await getAuthority(a.id)).toEqual(a);
++  });
++
++  it('Postgres: independently committed revocation while a new hold waits at its final budget callback wins', async (ctx) => {
++    if (activeDatabaseConfig()?.provider !== 'postgres') { ctx.skip(); return; }
++    const a = await grant();
++    let ready!: () => void;
++    let resume!: () => void;
++    const atGate = new Promise<void>(resolve => { ready = resolve; });
++    const resumeGate = new Promise<void>(resolve => { resume = resolve; });
++    const pending = reserve(a.id, async () => { ready(); await resumeGate; return null; });
++    await Promise.race([atGate, pending.then(() => { throw new Error('new commitment did not reach its budget callback'); })]);
++    // The awaiting test context is outside the pending transaction. The
++    // revoked row's separate transaction must commit before its final fence.
++    const withdrawn = revokeAuthority({ authorityId: a.id, actorUserId: userId, reason: 'controlled concurrent revocation' });
++    let timeout: ReturnType<typeof setTimeout> | undefined;
++    let revocationWon: boolean | null;
++    try {
++      revocationWon = await Promise.race([withdrawn, new Promise<null>(resolve => { timeout = setTimeout(() => resolve(null), 3000); })]);
++    } finally {
++      clearTimeout(timeout);
++      resume();
++    }
++    const result = await pending;
++    await withdrawn;
++    expect(revocationWon).toBe(true);
++    expect(result).toMatchObject({ ok: false, refusedBy: 'AUTHORITY_CHANGED' });
++    expect(await listCommitments(projectId)).toHaveLength(0);
++    expect((await getAuthority(a.id))?.state).toBe('REVOKED');
++  });
++});

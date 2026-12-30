@@ -1,0 +1,56 @@
+{
+  "kind": "controlled_native_sqlite_commit_grant_gate",
+  "sourceBlobs": {
+    "authority": "738b89983666beace6fa31ac85ac0c96bc312967",
+    "lock": "756d0978fcc3f7a59e30ef331749f32af9b85d07"
+  },
+  "passed": 11,
+  "total": 11,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "current grant succeeds without changing grant fields",
+      "pass": true
+    },
+    {
+      "name": "actual committed revocation before cash lock prevents new unlinked hold",
+      "pass": true
+    },
+    {
+      "name": "expired original grant while waiting for cash lock prevents new hold",
+      "pass": true
+    },
+    {
+      "name": "expires during deployable cash read; provisional row rolled back",
+      "pass": true
+    },
+    {
+      "name": "controlled revoked original row during scoped final cap callback rolls back hold",
+      "pass": true
+    },
+    {
+      "name": "changed policy version after admission cannot authorize the old judgment",
+      "pass": true
+    },
+    {
+      "name": "original grant cannot substitute a changed policy with a smaller cap",
+      "pass": true
+    },
+    {
+      "name": "valid equivalent replay does not rerun plan/goal or new grant lock",
+      "pass": true
+    },
+    {
+      "name": "existing scoped budget refusal remains independently decisive",
+      "pass": true
+    },
+    {
+      "name": "existing per-action cap refusal unchanged",
+      "pass": true
+    },
+    {
+      "name": "held commitment survives later revocation; no retroactive deletion",
+      "pass": true
+    }
+  ]
+}

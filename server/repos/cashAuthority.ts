@@ -201,7 +201,7 @@ export interface CommitOutcome {
   reason: string;
   /** True when this call collided with an equivalent one that already held it. */
   replayed: boolean;
-  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL' | 'GOAL_LIMIT' | 'PLAN_HOLD';
+  refusedBy?: 'PER_ACTION' | 'IN_TOTAL' | 'OVER_CAPITAL' | 'GOAL_LIMIT' | 'PLAN_HOLD' | 'AUTHORITY_CHANGED';
 }
 
 /**
@@ -521,6 +521,32 @@ export async function commit(input: {
       const mine = (
         await getDb().all<CashCommitmentRow>('SELECT * FROM cash_commitments WHERE id = ?', [id])
       )[0];
+
+      // The cash lock serializes money, not revokeAuthority's separate row
+      // update. A grant may have expired or been withdrawn while this new
+      // commitment waited for the lock or the budget/evidence reads above.
+      // Lock and compare the original live grant at the end of this same
+      // transaction (no grant fields change). PostgreSQL holds this row lock
+      // until commit, so revocation either wins and rolls this hold back, or
+      // follows the admitted commitment. Existing equivalent replay returned
+      // earlier and does not acquire this new-admission lock.
+      const admittedAt = input.at ?? cashAuthorityNow();
+      const grantFence = await getDb().run(
+        `UPDATE cash_authorities SET policy_version = policy_version
+          WHERE id = ? AND project_id = ? AND currency = ? AND policy_version = ?
+            AND state = 'ACTIVE' AND starts_at <= ? AND (expires_at IS NULL OR expires_at > ?)
+            AND max_per_action_cents = ? AND max_committed_cents = ?`,
+        [
+          input.authorityId, input.projectId, input.currency, authority.policyVersion,
+          admittedAt, admittedAt, authority.maxPerActionCents, authority.maxCommittedCents,
+        ],
+      );
+      if (grantFence.changes !== 1) {
+        throw new CommitRefused(
+          'The original commercial grant changed, expired or was withdrawn before the new commitment was admitted.',
+          'AUTHORITY_CHANGED',
+        );
+      }
       return {
         ok: true,
         commitment: mine ? mapCommitment(mine) : null,
