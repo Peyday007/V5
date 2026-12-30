@@ -59,3 +59,22 @@ test('only verified shared and six individual outcomes close',()=>{
  assert.equal(forecast({...root,goals:goals.map(()=>true)}).window,null)
  assert.equal(forecast({...root,pilot:{state:'RECORDED_ACCEPTANCE'},goals:goals.map(()=>true)}).window,'verified')
 })
+
+import {planning} from '../scripts/rollout-eta.mjs'
+test('fixed budget, late alert, no silent extension',()=>{
+ const f=forecast(root)
+ const plan={anchor:now}
+ const run=h=>planning({...f,asOf:new Date(Date.parse(now)+h*3600000).toISOString()},plan)
+ assert.deepEqual(run(0).conditionalFinish,['2027-01-01T06:00:00.000Z','2027-01-02T06:00:00.000Z'])
+ assert.deepEqual(run(0).conditionalFinish,run(8).conditionalFinish)
+ assert.equal(run(12).status,'at risk')
+ assert.equal(run(24).status,'overdue')
+ assert.equal(run(24).conditionalFinish,undefined)
+ assert.deepEqual(run(24).baseline,run(0).baseline)
+ assert.equal(f.window,null)
+})
+test('claim clock replaces budget and acceptance closes it',()=>{
+ const f=forecast({...root,pilot:{state:'AWAITING_INDEPENDENT_ADJUDICATION',claim:{at:'2026-12-29T07:00:00Z',word:'DONE'}}})
+ assert.equal(planning(f,{anchor:now}).conditionalFinish[0],'2026-12-30T13:00:00.000Z')
+ assert.equal(planning({...f,window:'verified'},{anchor:now}).status,'verified')
+})

@@ -1,7 +1,7 @@
 // Pipe already-authorized private trial status and GitHub Deploy metadata in.
 // No network, credentials, private IDs, writes, extra scheduler or side effects.
 import {readFileSync} from 'node:fs'
-import {forecast} from './rollout-eta.mjs'
+import {forecast,planning} from './rollout-eta.mjs'
 const input=JSON.parse(readFileSync(0,'utf8'))
 const {pilot,goals}=input
 if(!input.phases){
@@ -28,4 +28,5 @@ if(!input.phases){
   goals.forEach((ok,i)=>{if(!ok)phases.push({id:'G'+(i+1),kind:'adoption',after})})
   input.phases=phases
 }
-console.log(JSON.stringify(forecast(input),null,2))
+const result=forecast(input)
+console.log(JSON.stringify({...result,plan:input.plan?planning(result,input.plan):undefined},null,2))

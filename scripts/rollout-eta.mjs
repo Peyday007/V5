@@ -102,5 +102,36 @@ export function forecast({now=new Date().toISOString(),pilot,goals,runs=[],phase
   }
   return out
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
-  console.log(JSON.stringify(forecast(JSON.parse(readFileSync(0,'utf8'))),null,2))
+
+// Planning allowances for this pilot only, not fitted quantiles. No moving
+// deadline on refresh. Identical work never gets a new budget just for polling.
+export function planning(out, {anchor, restart=[12,24], repair=[6,12], adoption=[6,12]}){
+  const hour=3600000, start=Date.parse(anchor), now=Date.parse(out.asOf)
+  if(!Number.isFinite(start)||start>now||![restart,repair,adoption].every(a=>
+    Array.isArray(a)&&a.length===2&&a.every(valid)&&a[0]<=a[1]))throw Error('Invalid plan')
+  const stamp=h=>new Date(start+h*hour).toISOString()
+  const age=(now-start)/hour
+  const due=restart.map(stamp)
+  const baseline=restart.map((v,i)=>stamp(v+repair[i]+24+adoption[i]))
+  const base={conditionalFinish:undefined,baseline,restartTargets:due,allowanceHours:{restart,repair,adoption},assumes:'one shared 24h wait, release included in repair, six adoptions in parallel'}
+  if(out.window==='verified')return {...base,status:'verified'}
+  const stalled=out.pilot==='INTERRUPTED'
+  const missed=stalled&&age>=restart[1]
+  const drift=now>=Date.parse(baseline[1])||missed
+  const status=drift?'overdue':(stalled&&age>=restart[0])||now>=Date.parse(baseline[0])?'at risk':'open'
+  if(out.window)return {...base,status,estimate:out.window}
+  if(['OWNER_CANCELLED','LEGITIMATE_BLOCK_OUTSTANDING'].includes(out.pilot)||drift)
+    return {...base,status:drift?'overdue':'blocked',action:'Re-estimate remaining work from changed evidence. Keep the original dates visible.'}
+  const ranges=restart.map((v,i)=>{
+    const label=out.labelEligibleAt?Math.max(now,Date.parse(out.labelEligibleAt)):null
+    const common=out.pilot==='RECORDED_ACCEPTANCE'?now:
+      label??(Math.max(now,start+v*hour)+(repair[i]+24)*hour)
+    return new Date(common+adoption[i]*hour).toISOString()
+  })
+  return {...base,status,conditionalFinish:ranges,confidence:'low',basis:'planning allowances only'}
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const input=JSON.parse(readFileSync(0,'utf8'))
+  const result=forecast(input)
+  console.log(JSON.stringify({...result,plan:input.plan?planning(result,input.plan):undefined},null,2))
+}
