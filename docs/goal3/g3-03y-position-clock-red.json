@@ -1,0 +1,61 @@
+{
+  "kind": "controlled_native_sqlite_cash_position_clock",
+  "sources": {
+    "ledger": "ffc67ffb6c3883eb4c9f680c1f798b1b1b892e15",
+    "money": "8c8762349c9933b86a905b3efb0aa3d5300a965d",
+    "position": "ecb2b2eeb6b3c4bbcc076e8d3b87284d6e61213f"
+  },
+  "passed": 2,
+  "total": 10,
+  "failed": 8,
+  "cases": [
+    {
+      "name": "future occurring capital and settlement not already deployable",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n300 !== 0\n"
+    },
+    {
+      "name": "delayed known capital does not backfill current cash",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 0\n"
+    },
+    {
+      "name": "future supplier release cannot create deployable money now",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 20\n"
+    },
+    {
+      "name": "future refund leaves owed-back amount and settled money unavailable",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   inAccount: 0,\n+   owedBack: 0\n-   inAccount: 100,\n-   owedBack: 100\n  }\n"
+    },
+    {
+      "name": "late-known refund does not prematurely clear owed-back money",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   inAccount: 0,\n+   owedBack: 0\n-   inAccount: 100,\n-   owedBack: 100\n  }\n"
+    },
+    {
+      "name": "a released invoice marked paid cannot create owed-back before receipt is known",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 0\n"
+    },
+    {
+      "name": "future live invoice receipt cannot hide a known excess hand payment",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n200 !== 100\n"
+    },
+    {
+      "name": "unbounded existing owed-back API keeps its prior current-state behavior",
+      "pass": true
+    },
+    {
+      "name": "actual current capital and known liability arithmetic preserved",
+      "pass": true
+    },
+    {
+      "name": "malformed known occurrence holds rather than crediting actual money",
+      "pass": false,
+      "error": "Missing expected rejection."
+    }
+  ]
+}

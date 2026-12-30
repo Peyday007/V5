@@ -1,0 +1,53 @@
+{
+  "kind": "controlled_native_sqlite_cash_position_clock",
+  "sources": {
+    "ledger": "2669b901d1ab7215611fad5d8d8c27ecf02beac8",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+    "position": "29807124e805cbf2b75131156e911de8f0068025"
+  },
+  "passed": 10,
+  "total": 10,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "future occurring capital and settlement not already deployable",
+      "pass": true
+    },
+    {
+      "name": "delayed known capital does not backfill current cash",
+      "pass": true
+    },
+    {
+      "name": "future supplier release cannot create deployable money now",
+      "pass": true
+    },
+    {
+      "name": "future refund leaves owed-back amount and settled money unavailable",
+      "pass": true
+    },
+    {
+      "name": "late-known refund does not prematurely clear owed-back money",
+      "pass": true
+    },
+    {
+      "name": "a released invoice marked paid cannot create owed-back before receipt is known",
+      "pass": true
+    },
+    {
+      "name": "future live invoice receipt cannot hide a known excess hand payment",
+      "pass": true
+    },
+    {
+      "name": "unbounded existing owed-back API keeps its prior current-state behavior",
+      "pass": true
+    },
+    {
+      "name": "actual current capital and known liability arithmetic preserved",
+      "pass": true
+    },
+    {
+      "name": "malformed known occurrence holds rather than crediting actual money",
+      "pass": true
+    }
+  ]
+}

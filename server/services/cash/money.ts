@@ -124,7 +124,10 @@ export async function cashPosition(input: {
    */
   currency?: string;
 }): Promise<CashPosition> {
+  // All ledger-derived money in this position uses one receipt cutoff.
+  const asOf = new Date().toISOString();
   const totals = await totalsByKind({
+    asOf,
     projectId: input.projectId,
     opportunityId: input.opportunityId,
     currency: input.currency,
@@ -163,6 +166,7 @@ export async function cashPosition(input: {
   // and not ours to deploy or to count as earned. The per-deal rule, summed.
   const { owedBackForProject } = await import('./journey/position.ts');
   const { owedBack, inAccount: owedBackInAccount } = await owedBackForProject({
+    asOf,
     projectId: input.projectId,
     opportunityId: input.opportunityId ?? null,
     currency: input.currency ?? 'USD',

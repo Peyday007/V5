@@ -636,7 +636,11 @@ export async function entriesOfKinds(input: {
   opportunityId: string;
   currency: string;
   kinds: readonly CashMoneyKind[];
+  /** Optional receipt-knowledge and occurrence boundary, matching totalsByKind. */
+  asOf?: string;
 }): Promise<CashMoneyEntry[]> {
+  const asOf = input.asOf === undefined ? undefined : canonicalMoneyOccurrence(input.asOf);
+  if (asOf === null) throw new Error('The money snapshot has an invalid occurrence timestamp boundary.');
   if (input.kinds.length === 0) return [];
   const rows = await getDb().all<CashMoneyEntryRow>(
     `SELECT * FROM cash_money_entries
@@ -645,5 +649,12 @@ export async function entriesOfKinds(input: {
       ORDER BY occurred_at, id`,
     [input.projectId, input.opportunityId, input.currency, ...input.kinds],
   );
-  return rows.map(mapEntry);
+  if (asOf === undefined) return rows.map(mapEntry);
+  const known: CashMoneyEntry[] = [];
+  for (const row of rows) {
+    const occurred = knownMoneyOccurrence(row, asOf);
+    if (occurred === null || occurred > asOf) continue;
+    known.push({ ...mapEntry(row), amountCents: addKnownMoneyCents(0, row.amount_cents) });
+  }
+  return known;
 }

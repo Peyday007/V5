@@ -260,6 +260,8 @@ export async function owedBackReading(input: {
   projectId: string;
   opportunityId: string;
   currency: string;
+  /** Receipt boundary shared with the project funding calculation. */
+  asOf?: string;
 }): Promise<OwedBackReading> {
   const agreements = (await agreementsFor(input.opportunityId)).filter((one) => one.currency === input.currency);
   const live = agreements.filter((one) => one.state === 'AGREED');
@@ -274,6 +276,12 @@ export async function owedBackReading(input: {
   );
   const money = await entriesOfKinds({ ...input, kinds: ['CUSTOMER_PAYMENT', 'REFUND'] });
   const payments = money.filter((one) => one.kind === 'CUSTOMER_PAYMENT');
+  // An invoice's mutable PAID marker cannot replace the receipt it names.
+  // Preserve existing unbounded readers; a bounded position only credits
+  // receipts actually admitted to its ledger snapshot.
+  const knownPaymentIds = new Set(payments.map((one) => one.id));
+  const knownInvoicePayment = (id: string | null | undefined): boolean =>
+    !!id && (input.asOf === undefined || knownPaymentIds.has(id));
   const refunds = money.filter((one) => one.kind === 'REFUND');
   const paid = payments.reduce((sum, one) => sum + one.amountCents, 0);
 
@@ -334,7 +342,7 @@ export async function owedBackReading(input: {
         .filter(
           (one) =>
             one.pipelineEntryId === entries.get(agreement.id)?.id &&
-            one.paymentEntryId &&
+            knownInvoicePayment(one.paymentEntryId) &&
             BILLED_INVOICE_STATES.includes(one.state),
         )
         .reduce((sum, one) => sum + one.amountCents, 0),
@@ -352,7 +360,7 @@ export async function owedBackReading(input: {
   const liveInvoicePaid = invoices
     .filter(
       (one) =>
-        one.paymentEntryId &&
+        knownInvoicePayment(one.paymentEntryId) &&
         BILLED_INVOICE_STATES.includes(one.state) &&
         live.some((agreement) => entries.get(agreement.id)?.id === one.pipelineEntryId),
     )
@@ -440,6 +448,7 @@ export async function owedBackForProject(input: {
   projectId: string;
   opportunityId: string | null;
   currency: string;
+  asOf?: string;
 }): Promise<{ owedBack: number; inAccount: number }> {
   // Only pieces with an agreement can owe anything back.
   const ids = new Set(
@@ -450,9 +459,9 @@ export async function owedBackForProject(input: {
   let owedBack = 0;
   let inAccount = 0;
   for (const opportunityId of ids) {
-    const reading = await owedBackReading({ projectId: input.projectId, opportunityId, currency: input.currency });
+    const reading = await owedBackReading({ projectId: input.projectId, opportunityId, currency: input.currency, asOf: input.asOf });
     if (reading.owedBackCents <= 0) continue;
-    const totals = await totalsByKind({ projectId: input.projectId, opportunityId, currency: input.currency });
+    const totals = await totalsByKind({ projectId: input.projectId, opportunityId, currency: input.currency, asOf: input.asOf });
     owedBack += reading.owedBackCents;
     // Only settled money is in the account to be held back. Which payment a
     // settlement was cannot be told from the ledger — the provider's key names
