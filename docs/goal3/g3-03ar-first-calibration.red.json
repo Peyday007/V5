@@ -1,0 +1,282 @@
+{
+  "classification": "controlled diagnostic; extracted actual source bodies, stub ledger I/O, not native integration or market outcome",
+  "passed": 4,
+  "total": 17,
+  "cases": [
+    {
+      "name": "full sealed first",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "torn first",
+      "actual": [
+        [
+          100,
+          null
+        ]
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "torn tip",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "same-clock reversed ids",
+      "actual": [
+        [
+          50,
+          50
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": false
+    },
+    {
+      "name": "mixed currency",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "legacy conflicting same-clock",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "legacy cost",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "legacy missing cost",
+      "actual": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "earlier legacy migration",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "ambiguous legacy migration",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "legacy versus version root same-clock conflict",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "negative legacy cost is not revenue evidence",
+      "actual": [
+        [
+          700,
+          650
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": false
+    },
+    {
+      "name": "foreign cost not paired",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": false
+    },
+    {
+      "name": "producer first draw unaffected by later refunds",
+      "actual": [
+        [
+          100,
+          {
+            "executionDeviated": true
+          }
+        ],
+        [
+          100,
+          {
+            "executionDeviated": true
+          }
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": false
+    },
+    {
+      "name": "same-clock refund revisions not first causes",
+      "actual": [
+        [
+          50,
+          {
+            "executionDeviated": true
+          }
+        ],
+        [
+          50,
+          {
+            "executionDeviated": true
+          }
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": false
+    },
+    {
+      "name": "wrong-scope refund not a cause",
+      "actual": [
+        [
+          100,
+          {
+            "executionDeviated": true
+          }
+        ],
+        [
+          100,
+          {
+            "executionDeviated": true
+          }
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": false
+    },
+    {
+      "name": "prior wrong revision draw not duplicated",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue",
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue"
+      ],
+      "pass": false
+    }
+  ],
+  "sourceHead": "c02ffd067d7bc7b82000120813b53238f14c68c0",
+  "receiptBlob": "c9e04a08ab32171380b14d5a229a8a792ad5fa34"
+}

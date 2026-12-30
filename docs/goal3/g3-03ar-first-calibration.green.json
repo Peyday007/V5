@@ -1,0 +1,239 @@
+{
+  "classification": "controlled diagnostic; extracted actual source bodies, stub ledger I/O, not native integration or market outcome",
+  "passed": 17,
+  "total": 17,
+  "cases": [
+    {
+      "name": "full sealed first",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "torn first",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "torn tip",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "same-clock reversed ids",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "mixed currency",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy conflicting same-clock",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy cost",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "legacy missing cost",
+      "actual": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "earlier legacy migration",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "ambiguous legacy migration",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy versus version root same-clock conflict",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "negative legacy cost is not revenue evidence",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign cost not paired",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "producer first draw unaffected by later refunds",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-clock refund revisions not first causes",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "wrong-scope refund not a cause",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "prior wrong revision draw not duplicated",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue"
+      ],
+      "pass": true
+    }
+  ],
+  "sourceHead": "c02ffd067d7bc7b82000120813b53238f14c68c0",
+  "receiptBlob": "c9e04a08ab32171380b14d5a229a8a792ad5fa34"
+}

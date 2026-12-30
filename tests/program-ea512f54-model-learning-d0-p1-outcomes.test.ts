@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
@@ -33,6 +34,20 @@ const outcome = (over: Partial<CashOutcome> & Pick<CashOutcome, 'id' | 'kind' | 
   ...over,
 });
 
+// Exact controlled receipt history from G3-03ae, not a commercial market case.
+const revisedTerminalRows = (): CashOutcome[] => {
+  const receipt = JSON.parse(readFileSync(new URL('../docs/goal3/g3-03ae-learning-correction-expanded.green.json', import.meta.url), 'utf8'));
+  return receipt.timeline.at(-1).history.flatMap((h: { basis: string; request_key: string }, i: number) => {
+    const snapshot = JSON.parse(h.basis).snapshot;
+    return (['ACTUAL_COST', 'REFUNDED', 'REALIZED_CONTRIBUTION'] as const).map(kind => outcome({
+      id: `revision-${i+1}-${kind}`, kind, projectId: snapshot.projectId, opportunityId: snapshot.opportunityId,
+      currency: snapshot.currency, mechanism: snapshot.mechanism, channel: snapshot.channel,
+      createdAt: receipt.timeline[i].now, basis: h.basis, requestKey: h.request_key.replace('REALIZED_CONTRIBUTION',kind),
+      valueCents: kind === 'ACTUAL_COST' ? snapshot.costCents : kind === 'REFUNDED' ? snapshot.refundsCents : snapshot.contributionCents,
+    }));
+  });
+};
+
 const prediction = (id: string, claimId: string, madeAt: string, outcomeText: string): PredictionRow => ({
   id,
   claimId,
@@ -63,6 +78,17 @@ describe('realized deals are read from cash_outcomes rows', () => {
       ['o2', -50, null],
     ]);
     expect(deals[0]!.evidence.contribution).toBe('cash_outcomes:r1');
+  });
+
+  it('uses the first sealed revision, holds incomplete chains and ignores random row ordering', () => {
+    const rows = revisedTerminalRows();
+    const sameClock = rows.map(row => ({ ...row, createdAt: rows[0]!.createdAt,
+      id: row.id.replace(/revision-(\d)/, (_, n) => `revision-${4-Number(n)}`) }));
+    expect(realizedDealsFrom(rows).map(d => [d.contributionCents,d.revenueCents])).toEqual([[100,100]]);
+    expect(realizedDealsFrom(sameClock).map(d => [d.contributionCents,d.revenueCents])).toEqual([[100,100]]);
+    expect(realizedDealsFrom([rows[2]!])).toEqual([]);
+    expect(realizedDealsFrom(rows.filter(row => row.id !== 'revision-3-ACTUAL_COST'))).toEqual([]);
+    expect(realizedDealsFrom([...rows, { ...rows[2]!, id:'foreign-currency',currency:'EUR' }])).toEqual([]);
   });
 
   it('reads the range a cash claim states, and nothing from a claim that states none', () => {
@@ -163,6 +189,18 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     l2.predictions.splice(1, 1);
     const late = await recordCashOutcomes('p', [ended('late2', 'o9', 50, '2026-01-20T00:00:00Z')], l2.deps as never);
     expect(late[0]!.observedCauses).toContain('TIMING');
+  });
+
+  it('never attributes a later or foreign refund to the first end, or records a corrected prior draw twice', async () => {
+    const rows = revisedTerminalRows();
+    const l = ledger();
+    const foreign = { ...rows[4]!, id: 'foreign-refund', projectId:'other', currency:'EUR', createdAt:rows[0]!.createdAt };
+    const out = await recordCashOutcomes('p', [...rows, foreign], l.deps as never);
+    expect(out.map(o => o.realized)).toEqual([100]);
+    expect(out[0]!.observedCauses ?? []).not.toContain('EXECUTION_BEHAVIOR');
+    const l2 = ledger();
+    l2.outcomes.push({ predictionId:'other@v1', observedAt:'t',occurred:false,evidence:'cash_outcomes:revision-3-REALIZED_CONTRIBUTION#contribution' });
+    expect(await recordCashOutcomes('p',rows,l2.deps as never)).toEqual([]);
   });
 
   it('a version never exposed, or a deal already used, resolves nothing', async () => {

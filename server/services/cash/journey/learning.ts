@@ -109,6 +109,28 @@ function economicChain(rows: readonly CashOutcome[], currency: string): {
   return { latest, row, invalid: false };
 }
 
+/** The first sealed economic reading for historical forecast calibration, not the latest lesson.
+ * undefined means legacy-only, null means ambiguous/incomplete versioned evidence. */
+export function isVersionedEconomicOutcome(row: CashOutcome): boolean {
+  return MONEY_OUTCOME_SET.has(row.kind) && row.requestKey.includes(`:${ECONOMICS_TAG}:`);
+}
+export function firstVersionedEconomicReading(rows: readonly CashOutcome[]) {
+  const money = rows.filter(row => MONEY_OUTCOME_SET.has(row.kind));
+  if (!money.some(isVersionedEconomicOutcome)) return undefined;
+  const currencies = new Set(money.map(row => row.currency));
+  const currency = money[0]?.currency;
+  if (!currency || currencies.size !== 1 || money.some(row => !Number.isFinite(Date.parse(row.createdAt)))) return null;
+  const chain = economicChain(money, currency);
+  if (chain.invalid || !chain.latest) return null;
+  // All versioned bases and triplets have been validated by economicChain.
+  const row = money.find(one => isVersionedEconomicOutcome(one) && one.kind === 'REALIZED_CONTRIBUTION' &&
+    JSON.parse(one.basis).revision === 1);
+  if (!row) return null;
+  const cost = money.find(one => isVersionedEconomicOutcome(one) && one.kind === 'ACTUAL_COST' && one.basis === row.basis);
+  const refund = money.find(one => isVersionedEconomicOutcome(one) && one.kind === 'REFUNDED' && one.basis === row.basis);
+  return cost && refund ? { row, cost, refund } : null;
+}
+
 function firstEnding(rows: readonly CashOutcome[], opportunity: CashOpportunity, currency: string): string {
   const roots = rows.filter(row => row.kind === 'REALIZED_CONTRIBUTION' && row.currency === currency &&
     TERMINAL.has(row.requestKey.split(':').at(-1)!));

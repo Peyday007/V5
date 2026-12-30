@@ -24,6 +24,7 @@ import {
   type ModelLearningReading,
 } from './learning.ts';
 import { cashForecast, type CashForecast, type Estimate } from '../cash/forecast.ts';
+import { firstVersionedEconomicReading, isVersionedEconomicOutcome } from '../cash/journey/learning.ts';
 import { outcomesFor } from '../../repos/cashJourney.ts';
 import { getCashMode } from '../../repos/cashMode.ts';
 import type { CashOutcome } from '../../domain/cashJourney.ts';
@@ -481,7 +482,11 @@ export async function keepCashLedger(
 
 /** One ended deal's realized figures, read from its `cash_outcomes` rows. */
 export interface RealizedDeal {
+  projectId: string;
   opportunityId: string;
+  /** First terminal row and its refund receipt, if the terminal is versioned. */
+  terminalRow: CashOutcome;
+  terminalRefundId: string | null;
   currency: string;
   /** When the deal's end was measured: the REALIZED_CONTRIBUTION row's own time. */
   endedAt: string;
@@ -503,24 +508,57 @@ export interface RealizedDeal {
  * null — never the contribution standing in for it.
  */
 export function realizedDealsFrom(rows: readonly CashOutcome[]): RealizedDeal[] {
-  const deals = new Map<string, RealizedDeal>();
+  const groups = new Map<string, CashOutcome[]>();
+  const deals: RealizedDeal[] = [];
   const suffix = (row: CashOutcome) => row.requestKey.split(':').at(-1) ?? '';
-  const ordered = [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  for (const row of ordered) {
-    if (row.kind !== 'REALIZED_CONTRIBUTION' || row.valueCents === null || !row.currency || deals.has(row.opportunityId)) continue;
-    const cost = ordered.find(
-      (one) => one.kind === 'ACTUAL_COST' && one.opportunityId === row.opportunityId && suffix(one) === suffix(row) && one.valueCents !== null,
-    );
-    deals.set(row.opportunityId, {
-      opportunityId: row.opportunityId,
-      currency: row.currency,
-      endedAt: row.createdAt,
-      contributionCents: row.valueCents,
-      revenueCents: cost ? row.valueCents + cost.valueCents! : null,
-      evidence: { contribution: `cash_outcomes:${row.id}`, revenue: cost ? `cash_outcomes:${row.id}+${cost.id}` : null },
+  for (const row of rows) {
+    if (!['REALIZED_CONTRIBUTION', 'ACTUAL_COST', 'REFUNDED'].includes(row.kind)) continue;
+    const key = JSON.stringify([row.projectId, row.opportunityId]);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    const root = firstVersionedEconomicReading(group);
+    if (root === null) continue;
+    const legacy = group.filter(row => !isVersionedEconomicOutcome(row));
+    const ends = legacy.filter(row => row.kind === 'REALIZED_CONTRIBUTION');
+    if (ends.some(row => !Number.isFinite(Date.parse(row.createdAt)) || !Number.isSafeInteger(row.valueCents) || !row.currency)) continue;
+    ends.sort((a,b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+    const first = ends[0];
+    let row: CashOutcome;
+    let cost: CashOutcome | undefined;
+    let refundId: string | null = null;
+    // Preserve an earlier legacy end through migration. A reconstruction cannot
+    // resolve historical same-clock competition or create a second draw.
+    if (first && (!root || Date.parse(first.createdAt) <= Date.parse(root.row.createdAt))) {
+      const ties = ends.filter(one => Date.parse(one.createdAt) === Date.parse(first.createdAt));
+      if (new Set(ties.map(one => JSON.stringify([one.valueCents, one.currency, one.mechanism, one.channel, suffix(one)]))).size !== 1 ||
+          new Set(group.map(one => one.currency)).size !== 1) continue;
+      if (root && Date.parse(first.createdAt) === Date.parse(root.row.createdAt) &&
+          (first.valueCents !== root.row.valueCents || first.mechanism !== root.row.mechanism || first.channel !== root.row.channel)) continue;
+      row = first;
+      const costs = legacy.filter(one => one.kind === 'ACTUAL_COST' && one.currency === row.currency &&
+        suffix(one) === suffix(row) && Date.parse(one.createdAt) <= Date.parse(row.createdAt));
+      if (costs.length && costs.every(one => Number.isSafeInteger(one.valueCents) && (one.valueCents ?? -1) >= 0 && one.valueCents === costs[0]!.valueCents)) {
+        cost = [...costs].sort((a,b) => a.id.localeCompare(b.id))[0];
+      }
+    } else if (root) {
+      row = root.row;
+      cost = root.cost;
+      refundId = root.refund.id;
+    } else continue;
+    if (row.valueCents === null || !row.currency) continue;
+    const revenue = cost?.valueCents == null ? null : row.valueCents + cost.valueCents;
+    const revenueCents = revenue !== null && Number.isSafeInteger(revenue) ? revenue : null;
+    deals.push({
+      projectId: row.projectId, opportunityId: row.opportunityId, currency: row.currency,
+      terminalRow: row, terminalRefundId: refundId,
+      endedAt: row.createdAt, contributionCents: row.valueCents, revenueCents,
+      evidence: { contribution: `cash_outcomes:${row.id}`, revenue: cost && revenueCents !== null ? `cash_outcomes:${row.id}+${cost.id}` : null },
     });
   }
-  return [...deals.values()].sort((a, b) => a.endedAt.localeCompare(b.endedAt) || a.opportunityId.localeCompare(b.opportunityId));
+  return deals.sort((a, b) => a.endedAt.localeCompare(b.endedAt) || a.opportunityId.localeCompare(b.opportunityId));
 }
 
 /** Which signal a closed failure reason measures. A reason not listed (or free text) names no cause. */
@@ -557,8 +595,13 @@ export const REASON_SIGNAL: Readonly<Partial<Record<OutcomeReason, Exclude<keyof
  * (`mechanism: null` says nobody classified the deal, not that a step was
  * missing): prose and blanks are not measurements.
  */
-export function dealSignals(opportunityId: string, measured: readonly CashOutcome[]): OutcomeSignals {
-  const rows = measured.filter((row) => row.opportunityId === opportunityId);
+export function dealSignals(opportunityId: string, measured: readonly CashOutcome[], deal?: RealizedDeal): OutcomeSignals {
+  const rows = measured.filter(row => row.opportunityId === opportunityId && (!deal ||
+    (row.projectId === deal.projectId && (row.currency === deal.currency || (row.kind === 'FAILURE_REASON' && row.currency === null)) &&
+      (row.id === deal.terminalRefundId || Date.parse(row.createdAt) <= Date.parse(deal.endedAt)) &&
+      (!isVersionedEconomicOutcome(row) || row.id === deal.terminalRefundId) &&
+      (row.kind !== 'REFUNDED' || deal.terminalRefundId === row.id ||
+        (!deal.terminalRefundId && row.requestKey.split(':').at(-1) === deal.terminalRow.requestKey.split(':').at(-1))))));
   const signals: OutcomeSignals = {};
   for (const row of rows) {
     if (row.kind === 'FAILURE_REASON') {
@@ -611,13 +654,18 @@ export async function recordCashOutcomes(
   const exposedAt = new Map(ledger.exposures.map((e) => [e.predictionId, e.exposedAt]));
   const written: OutcomeRow[] = [];
   const held = async () => ({ predictions: ledger.predictions, exposures: ledger.exposures, outcomes: [...ledger.outcomes, ...written] });
-  for (const deal of realizedDealsFrom(measured)) {
+  const scoped = measured.filter(row => row.projectId === projectId);
+  for (const deal of realizedDealsFrom(scoped)) {
+    const terminalIds = new Set(scoped.filter(row => row.opportunityId === deal.opportunityId && row.kind === 'REALIZED_CONTRIBUTION').map(row => row.id));
     for (const figure of ['revenue', 'contribution'] as const) {
       const realized = figure === 'revenue' ? deal.revenueCents : deal.contributionCents;
       const evidence = figure === 'revenue' ? deal.evidence.revenue : deal.evidence.contribution;
       if (realized === null || evidence === null) continue;
       const tag = `${evidence}#${figure}`;
-      if (used.has(tag)) continue;
+      // A prior draw from any revision of this same opening is immutable; do not
+      // create another draw when an older writer chose a different receipt.
+      if (used.has(tag) || [...used].some(old => old.endsWith(`#${figure}`) &&
+        old.startsWith('cash_outcomes:') && terminalIds.has(old.slice('cash_outcomes:'.length).split(/[+#]/)[0]!))) continue;
       const version = versionAt(ledger.predictions, `cash:${projectId}:${deal.currency}:${figure}`, deal.endedAt);
       if (!version) continue;
       const exposed = exposedAt.get(version.id);
@@ -626,7 +674,7 @@ export async function recordCashOutcomes(
       if (!range) continue;
       const horizonEnd = version.horizonDays === null ? null : Date.parse(version.madeAt) + version.horizonDays * 86_400_000;
       const lateByDays = horizonEnd === null || !Number.isFinite(horizonEnd) ? 0 : Math.floor((Date.parse(deal.endedAt) - horizonEnd) / 86_400_000);
-      const signals: OutcomeSignals = { ...dealSignals(deal.opportunityId, measured), ...(lateByDays > 0 ? { lateByDays } : {}) };
+      const signals: OutcomeSignals = { ...dealSignals(deal.opportunityId, scoped, deal), ...(lateByDays > 0 ? { lateByDays } : {}) };
       const row = await recordOutcome(version.id, realized >= range.low && realized <= range.high, signals, {
         ...deps,
         projectId,
