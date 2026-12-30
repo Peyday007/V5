@@ -1,0 +1,42 @@
+{
+  "source03an": "bbb33dce0c050c6c073d3efc394c6c491d15ca6e",
+  "source03ao": "6ab2e81007077775830a9b75df3855bae3a99b70",
+  "source03aoBlob": "b62bc271a847cb4911736c5db7a7e779e7639d32",
+  "independent": {
+    "probe": {
+      "passed": 11,
+      "total": 11,
+      "cases": [
+        "unchanged",
+        "legacy held",
+        "correction to relapse before detection",
+        "new detection without trace",
+        "fresh relapse valid",
+        "same-version kind/detail contradiction",
+        "duplicate exact",
+        "second distinct eligible valid case",
+        "foreign sole trace",
+        "material money drift"
+      ],
+      "note": "reviewer counts 11 (kind/detail separate)"
+    },
+    "recovery": {
+      "before": 3,
+      "after": 5,
+      "total": 5,
+      "cases": [
+        "mixed kind",
+        "crossed detail",
+        "duplicate exact",
+        "newer coherent",
+        "different fingerprint conflict"
+      ]
+    }
+  },
+  "limitations": [
+    "controlled exact source slices",
+    "controlled preparation authority detection database and equality digest",
+    "no native DB or semantic CI, no actual outcome"
+  ],
+  "reviewerRole": "disjoint read-only worker; exact detached source fetched for 03an; single rendered 03ao origin change checked"
+}
