@@ -53,7 +53,7 @@ import type { Workstream } from '../../domain/register.ts';
 import type { TargetReading } from '../goals/target.ts';
 import { inferCashQuantity, loadCashKnowledge, type CashKnowledge, type CashQuantity, type InferenceTarget } from '../quant/knowledge.ts';
 import { inputSample, toScenarioInput, toScenarioInputScaled, type InputSample } from '../quant/export.ts';
-import { CONTACTS_PER_DAY_BOUNDS, evaluateGoalPortfolio, heldEvaluation, measuredRateInput, type GoalPortfolio, type PlannedOpening, type RestructureEvidence, type UnpricedPopulation } from '../goals/portfolio.ts';
+import { CONTACTS_PER_DAY_BOUNDS, evaluateGoalPortfolio, heldEvaluation, measuredRateInput, type GoalPortfolio, type PlannedOpening, type UnpricedPopulation } from '../goals/portfolio.ts';
 import { SPREAD_FLOOR } from '../quant/pool.ts';
 import type { Estimate, EvidenceTier } from '../../domain/quant.ts';
 import type { VariableSpec } from '../../domain/scenario.ts';
@@ -3513,7 +3513,9 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
      * unanswered mechanism carries nothing, so it restructures nothing.
      */
     const { restructureEvidenceOf } = await import('../goals/portfolioNeeds.ts');
-    const answered = await restructureEvidenceOf(target.projectId, goal.id).catch(() => new Map<string, RestructureEvidence[]>());
+    // An unavailable projection is not an empty answer set. Let the existing
+    // plan reader degrade/retry rather than publish and consume a false hold.
+    const answered = await restructureEvidenceOf(target.projectId, goal.id);
     const withAnswers = (one: PlannedOpening): PlannedOpening => {
       const evidence = answered.get(one.opportunity.id);
       return evidence?.length ? { ...one, restructureEvidence: evidence } : one;

@@ -7041,7 +7041,7 @@ const lastFailedAt = new Map<string, number>();
  * plus the existing scoped admitted restructuring answer read.
  */
 export async function planInputsFingerprint(projectId: string, goalId: string): Promise<string> {
-  const row = await getDb().get<{ o: number | string; ou: string | null; oc: string | null; v: number | string; vu: string | null; m: number | string; g: string | null; f: number | string; fc: string | null; k: number | string; ku: string | null }>(
+  const row = await getDb().get<{ o: number | string; ou: string | null; oc: string | null; v: number | string; vu: string | null; m: number | string; g: string | null; f: number | string; fc: string | null; k: number | string; ku: string | null; corrections: number | string }>(
     `SELECT (SELECT COUNT(*) FROM cash_opportunities WHERE project_id = ?) AS o,
             (SELECT MAX(updated_at) FROM cash_opportunities WHERE project_id = ?) AS ou,
             (SELECT MAX(created_at) FROM cash_opportunities WHERE project_id = ?) AS oc,
@@ -7052,8 +7052,9 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
             (SELECT COUNT(*) FROM construction_facts WHERE source_claim_id IS NOT NULL AND (project_id = ? OR workstream_id = ?)) AS f,
             (SELECT MAX(created_at) FROM construction_facts WHERE source_claim_id IS NOT NULL AND (project_id = ? OR workstream_id = ?)) AS fc,
             (SELECT COUNT(*) FROM cash_card_facts WHERE project_id = ?) AS k,
-            (SELECT MAX(updated_at) FROM cash_card_facts WHERE project_id = ?) AS ku`,
-    [projectId, projectId, projectId, projectId, projectId, projectId, goalId, projectId, goalId, projectId, goalId, projectId, projectId],
+            (SELECT MAX(updated_at) FROM cash_card_facts WHERE project_id = ?) AS ku,
+            (SELECT COUNT(*) FROM workstream_events WHERE workstream_id = ? AND kind = 'FORECAST_CORRECTION') AS corrections`,
+    [projectId, projectId, projectId, projectId, projectId, projectId, goalId, projectId, goalId, projectId, goalId, projectId, projectId, goalId],
   );
   // Accepted scoped restructuring claims can move the portfolio without
   // changing any opening, card, construction fact or money row. Reuse the
@@ -7062,7 +7063,7 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
   const funding = [...new Set([...restructuring].flatMap(([openingId, answers]) =>
     answers.map(a => canonicalJson([openingId, a.mechanism, a.claimId, a.sourceUrl, a.basis, a.share ?? null, a.termDays ?? null]))))].sort();
   const fundingKey = sha256(canonicalJson(funding));
-  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, row?.k, row?.ku, fundingKey].map((one) => String(one ?? '')).join('|');
+  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, row?.k, row?.ku, fundingKey, row?.corrections].map((one) => String(one ?? '')).join('|');
 }
 
 /**
@@ -7070,7 +7071,7 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
  * project's opening count and the newest opening's `created_at` (positions 0
  * and 2), and the count and newest `created_at` of construction facts filed
  * from research claims (positions 7 and 8), and the admitted scoped funding
- * set (position 11). The pass cannot consume an arrival, correction or
+ * set (position 11), and the goal's append-only forecast correction event count (position 12). The pass cannot consume an arrival, correction or
  * withdrawal that comes while the reading is running.
  *
  * Before 2026-11-17 the fingerprint saw only openings, value layers, money and
@@ -7080,8 +7081,8 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
  * NOT_SUPPORTED, was never read at all): production's runpod-report on
  * 04b754ce traced 5 accepted goal claims with "no plan evaluation since".
  */
-// The admitted restructuring set (11) can arrive, change or be withdrawn during a read.
-const ARRIVAL_PARTS = new Set([0, 2, 7, 8, 11]);
+// Admitted restructuring (11) and durable correction notes (12) can arrive during a read.
+const ARRIVAL_PARTS = new Set([0, 2, 7, 8, 11, 12]);
 
 /**
  * The inputs a reading was actually taken over. Pure.

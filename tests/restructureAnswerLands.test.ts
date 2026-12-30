@@ -240,3 +240,28 @@ describe('accepted funding changes wake the existing held-plan reader', () => {
     expect((await nextRead()).d.capitalAtStart).toBe(1_700);
   });
 });
+
+describe('durably recorded forecast correction wakes a held reader independently of callback', () => {
+  it('scopes the arrival to the corrected goal and preserves it during a read', async () => {
+    const { createWorkstream, recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const { planInputsFingerprint, inputsTakenOver, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
+    const make = (title: string) => createWorkstream({ projectId, title, intent: 'Controlled correction replay', purpose: 'REVENUE_DIRECT', createdByUserId: ownerId });
+    const goal = await make('Correction target');
+    const other = await make('Other goal');
+    const f = () => planInputsFingerprint(projectId, goal.id);
+    const before = await f();
+    const note = (workstreamId: string, kind: string) => recordWorkstreamEvent({ workstreamId, kind, summary: 'Controlled forecast correction', detail: { key: 'fixture-correction', recompute: true }, actorRef: 'BRAIN' });
+    await note(other.id, 'FORECAST_CORRECTION');
+    await note(goal.id, 'CONTROLLED_UNRELATED');
+    expect(await f()).toBe(before);
+    // The durable note is inserted; the volatile replan notification is deliberately absent.
+    await note(goal.id, 'FORECAST_CORRECTION');
+    const after = await f();
+    const when = { since: 1, now: PLAN_EVIDENCE_FLOOR_MS + 1, lastInputs: before };
+    expect(after).not.toBe(before);
+    expect(planDue({ ...when, inputs: after })).toBe('EVIDENCE');
+    expect(inputsTakenOver(before, after)).toBe(before);
+    expect(planDue({ ...when, inputs: after, lastInputs: after })).toBeNull();
+    expect(await f()).toBe(after);
+  });
+});
