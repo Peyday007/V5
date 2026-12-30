@@ -457,13 +457,22 @@ export async function owedBackUnclaimedCents(input: {
   projectId: string;
   opportunityId: string;
   currency: string;
+  asOf?: string;
 }): Promise<number> {
-  const reading = await owedBackReading(input);
+  const { reading, receiptPending } = await owedBackWithReceipts({
+    ...input, asOf: input.asOf ?? new Date().toISOString(),
+  });
+  // Fresh owed-back authorization cannot use ambiguous invoice attribution or
+  // release room by omitting an existing future/disputed refund receipt.
+  // This is an authorization hold, not a finding that no money is owed.
+  if (receiptPending) return 0;
   // Every refund still pending or unknown, on any obligation: one on a live
   // agreement may be repaying a duplicate payment, and counting it costs at
   // most a refusal until it resolves — never a second refund of one sum.
   const pending = await unresolvedRefundCents({ projectId: input.projectId, opportunityId: input.opportunityId });
-  return Math.max(0, reading.owedBackCents - pending);
+  const room = reading.owedBackCents - pending;
+  if (!Number.isSafeInteger(pending) || pending < 0 || !Number.isSafeInteger(room)) return 0;
+  return Math.max(0, room);
 }
 
 /**

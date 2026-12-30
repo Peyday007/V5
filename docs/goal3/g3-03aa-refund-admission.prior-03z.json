@@ -1,0 +1,74 @@
+{
+  "kind": "controlled_native_sqlite_deal_position_clock",
+  "sources": {
+    "ledger": "433f23b3f1099db54fe981851910e2e5e7fd930c",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+    "position": "868b7a679fa39be83f9639017c2c5823d4f274ce",
+    "view": "e03e4ac25e930ec8abd66eaf42f79d1de744c748"
+  },
+  "passed": 15,
+  "total": 15,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "future-occurring paid and settled receipt cannot advance native collectable",
+      "pass": true
+    },
+    {
+      "name": "late-known payment/settlement cannot mark prior sale complete",
+      "pass": true
+    },
+    {
+      "name": "future settlement is not available, existing current payment still credited",
+      "pass": true
+    },
+    {
+      "name": "future refund does not rewrite current booked and received cash but holds new billing/closure",
+      "pass": true
+    },
+    {
+      "name": "future supplier release and late cost change contribution only upon admission",
+      "pass": true
+    },
+    {
+      "name": "future named invoice receipt cannot make known provider payment an excess duplicate",
+      "pass": true
+    },
+    {
+      "name": "unadmitted receipt holds fresh invoice rather than permitting a possible double bill",
+      "pass": true
+    },
+    {
+      "name": "unattributed display includes only admitted exact money rows; reconciliation query unchanged",
+      "pass": true
+    },
+    {
+      "name": "ordinary known current paid settled and accepted sale still collectible",
+      "pass": true
+    },
+    {
+      "name": "existing unknown external payment retains admission hold",
+      "pass": true
+    },
+    {
+      "name": "known malformed occurrence fails closed before using unknown payment",
+      "pass": true
+    },
+    {
+      "name": "unrelated opening future receipt does not prevent real exact scope completion",
+      "pass": true
+    },
+    {
+      "name": "existing paid marker without a scoped payment receipt holds collection and invoice guidance",
+      "pass": true
+    },
+    {
+      "name": "unadmitted money suppresses drafted invoice recommendation without concealing existing obligation",
+      "pass": true
+    },
+    {
+      "name": "previously settled known cash does not authorize terminal closure during a second unknown external payment",
+      "pass": true
+    }
+  ]
+}

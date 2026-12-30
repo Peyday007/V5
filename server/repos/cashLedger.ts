@@ -630,6 +630,28 @@ export async function paidOpportunityIds(projectId: string): Promise<Set<string>
   return new Set(rows.map((one) => one.opportunity_id));
 }
 
+/**
+ * Fresh refund admission, not realized cash: only currently admitted payments
+ * can fund a new refund, but every existing refund row conservatively reserves
+ * its amount, including a disputed/future-dated receipt. Excluding such a row
+ * from economic totals must never create permission to refund the same money.
+ * Call under the existing cash lock for fresh decisions.
+ */
+export async function refundAdmissionTotals(input: {
+  projectId: string;
+  opportunityId: string;
+  currency: string;
+  asOf: string;
+}): Promise<Partial<Record<CashMoneyKind, number>>> {
+  const { asOf, ...scope } = input;
+  const admitted = await totalsByKind({ ...scope, asOf });
+  const recorded = await totalsByKind(scope);
+  return {
+    CUSTOMER_PAYMENT: addKnownMoneyCents(0, admitted.CUSTOMER_PAYMENT ?? 0),
+    REFUND: addKnownMoneyCents(0, recorded.REFUND ?? 0),
+  };
+}
+
 /** Every entry of these kinds on one piece in one currency, unlimited, oldest first. */
 export async function entriesOfKinds(input: {
   projectId: string;

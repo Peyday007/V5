@@ -59,7 +59,7 @@ import {
 import { agreementsFor, agreementsInProject, getAgreement, getObservation } from '../../../repos/cashJourney.ts';
 import { getDb } from '../../../db/database.ts';
 import { getCashMode, recordCashEvent } from '../../../repos/cashMode.ts';
-import { listMoneyEntries, totalsByKind } from '../../../repos/cashLedger.ts';
+import { listMoneyEntries, refundAdmissionTotals } from '../../../repos/cashLedger.ts';
 import { serializeCash } from '../../../repos/cashLock.ts';
 import { getOpportunity, listNeeds, needForKey, openNeedForKey, transitionOpportunity } from '../../../repos/cashPortfolio.ts';
 import { getCampaignByChangeRequest, getChangeRequest } from '../../../repos/factory.ts';
@@ -872,17 +872,23 @@ export async function recordCost(input: {
  * though it had not is how a buyer is paid twice. The ledger's own REFUND
  * check (`recordMoneyEvent`) asks the same question with the same helper.
  */
-export async function refundableCents(projectId: string, opportunityId: string, currency: string): Promise<{
+export async function refundableCents(
+  projectId: string, opportunityId: string, currency: string, asOf = new Date().toISOString(),
+): Promise<{
   paid: number;
   refunded: number;
   unresolved: number;
   refundable: number;
 }> {
-  const totals = await totalsByKind({ projectId, opportunityId, currency });
+  const totals = await refundAdmissionTotals({ projectId, opportunityId, currency, asOf });
   const paid = Number(totals.CUSTOMER_PAYMENT ?? 0);
   const refunded = Number(totals.REFUND ?? 0);
   const unresolved = await unresolvedRefundCents({ projectId, opportunityId });
-  return { paid, refunded, unresolved, refundable: paid - refunded - unresolved };
+  const refundable = paid - refunded - unresolved;
+  if (!Number.isSafeInteger(unresolved) || unresolved < 0 || !Number.isSafeInteger(refundable)) {
+    throw new Error('Refund reservation amounts are unresolved; reconcile the ledger before a new authorization.');
+  }
+  return { paid, refunded, unresolved, refundable };
 }
 
 /**
@@ -926,6 +932,7 @@ export async function authorizeRefund(input: {
       const failedBefore = refunds.filter((one) => one.state === 'FAILED' && one.amountCents === amount && one.reason === reason).length;
       const refundKey = failedBefore === 0 ? digest('refund', amount, reason) : digest('refund', amount, reason, failedBefore);
       if (refunds.some((one) => one.refundKey === refundKey)) return { refundKey, created: false };
+      const asOf = new Date().toISOString();
       // On a released agreement, what may be refunded is the money still owed
       // back that no other refund has claimed — the bound the money route
       // checks too, so the same money is never paid back by both.
@@ -936,21 +943,22 @@ export async function authorizeRefund(input: {
           projectId: input.projectId,
           opportunityId: agreement.opportunityId,
           currency: mode.currency,
+          asOf,
         });
         if (amount > owedBack) {
           return {
             refused:
-              `${owedBack} cents is owed back on this piece and not already being refunded, so a ` +
-              'larger refund on a released agreement repays money that is not owed back.',
+              `Only ${owedBack} cents of fresh refund room is established on this released agreement. ` +
+              'Reconcile unresolved receipts or existing refund claims before another authorization.',
           };
         }
       }
-      const room = await refundableCents(input.projectId, agreement.opportunityId, mode.currency);
+      const room = await refundableCents(input.projectId, agreement.opportunityId, mode.currency, asOf);
       if (amount > room.refundable) {
         return {
           refused:
-            `${Math.max(0, room.refundable)} cents are refundable: ${room.paid} paid, ${room.refunded} already ` +
-            `refunded and ${room.unresolved} in refunds not yet resolved. A refund larger than what was paid ` +
+            `${Math.max(0, room.refundable)} cents are refundable: ${room.paid} admitted paid, ${room.refunded} already ` +
+            `recorded for refund and ${room.unresolved} in refunds not yet resolved. A refund larger than what was paid ` +
             'is a payment, not a refund.',
         };
       }
@@ -1562,7 +1570,7 @@ export async function advanceFulfillment(projectId: string): Promise<Fulfillment
           key: `fulfillment:refund-decision:${fulfillment.id}`,
           blockedAction: `Close out the failed obligation on "${opportunity.title}"`,
           whyItMatters:
-            `The buyer paid ${room.paid - room.refunded} cents on this deal and this obligation failed ` +
+            `Admitted payments exceed recorded refunds by ${room.paid - room.refunded} cents on this deal, and this obligation failed ` +
             `(${reading.failure.reason}). Until somebody decides what is owed back, the contribution reads ` +
             'as revenue it may not be.',
           recommendedPath: 'Authorize a refund for what is owed, or withdraw this need saying why the payment is kept.',

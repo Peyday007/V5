@@ -1,0 +1,69 @@
+{
+  "kind": "controlled_native_sqlite_refund_admission",
+  "sources": {
+    "ledger": "b795b48152a88cf0a3a28aa9bd6a8688260436ad",
+    "position": "89a5d0682a3d0ef010be645611ebf6a5a0a24c01",
+    "fulfillment": "549ed4349ce76c0f0348ac212b060ceb929f4e3c",
+    "opportunities": "679085d848c66efa0eeb17e7918bea928fbb0154",
+    "fulfillmentRepo": "9dedd549230443e894baa569b801f89ada33d438"
+  },
+  "passed": 6,
+  "total": 12,
+  "failed": 6,
+  "cases": [
+    {
+      "name": "future-only payment cannot authorize a fresh refund",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 0\n"
+    },
+    {
+      "name": "late-recorded payment cannot enable fresh refund early",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "existing future-dated refund claim and unknown operation still consume room",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   paid: 200,\n+   refundable: 110,\n-   paid: 100,\n-   refundable: 10,\n    refunded: 70,\n    unresolved: 20\n  }\n"
+    },
+    {
+      "name": "released agreement future payment cannot create owed-back authorization",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n100 !== 0\n"
+    },
+    {
+      "name": "released known payment reserved by future posted refund cannot be authorized twice",
+      "pass": true
+    },
+    {
+      "name": "ordinary known payment less confirmed and pending refund permits only remaining amount",
+      "pass": true
+    },
+    {
+      "name": "idempotent previously confirmed authorization remains replay, even with excluded payment",
+      "pass": true
+    },
+    {
+      "name": "fresh manual refund with future payment fails closed; confirmed provider reconciliation remains recordable",
+      "pass": true
+    },
+    {
+      "name": "fresh manual refund cannot use future-only payment or future extra balance",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "fresh manual owed-back cap refuses future named cash",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "existing ledger idempotency key is not re-authorized by fresh cap",
+      "pass": true
+    },
+    {
+      "name": "wrong opening excluded rather than financing refund",
+      "pass": true
+    }
+  ]
+}

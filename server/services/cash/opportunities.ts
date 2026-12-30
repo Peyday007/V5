@@ -54,7 +54,7 @@ import { countActions, recordAction } from '../../repos/cashActions.ts';
 import { cardFact, cardFactsFor, mayReplace, recordCardFact } from '../../repos/cashCardFacts.ts';
 import { getDb } from '../../db/database.ts';
 import { serializeCash } from '../../repos/cashLock.ts';
-import { getMoneyEntry, moneyEntryByKey, recordMoney, totalsByKind, unattributedPersonPayments } from '../../repos/cashLedger.ts';
+import { getMoneyEntry, moneyEntryByKey, recordMoney, refundAdmissionTotals, totalsByKind, unattributedPersonPayments } from '../../repos/cashLedger.ts';
 import { agreementsFor, getAgreement } from '../../repos/cashJourney.ts';
 import { fulfillmentsForOpportunity, unresolvedRefundCents } from '../../repos/cashFulfillment.ts';
 import { getInvoice, listInvoices, moveInvoice } from '../../repos/cashInvoices.ts';
@@ -1683,11 +1683,13 @@ export async function recordMoneyEvent(input: {
   }
 
   const written = await serializeCash(input.projectId, input.currency, async () => {
+    const asOf = new Date().toISOString();
     if (refundOnlyOwedBack && input.opportunityId && !(await moneyEntryByKey(input.projectId, input.idempotencyKey))) {
       const owedBack = await owedBackUnclaimedCents({
         projectId: input.projectId,
         opportunityId: input.opportunityId,
         currency: input.currency,
+        asOf,
       });
       if (input.amountCents > owedBack) {
         return {
@@ -1698,8 +1700,8 @@ export async function recordMoneyEvent(input: {
             owedBack > 0
               ? `Only ${owedBack} cents is owed back on this piece outside any obligation, so a refund of ` +
                 `${input.amountCents} is recorded on the obligation it pays back instead.`
-              : 'A refund on an agreed deal is authorized on the obligation it pays back, which bounds it ' +
-                'against every refund still pending or unknown and sends it once. Record it there.',
+              : 'No fresh owed-back refund room is established outside the obligation. Reconcile unresolved ' +
+                'receipts or authorize the refund on the obligation, which bounds pending and unknown refunds.',
         };
       }
     }
@@ -1727,16 +1729,23 @@ export async function recordMoneyEvent(input: {
                 : null,
             })
           : 0;
-      const totals = await totalsByKind({
-        projectId: input.projectId,
-        opportunityId: input.opportunityId,
-        currency: input.currency,
-      });
+      const scope = { projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency };
+      // A fresh manual refund requires admitted payments, but already recorded
+      // refund claims still reserve their amount. A provider-confirmed refund
+      // is reconciliation of an already authorized effect, not fresh authority;
+      // preserve the existing confirmation/replay ledger path.
+      const totals = input.kind === 'REFUND' && !input.confirmsRefund
+        ? await refundAdmissionTotals({ ...scope, asOf })
+        : await totalsByKind(scope);
       const paid = Number(totals.CUSTOMER_PAYMENT ?? 0);
       const room =
         input.kind === 'SETTLEMENT'
           ? paid - Number(totals.REFUND ?? 0) - Number(totals.SETTLEMENT ?? 0)
           : paid - Number(totals.REFUND ?? 0) - unresolved;
+      if (input.kind === 'REFUND' && !input.confirmsRefund &&
+          (!Number.isSafeInteger(room) || !Number.isSafeInteger(unresolved) || unresolved < 0)) {
+        return { ok: false as const, entry: null, replayed: false, reason: 'Money/refund reservations are unresolved; reconcile the ledger before a fresh entry.' };
+      }
       if (input.amountCents > room) {
         return {
           ok: false as const,
