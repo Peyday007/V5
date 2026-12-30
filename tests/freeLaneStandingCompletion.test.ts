@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ask, chargedFailureDetail, classifyItemFailure, refundedReleasesSoFar, refundsFailure } from '../server/services/freeLane/worker.ts';
+import { ask, citedExcerpt, renderNumberedSources, standingExtractionSchema, chargedFailureDetail, classifyItemFailure, refundedReleasesSoFar, refundsFailure } from '../server/services/freeLane/worker.ts';
 import { httpCompleter, type Completer, type CompletionMetadata, type LaneConfig } from '../server/services/cheap/lane.ts';
 
 import { standingCompletionSummary } from '../scripts/standing-completion-summary.ts';
@@ -173,5 +173,69 @@ describe('standing completion facts (controlled transport; no provider)', () => 
     };
     expect(await ask(transport, config, model, 'controlled', undefined, { onStandingAttempt: () => { throw new Error('not used'); } })).toEqual({ ok: true });
     expect(await ask(async () => '{"ok":true}', config, model, 'controlled', undefined, { standingResearchPhase: phase, onStandingAttempt: () => { throw new Error('telemetry'); } })).toEqual({ ok: true });
+  });
+});
+
+describe('standing commercial evidence', () => {
+  it('replaces only fields built by the worker and leaves the submission schema intact', () => {
+    const properties = {
+      source_url: {}, evidence_locator: {}, evidence_excerpt: {}, retrieval_state: {},
+      claim: { type: 'string' }, evidence_lane: { enum: ['demand'] }, source_date: { type: 'string' },
+    };
+    const items = { type: 'object', properties, required: ['claim', 'source_url', 'evidence_lane'] };
+    const original = { type: 'array', items };
+    const copy = structuredClone(original);
+    const compact = standingExtractionSchema(original);
+    expect(compact).toEqual({ type: 'array', items: {
+      type: 'object', required: ['claim', 'evidence_lane', 'source', 'sentences'],
+      properties: {
+        claim: properties.claim, evidence_lane: properties.evidence_lane, source_date: properties.source_date,
+        source: expect.objectContaining({ type: 'integer', minimum: 1 }),
+        sentences: expect.objectContaining({ type: 'array', minItems: 1 }),
+      },
+    } });
+    expect(original).toEqual(copy);
+    const changed = { ...original, items: { ...items, properties: { ...properties, source: {} } } };
+    expect(standingExtractionSchema(changed)).toBe(changed);
+  });
+
+  it('deduplicates only identical full text on the same origin and preserves the cited URL', () => {
+    const text = 'A sentence on the page. '.repeat(20);
+    const pages = [
+      { url: 'https://example.org/a', text }, { url: 'https://example.org/b', text },
+      { url: 'https://other.example.org/b', text }, { url: 'https://example.org/c', text: text + ' changed' },
+    ];
+    const numbered = pages.map(({ url }) => ({ url, sentences: [text.trim()] }));
+    const display = renderNumberedSources(pages, numbered);
+    expect(display.match(/identical inspected text/g)).toHaveLength(1);
+    expect(display).toContain('source=2');
+    expect(display).toContain('[S3.1] ' + text.trim());
+    expect(display).toContain('[S4.1] ' + text.trim());
+    expect(citedExcerpt({ source: 2, sentences: [1] }, numbered)).toMatchObject({ url: pages[1]!.url, excerpt: text.trim() });
+    expect(citedExcerpt({ source: 2, sentences: [2] }, numbered)).toBeNull();
+  });
+
+  it('returns a confirmed verifier rate limit for cooldown but preserves transient recovery', async () => {
+    const limited = vi.fn<Completer>().mockRejectedValue(new Error('cheap lane HTTP 429'));
+    const fail = vi.fn();
+    const options = { standingVerification: true };
+    expect(await ask(limited, config, model, 'verify', fail, options)).toBeNull();
+    expect(limited).toHaveBeenCalledTimes(1);
+    expect(fail).toHaveBeenCalledWith(expect.stringContaining('provider availability'));
+    const transient = vi.fn<Completer>().mockRejectedValueOnce(new Error('cheap lane HTTP 503')).mockResolvedValueOnce('{"ok":true}');
+    expect(await ask(transient, config, model, 'verify', undefined, options)).toEqual({ ok: true });
+    expect(transient).toHaveBeenCalledTimes(2);
+    const ordinary = vi.fn<Completer>().mockRejectedValueOnce(new Error('cheap lane HTTP 429')).mockResolvedValueOnce('{"ok":true}');
+    expect(await ask(ordinary, config, model, 'verify')).toEqual({ ok: true });
+  });
+
+  it('retains the entire request on a blank verifier retry and never invents a verdict', async () => {
+    const call = vi.fn<Completer>().mockResolvedValue('');
+    const prompt = 'Check claim A and claim B with their sources and required scope.';
+    expect(await ask(call, config, model, prompt, undefined, { standingVerification: true })).toBeNull();
+    expect(call).toHaveBeenCalledTimes(2);
+    const retry = call.mock.calls[1]![3];
+    expect(retry.startsWith(prompt)).toBe(true);
+    expect(retry).toContain('Include every requested claim_id');
   });
 });

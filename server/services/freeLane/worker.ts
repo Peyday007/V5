@@ -946,6 +946,37 @@ export function schemaForModel(toolName: string, pick?: string): unknown {
   return { type: 'object', properties: props, required: (schema.required ?? []).filter((r) => r in props) };
 }
 
+/**
+ * Standing extraction identifies a source and its sentences. The worker, not
+ * the model, then constructs the exact URL, quote, locator and RETRIEVED state.
+ * Do not ask a thinking model to repeat that output work as part of the claim
+ * schema; leave every other field, including semantic axes and source dates,
+ * unchanged. The original tool schema remains authoritative for submission.
+ * An unexpected schema shape keeps the original prompt contract.
+ */
+export function standingExtractionSchema(schema: unknown): unknown {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return schema;
+  const array = schema as Record<string, unknown>;
+  const items = array['items'];
+  if (array['type'] !== 'array' || !items || typeof items !== 'object' || Array.isArray(items)) return schema;
+  const item = items as Record<string, unknown>;
+  const props = item['properties'];
+  if (item['type'] !== 'object' || !props || typeof props !== 'object' || Array.isArray(props)) return schema;
+  const properties = props as Record<string, unknown>;
+  const generated = ['source_url', 'evidence_excerpt', 'evidence_locator', 'retrieval_state'];
+  // Restrict this projection to the expected schema. If source/sentences have
+  // gained official schema semantics, retain that schema without overwriting.
+  if (generated.some((key) => !Object.hasOwn(properties, key)) ||
+      Object.hasOwn(properties, 'source') || Object.hasOwn(properties, 'sentences') ||
+      !Array.isArray(item['required']) || item['required'].some((key) => typeof key !== 'string')) return schema;
+  const retained = { ...properties };
+  for (const field of generated) delete retained[field];
+  retained['source'] = { type: 'integer', minimum: 1, description: 'The numbered SOURCE containing the claim.' };
+  retained['sentences'] = { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, description: 'Sentence numbers inside that SOURCE.' };
+  const required = item['required'].filter((key) => !generated.includes(String(key)));
+  return { ...array, items: { ...item, properties: retained, required: [...required, 'source', 'sentences'] } };
+}
+
 const SYSTEM =
   'You are a careful research worker for a research platform. You answer with ONE JSON object and ' +
   'nothing else. You never invent sources, URLs, figures or quotes: every quoted passage must be ' +
@@ -1059,6 +1090,8 @@ function boundedCompletionMetadata(value: CompletionMetadata): CompletionMetadat
 
 interface AskOptions {
   json?: boolean;
+  /** Only for the standing commercial verifier. Keep all verdicts mandatory. */
+  standingVerification?: boolean;
   standingResearchPhase?: StandingResearchPhase;
   onStandingAttempt?: (attempt: StandingCompletionAttempt) => void;
   shape?: { miss: (parsed: Record<string, unknown>) => string | null; repair: (why: string) => string };
@@ -1131,6 +1164,13 @@ export async function ask(
         onFail(modelCallFailure(`${message} (${options.standingResearchPhase})`, gpuDown(model)));
         return null;
       }
+      // A confirmed rate limit belongs to the existing refund and cooldown path.
+      // Keep the bounded second chance for transient 5xx, timeout and network errors.
+      if (options.standingVerification && /^cheap lane HTTP 429\b/.test(message) &&
+          providerOwnCause(failure) === 'provider availability') {
+        onFail(failure);
+        return null;
+      }
       onFail(failure);
       continue;
     }
@@ -1164,6 +1204,12 @@ export async function ask(
         ? ' For this bounded retry, return at most ONE claim. Prefer a credible claim in a required unresolved lane if a numbered sentence supports it; otherwise one other material supported claim is allowed. If none is supported, return {"claims":[]}. This is a partial extraction, not proof that omitted claims or other lanes are absent or satisfied.'
         : '';
       asked = `${prompt}\n\nReturn the JSON object directly without commentary. Prioritize material claims supported by the original sources; omit unsupported claims and keep all original scope, citation and schema requirements.${scope}`;
+    } else if (attempt === 0 && options.standingVerification) {
+      // A zero-character answer has no JSON to repair, but reasking the same
+      // temperature-zero prompt does not address the known blank response.
+      // Keep every source, original schema, and all-claims sufficiency check;
+      // do not extract a partial verification or weaken the independent gate.
+      asked = noJsonRepair(prompt, shape) + ' Include every requested claim_id, all required verdicts and scope bases. Keep optional notes concise; do not omit a claim or assume support.';
     }
   }
   return null;
@@ -1425,6 +1471,48 @@ export function pageSentences(text: string, focus: string, budget = SOURCE_CHARS
     used += s.one.length + 1;
   }
   return chosen.sort((a, b) => a.index - b.index).map((s) => s.one);
+}
+
+/**
+ * Render exact same-origin copies once, preserving every source ID and its
+ * citation array. This is prompt compression only, not evidence admission or
+ * a claim that similar pages, different origins or changed bodies are copies.
+ */
+export function renderNumberedSources(
+  readable: readonly { url: string; text: string }[],
+  numbered: readonly { url: string; sentences: string[] }[],
+): string {
+  const origins = numbered.map((one) => {
+    try {
+      const url = new URL(one.url);
+      return /^https?:$/.test(url.protocol) ? url.origin : null;
+    } catch {
+      return null;
+    }
+  });
+  return numbered.map((one, i) => {
+    const header = `SOURCE ${i + 1} — ${one.url}\n`;
+    const origin = origins[i];
+    const text = readable[i]?.text;
+    // Compare full inspected text, not merely selected sentences; do not
+    // merge identities, changed content, or mirrors on different origins.
+    const first = origin && text && one.sentences.length > 0
+      ? numbered.findIndex((other, j) => j < i && origins[j] === origin &&
+          readable[j]?.text === text && other.sentences.length === one.sentences.length &&
+          other.sentences.every((sentence, n) => sentence === one.sentences[n]))
+      : -1;
+    const full = header + one.sentences.map((t, n) => `[S${i + 1}.${n + 1}] ${t}`).join('\n');
+    if (first >= 0) {
+      const reference = header +
+        `This page has identical inspected text and sentence numbering to SOURCE ${first + 1}. ` +
+        `To cite this URL use source=${i + 1} and that same sentence number (e.g. [S${i + 1}.1]). ` +
+        'These copies are not independent corroboration.';
+      // Do not enlarge a compact request: a short copy may cost less than the
+      // explanatory reference. Keep both full parts in that case.
+      if (reference.length < full.length && Buffer.byteLength(reference) < Buffer.byteLength(full)) return reference;
+    }
+    return full;
+  }).join('\n\n---\n\n');
 }
 
 type Citation =
@@ -1870,7 +1958,9 @@ async function askFor(ctx: Ctx, prompt: string, options: AskOptions = {}): Promi
     (why) => {
       ctx.why = why;
     },
-    options,
+    ctx.claimed?.workType === 'RESEARCH_VERIFY' && ctx.claimed.projectId === SYSTEM_COMMERCIAL_PROJECT_ID
+      ? { ...options, standingVerification: true }
+      : options,
   );
 }
 
@@ -2269,9 +2359,10 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
   // 2. Claims, cited by sentence number. Brain copies the sentences itself, so
   //    every excerpt is verbatim by construction: the model never retypes a quote.
   const claimSchema = schemaForModel('brain_submit_claims', 'claims');
+  const extractionSchema = standing ? standingExtractionSchema(claimSchema) : claimSchema;
   const focus = [question, ...lanes.map((l) => l.description), JSON.stringify(brief.scope)].join(' ');
   const numbered = readable.map((one) => ({ url: one.url, sentences: pageSentences(one.text, focus) }));
-  const sources = numbered
+  const sources = standing ? renderNumberedSources(readable, numbered) : numbered
     .map((one, i) => `SOURCE ${i + 1} — ${one.url}\n${one.sentences.map((t, n) => `[S${i + 1}.${n + 1}] ${t}`).join('\n')}`)
     .join('\n\n---\n\n');
   const prompt =
@@ -2284,7 +2375,10 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
     'evidence_lane must be one of ' +
     JSON.stringify(lanes.map((l) => l.id)) +
     '; state geography/timeframe limits inside the claim. Include no claim the sources do not support. ' +
-    `Reply as {"claims":[...]} where each claim has "source", "sentences" and the fields of: ${JSON.stringify(claimSchema)}`;
+    (extractionSchema !== claimSchema
+      ? 'Use the numbered references only: Brain fills source_url, evidence_excerpt, evidence_locator and retrieval_state. Do not retype those fields. '
+      : '') +
+    `Reply as {"claims":[...]} where each claim has "source", "sentences" and the fields of: ${JSON.stringify(extractionSchema)}`;
   const answer = await askFor(ctx, prompt, standing ? standingAskOptions(ctx, 'standing claims extraction') : undefined);
   const laneIds = new Set(lanes.map((l) => l.id));
   const onlyLane = laneIds.size === 1 ? [...laneIds][0]! : null;
