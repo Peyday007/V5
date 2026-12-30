@@ -158,12 +158,13 @@ async function reportStandingProducerMetadata(packet: ResearchOrchestration, bin
   const leases = await getDb().all<{
     work_item_id: string; attempt_number: number; lease_generation: number; claimed_at: string;
     last_heartbeat_at: string | null; heartbeat_count: number; expires_at: string;
-    ended_at: string | null; outcome: string | null; total: number | string;
+    ended_at: string | null; outcome: string | null; release_category: string | null; total: number | string;
   }>(STANDING_PRODUCER_LEASES_SQL, [packet.projectId, packet.id, 64]);
   for (const l of leases) {
     console.log(`      producer lease history ${l.work_item_id} gen=${l.lease_generation} attempt=${l.attempt_number}` +
       ` claimed=${l.claimed_at} heartbeat=${l.last_heartbeat_at ?? '—'} count=${l.heartbeat_count}` +
-      ` expires=${l.expires_at} ended=${l.ended_at ?? '—'} outcome=${l.outcome ?? '—'}`);
+      ` expires=${l.expires_at} ended=${l.ended_at ?? '—'} outcome=${l.outcome ?? '—'}` +
+      (l.release_category ? ` release_category=${l.release_category}` : ''));
   }
   console.log(`      producer lease history: ${leases.length} shown, ${leases.length ? Number(leases[0]!.total) - leases.length : 0} older omitted; historical availability-at-claim not recorded`);
   if (!rows.length) {
