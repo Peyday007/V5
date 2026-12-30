@@ -1,0 +1,362 @@
+{
+  "classification": "controlled diagnostic; extracted actual source bodies, stub ledger I/O, not native integration or market outcome",
+  "passed": 19,
+  "total": 27,
+  "cases": [
+    {
+      "name": "full sealed first",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "torn first",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "torn tip",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "same-clock reversed ids",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "mixed currency",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy conflicting same-clock",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy cost",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "legacy missing cost",
+      "actual": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "earlier legacy migration",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "ambiguous legacy migration",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy versus version root same-clock conflict",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "negative legacy cost is not revenue evidence",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign cost not paired",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "producer first draw unaffected by later refunds",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-clock refund revisions not first causes",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "wrong-scope refund not a cause",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "prior wrong revision draw not duplicated",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue"
+      ],
+      "pass": true
+    },
+    {
+      "name": "old wrong historical draw absent from actual calibration",
+      "actual": [
+        {
+          "comparableKey": "cash:USD:contribution",
+          "windowStart": "2026-12-29T10:00:00.000Z",
+          "windowEnd": "2026-12-29T10:00:00.000Z",
+          "scope": "WINDOW",
+          "n": 1,
+          "meanForecast": 0.8,
+          "observedRate": 0,
+          "gap": null,
+          "zScore": null,
+          "verdict": "INSUFFICIENT"
+        }
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "valid root preserved",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": true
+    },
+    {
+      "name": "valid root once even with duplicate and old revision",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution",
+        "cash_outcomes:row-3-REALIZED_CONTRIBUTION#contribution",
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": false
+    },
+    {
+      "name": "correct dollars with false later refund cause held",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "wrong amount/boolean/clock/version held",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution",
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution",
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution",
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "torn tip source holds prior draw",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "unreadable evidence holds tagged but preserves generic",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution",
+        "untagged"
+      ],
+      "expected": [
+        "untagged"
+      ],
+      "pass": false
+    },
+    {
+      "name": "missing exposure holds root",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "foreign project source cannot back root",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [],
+      "pass": false
+    },
+    {
+      "name": "stored ledger unchanged after projection",
+      "actual": [
+        {
+          "predictionId": "cash:p:USD:contribution@v1",
+          "observedAt": "2026-12-29T10:00:00.000Z",
+          "occurred": false,
+          "evidence": "cash_outcomes:row-3-REALIZED_CONTRIBUTION#contribution",
+          "realized": 50,
+          "observedCauses": [
+            "EXECUTION_BEHAVIOR"
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "predictionId": "cash:p:USD:contribution@v1",
+          "observedAt": "2026-12-29T10:00:00.000Z",
+          "occurred": false,
+          "evidence": "cash_outcomes:row-3-REALIZED_CONTRIBUTION#contribution",
+          "realized": 50,
+          "observedCauses": [
+            "EXECUTION_BEHAVIOR"
+          ]
+        }
+      ],
+      "pass": true
+    }
+  ],
+  "sourceHead": "e12b6c700603e4b5b52e832ab8e60d3db862623b",
+  "receiptBlob": "c9e04a08ab32171380b14d5a229a8a792ad5fa34"
+}

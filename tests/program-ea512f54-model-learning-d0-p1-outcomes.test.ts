@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import {
+  admissibleCashLedger,
   claimedRange,
   ledgerFromRows,
   readLedger,
@@ -203,7 +204,27 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     expect(await recordCashOutcomes('p',rows,l2.deps as never)).toEqual([]);
   });
 
-  it('a version never exposed, or a deal already used, resolves nothing', async () => {
+  it('holds stale immutable tagged draws from calibration while retaining raw dedup and valid first-end evidence', async () => {
+    const rows = revisedTerminalRows();
+    const l = ledger();
+    const [root] = await recordCashOutcomes('p', rows, l.deps as never);
+    expect(root!.realized).toBe(100);
+    const stale = { ...root!, evidence: 'cash_outcomes:revision-3-REALIZED_CONTRIBUTION#contribution', realized: 50, observedCauses: ['EXECUTION_BEHAVIOR'] as const };
+    const falseCause = { ...root!, observedCauses: ['EXECUTION_BEHAVIOR'] as const };
+    const raw = { predictions: l.predictions, exposures: l.exposures, outcomes: [stale, falseCause] };
+    const held = admissibleCashLedger(raw, rows, ['p']);
+    expect(held.outcomes).toEqual([]);
+    expect(assessModelLearning(held).ledger.every(e => e.outcome === null)).toBe(true);
+    expect(raw.outcomes).toHaveLength(2);
+    expect(admissibleCashLedger({ ...raw, outcomes: [stale, root!, root!] }, rows, ['p']).outcomes).toEqual([root]);
+    expect(admissibleCashLedger({ ...raw, outcomes: [root!] }, rows.slice(0, -1), ['p']).outcomes).toEqual([]);
+    expect(admissibleCashLedger({ ...raw, outcomes: [root!] }, rows, ['another-project']).outcomes).toEqual([]);
+    const prior = ledger();
+    prior.outcomes.push(stale);
+    expect(await recordCashOutcomes('p', rows, prior.deps as never)).toEqual([]);
+  });
+
+
     const l = ledger();
     l.exposures.length = 0;
     expect(await recordCashOutcomes('p', [ended('a', 'o1', 900, '2026-01-20T00:00:00Z')], l.deps as never)).toEqual([]);

@@ -41,7 +41,7 @@ import { ageOf } from './pool.ts';
 import type { LimitingInput } from './portfolio.ts';
 import { reconstruct } from './reconstruct.ts';
 import { rankRoutesFromLedger, routeMoneyStatement, type RouteMoneyVelocity, type RouteScore } from './deadline.ts';
-import { keepCashLedger, readLedger } from './ledger.ts';
+import { keepCashLedger, readLearningLedger } from './ledger.ts';
 import { assessProjectIndependence } from './fallbackIndependence.ts';
 import { watchForecastPath, type FallbackWatch } from './fallbackWatch.ts';
 import { assessModelLearning, type ModelLearningReading } from './learning.ts';
@@ -546,6 +546,7 @@ export function correctionEvidence(
 }
 
 export interface LearningDeps {
+  /** Already admitted learning rows; ordinary refresh injects its scoped projection to avoid rereading. */
   read?: () => Promise<{ predictions: PredictionRow[]; exposures: ExposureRow[]; outcomes: OutcomeRow[] }>;
   goals?: (projectId: string) => Promise<DependentGoal[]>;
   /** Hand a goal's plan back for an immediate re-read; defaults to `goals/plan.ts requestGoalPlanPass`. */
@@ -820,7 +821,7 @@ export async function learnFromCashLedger(projectId: string, currencies: readonl
   // Scoped to this project on purpose. Claim ids are per project (`cash:<project>:…`), every dependent goal
   // is this project's, and a whole-ledger read here would also route other projects' corrections from this
   // project's refresh. Calibration is pooled by comparableKey inside that one project's ledger, and nowhere else.
-  const rows = await (deps.read ?? (() => readLedger(projectId)))();
+  const rows = await (deps.read ?? (() => readLearningLedger(projectId)))();
   const goals = await (deps.goals ?? dependentGoals)(projectId);
   const dependsOn = cashDependencyGraph(projectId, currencies, goals);
   const first = assessModelLearning({ ...rows, dependsOn });

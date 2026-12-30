@@ -302,7 +302,7 @@ export async function assessLedger(
   input: Omit<Parameters<typeof assessModelLearning>[0], 'predictions' | 'exposures' | 'outcomes'> = {},
   deps: Pick<LedgerDeps, 'read' | 'projectId'> = {},
 ): Promise<ModelLearningReading> {
-  return assessModelLearning({ ...(await (deps.read ?? (() => readLedger(deps.projectId ?? null)))()), ...input });
+  return assessModelLearning({ ...(await readLearningLedger(deps.projectId ?? null, deps.read)), ...input });
 }
 
 /**
@@ -425,7 +425,7 @@ export async function keepCashLedger(
   exposures: ExposureRow[];
   outcomes: OutcomeRow[];
   reading: ModelLearningReading;
-  /** This project's ledger as held after this refresh's own writes: what the refresh's learning step reads instead of reading again. */
+  /** This project's admitted learning ledger after its own writes (raw ledger remains append-only for audit/dedup). */
   ledger: { predictions: PredictionRow[]; exposures: ExposureRow[]; outcomes: OutcomeRow[] };
 }> {
   const written: PredictionRow[] = [];
@@ -453,6 +453,7 @@ export async function keepCashLedger(
   const measured = await (deps.measured ?? ((id: string) => outcomesFor({ projectId: id })))(projectId);
   const outcomes = await recordCashOutcomes(projectId, measured, scoped);
   ledger.outcomes.push(...outcomes);
+  const admitted = admissibleCashLedger(ledger, measured, [projectId]);
   // The forecast's material numbers on the same refresh (META-18-3): per-figure provenance and the
   // per-question method judgment when a claim got a new version, and the forecast-versus-realized bias,
   // with the correction it proposes, when realized results arrived. It reads nothing beyond the ledger
@@ -461,7 +462,7 @@ export async function keepCashLedger(
     await import('./mathToolkit.ts')
       .then(({ recordCashForecastMath }) =>
         recordCashForecastMath(
-          { projectId, forecasts: forecasts.map((f) => ({ currency: f.currency, forecast: f.forecast as unknown as Record<string, unknown> })), written, outcomesWritten: outcomes.length, ledger, now: new Date().toISOString() },
+          { projectId, forecasts: forecasts.map((f) => ({ currency: f.currency, forecast: f.forecast as unknown as Record<string, unknown> })), written, outcomesWritten: outcomes.filter(row => admitted.outcomes.includes(row)).length, ledger: admitted, now: new Date().toISOString() },
           { caller: 'cash-ledger' },
         ),
       )
@@ -477,7 +478,7 @@ export async function keepCashLedger(
     .catch((error: unknown) => {
       console.warn(`[quant] fallback preparation unreadable for ${projectId}: ${String((error as Error)?.message ?? error)}`);
     });
-  return { written, exposures, outcomes, reading: await assessLedger({}, scoped), ledger: await held() };
+  return { written, exposures, outcomes, reading: assessModelLearning(admitted), ledger: admitted };
 }
 
 /** One ended deal's realized figures, read from its `cash_outcomes` rows. */
@@ -644,28 +645,32 @@ export function claimedRange(p: Pick<PredictionRow, 'outcome'>): { low: number; 
  * the deal's own `cash_outcomes` rows by `dealSignals`. Nothing is written for
  * a figure no row states.
  */
-export async function recordCashOutcomes(
+type CashDraw = {
+  prediction: PredictionRow;
+  tag: string;
+  realized: number;
+  occurred: boolean;
+  signals: OutcomeSignals;
+  endedAt: string;
+  terminalIds: ReadonlySet<string>;
+  figure: 'revenue' | 'contribution';
+};
+
+/** One exact source-bound reading serves both the ordinary producer and the learning reader. */
+function cashDraws(
   projectId: string,
   measured: readonly CashOutcome[],
-  deps: LedgerDeps = {},
-): Promise<OutcomeRow[]> {
-  const ledger = await defaultRead({ ...deps, projectId }, `cash:${projectId}:`)();
-  const used = new Set(ledger.outcomes.map((o) => o.evidence).filter((e): e is string => typeof e === 'string'));
+  ledger: Pick<Awaited<ReturnType<typeof readLedger>>, 'predictions' | 'exposures'>,
+): CashDraw[] {
   const exposedAt = new Map(ledger.exposures.map((e) => [e.predictionId, e.exposedAt]));
-  const written: OutcomeRow[] = [];
-  const held = async () => ({ predictions: ledger.predictions, exposures: ledger.exposures, outcomes: [...ledger.outcomes, ...written] });
   const scoped = measured.filter(row => row.projectId === projectId);
+  const result: CashDraw[] = [];
   for (const deal of realizedDealsFrom(scoped)) {
     const terminalIds = new Set(scoped.filter(row => row.opportunityId === deal.opportunityId && row.kind === 'REALIZED_CONTRIBUTION').map(row => row.id));
     for (const figure of ['revenue', 'contribution'] as const) {
       const realized = figure === 'revenue' ? deal.revenueCents : deal.contributionCents;
       const evidence = figure === 'revenue' ? deal.evidence.revenue : deal.evidence.contribution;
       if (realized === null || evidence === null) continue;
-      const tag = `${evidence}#${figure}`;
-      // A prior draw from any revision of this same opening is immutable; do not
-      // create another draw when an older writer chose a different receipt.
-      if (used.has(tag) || [...used].some(old => old.endsWith(`#${figure}`) &&
-        old.startsWith('cash_outcomes:') && terminalIds.has(old.slice('cash_outcomes:'.length).split(/[+#]/)[0]!))) continue;
       const version = versionAt(ledger.predictions, `cash:${projectId}:${deal.currency}:${figure}`, deal.endedAt);
       if (!version) continue;
       const exposed = exposedAt.get(version.id);
@@ -675,17 +680,67 @@ export async function recordCashOutcomes(
       const horizonEnd = version.horizonDays === null ? null : Date.parse(version.madeAt) + version.horizonDays * 86_400_000;
       const lateByDays = horizonEnd === null || !Number.isFinite(horizonEnd) ? 0 : Math.floor((Date.parse(deal.endedAt) - horizonEnd) / 86_400_000);
       const signals: OutcomeSignals = { ...dealSignals(deal.opportunityId, scoped, deal), ...(lateByDays > 0 ? { lateByDays } : {}) };
-      const row = await recordOutcome(version.id, realized >= range.low && realized <= range.high, signals, {
-        ...deps,
-        projectId,
-        read: held,
-        now: () => deal.endedAt,
-        evidence: tag,
-        realized,
-      });
-      written.push(row);
-      used.add(tag);
+      result.push({ prediction: version, tag: `${evidence}#${figure}`, realized, occurred: realized >= range.low && realized <= range.high, signals, endedAt: deal.endedAt, terminalIds, figure });
     }
+  }
+  return result;
+}
+
+/** The append-only ledger is retained for audit/dedup, but an old or torn receipt cannot judge a forecast.
+ * Recheck exact first reading, version/exposure, number, time and measured cause before the learning consumers.
+ * An absent/mismatched source holds the draw (not the prediction or unrelated outcomes), without rewriting it.
+ */
+export function admissibleCashLedger(
+  ledger: Awaited<ReturnType<typeof readLedger>>,
+  measured: readonly CashOutcome[],
+  projectIds: readonly string[],
+): Awaited<ReturnType<typeof readLedger>> {
+  const expected = new Map(projectIds.flatMap(projectId => cashDraws(projectId, measured, ledger)).map(draw => [draw.tag, draw]));
+  const seen = new Set<string>();
+  return { ...ledger, outcomes: ledger.outcomes.filter(row => {
+    if (typeof row.evidence !== 'string' || !row.evidence.startsWith('cash_outcomes:')) return true;
+    const draw = expected.get(row.evidence);
+    if (!draw || seen.has(row.evidence) || row.predictionId !== draw.prediction.id ||
+      row.observedAt !== draw.endedAt || row.realized !== draw.realized || row.occurred !== draw.occurred ||
+      (!Array.isArray(row.observedCauses) && row.observedCauses !== undefined ? 'invalid' : JSON.stringify([...(row.observedCauses ?? [])].sort())) !== JSON.stringify(observedCausesOf(draw.prediction, draw.signals).sort())) return false;
+    seen.add(row.evidence);
+    return true;
+  }) };
+}
+
+/** Direct assessment uses the same admission; ordinary refresh supplies its existing measured read instead. */
+export async function readLearningLedger(
+  projectId: string | null = null,
+  read: () => ReturnType<typeof readLedger> = () => readLedger(projectId),
+): ReturnType<typeof readLedger> {
+  const ledger = await read();
+  const tagged = new Set(ledger.outcomes.filter(o => typeof o.evidence === 'string' && o.evidence.startsWith('cash_outcomes:')).map(o => o.predictionId));
+  if (!tagged.size) return ledger;
+  const projects = projectId !== null ? [projectId] : [...new Set(ledger.predictions.filter(p => tagged.has(p.id)).map(p => projectOfClaim(p.claimId)).filter((id): id is string => id !== null))];
+  // A failed source read contributes no admissible draw; do not substitute the old ledger figure.
+  const measured = (await Promise.all(projects.map(id => outcomesFor({ projectId: id }).catch(() => [])))).flat();
+  return admissibleCashLedger(ledger, measured, projects);
+}
+
+export async function recordCashOutcomes(
+  projectId: string,
+  measured: readonly CashOutcome[],
+  deps: LedgerDeps = {},
+): Promise<OutcomeRow[]> {
+  const ledger = await defaultRead({ ...deps, projectId }, `cash:${projectId}:`)();
+  const used = new Set(ledger.outcomes.map((o) => o.evidence).filter((e): e is string => typeof e === 'string'));
+  const written: OutcomeRow[] = [];
+  const held = async () => ({ predictions: ledger.predictions, exposures: ledger.exposures, outcomes: [...ledger.outcomes, ...written] });
+  for (const draw of cashDraws(projectId, measured, ledger)) {
+    const { tag, terminalIds, figure } = draw;
+    // Preserve any prior immutable draw from this opening; admission separately holds an invalid reading.
+    if (used.has(tag) || [...used].some(old => old.endsWith(`#${figure}`) &&
+      old.startsWith('cash_outcomes:') && terminalIds.has(old.slice('cash_outcomes:'.length).split(/[+#]/)[0]!))) continue;
+    const row = await recordOutcome(draw.prediction.id, draw.occurred, draw.signals, {
+      ...deps, projectId, read: held, now: () => draw.endedAt, evidence: tag, realized: draw.realized,
+    });
+    written.push(row);
+    used.add(tag);
   }
   return written;
 }
