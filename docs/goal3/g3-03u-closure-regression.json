@@ -1,0 +1,102 @@
+{
+  "mode": "green",
+  "plan": "0587ebea0987327b2899cfe64b46ce65e74135d4",
+  "target": "8fefa158de746161e4a429151fa6d2e3043a8595",
+  "cash": "fc943773a6731532c28bfb53f453b2b5bd81b7f7",
+  "passed": 23,
+  "total": 23,
+  "cases": [
+    {
+      "name": "early achievement remains visible but is not learned",
+      "pass": true
+    },
+    {
+      "name": "closed same-kind on existing reading confirms durable success despite duplicate outcome",
+      "pass": true
+    },
+    {
+      "name": "close retry retains one event and one outcome",
+      "pass": true
+    },
+    {
+      "name": "known timely refund invalidates immediately before outcome reconciliation, no ledger-page read",
+      "pass": true
+    },
+    {
+      "name": "post-deadline refund holds stale snapshot then reconfirms genuinely timely success",
+      "pass": true
+    },
+    {
+      "name": "future-known row already in scope cannot create reusable closed proof",
+      "pass": true
+    },
+    {
+      "name": "future-known harmless row becomes admissible only after knowledge boundary and reconciliation",
+      "pass": true
+    },
+    {
+      "name": "new receipt between scan and event write holds stale count",
+      "pass": true
+    },
+    {
+      "name": "unrelated project and currency arrivals retain completed cohort",
+      "pass": true
+    },
+    {
+      "name": "decision before closing event cannot consume future proof",
+      "pass": true
+    },
+    {
+      "name": "genuine missed objective retains denominator alongside confirmed success",
+      "pass": true
+    },
+    {
+      "name": "same workstream repeated adopted readings remain one outcome",
+      "pass": true
+    },
+    {
+      "name": "unadopted reading cannot manufacture trial",
+      "pass": true
+    },
+    {
+      "name": "changed amount or target origin/location cannot borrow historic closure",
+      "pass": true
+    },
+    {
+      "name": "changed deadline and intent invalidate matching count",
+      "pass": true
+    },
+    {
+      "name": "unknown malformed/latest event not replaced by older proof",
+      "pass": true
+    },
+    {
+      "name": "non-Brain event cannot certify a cohort",
+      "pass": true
+    },
+    {
+      "name": "exact deadline is not matured",
+      "pass": true
+    },
+    {
+      "name": "no fixed end or unstarted commercial window not a closed trial",
+      "pass": true
+    },
+    {
+      "name": "unresolved recurring receipt cannot certify ordinary prior achievement",
+      "pass": true
+    },
+    {
+      "name": "inconsistent observed amount cannot certify success-shaped event",
+      "pass": true
+    },
+    {
+      "name": "bad anchored deadline is not a reusable trial",
+      "pass": true
+    },
+    {
+      "name": "projection freshness admission performs one SQL read and zero historical ledger pages",
+      "pass": true
+    }
+  ]
+}

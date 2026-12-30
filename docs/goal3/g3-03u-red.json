@@ -1,0 +1,106 @@
+{
+  "mode": "red",
+  "plan": "2c58f919bdbc5fac459c0a8c14d5691f8eedbe68",
+  "ready": "b4993ead8139b624100a8b3db57851b4bfdd69ba",
+  "target": "8fefa158de746161e4a429151fa6d2e3043a8595",
+  "cash": "fc943773a6731532c28bfb53f453b2b5bd81b7f7",
+  "passed": 5,
+  "total": 20,
+  "cases": [
+    {
+      "name": "exact production minimum: nine closed outcomes are insufficient",
+      "pass": true
+    },
+    {
+      "name": "ten trials: persistent exact cohort identity survives restart and row order",
+      "pass": false,
+      "error": "The \"string\" argument must be of type string. Received type undefined (undefined)"
+    },
+    {
+      "name": "fresh held and persisted measured approval remains visible",
+      "pass": true
+    },
+    {
+      "name": "a different project timely refund revokes held acceptance before rescan and clears local stamp",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ {\n+   acceptance: {\n+     accepted: {\n+       label: 'controlled',\n+       opportunityIds: [\n+         'opening'\n+       ]\n+     },\n+     candidate: {\n+       label: 'controlled',\n+       opportunityIds: [\n+         'opening'\n+       ],\n+       source: 'STRATEGY'\n+     },\n+     probability: {\n+       basis: 'MEASURED_RECORD',\n+       evidenceId: undefined,\n+       lowerBound: 0.7224598312333834,\n+       note: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading',\n+       sample: 10,\n+       value: 1\n+     },\n+     required: 0.5,\n+     sentence: 'Accepted',\n+     shortfalls: [],\n+     status: 'ACCEPTED'\n+   },\n+   chosen: 'test',\n+   goalId: 'consumer',\n+   measuredChance: {\n+     cohort: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading',\n+     estimate: 1,\n+     lowerBound: 0.7224598312333834,\n+     sampleSize: 10,\n+     upperBound: 1\n+   },\n+   needsMoreOpenings: false,\n+   nextTest: null,\n+   refusal: null,\n+   sales: [\n+     {\n+       opportunityId: 'opening'\n+     }\n+   ],\n+   strategies: [],\n+   target: {\n+     achieved: false,\n+     projectId: 'consumer'\n+   },\n+   verdict: 'RECOMMENDABLE'\n+ }\n- null\n"
+    },
+    {
+      "name": "restart and persisted lookup cannot restore stale acceptance; historical row remains",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [Object: null prototype] {\n+   created_at: '2026-12-12T00:00:00.000Z',\n+   forecast: '{\"acceptance\":{\"status\":\"ACCEPTED\",\"required\":0.5,\"accepted\":{\"label\":\"controlled\",\"opportunityIds\":[\"opening\"]},\"candidate\":{\"label\":\"controlled\",\"source\":\"STRATEGY\",\"opportunityIds\":[\"opening\"]},\"shortfalls\":[],\"sentence\":\"Accepted\",\"probability\":{\"value\":1,\"lowerBound\":0.7224598312333834,\"basis\":\"MEASURED_RECORD\",\"sample\":10,\"note\":\"distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading\"}}}',\n+   id: 'consumer-r',\n+   verdict: 'RECOMMENDABLE',\n+   workstream_id: 'consumer'\n+ }\n- null\n"
+    },
+    {
+      "name": "equal-rate replacement cohort invalidates old identity and changes stored digest",
+      "pass": false,
+      "error": "Expected \"actual\" to be strictly unequal to:\n\nundefined"
+    },
+    {
+      "name": "legitimate post-deadline receipt reconfirms same rate under new identity, requiring fresh check",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "irrelevant project and currency receipt does not invalidate a valid held proof",
+      "pass": true
+    },
+    {
+      "name": "legacy measured approval with no identity is held even with the same live rate",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "cohort query failure holds acceptance without a new market failure or evidence",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "nonmeasured evidence and candidate use no extra cohort query",
+      "pass": true
+    },
+    {
+      "name": "direct synchronous held view cannot claim a measured approval without I/O",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ {\n+   acceptance: {\n+     accepted: {\n+       label: 'controlled',\n+       opportunityIds: [\n+         'opening'\n+       ]\n+     },\n+     candidate: {\n+       label: 'controlled',\n+       opportunityIds: [\n+         'opening'\n+       ],\n+       source: 'STRATEGY'\n+     },\n+     probability: {\n+       basis: 'MEASURED_RECORD',\n+       evidenceId: undefined,\n+       lowerBound: 0.7224598312333834,\n+       note: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading',\n+       sample: 10,\n+       value: 1\n+     },\n+     required: 0.5,\n+     sentence: 'Accepted',\n+     shortfalls: [],\n+     status: 'ACCEPTED'\n+   },\n+   chosen: 'test',\n+   goalId: 'consumer',\n+   measuredChance: {\n+     cohort: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading',\n+     estimate: 1,\n+     lowerBound: 0.7224598312333834,\n+     sampleSize: 10,\n+     upperBound: 1\n+   },\n+   needsMoreOpenings: false,\n+   nextTest: null,\n+   refusal: null,\n+   sales: [\n+     {\n+       opportunityId: 'opening'\n+     }\n+   ],\n+   strategies: [],\n+   target: {\n+     achieved: false,\n+     projectId: 'consumer'\n+   },\n+   verdict: 'RECOMMENDABLE'\n+ }\n- null\n"
+    },
+    {
+      "name": "late receipt during plan calculation recomposes candidate and strips sale/accepted recommendation",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ACCEPTED'\n- 'CANDIDATE_ONLY'\n"
+    },
+    {
+      "name": "same-rate proof with a tampered probability or lower bound is not interchangeable",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "old generic readiness is blocked on stale supplied acceptance, zero notification writes",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'RECORDED'\n- 'NOT_READY'\n"
+    },
+    {
+      "name": "receipt arrives during asynchronous readiness facts, second boundary refuses notice",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'RECORDED'\n- 'NOT_READY'\n"
+    },
+    {
+      "name": "fresh measured reading passes this freshness gate without suppressing other conditions",
+      "pass": true
+    },
+    {
+      "name": "same opening set with changed cohort cannot borrow old acceptedSince or notice identity",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ '2026-12-12T00:00:00.000Z'\n- null\n"
+    },
+    {
+      "name": "concurrent replacement held reading is not deleted by a stale I/O result",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ {\n+   acceptance: {\n+     accepted: {\n+       label: 'controlled',\n+       opportunityIds: [\n+         'opening'\n+       ]\n+     },\n+     candidate: {\n+       label: 'controlled',\n+       opportunityIds: [\n+         'opening'\n+       ],\n+       source: 'STRATEGY'\n+     },\n+     probability: {\n+       basis: 'MEASURED_RECORD',\n+       evidenceId: undefined,\n+       lowerBound: 0.7224598312333834,\n+       note: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading',\n+       sample: 10,\n+       value: 1\n+     },\n+     required: 0.5,\n+     sentence: 'Accepted',\n+     shortfalls: [],\n+     status: 'ACCEPTED'\n+   },\n+   chosen: 'test',\n+   goalId: 'consumer',\n+   measuredChance: {\n+     cohort: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading',\n+     estimate: 1,\n+     lowerBound: 0.7224598312333834,\n+     sampleSize: 10,\n+     upperBound: 1\n+   },\n+   needsMoreOpenings: false,\n+   nextTest: null,\n+   refusal: null,\n+   sales: [\n+     {\n+       opportunityId: 'opening'\n+     }\n+   ],\n+   strategies: [],\n+   target: {\n+     achieved: false,\n+     projectId: 'consumer'\n+   },\n+   verdict: 'RECOMMENDABLE'\n+ }\n- null\n"
+    },
+    {
+      "name": "receipt arrives during old notice lookup, existing readiness is not presented as current",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ALREADY_RECORDED'\n- 'NOT_READY'\n"
+    }
+  ]
+}

@@ -254,7 +254,7 @@ export interface PlanAcceptance {
    */
   required: number | null;
   /** Only a defensible probability: the ledger, an all-evidence Monte Carlo, or this Brain's own record. */
-  probability: { value: number; lowerBound: number; basis: 'TARGET_MET' | 'EVIDENCED_PORTFOLIO' | 'MEASURED_RECORD'; sample: number; note: string } | null;
+  probability: { value: number; lowerBound: number; basis: 'TARGET_MET' | 'EVIDENCED_PORTFOLIO' | 'MEASURED_RECORD'; sample: number; note: string; evidenceId?: string } | null;
   /** The plan that meets the objective, when one does. */
   accepted: { label: string; opportunityIds: string[] } | null;
   /** The strongest provisional plan, kept and improved while nothing is accepted. */
@@ -384,7 +384,7 @@ export interface PlanReading {
   /** Accepted plan versus candidates, under the owner's 90% condition. RECOMMENDABLE iff ACCEPTED. */
   acceptance: PlanAcceptance;
   /** Only from this Brain's own record of earlier recommended plans. */
-  measuredChance: { estimate: number; lowerBound: number; upperBound: number; sampleSize: number; cohort: string } | null;
+  measuredChance: { estimate: number; lowerBound: number; upperBound: number; sampleSize: number; cohort: string; evidenceId?: string } | null;
   target: TargetReading;
   refusal: string | null;
   /**
@@ -1650,7 +1650,7 @@ export async function measuredPlanChance(now: Date = new Date()): Promise<PlanRe
   const rows = await getDb().all<{
     goal_id: string; kind: string; target_cents: number | string;
     first_reading: string; last_reading: string; last_observed: string;
-    reading_id: string; detail: string; actor_ref: string; reconciled_at: string;
+    reading_id: string; reconciliation_id: string; detail: string; actor_ref: string; reconciled_at: string;
     target_project_id: string; target_currency: string; target_metric: string;
     target_set_at: string; target_amount_cents: number | string;
     title: string; intent: string; outcome: string | null;
@@ -1672,7 +1672,7 @@ export async function measuredPlanChance(now: Date = new Date()): Promise<PlanRe
      )
      SELECT c.*, w.target_project_id, w.target_currency, w.target_metric, w.target_set_at, w.target_amount_cents,
             w.title, w.intent, w.outcome, w.due_at, w.execution_window_days, w.execution_started_at,
-            e.detail, e.actor_ref, e.created_at AS reconciled_at,
+            e.id AS reconciliation_id, e.detail, e.actor_ref, e.created_at AS reconciled_at,
             (SELECT o2.reading_id FROM goal_outcomes o2
               JOIN goal_plan_readings r2 ON r2.id = o2.reading_id AND r2.workstream_id = o2.workstream_id
              WHERE o2.workstream_id = c.goal_id ORDER BY r2.created_at DESC, r2.id DESC LIMIT 1) AS reading_id,
@@ -1721,7 +1721,28 @@ export async function measuredPlanChance(now: Date = new Date()): Promise<PlanRe
   if (stable.length < RECOMMENDATION_POLICY.minPlanOutcomes) return null;
   const achieved = stable.filter(one => one.kind === 'ACHIEVED').length;
   const bounds = wilson(achieved, stable.length);
-  return { estimate: achieved / stable.length, lowerBound: bounds.low, upperBound: bounds.high, sampleSize: stable.length, cohort: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading' };
+  // A rate/sample pair can recur with different trials. Bind exactly the admitted
+  // immutable reconciliations, rather than their aggregate, across reads and restarts.
+  const evidenceId = sha256(canonicalJson(stable.map(row => ({
+    goal: row.goal_id, reading: row.reading_id, reconciliation: row.reconciliation_id,
+    kind: row.kind, detail: row.detail, first: row.first_reading, last: row.last_reading,
+    observed: row.last_observed, ledgerRows: Number(row.ledger_rows),
+  })).sort((a, b) => a.goal < b.goal ? -1 : a.goal > b.goal ? 1 : 0)));
+  return { estimate: achieved / stable.length, lowerBound: bounds.low, upperBound: bounds.high, sampleSize: stable.length, cohort: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading', evidenceId };
+}
+
+/** An acceptance on another goal's closed receipt window must still bind its exact cohort.
+ * Legacy snapshots lack that identity. Do not revive them from matching percentages.
+ * Non-measured acceptances have their own gates and need no extra query here.
+ */
+export async function currentMeasuredAcceptance(acceptance: Pick<PlanAcceptance, 'status' | 'probability' | 'required'>, now: Date = new Date()): Promise<boolean> {
+  if (acceptance.status !== 'ACCEPTED' || acceptance.probability?.basis !== 'MEASURED_RECORD') return true;
+  const p = acceptance.probability;
+  if (!p.evidenceId) return false;
+  const fresh = await measuredPlanChance(now).catch(() => null);
+  return !!fresh && fresh.evidenceId === p.evidenceId && fresh.sampleSize === p.sample
+    && fresh.estimate === p.value && fresh.lowerBound === p.lowerBound
+    && (acceptance.required === null || fresh.lowerBound >= acceptance.required);
 }
 
 /**
@@ -2257,7 +2278,7 @@ export function judgeAcceptance(input: {
     return {
       status: 'ACCEPTED',
       required,
-      probability: { value: m.estimate, lowerBound: m.lowerBound, basis: 'MEASURED_RECORD', sample: m.sampleSize, note: m.cohort },
+      probability: { value: m.estimate, lowerBound: m.lowerBound, basis: 'MEASURED_RECORD', sample: m.sampleSize, note: m.cohort, ...(m.evidenceId ? { evidenceId: m.evidenceId } : {}) },
       accepted: { label: input.chosen.label, opportunityIds: input.chosen.opportunityIds },
       candidate,
       shortfalls: [],
@@ -3305,7 +3326,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const owner = goal.ownerUserId ?? goal.createdByUserId;
   if (input.persist && owner) {
     const definitionHash = compileModel(model.definition).hash;
-    const last = await latestReading(goal.id);
+    const last = await latestRecordedReading(goal.id);
     const lastModel = last?.scenario_model_id ? await getScenarioModel(last.scenario_model_id) : null;
     const saved = lastModel && lastModel.definitionHash === definitionHash ? lastModel : await saveModel({ projectId: target.projectId, definition: model.definition, createdById: owner });
     const run = await runModel({ model: saved, options, label: `goal ${goal.id}`, createdById: owner });
@@ -3938,19 +3959,22 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   // The plan's integrity (`planIntegrity`), checked on the steps, the lead and every text a person reads: a reading that breaks a rule is never ACCEPTED.
   const committeeContext = await committeeContextOf(goal.id, target.projectId, now);
   degraded.push(...committeeContext.degraded);
-  const reading = gateIntegrity(
-    built,
-    (refused) => {
-      const again = composeGoalReadings({ objective, target, portfolio: model.portfolio, pathways, arrangements, reconstruction, acceptance: refused, ledger, arrangementModels: models, supported });
-      return { ...again, continuation: continuationOf({ achieved: target.achieved, daysLeft: target.daysLeft, outcomeRecorded, policy, acceptance: refused.status, instantOnly: infeasible?.instantOnly, heldMarkets: infeasible?.heldMarkets, surplus: continuation.surplusForSuccessors }) };
-    },
-    committeeContext,
-  );
+  const recompose = (refused: PlanAcceptance) => {
+    const again = composeGoalReadings({ objective, target, portfolio: model.portfolio, pathways, arrangements, reconstruction, acceptance: refused, ledger, arrangementModels: models, supported });
+    return { ...again, continuation: continuationOf({ achieved: target.achieved, daysLeft: target.daysLeft, outcomeRecorded, policy, acceptance: refused.status, instantOnly: infeasible?.instantOnly, heldMarkets: infeasible?.heldMarkets, surplus: continuation.surplusForSuccessors }) };
+  };
+  let reading = gateIntegrity(built, recompose, committeeContext);
+  if (input.persist) await recordDegraded(goal.id, target.projectId, degraded);
+  // The simulation, committee and persistence setup can outlive their cohort.
+  // Hold before publishing or returning, with all acceptance-derived readings recomposed.
+  reading = await recheckMeasuredReading(reading, recompose, input.now ?? new Date());
   if (input.persist) {
-    // The committee's specialists are asked in the background when due; the next read binds their recorded answer.
-    armSpecialistReview(goal.id, built, reading.committee, committeeContext, now);
-    await recordDegraded(goal.id, target.projectId, degraded);
-    const defectIteration = await persistReading(goal, reading, ofRecord);
+    const cohortHeld = reading.measuredChance === null && built.measuredChance !== null;
+    // Do not send a specialist the invalidated accepted reading. The next current
+    // plan read determines whether its new candidate needs a specialist.
+    if (!cohortHeld) armSpecialistReview(goal.id, built, reading.committee, committeeContext, now);
+    const defectIteration = await persistReading(goal, reading, cohortHeld ? null : ofRecord);
+    reading = await recheckMeasuredReading(reading, recompose, input.now ?? new Date());
     await pursueSales(goal, reading);
     return { ...reading, defectIteration };
   }
@@ -6416,11 +6440,23 @@ interface ReadingRow {
   created_at: string;
 }
 
-export async function latestReading(goalId: string): Promise<ReadingRow | null> {
+async function latestRecordedReading(goalId: string): Promise<ReadingRow | null> {
   return (await getDb().get<ReadingRow>(
     'SELECT * FROM goal_plan_readings WHERE workstream_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
     [goalId],
   )) ?? null;
+}
+
+/** Current reading, not an immutable historical approval. A held measured proof
+ * may have been revoked by a receipt on a different project since this row.
+ * listReadings still returns the unmodified historical record.
+ */
+export async function latestReading(goalId: string): Promise<ReadingRow | null> {
+  const row = await latestRecordedReading(goalId);
+  if (!row?.forecast) return row;
+  let acceptance: PlanAcceptance | undefined;
+  try { acceptance = JSON.parse(row.forecast)?.acceptance; } catch { return row; }
+  return !acceptance || await currentMeasuredAcceptance(acceptance) ? row : null;
 }
 
 export async function listReadings(goalId: string): Promise<ReadingRow[]> {
@@ -6535,6 +6571,7 @@ export function readingDigest(reading: PlanReading): string {
     acceptance: {
       status: reading.acceptance.status,
       basis: reading.acceptance.probability?.basis ?? null,
+      ...(reading.acceptance.probability?.basis === 'MEASURED_RECORD' ? { measuredEvidence: reading.acceptance.probability.evidenceId ?? null } : {}),
       // A reconstructed candidate's members are the search's output, read again by its digest below.
       candidate: candidate && candidate.source !== 'RECONSTRUCTED' ? candidate.opportunityIds : [],
     },
@@ -6659,6 +6696,26 @@ export function gateIntegrity(
   };
 }
 
+/** Hold an in-flight read if its measured evidence moved while it was being evaluated. */
+export async function recheckMeasuredReading(
+  reading: PlanReading,
+  recompose: (refused: PlanAcceptance) => Pick<PlanReading, 'timelines' | 'objective' | 'planSet' | 'continuation'>,
+  now: Date = new Date(),
+): Promise<PlanReading> {
+  if (await currentMeasuredAcceptance(reading.acceptance, now)) return reading;
+  const reason = 'the exact closed-window outcome cohort changed or could not be verified; recalculate before accepting this plan';
+  const acceptance: PlanAcceptance = {
+    ...reading.acceptance, status: reading.acceptance.candidate ? 'CANDIDATE_ONLY' : 'NO_CANDIDATE',
+    probability: null, accepted: null, shortfalls: [reason, ...reading.acceptance.shortfalls],
+    sentence: `Not accepted: ${reason}.`, verdict: 'IMPROVEMENT_REQUIRED',
+  };
+  const again = recompose(acceptance);
+  return { ...reading, ...again, acceptance, measuredChance: null,
+    verdict: 'NEEDS_EVIDENCE', summary: acceptance.sentence, sales: [], nextTest: null, steps: [], stepsMissing: missingTransactionStages([]),
+    adoption: { source: 'BASELINE', hypothetical: true, reason },
+    needsMoreOpenings: again.continuation?.continues ?? reading.needsMoreOpenings };
+}
+
 /**
  * The acceptance a persisted reading stores. Pure.
  *
@@ -6703,7 +6760,7 @@ async function persistReading(goal: Workstream, reading: PlanReading, chosen: St
   }
   // Progress toward the goal is part of the conclusion (owner, 2026-11-05); search churn is not (C-11).
   const digest = readingDigest(reading);
-  const last = await latestReading(goal.id);
+  const last = await latestRecordedReading(goal.id);
   // The iteration's defect record (§117): this reading's committee and integrity defects against the reading before it,
   // so whether the loop repairs anything is measured, reading by reading, and not inferred from a verdict that never moves.
   const before = last ? storedDefectKeys(last.forecast) : null;
@@ -6908,7 +6965,21 @@ const lastReadings = new Map<string, PlanReading>();
 
 /** The reading the goal tick last took for a goal, in this process, or null. */
 export function heldReading(goalId: string): PlanReading | null {
-  return lastReadings.get(goalId) ?? null;
+  const reading = lastReadings.get(goalId);
+  // A synchronous diagnostic cannot verify cross-goal receipt freshness.
+  return reading?.acceptance?.probability?.basis === 'MEASURED_RECORD' ? null : reading ?? null;
+}
+
+/** The async held-reading boundary checks the cohort before exposing acceptance. */
+export async function currentHeldReading(goalId: string, now: Date = new Date()): Promise<PlanReading | null> {
+  const reading = lastReadings.get(goalId);
+  if (!reading) return null;
+  const current = await currentMeasuredAcceptance(reading.acceptance, now);
+  if (lastReadings.get(goalId) !== reading) return null; // newer read won while I/O was pending
+  if (current) return reading;
+  lastReadings.delete(goalId);
+  lastInputs.delete(goalId);
+  return null;
 }
 
 // A refund can reverse an open goal without producing a new outcome row.
@@ -7945,6 +8016,10 @@ export async function advanceGoalPlans(
         // search continues — a missed goal stops (C-10); an achieved one with its window open keeps working (S-0199).
         lastReadings.delete(id);
       }
+      // Cross-goal receipts may invalidate the measured probability independently
+      // of this goal's unchanged local target. Recheck only held measured proofs,
+      // before route/read-cap/top-up decisions, and preserve the refresh floor.
+      if (lastReadings.get(id)?.acceptance.probability?.basis === 'MEASURED_RECORD') await currentHeldReading(id, now);
       // A paused goal keeps its outcome on the record and spends nothing: no
       // re-read, no search round, no construction (an operator PAUSE must stop
       // the planning and discovery spend, not only the queue's priority).

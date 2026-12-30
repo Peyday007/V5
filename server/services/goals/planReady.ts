@@ -34,12 +34,12 @@ function setKey(ids: string[]): string {
   return [...ids].sort().join(',');
 }
 
-export function planReadyKey(goalId: string, opportunityIds: string[]): string {
-  return `plan-ready.${goalId}.${createHash('sha256').update(setKey(opportunityIds)).digest('hex').slice(0, 16)}`;
+export function planReadyKey(goalId: string, opportunityIds: string[], evidenceId?: string): string {
+  return `plan-ready.${goalId}.${createHash('sha256').update(setKey(opportunityIds) + (evidenceId ? `|measured:${evidenceId}` : '')).digest('hex').slice(0, 16)}`;
 }
 
 /** When this accepted plan (the same openings) was first read as ACCEPTED, from the stored readings. */
-async function acceptedSince(goalId: string, opportunityIds: string[]): Promise<string | null> {
+async function acceptedSince(goalId: string, opportunityIds: string[], evidenceId?: string): Promise<string | null> {
   const want = setKey(opportunityIds);
   const rows = await getDb().all<{ forecast: string | null; created_at: string }>(
     `SELECT forecast, created_at FROM goal_plan_readings WHERE workstream_id = ? ORDER BY created_at ASC, id ASC`,
@@ -47,8 +47,9 @@ async function acceptedSince(goalId: string, opportunityIds: string[]): Promise<
   );
   for (const row of rows) {
     try {
-      const a = (JSON.parse(row.forecast ?? '{}') as { acceptance?: { status?: string; accepted?: { opportunityIds?: string[] } | null } }).acceptance;
-      if (a?.status === 'ACCEPTED' && setKey(a.accepted?.opportunityIds ?? []) === want) return row.created_at;
+      const a = (JSON.parse(row.forecast ?? '{}') as { acceptance?: { status?: string; accepted?: { opportunityIds?: string[] } | null; probability?: { basis?: string; evidenceId?: string } | null } }).acceptance;
+      if (a?.status === 'ACCEPTED' && setKey(a.accepted?.opportunityIds ?? []) === want
+        && (!evidenceId || (a.probability?.basis === 'MEASURED_RECORD' && a.probability.evidenceId === evidenceId))) return row.created_at;
     } catch {
       /* an unreadable row is not an acceptance */
     }
@@ -163,7 +164,7 @@ export async function planReadyFacts(goalId: string, reading: PlanReading): Prom
     hermes: await adoption(goalId),
     // An app-session plan's independent review, bound to the revision digest (sessionPlanning.ts).
     ...(await (await import('../planning/sessionPlanning.ts')).sessionReviewFor(goalId)),
-    acceptedSince: accepted ? await acceptedSince(goalId, accepted.opportunityIds) : null,
+    acceptedSince: accepted ? await acceptedSince(goalId, accepted.opportunityIds, reading.acceptance.probability?.basis === 'MEASURED_RECORD' ? reading.acceptance.probability.evidenceId : undefined) : null,
     capitalCeiling: reading.target.capitalCeilingCents !== null ? reading.target.capitalCeilingCents / 100 : null,
     integrity: reading.integrity ?? [],
   };
@@ -177,8 +178,8 @@ export async function planReadyFacts(goalId: string, reading: PlanReading): Prom
 export async function notifyPlanReady(goalId: string, given?: PlanReading | null): Promise<PlanReadyResult> {
   let reading = given ?? null;
   if (!reading) {
-    const { heldReading, readGoalPlan } = await import('./plan.ts');
-    reading = heldReading(goalId);
+    const { currentHeldReading, readGoalPlan } = await import('./plan.ts');
+    reading = await currentHeldReading(goalId);
     if (!reading) {
       try {
         reading = await readGoalPlan({ goalId, persist: false });
@@ -192,11 +193,19 @@ export async function notifyPlanReady(goalId: string, given?: PlanReading | null
   if (reading.acceptance.status !== 'ACCEPTED' || !reading.acceptance.accepted) {
     return { goalId, status: 'NOT_READY', detail: `the plan is ${reading.acceptance.status}: ${reading.acceptance.sentence.slice(0, 200)}` };
   }
-  const key = planReadyKey(goalId, reading.acceptance.accepted.opportunityIds);
+  const { currentMeasuredAcceptance } = await import('./plan.ts');
+  if (!(await currentMeasuredAcceptance(reading.acceptance))) return { goalId, status: 'NOT_READY', detail: 'the measured outcome cohort changed; recalculate the plan' };
+  const evidenceId = reading.acceptance.probability?.basis === 'MEASURED_RECORD' ? reading.acceptance.probability.evidenceId : undefined;
+  const key = planReadyKey(goalId, reading.acceptance.accepted.opportunityIds, evidenceId);
   const { readOwnerNotice, recordOwnerNotice } = await import('../ownerNotices.ts');
   const done = await readOwnerNotice(key);
-  if (done) return { goalId, status: 'ALREADY_RECORDED', detail: `READY at ${done.readyAt}${done.deliveredAt ? `, delivered ${done.deliveredAt}` : ''}` };
+  if (done) {
+    if (!(await currentMeasuredAcceptance(reading.acceptance))) return { goalId, status: 'NOT_READY', detail: 'the measured outcome cohort changed since the recorded readiness' };
+    return { goalId, status: 'ALREADY_RECORDED', detail: `READY at ${done.readyAt}${done.deliveredAt ? `, delivered ${done.deliveredAt}` : ''}` };
+  }
   const facts = await planReadyFacts(goalId, reading);
+  // The old approval date is not an approval of this replacement cohort.
+  if (evidenceId && !facts.acceptedSince) return { goalId, status: 'NOT_READY', detail: 'the current measured outcome cohort has no persisted acceptance to review' };
   const judged = planReady(facts);
   if (!judged.ready) {
     return {
@@ -209,6 +218,9 @@ export async function notifyPlanReady(goalId: string, given?: PlanReading | null
   if (inFlight.has(key)) return { goalId, status: 'BUSY', detail: 'this plan is being recorded' };
   inFlight.add(key);
   try {
+    // A different project's receipt can arrive during the asynchronous facts
+    // and independent review reads. Check immediately before recording readiness.
+    if (!(await currentMeasuredAcceptance(reading.acceptance))) return { goalId, status: 'NOT_READY', detail: 'the measured outcome cohort changed while readiness was checked' };
     const notice = planReadyNotice(facts);
     const recorded = await recordOwnerNotice({
       kind: 'PLAN_READY',

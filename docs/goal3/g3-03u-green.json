@@ -1,0 +1,91 @@
+{
+  "mode": "green",
+  "plan": "0587ebea0987327b2899cfe64b46ce65e74135d4",
+  "ready": "c3a90e64b319513a518474d074592b029e5b40cd",
+  "target": "8fefa158de746161e4a429151fa6d2e3043a8595",
+  "cash": "fc943773a6731532c28bfb53f453b2b5bd81b7f7",
+  "passed": 20,
+  "total": 20,
+  "cases": [
+    {
+      "name": "exact production minimum: nine closed outcomes are insufficient",
+      "pass": true
+    },
+    {
+      "name": "ten trials: persistent exact cohort identity survives restart and row order",
+      "pass": true
+    },
+    {
+      "name": "fresh held and persisted measured approval remains visible",
+      "pass": true
+    },
+    {
+      "name": "a different project timely refund revokes held acceptance before rescan and clears local stamp",
+      "pass": true
+    },
+    {
+      "name": "restart and persisted lookup cannot restore stale acceptance; historical row remains",
+      "pass": true
+    },
+    {
+      "name": "equal-rate replacement cohort invalidates old identity and changes stored digest",
+      "pass": true
+    },
+    {
+      "name": "legitimate post-deadline receipt reconfirms same rate under new identity, requiring fresh check",
+      "pass": true
+    },
+    {
+      "name": "irrelevant project and currency receipt does not invalidate a valid held proof",
+      "pass": true
+    },
+    {
+      "name": "legacy measured approval with no identity is held even with the same live rate",
+      "pass": true
+    },
+    {
+      "name": "cohort query failure holds acceptance without a new market failure or evidence",
+      "pass": true
+    },
+    {
+      "name": "nonmeasured evidence and candidate use no extra cohort query",
+      "pass": true
+    },
+    {
+      "name": "direct synchronous held view cannot claim a measured approval without I/O",
+      "pass": true
+    },
+    {
+      "name": "late receipt during plan calculation recomposes candidate and strips sale/accepted recommendation",
+      "pass": true
+    },
+    {
+      "name": "same-rate proof with a tampered probability or lower bound is not interchangeable",
+      "pass": true
+    },
+    {
+      "name": "old generic readiness is blocked on stale supplied acceptance, zero notification writes",
+      "pass": true
+    },
+    {
+      "name": "receipt arrives during asynchronous readiness facts, second boundary refuses notice",
+      "pass": true
+    },
+    {
+      "name": "fresh measured reading passes this freshness gate without suppressing other conditions",
+      "pass": true
+    },
+    {
+      "name": "same opening set with changed cohort cannot borrow old acceptedSince or notice identity",
+      "pass": true
+    },
+    {
+      "name": "concurrent replacement held reading is not deleted by a stale I/O result",
+      "pass": true
+    },
+    {
+      "name": "receipt arrives during old notice lookup, existing readiness is not presented as current",
+      "pass": true
+    }
+  ]
+}

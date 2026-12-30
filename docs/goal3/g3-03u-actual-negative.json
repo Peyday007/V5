@@ -1,0 +1,30 @@
+{
+  "observed_at": "2026-12-30T02:17:00Z",
+  "classification": "Read-only actual operational evidence; no linked settled-money observations; no measured commercial outcome inferred.",
+  "expansion": {
+    "run": 52661216205,
+    "job": 162969762751,
+    "lines": [
+      "2026-12-30T02:15:32.4296653Z   grant-prospects: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+      "2026-12-30T02:15:32.4298791Z   bid-digest: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out",
+      "2026-12-30T02:15:32.4300034Z   access-audit: status 0, 0 sent, 0 replied, 0 bounced, 0 opted out"
+    ],
+    "interpretation": "Three campaigns each 0 sent, 0 replied, 0 bounced, 0 opted out; no exposure denominator and no evidence of demand or reversal."
+  },
+  "neighborCard": {
+    "run": 52658228491,
+    "job": 162959773905,
+    "lines": [
+      "2026-12-30T01:58:09.4502221Z Error: ssh shell: wait: remote command exited without exit status or exit signal"
+    ],
+    "interpretation": "SSH failed; missing observation, not zero outcomes."
+  },
+  "goals": {
+    "run": 52659547483,
+    "job": 162964141856,
+    "lines": [
+      "2026-12-30T02:03:14.1238164Z GOALS: BLOCKED pending verified machine replacement"
+    ],
+    "interpretation": "Existing Goals run blocked by legacy replacement gate; no direct adaptation receipt. Supervisor owns release."
+  }
+}
