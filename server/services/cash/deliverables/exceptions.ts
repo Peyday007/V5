@@ -40,6 +40,7 @@ import {
 } from '../authority.ts';
 import { heldCentsForProject, listCommitments } from '../../../repos/cashAuthority.ts';
 import { createHash } from 'node:crypto';
+import { serializeCash } from '../../../repos/cashLock.ts';
 import type { CashNeed } from '../../../domain/types.ts';
 import { cashEventsOfKind, cashEventsOfKindInProject, getCashMode, recordCashEvent } from '../../../repos/cashMode.ts';
 import { listMoneyEntries } from '../../../repos/cashLedger.ts';
@@ -754,7 +755,7 @@ export interface StoredRehearsal {
  * silent and is never mistaken for a demonstration. Nothing is refunded or
  * released here; carrying a remedy out stays with `carryOutApprovedRefund`.
  */
-export async function rehearseStoredCase(input: {
+interface StoredCaseInput {
   projectId: string;
   opportunityId: string;
   currency: string;
@@ -769,8 +770,10 @@ export async function rehearseStoredCase(input: {
   now?: string;
   /** What the case looked like when traced, so the tick traces a case again only when it changed. */
   fingerprint?: string | null;
-}): Promise<StoredRehearsal> {
-  const { reading, detected: fromRows } = await detectFromRows({
+}
+
+async function prepareStoredCase(input: StoredCaseInput, observed?: Awaited<ReturnType<typeof detectFromRows>>) {
+  const { reading, detected: fromRows } = observed ?? await detectFromRows({
     projectId: input.projectId,
     opportunityId: input.opportunityId,
     currency: input.currency,
@@ -789,6 +792,11 @@ export async function rehearseStoredCase(input: {
     ? { at: opportunity.createdAt, ref: opportunity.id, detail: opportunity.title }
     : null;
   const rehearsal = traceCase({ sourceRef: input.sourceRef, request, reading, entries, selections, recovered: input.recovered });
+  return { rehearsal, detected, selections, authority, reading, entries };
+}
+
+async function persistStoredCase(input: StoredCaseInput, prepared: Awaited<ReturnType<typeof prepareStoredCase>>, decisionRevision?: number): Promise<StoredRehearsal> {
+  const { rehearsal, detected, selections, authority } = prepared;
   const eventKind = rehearsal.valid ? 'rehearsal.traced' : 'rehearsal.refused';
   const event = await recordCashEvent({
     projectId: input.projectId,
@@ -801,6 +809,7 @@ export async function rehearseStoredCase(input: {
     detail: {
       sourceRef: rehearsal.sourceRef,
       fingerprint: input.fingerprint ?? null,
+      ...(decisionRevision === undefined ? {} : { decisionRevision, decisionCurrency: input.currency }),
       recovered: input.recovered ?? [],
       valid: rehearsal.valid,
       refusals: rehearsal.refusals,
@@ -809,11 +818,39 @@ export async function rehearseStoredCase(input: {
       reached: rehearsal.reached,
       steps: rehearsal.steps,
       exceptions: detected.map((d) => ({ id: d.id, kind: d.kind, source: d.source })),
-      authority: { grant: authority.grant ?? null, standing: authority.standing, approved: authority.approved.map((a) => ({ remedy: a.remedy, approvedBy: a.approvedBy })) },
+      authority: { grant: authority.grant ?? null, standing: authority.standing, standingCeilingCents: authority.standingCeilingCents ?? null, approved: authority.approved.map((a) => ({ remedy: a.remedy, approvedBy: a.approvedBy })) },
       decisions: selections.map((s) => ({ exceptionId: s.exception.id, chosen: s.chosen?.remedy ?? null, authorizedBy: s.chosen?.authorizedBy ?? null, needs: s.needs, consequence: s.consequence })),
     },
   });
   return { rehearsal, detected, selections, eventId: event.id, eventKind };
+}
+
+export async function rehearseStoredCase(input: StoredCaseInput): Promise<StoredRehearsal> {
+  return persistStoredCase(input, await prepareStoredCase(input));
+}
+
+// Only ordered, scoped tick decisions count as the current snapshot. The cash
+// lock orders concurrent writers even when two records share a timestamp.
+function decisionFingerprint(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+type CashDecisionEvent = Awaited<ReturnType<typeof cashEventsOfKind>>[number];
+function latestDecision(events: readonly CashDecisionEvent[], scope: { projectId: string; opportunityId: string; currency: string }) {
+  let revision = 0;
+  let fingerprint: string | null = null;
+  for (const event of events) {
+    if (event.projectId !== scope.projectId || event.opportunityId !== scope.opportunityId) continue;
+    const d = event.detail as { decisionRevision?: number; decisionCurrency?: string; fingerprint?: string } | null;
+    if (d?.decisionCurrency !== scope.currency || !Number.isSafeInteger(d.decisionRevision) || d.decisionRevision! <= 0) continue;
+    if (d.decisionRevision! > revision) {
+      revision = d.decisionRevision!;
+      fingerprint = typeof d.fingerprint === 'string' ? d.fingerprint : null;
+    } else if (d.decisionRevision === revision && d.fingerprint !== fingerprint) {
+      // Contradictory same-version legacy/imported records cannot suppress a fresh reading.
+      fingerprint = null;
+    }
+  }
+  return { revision, fingerprint };
 }
 
 /**
@@ -826,10 +863,10 @@ export async function rehearseStoredCase(input: {
  * each would take, strictly inside the authority the project holds — its live
  * commercial grant, read through `checkCommercialAuthority` — so a remedy the
  * grant covers is chosen and what each other one needs is stated. Nothing is
- * carried out here. A new exception is appended
- * once to `cash_events` as `exception.detected`; one already on record (by its
- * id, which is derived from the transition that shows it) is not recorded
- * again, so the tick can run as often as it likes. A scope change or a dispute
+ * carried out here. Append an initial or changed scoped decision to
+ * `cash_events` as `exception.detected`; the exception identity is not the
+ * identity of its economic consequence or authority. An identical latest
+ * decision is not appended again. A scope change or a dispute
  * is read from the buyer's own recorded answer (`exceptionsFromObservations`),
  * never invented from silence. Nothing is refunded, released or contacted: carrying a remedy out stays
  * with `carryOutApprovedRefund` and a person's approval.
@@ -840,44 +877,58 @@ export async function recordDetectedExceptions(input: {
   currency: string;
   now?: string;
 }): Promise<{ detected: number; recorded: number }> {
-  const { reading, detected } = await detectFromRows({ projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency, now: input.now });
-  if (detected.length === 0) return { detected: 0, recorded: 0 };
-  const known = new Set(
-    (await cashEventsOfKind(input.opportunityId, 'exception.detected')).map((event) => String((event.detail as { exceptionId?: unknown } | null)?.exceptionId ?? '')),
-  );
-  // The project's own limits: its live commercial grant, read through the one authority path.
-  const authority = await remedyAuthorityFor({ projectId: input.projectId, currency: input.currency, at: input.now });
-  const facts = factsFromReading(reading);
-  let recorded = 0;
-  for (const exception of detected) {
-    if (known.has(exception.id)) continue;
-    const selection = selectRemedy({ reading, exception, facts, authority });
-    await recordCashEvent({
-      projectId: input.projectId,
-      opportunityId: input.opportunityId,
-      kind: 'exception.detected',
-      actorRef: 'BRAIN',
-      summary: `${exception.kind.toLowerCase().replace(/_/g, ' ')}: ${exception.detail}`.slice(0, 300),
-      detail: {
-        exceptionId: exception.id,
-        kind: exception.kind,
-        source: exception.source,
-        transitionId: exception.transitionId,
-        evidence: exception.evidence,
-        consequence: selection.consequence,
-        authority: { grant: authority.grant ?? null, standing: authority.standing },
-        remedies: selection.options.map((o) => ({ remedy: o.remedy, feasible: o.feasible, withinAuthority: o.withinAuthority, authorizedBy: o.authorizedBy, needsApproval: o.needsApproval })),
-        chosen: selection.chosen?.remedy ?? null,
-        authorizedBy: selection.chosen?.authorizedBy ?? null,
-        needs: selection.needs,
-        safeWork: selection.safeWork,
-      },
-    });
-    known.add(exception.id);
-    recorded += 1;
-    await raiseRefundApproval({ projectId: input.projectId, opportunityId: input.opportunityId, reading, selection });
-  }
-  return { detected: detected.length, recorded };
+  return serializeCash(input.projectId, input.currency, async () => {
+    const opportunity = await getOpportunity(input.opportunityId);
+    if (!opportunity || opportunity.projectId !== input.projectId || opportunity.currency !== input.currency) return { detected: 0, recorded: 0 };
+    const { reading, detected } = await detectFromRows({ projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency, now: input.now });
+    if (detected.length === 0) return { detected: 0, recorded: 0 };
+    const prior = (await cashEventsOfKind(input.opportunityId, 'exception.detected'))
+      .filter((event) => event.projectId === input.projectId && event.opportunityId === input.opportunityId);
+    const seen = new Set<string>();
+    // The project's own limits: its live commercial grant, read through the one authority path.
+    const authority = await remedyAuthorityFor({ projectId: input.projectId, currency: input.currency, at: input.now });
+    const facts = factsFromReading(reading);
+    let recorded = 0;
+    for (const exception of detected) {
+      if (seen.has(exception.id)) continue;
+      seen.add(exception.id);
+      const selection = selectRemedy({ reading, exception, facts, authority });
+      const previous = prior.filter((event) => (event.detail as { exceptionId?: unknown } | null)?.exceptionId === exception.id);
+      const latest = latestDecision(previous, input);
+      const fingerprint = decisionFingerprint([input.currency, selection, authority]);
+      if (latest.fingerprint === fingerprint) continue;
+      await recordCashEvent({
+        projectId: input.projectId,
+        opportunityId: input.opportunityId,
+        kind: 'exception.detected',
+        actorRef: 'BRAIN',
+        summary: `${exception.kind.toLowerCase().replace(/_/g, ' ')}: ${exception.detail}`.slice(0, 300),
+        detail: {
+          exceptionId: exception.id,
+          decisionRevision: latest.revision + 1,
+          decisionCurrency: input.currency,
+          fingerprint,
+          kind: exception.kind,
+          source: exception.source,
+          transitionId: exception.transitionId,
+          evidence: exception.evidence,
+          consequence: selection.consequence,
+          authority: { grant: authority.grant ?? null, standing: authority.standing, standingCeilingCents: authority.standingCeilingCents ?? null },
+          remedies: selection.options.map((o) => ({ remedy: o.remedy, feasible: o.feasible, withinAuthority: o.withinAuthority, authorizedBy: o.authorizedBy, needsApproval: o.needsApproval })),
+          chosen: selection.chosen?.remedy ?? null,
+          authorizedBy: selection.chosen?.authorizedBy ?? null,
+          needs: selection.needs,
+          safeWork: selection.safeWork,
+        },
+      });
+      recorded += 1;
+      // A changed reading is not another refund approval request. raiseNeed can
+      // create a new occurrence after resolution; never do that here for a known
+      // exception. Preserve the prior request and require a separate adjudication.
+      if (previous.length === 0) await raiseRefundApproval({ projectId: input.projectId, opportunityId: input.opportunityId, reading, selection });
+    }
+    return { detected: detected.length, recorded };
+  });
 }
 
 /*
@@ -1224,8 +1275,8 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
 }
 
 /** Recovery decisions actually carried out on this case, for the trace. */
-export async function recoveredRemedies(opportunityId: string): Promise<{ exceptionId: string; remedy: Remedy; at: string; by: string }[]> {
-  return (await cashEventsOfKind(opportunityId, REMEDY_CARRIED_OUT)).map((event) => {
+export async function recoveredRemedies(opportunityId: string, projectId?: string): Promise<{ exceptionId: string; remedy: Remedy; at: string; by: string }[]> {
+  return (await cashEventsOfKind(opportunityId, REMEDY_CARRIED_OUT)).filter((event) => projectId === undefined || (event.projectId === projectId && event.opportunityId === opportunityId)).map((event) => {
     const d = (event.detail ?? {}) as { exceptionId?: unknown; remedy?: unknown; approvedBy?: unknown };
     return { exceptionId: String(d.exceptionId ?? ''), remedy: String(d.remedy ?? '') as Remedy, at: event.createdAt, by: String(d.approvedBy ?? event.actorRef) };
   }).filter((r) => r.exceptionId !== '' && REMEDIES.includes(r.remedy));
@@ -1252,37 +1303,24 @@ export async function rehearseCaseOnTick(input: {
   currency: string;
   now?: string;
 }): Promise<{ rehearsed: boolean; eventKind: StoredRehearsal['eventKind'] | null }> {
-  const opportunity = await getOpportunity(input.opportunityId);
-  if (!opportunity) return { rehearsed: false, eventKind: null };
-  const sourceRef = caseSourceRef(opportunity);
-  if (!sourceRef) return { rehearsed: false, eventKind: null };
-  const { reading, detected } = await detectFromRows({ projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency, now: input.now });
-  if (detected.length === 0) return { rehearsed: false, eventKind: null };
-  const recovered = await recoveredRemedies(input.opportunityId);
-  const fingerprint = createHash('sha256')
-    .update(JSON.stringify([
-      sourceRef,
-      reading.transitions.map((t) => [t.id, t.outcome, t.at]),
-      detected.map((d) => d.id).sort(),
-      recovered.map((r) => [r.exceptionId, r.remedy, r.at]),
-    ]))
-    .digest('hex')
-    .slice(0, 32);
-  for (const kind of ['rehearsal.traced', 'rehearsal.refused'] as const) {
-    const prior = await cashEventsOfKind(input.opportunityId, kind);
-    if (prior.some((event) => (event.detail as { fingerprint?: unknown } | null)?.fingerprint === fingerprint)) {
-      return { rehearsed: false, eventKind: null };
-    }
-  }
-  const stored = await rehearseStoredCase({
-    projectId: input.projectId,
-    opportunityId: input.opportunityId,
-    currency: input.currency,
-    sourceRef,
-    actorRef: 'BRAIN',
-    recovered,
-    now: input.now,
-    fingerprint,
+  return serializeCash(input.projectId, input.currency, async () => {
+    const opportunity = await getOpportunity(input.opportunityId);
+    if (!opportunity || opportunity.projectId !== input.projectId || opportunity.currency !== input.currency) return { rehearsed: false, eventKind: null };
+    const sourceRef = caseSourceRef(opportunity);
+    if (!sourceRef) return { rehearsed: false, eventKind: null };
+    const observed = await detectFromRows({ projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency, now: input.now });
+    if (observed.detected.length === 0) return { rehearsed: false, eventKind: null };
+    const recovered = await recoveredRemedies(input.opportunityId, input.projectId);
+    const request = { ...input, sourceRef, actorRef: 'BRAIN', recovered };
+    const prepared = await prepareStoredCase(request, observed);
+    // Fingerprint the exact prepared decision and trace that will be persisted,
+    // not just transition IDs or a second read of a changing case.
+    const fingerprint = decisionFingerprint([input.currency, prepared.rehearsal, prepared.selections, prepared.authority, prepared.reading, recovered]);
+    const prior = (await Promise.all(['rehearsal.traced', 'rehearsal.refused'].map((kind) =>
+      cashEventsOfKind(input.opportunityId, kind)))).flat();
+    const latest = latestDecision(prior, input);
+    if (latest.fingerprint === fingerprint) return { rehearsed: false, eventKind: null };
+    const stored = await persistStoredCase({ ...request, fingerprint }, prepared, latest.revision + 1);
+    return { rehearsed: true, eventKind: stored.eventKind };
   });
-  return { rehearsed: true, eventKind: stored.eventKind };
 }

@@ -1,0 +1,271 @@
+{
+  "classification": "CONTROLLED exact full native exception module, dependency and serialized lock adapters; no fresh actual outcomes/effects",
+  "source": "43ef3c05fb2bb32eac1887190c0aa7f7a2169885",
+  "passed": 31,
+  "total": 31,
+  "checks": [
+    {
+      "name": "initial detection",
+      "pass": true,
+      "actual": 1
+    },
+    {
+      "name": "initial rehearsal",
+      "pass": true,
+      "actual": true
+    },
+    {
+      "name": "changed cash consequence detection",
+      "pass": true,
+      "actual": 1
+    },
+    {
+      "name": "changed cash consequence rehearsal",
+      "pass": true,
+      "actual": true
+    },
+    {
+      "name": "unchanged exact repeat detection",
+      "pass": true,
+      "actual": 0
+    },
+    {
+      "name": "unchanged exact repeat rehearsal",
+      "pass": true,
+      "actual": false
+    },
+    {
+      "name": "authority revoked detection",
+      "pass": true,
+      "actual": 1
+    },
+    {
+      "name": "authority revoked rehearsal",
+      "pass": true,
+      "actual": true
+    },
+    {
+      "name": "A-B-A restore detection",
+      "pass": true,
+      "actual": 1
+    },
+    {
+      "name": "A-B-A restore rehearsal",
+      "pass": true,
+      "actual": true
+    },
+    {
+      "name": "changed current consequence actually persisted",
+      "pass": true,
+      "actual": [
+        100,
+        150,
+        150,
+        100
+      ]
+    },
+    {
+      "name": "same clock A-B-A exact ordered revisions",
+      "pass": true,
+      "actual": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "same clock trace latest ordered revisions",
+      "pass": true,
+      "actual": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "only first refund need even after changed decision",
+      "pass": true,
+      "actual": 1
+    },
+    {
+      "name": "zero effects",
+      "pass": true,
+      "actual": 0
+    },
+    {
+      "name": "new permission changes chosen remedy",
+      "pass": true,
+      "actual": "PARTIAL_DELIVERY"
+    },
+    {
+      "name": "revocation changes chosen remedy",
+      "pass": true,
+      "actual": null
+    },
+    {
+      "name": "refused to traced transition recorded",
+      "pass": true,
+      "actual": {
+        "rehearsed": true,
+        "eventKind": "rehearsal.traced"
+      }
+    },
+    {
+      "name": "traced to refused reversal recorded",
+      "pass": true,
+      "actual": {
+        "rehearsed": true,
+        "eventKind": "rehearsal.refused"
+      }
+    },
+    {
+      "name": "identical latest refusal suppressed",
+      "pass": true,
+      "actual": {
+        "rehearsed": false,
+        "eventKind": null
+      }
+    },
+    {
+      "name": "all revisions retain original old record",
+      "pass": true,
+      "actual": {
+        "refundExposureCents": 100,
+        "owedToSuppliersCents": 0,
+        "owedToCustomersCents": 100,
+        "valueDeltaCents": null,
+        "disputedCents": 100,
+        "cashAtRiskCents": 100,
+        "bindingTerms": [],
+        "unknowns": []
+      }
+    },
+    {
+      "name": "foreign old row not suppressing fresh local",
+      "pass": true,
+      "actual": {
+        "detected": 1,
+        "recorded": 1
+      }
+    },
+    {
+      "name": "foreign currency refuses both",
+      "pass": true,
+      "actual": {
+        "d": {
+          "detected": 0,
+          "recorded": 0
+        },
+        "r": {
+          "rehearsed": false,
+          "eventKind": null
+        }
+      }
+    },
+    {
+      "name": "foreign project refuses both",
+      "pass": true,
+      "actual": {
+        "d": {
+          "detected": 0,
+          "recorded": 0
+        },
+        "r": {
+          "rehearsed": false,
+          "eventKind": null
+        }
+      }
+    },
+    {
+      "name": "unsourced rehearsal held",
+      "pass": true,
+      "actual": {
+        "rehearsed": false,
+        "eventKind": null
+      }
+    },
+    {
+      "name": "legacy detection revalidated but no new request",
+      "pass": true,
+      "actual": {
+        "r": {
+          "detected": 1,
+          "recorded": 1
+        },
+        "needs": 1
+      }
+    },
+    {
+      "name": "serialized identical concurrent detection one new",
+      "pass": true,
+      "actual": [
+        {
+          "d": {
+            "detected": 1,
+            "recorded": 1
+          },
+          "r": {
+            "rehearsed": true,
+            "eventKind": "rehearsal.refused"
+          }
+        },
+        {
+          "d": {
+            "detected": 1,
+            "recorded": 0
+          },
+          "r": {
+            "rehearsed": false,
+            "eventKind": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "serialized identical concurrent trace one new",
+      "pass": true,
+      "actual": [
+        {
+          "d": {
+            "detected": 1,
+            "recorded": 1
+          },
+          "r": {
+            "rehearsed": true,
+            "eventKind": "rehearsal.refused"
+          }
+        },
+        {
+          "d": {
+            "detected": 1,
+            "recorded": 0
+          },
+          "r": {
+            "rehearsed": false,
+            "eventKind": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "concurrent no duplicate refund request",
+      "pass": true,
+      "actual": 1
+    },
+    {
+      "name": "trace uses exactly one commitment reading",
+      "pass": true,
+      "actual": 1
+    },
+    {
+      "name": "manual trace history retained and scoped tick runs",
+      "pass": true,
+      "actual": {
+        "rehearsed": true,
+        "eventKind": "rehearsal.refused"
+      }
+    }
+  ]
+}
