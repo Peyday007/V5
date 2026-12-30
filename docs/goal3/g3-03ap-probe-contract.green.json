@@ -1,0 +1,42 @@
+{
+  "passed": 4,
+  "total": 4,
+  "results": [
+    {
+      "name": "native missing cancellation before tick",
+      "observed": {
+        "ok": false,
+        "detail": "opportunity fixture-o: exception cancellation:agreement:fixture-a: matching current decision not on record"
+      },
+      "regex": true,
+      "pass": true
+    },
+    {
+      "name": "observed on-record but no valid trace",
+      "observed": {
+        "ok": false,
+        "detail": "1 exception(s) detected and on record, but no valid, sourced rehearsal with a failure path has been traced end to end on its current scoped decision yet — from the request through accepted fulfilment and funds reconciliation"
+      },
+      "regex": false,
+      "pass": true
+    },
+    {
+      "name": "scoped valid trace",
+      "observed": {
+        "ok": true,
+        "detail": "1 exception(s) shown by the rows are all on record; 1 sourced rehearsal(s) traced end to end, from the request through accepted fulfilment and funds reconciliation, including a failure path"
+      },
+      "regex": false,
+      "pass": true
+    },
+    {
+      "name": "no agreement",
+      "observed": {
+        "ok": null,
+        "detail": "no opportunity has an agreement: no transaction whose exceptions can be read"
+      },
+      "regex": false,
+      "pass": true
+    }
+  ]
+}

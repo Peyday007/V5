@@ -147,7 +147,7 @@ export async function exceptionsHoldOnRows(): Promise<ProbeResult> {
   let demonstrated = 0;
   for (const deal of deals) {
     const evidence = await currentExceptionProbeEvidence({ projectId: deal.project_id, opportunityId: deal.opportunity_id, currency: deal.currency });
-    if (evidence.missing) return { ok: false, detail: `opportunity ${deal.opportunity_id}: exception ${evidence.missing} has no matching current decision on record` };
+    if (evidence.missing) return { ok: false, detail: `opportunity ${deal.opportunity_id}: exception ${evidence.missing}: matching current decision not on record` };
     detected += evidence.detected;
     if (evidence.trace && rehearsalDemonstrates(evidence.trace as StoredTraceDetail)) demonstrated += 1;
   }
