@@ -25,6 +25,7 @@
 import { fulfillmentsForOpportunity, unresolvedRefundCents } from '../../../repos/cashFulfillment.ts';
 import { entriesOfKinds, invoicePaymentAdmitted, moneyEntryByKey, totalsByKind, unattributedPersonPayments } from '../../../repos/cashLedger.ts';
 import { listInvoices } from '../../../repos/cashInvoices.ts';
+import { cashEventsOfKind } from '../../../repos/cashMode.ts';
 import { listCommitments } from '../../../repos/cashAuthority.ts';
 import { actionsFor } from '../../../repos/cashActions.ts';
 import { agreementsFor, agreementsInProject, observationsFor } from '../../../repos/cashJourney.ts';
@@ -101,6 +102,7 @@ export const JOURNEY_STAGES = [
   'SETTLED',
   'COMPLETE',
   'COLLECTION_RECONCILIATION',
+  'ARCHIVED_RECONCILIATION',
   'ENDED_WITHOUT_SALE',
 ] as const;
 export type JourneyStage = (typeof JOURNEY_STAGES)[number];
@@ -655,8 +657,22 @@ export async function dealPosition(input: {
   };
 
   let stage: JourneyStage;
-  if (opportunity.state === 'DECLINED' || opportunity.state === 'ARCHIVED') {
-    stage = opportunity.state === 'ARCHIVED' && delivered && paymentState === 'SETTLED' ? 'COMPLETE' : 'ENDED_WITHOUT_SALE';
+  if (opportunity.state === 'DECLINED') {
+    stage = 'ENDED_WITHOUT_SALE';
+  } else if (opportunity.state === 'ARCHIVED') {
+    // Archiving only stops pursuit. It does not erase a recorded collection
+    // or the remaining money/fulfillment obligations. Use the same current
+    // predicate as COLLECTED, never the payment label alone.
+    if (collectable({ pnl, delivered, receiptPending, paymentInFlight }).ok) {
+      stage = 'COMPLETE';
+    } else {
+      const collected = (await cashEventsOfKind(opportunity.id, 'CASH_COLLECTED')).some((one) =>
+        one.projectId === opportunity.projectId && one.opportunityId === opportunity.id && one.createdAt <= asOf);
+      const outstanding = receiptPending || paymentInFlight || pnl.agreedRevenueCents > 0 ||
+        pnl.paidNetCents > 0 || pnl.owedByBuyerCents > 0 || pnl.owedBackCents > 0 || pnl.unsettledCents > 0 ||
+        pnl.unpaidCommitmentsCents > 0 || pnl.heldCommitmentsCents > 0;
+      stage = collected ? 'COLLECTION_RECONCILIATION' : outstanding ? 'ARCHIVED_RECONCILIATION' : 'ENDED_WITHOUT_SALE';
+    }
   } else if (opportunity.state === 'COLLECTED') {
     // Lifecycle history remains COLLECTED. Its earlier conclusion is not
     // current proof when later admitted payment/delivery receipts reverse it.

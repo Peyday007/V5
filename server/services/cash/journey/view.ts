@@ -83,11 +83,16 @@ export function nextFor(position: DealPosition, record: ExecutionRecord | undefi
     out.push({ step: 'Reconcile the unresolved payment or refund receipt.', owner: 'PERSON',
       why: 'Recorded but not admitted at this decision, or the invoice names no verified payment in this deal. Do not bill or mark collected until reconciled.', kind: 'PAYMENT_UNKNOWN' });
   }
-  if (state === 'COLLECTED') {
+  if (state === 'COLLECTED' || (state === 'ARCHIVED' &&
+    (position.stage === 'COLLECTION_RECONCILIATION' || position.stage === 'ARCHIVED_RECONCILIATION'))) {
     const reading = collectable(position);
+    const previouslyCollected = state === 'COLLECTED' || position.stage === 'COLLECTION_RECONCILIATION';
     if (!reading.ok && !position.receiptPending) out.push({
-      step: 'Reconcile the changed evidence for this previously collected deal.',
-      owner: 'PERSON', why: reading.reason + ' The historical collection remains recorded; do not infer new payment, repeat fulfillment or retry an external effect.',
+      step: previouslyCollected ? 'Reconcile the changed evidence for this previously collected deal.' :
+        'Reconcile the outstanding obligations for this archived deal.',
+      owner: 'PERSON', why: reading.reason + (previouslyCollected ?
+        ' The historical collection remains recorded;' : ' The opportunity remains archived;') +
+        ' do not infer new payment, repeat fulfillment or retry an external effect.',
       kind: 'COLLECT',
     });
     return out;

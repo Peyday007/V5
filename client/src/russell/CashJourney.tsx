@@ -28,6 +28,7 @@ const STAGE_LABEL: Record<string, string> = {
   SETTLED: 'Paid, settled and delivered',
   COMPLETE: 'Complete',
   COLLECTION_RECONCILIATION: 'Previously collected — reconciliation required',
+  ARCHIVED_RECONCILIATION: 'Archived — reconciliation required',
   ENDED_WITHOUT_SALE: 'Ended without a sale',
 };
 

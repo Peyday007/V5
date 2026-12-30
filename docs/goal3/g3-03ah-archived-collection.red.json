@@ -1,0 +1,374 @@
+{
+  "classification": "CONTROLLED exact native source stage/next, SQLite scoped event query; no actual new market outcome",
+  "sources": {
+    "server/services/cash/journey/position.ts": "2f45d13870f386d69fe33b3d8d982bf007b15b37",
+    "server/services/cash/journey/view.ts": "934b6148d56a9dea6c89ec853b9eaf3ff02e773f",
+    "client/src/russell/CashJourney.tsx": "e3b211e9f3904f9d7b5878f4658e1afe4628ab7a",
+    "server/repos/cashMode.ts": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+  },
+  "passed": 45,
+  "total": 68,
+  "failed": 23,
+  "results": [
+    {
+      "label": "historical collected archive remains proved",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "historical collected archive remains proved",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "historical collected archive remains proved",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived valid collection independent of historical marker",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "archived valid collection independent of historical marker",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "archived valid collection independent of historical marker",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived after historical collection + partial refund",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'COLLECTION_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived after historical collection + partial refund",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived after historical collection + partial refund",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived after collection + total refund",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'COLLECTION_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived after collection + total refund",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived after collection + total refund",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived after historical collection + delivery revocation",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'COLLECTION_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived after historical collection + delivery revocation",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived after historical collection + delivery revocation",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived after historical collection + overpayment owed",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'COLLECTION_RECONCILIATION'\n     ^\n"
+    },
+    {
+      "label": "archived after historical collection + overpayment owed",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived after historical collection + overpayment owed",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived after historical collection + unsettled",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'COLLECTION_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived after historical collection + unsettled",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived after historical collection + unsettled",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived after historical collection + uncertain receipt",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'COLLECTION_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived after historical collection + uncertain receipt",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "archived after historical collection + uncertain receipt",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived after historical collection + uncertain effect",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'COLLECTION_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived after historical collection + uncertain effect",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived after historical collection + uncertain effect",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived before any sale, no event",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "archived before any sale, no event",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "archived before any sale, no event",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "wrong-project event cannot assert prior collection",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "wrong-project event cannot assert prior collection",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "wrong-project event cannot assert prior collection",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "wrong-opportunity event cannot assert prior collection",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "wrong-opportunity event cannot assert prior collection",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "wrong-opportunity event cannot assert prior collection",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "unrelated archive event cannot assert prior collection",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "unrelated archive event cannot assert prior collection",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "unrelated archive event cannot assert prior collection",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "future collection event beyond snapshot cannot assert history",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "future collection event beyond snapshot cannot assert history",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "future collection event beyond snapshot cannot assert history",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived owed-back amount without collection event",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'COMPLETE'\n- 'ARCHIVED_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived owed-back amount without collection event",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived owed-back amount without collection event",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived still owes fulfillment without collection event",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'ARCHIVED_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived still owes fulfillment without collection event",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived still owes fulfillment without collection event",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived unsettled money without historical event",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'ARCHIVED_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived unsettled money without historical event",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived unsettled money without historical event",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived never collected with unresolved receipt",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'ARCHIVED_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived never collected with unresolved receipt",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "archived never collected with unresolved receipt",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "archived never collected with unpaid commitment",
+      "name": "correct current stage",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'ENDED_WITHOUT_SALE'\n- 'ARCHIVED_RECONCILIATION'\n"
+    },
+    {
+      "label": "archived never collected with unpaid commitment",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+    },
+    {
+      "label": "archived never collected with unpaid commitment",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "unchanged historical COLLECTED policy",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "unchanged historical COLLECTED policy",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "unchanged historical COLLECTED policy",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "DECLINED remains no sale and no effect",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "DECLINED remains no sale and no effect",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "DECLINED remains no sale and no effect",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "label": "cost-only negative contribution does not invalidate collection",
+      "name": "correct current stage",
+      "pass": true
+    },
+    {
+      "label": "cost-only negative contribution does not invalidate collection",
+      "name": "no automatic effect, current scoped reconciliation only",
+      "pass": true
+    },
+    {
+      "label": "cost-only negative contribution does not invalidate collection",
+      "name": "original lifecycle immutable",
+      "pass": true
+    },
+    {
+      "name": "explicit UI label COLLECTION_RECONCILIATION",
+      "pass": true
+    },
+    {
+      "name": "explicit UI label ARCHIVED_RECONCILIATION",
+      "pass": false
+    }
+  ]
+}
