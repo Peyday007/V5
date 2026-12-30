@@ -1,0 +1,147 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_RECEIPT_ADMISSION",
+  "sources": {
+    "ledger": "433f23b3f1099db54fe981851910e2e5e7fd930c",
+    "invoices": "81d8e68ba4ff2a2f7c80f50cc55ee0708673b783",
+    "opportunities": "2a4c15a717b33edc64dffc13db46533da159ec5c",
+    "invoicing": "4a7f684b976b5460827da3dbf90134ab1bf840cc",
+    "position": "868b7a679fa39be83f9639017c2c5823d4f274ce"
+  },
+  "passed": 8,
+  "total": 28,
+  "failed": 20,
+  "cases": [
+    {
+      "name": "manual future receipt held until occurrence arrives",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "manual late-known receipt held until record clock arrives",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "manual invalid timestamp refused",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "manual foreign invoice project refused despite same opening id",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "manual wrong mode currency refused",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "manual amount mismatch refused",
+      "pass": true
+    },
+    {
+      "name": "manual previously named receipt cannot pay another invoice",
+      "pass": true
+    },
+    {
+      "name": "manual accepted exact amount and offset, no second marker",
+      "pass": true
+    },
+    {
+      "name": "manual failed receipt append rolls back marker",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "native provider writer retains future receipt, does not mark paid",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "native provider writer retains actual mismatched amount without full invoice marker",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "native ordinary provider writer marks exact current whole amount, once",
+      "pass": true
+    },
+    {
+      "name": "provider duplicate reference collision wrong amount remains issued, no extra ledger credit",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "provider duplicate reference collision wrong currency remains issued, no extra credit",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "provider duplicate reference on wrong opening remains issued",
+      "pass": true
+    },
+    {
+      "name": "provider same reference future receipt never adopted early; later exact read adopts once",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "provider same reference but contradictory explicit occurrence remains issued",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "provider receipt already named by foreign opening invoice held",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "provider reference already recorded under another invoice key stays held",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'PAID' !== 'ISSUED'\n"
+    },
+    {
+      "name": "provider exact previously hand recorded receipt adopts once; no new payment",
+      "pass": true
+    },
+    {
+      "name": "provider new future payment retained but not named; exact subsequent read adopted",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "second provider reference wrong amount never opens refund request",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert(!needs.includes('invoice-paid-twice:i'))\n"
+    },
+    {
+      "name": "second future provider receipt is retained but refund request waits",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert(!needs.includes('invoice-paid-twice:i'))\n"
+    },
+    {
+      "name": "second exact current provider receipt opens one refund reconciliation need",
+      "pass": true
+    },
+    {
+      "name": "legacy invalid PAID marker cannot proceed to settlement",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'SETTLED' !== 'PAID'\n"
+    },
+    {
+      "name": "legacy wrong amount invoice marker holds current decision",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\nfalse !== true\n"
+    },
+    {
+      "name": "legacy two invoices naming same ledger receipt hold",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\nfalse !== true\n"
+    },
+    {
+      "name": "legacy exact marker admits normally",
+      "pass": true
+    }
+  ]
+}

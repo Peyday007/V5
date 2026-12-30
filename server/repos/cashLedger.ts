@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { getDb } from '../db/database.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso } from './util.ts';
-import type { CashMoneyEntry, CashMoneyEntryRow, CashMoneyKind } from '../domain/types.ts';
+import type { CashInvoice, CashMoneyEntry, CashMoneyEntryRow, CashMoneyKind } from '../domain/types.ts';
 
 export function ledgerNow(): string {
   return nowIso();
@@ -128,6 +128,28 @@ export function canonicalMoneyOccurrence(value: unknown): string | null {
   const canonical = instant.toISOString();
   // The ledger compares the fixed-width UTC representation lexically.
   return canonical.length === 24 ? canonical : null;
+}
+
+/**
+ * An invoice may name only a whole, currently admitted payment from its
+ * exact deal and currency. A durable provider receipt can exist before its
+ * clocks are resolved; keep the row for reconciliation without advancing the
+ * invoice or deriving authority from its mutable PAID marker.
+ */
+export function invoicePaymentAdmitted(
+  entry: CashMoneyEntry | null | undefined,
+  invoice: CashInvoice,
+  asOf: string,
+): boolean {
+  if (!entry || entry.kind !== 'CUSTOMER_PAYMENT' ||
+      entry.projectId !== invoice.projectId || entry.opportunityId !== invoice.opportunityId ||
+      entry.currency !== invoice.currency || entry.amountCents !== invoice.amountCents ||
+      !Number.isSafeInteger(entry.amountCents) || entry.amountCents <= 0) return false;
+  const boundary = canonicalMoneyOccurrence(asOf);
+  const occurred = canonicalMoneyOccurrence(entry.occurredAt);
+  const known = canonicalMoneyOccurrence(entry.createdAt);
+  return boundary !== null && occurred !== null && known !== null &&
+    occurred <= boundary && known <= boundary;
 }
 
 /**

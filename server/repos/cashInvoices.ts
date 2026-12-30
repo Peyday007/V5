@@ -124,6 +124,16 @@ export async function listInvoices(input: {
   return rows.map(map);
 }
 
+/** A named ledger payment is globally unique to one invoice, including
+ * historical or cross-scope markers. Do not automatically repair those. */
+export async function paymentNamedByAnotherInvoice(entryId: string, invoiceId: string): Promise<boolean> {
+  const rows = await getDb().all<{ id: string }>(
+    'SELECT id FROM cash_invoices WHERE payment_entry_id = ? AND id <> ? LIMIT 1',
+    [entryId, invoiceId],
+  );
+  return rows.length > 0;
+}
+
 export interface InvoicePatch {
   provider?: string | null;
   stateReason?: string | null;

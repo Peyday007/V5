@@ -54,7 +54,7 @@ import { countActions, recordAction } from '../../repos/cashActions.ts';
 import { cardFact, cardFactsFor, mayReplace, recordCardFact } from '../../repos/cashCardFacts.ts';
 import { getDb } from '../../db/database.ts';
 import { serializeCash } from '../../repos/cashLock.ts';
-import { getMoneyEntry, moneyEntryByKey, recordMoney, refundAdmissionTotals, totalsByKind, unattributedPersonPayments } from '../../repos/cashLedger.ts';
+import { getMoneyEntry, invoicePaymentAdmitted, moneyEntryByKey, recordMoney, refundAdmissionTotals, totalsByKind, unattributedPersonPayments } from '../../repos/cashLedger.ts';
 import { agreementsFor, getAgreement } from '../../repos/cashJourney.ts';
 import { fulfillmentsForOpportunity, unresolvedRefundCents } from '../../repos/cashFulfillment.ts';
 import { getInvoice, listInvoices, moveInvoice } from '../../repos/cashInvoices.ts';
@@ -1991,8 +1991,9 @@ export async function recordMoneyEvent(input: {
      * The invoice names the entry in the same transaction, so a later reading
      * of the same money — by a person or by the provider — finds it paid.
      */
-    if (recorded.ok && recorded.entry && !recorded.replayed && paysInvoice) {
-      await moveInvoice({
+    if (recorded.ok && recorded.entry && !recorded.replayed && paysInvoice &&
+        invoicePaymentAdmitted(recorded.entry, paysInvoice, new Date().toISOString())) {
+      const marked = await moveInvoice({
         id: paysInvoice.id,
         from: 'ISSUED',
         to: 'PAID',
@@ -2004,7 +2005,7 @@ export async function recordMoneyEvent(input: {
             : { stateReason: takenByBrain ? 'Paid through Brain’s own payment, not this invoice’s page.' : 'Paid outside the provider; recorded by a person.' }),
         },
       });
-      if (!readOfInvoice) {
+      if (marked && !readOfInvoice) {
         /*
          * Paid some other way, so the invoice itself is still open at the
          * provider and the buyer can be asked for the money again.
@@ -2170,7 +2171,8 @@ export async function attributePayment(input: {
     if (!entry || entry.kind !== 'CUSTOMER_PAYMENT' || entry.opportunityId !== input.opportunityId || entry.projectId !== input.projectId) {
       return 'No payment with that id on this piece.';
     }
-    if (!invoice || invoice.opportunityId !== input.opportunityId || invoice.state !== 'ISSUED' || invoice.paymentEntryId) {
+    if (!invoice || invoice.projectId !== input.projectId || invoice.opportunityId !== input.opportunityId ||
+        invoice.currency !== mode.currency || invoice.state !== 'ISSUED' || invoice.paymentEntryId) {
       return 'That is not an unpaid issued invoice on this piece.';
     }
     if (!(await unattributedPersonPayments(input.opportunityId, invoice.currency)).some((one) => one.id === entry.id)) {
@@ -2179,22 +2181,26 @@ export async function attributePayment(input: {
     if (entry.amountCents !== invoice.amountCents || entry.currency !== invoice.currency) {
       return `That payment is ${entry.amountCents} ${entry.currency} and the invoice is ${invoice.amountCents} ${invoice.currency}.`;
     }
+    if (!invoicePaymentAdmitted(entry, invoice, new Date().toISOString())) {
+      return 'That payment receipt is not admitted at this decision time; reconcile its recorded and occurrence timestamps before attributing it.';
+    }
     const moved = await moveInvoice({
       id: invoice.id,
       from: 'ISSUED',
       to: 'PAID',
       patch: { paymentEntryId: entry.id, paidAt: entry.occurredAt, stateReason: 'A person attributed a recorded payment to it.' },
     });
-    return moved ? null : 'The invoice moved while this was being decided; read it again.';
+    if (!moved) return 'The invoice moved while this was being decided; read it again.';
+    await recordCashEvent({
+      projectId: input.projectId,
+      opportunityId: input.opportunityId,
+      kind: 'CASH_MONEY_RECORDED',
+      actorRef: input.actorRef,
+      summary: `Payment ${input.entryId} attributed to invoice ${input.invoiceId}.`,
+      detail: { entryId: input.entryId, invoiceId: input.invoiceId },
+    });
+    return null;
   });
   if (done) return refuse(done);
-  await recordCashEvent({
-    projectId: input.projectId,
-    opportunityId: input.opportunityId,
-    kind: 'CASH_MONEY_RECORDED',
-    actorRef: input.actorRef,
-    summary: `Payment ${input.entryId} attributed to invoice ${input.invoiceId}.`,
-    detail: { entryId: input.entryId, invoiceId: input.invoiceId },
-  });
   return { ok: true, value: { invoiceId: input.invoiceId, entryId: input.entryId }, message: 'Attributed.' };
 }

@@ -1,0 +1,63 @@
+{
+  "kind": "controlled_native_sqlite_refund_admission",
+  "sources": {
+    "ledger": "d8739f5a23f5bed33f137184045e56aae25f87e5",
+    "position": "d6b9e202240d27924fec0a7552cf183e7ead147a",
+    "fulfillment": "70ba55976c5cf76dc867e5d5abba01352d2cca9c",
+    "opportunities": "bb1e407a756c01e352b547a19312936ce2902364",
+    "fulfillmentRepo": "9dedd549230443e894baa569b801f89ada33d438"
+  },
+  "passed": 12,
+  "total": 12,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "future-only payment cannot authorize a fresh refund",
+      "pass": true
+    },
+    {
+      "name": "late-recorded payment cannot enable fresh refund early",
+      "pass": true
+    },
+    {
+      "name": "existing future-dated refund claim and unknown operation still consume room",
+      "pass": true
+    },
+    {
+      "name": "released agreement future payment cannot create owed-back authorization",
+      "pass": true
+    },
+    {
+      "name": "released known payment reserved by future posted refund cannot be authorized twice",
+      "pass": true
+    },
+    {
+      "name": "ordinary known payment less confirmed and pending refund permits only remaining amount",
+      "pass": true
+    },
+    {
+      "name": "idempotent previously confirmed authorization remains replay, even with excluded payment",
+      "pass": true
+    },
+    {
+      "name": "fresh manual refund with future payment fails closed; confirmed provider reconciliation remains recordable",
+      "pass": true
+    },
+    {
+      "name": "fresh manual refund cannot use future-only payment or future extra balance",
+      "pass": true
+    },
+    {
+      "name": "fresh manual owed-back cap refuses future named cash",
+      "pass": true
+    },
+    {
+      "name": "existing ledger idempotency key is not re-authorized by fresh cap",
+      "pass": true
+    },
+    {
+      "name": "wrong opening excluded rather than financing refund",
+      "pass": true
+    }
+  ]
+}

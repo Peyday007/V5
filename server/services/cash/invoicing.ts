@@ -37,7 +37,7 @@
  */
 import { agreementLedgerKey, dealPosition, invoiceableAgreements } from './journey/position.ts';
 import { getOpportunity, needForKey } from '../../repos/cashPortfolio.ts';
-import { draftInvoice, getInvoice, listInvoices, moveInvoice } from '../../repos/cashInvoices.ts';
+import { draftInvoice, getInvoice, listInvoices, moveInvoice, paymentNamedByAnotherInvoice } from '../../repos/cashInvoices.ts';
 import { recordAction } from '../../repos/cashActions.ts';
 import { getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { actionContext, checkCommercialAuthority } from './authority.ts';
@@ -50,9 +50,9 @@ import { usablePaymentReader } from './providers/payments.ts';
 import { ADDRESS } from './providers/config.ts';
 import { TAX_TREATMENTS, dueDateSeconds } from './providers/stripe.ts';
 import type { ExternalOutcome } from '../effects/external.ts';
-import type { CashInvoice } from '../../domain/types.ts';
+import type { CashInvoice, CashMoneyEntry } from '../../domain/types.ts';
 import { serializeCash } from '../../repos/cashLock.ts';
-import { customerPaymentByReference, getMoneyEntry, moneyEntryByKey } from '../../repos/cashLedger.ts';
+import { canonicalMoneyOccurrence, customerPaymentByReference, getMoneyEntry, invoicePaymentAdmitted, moneyEntryByKey } from '../../repos/cashLedger.ts';
 import { agreementsFor, observationsFor } from '../../repos/cashJourney.ts';
 import { agreementActionHold } from '../../domain/cashJourney.ts';
 
@@ -636,6 +636,48 @@ export function emptyInvoicingPass(): InvoicingPass {
   return { issued: [], uncertain: [], failed: [], withheld: [], paid: [], settled: [], voided: [] };
 }
 
+/**
+ * Adopt an already recorded provider payment without counting it twice.
+ * The same cash lock protects the exact current invoice, scoped receipt,
+ * global naming check and marker. A reference collision is not payment proof
+ * when the amount, currency, clocks or invoice scope disagree.
+ */
+async function adoptInvoicePayment(input: {
+  projectId: string; invoice: CashInvoice; entryId: string | null;
+  reference: string; currency: string; amountCents: number; paidAt: string | null;
+  providerStatus: string;
+}): Promise<CashMoneyEntry | null> {
+  if (input.currency !== input.invoice.currency || !Number.isSafeInteger(input.amountCents) ||
+      input.amountCents !== input.invoice.amountCents || !input.reference.trim()) return null;
+  const mode = await getCashMode(input.projectId);
+  if (!mode || mode.currency !== input.invoice.currency) return null;
+  return serializeCash(input.projectId, input.invoice.currency, async () => {
+    const fresh = await getInvoice(input.invoice.id);
+    if (!fresh || fresh.projectId !== input.projectId ||
+        fresh.opportunityId !== input.invoice.opportunityId ||
+        fresh.currency !== input.currency || fresh.amountCents !== input.amountCents ||
+        fresh.providerInvoiceId !== input.invoice.providerInvoiceId ||
+        (fresh.state !== 'ISSUED' && fresh.state !== 'PAID')) return null;
+    const entry = input.entryId ? await getMoneyEntry(input.entryId)
+      : await customerPaymentByReference(input.projectId, input.reference);
+    const cutoff = new Date().toISOString();
+    if (!entry || !invoicePaymentAdmitted(entry, fresh, cutoff) ||
+        await paymentNamedByAnotherInvoice(entry.id, fresh.id)) return null;
+    // A simultaneous legitimate named attribution stands; don't relabel it
+    // by the provider reference or make a second marker.
+    if (fresh.state === 'PAID') return fresh.paymentEntryId === entry.id ? entry : null;
+    if (fresh.paymentEntryId || entry.verifiedReference?.trim() !== input.reference.trim()) return null;
+    if (entry.idempotencyKey?.startsWith('invoice-payment:') &&
+        entry.idempotencyKey !== `invoice-payment:${fresh.id}`) return null;
+    if (input.paidAt !== null &&
+        (canonicalMoneyOccurrence(input.paidAt) !== canonicalMoneyOccurrence(entry.occurredAt))) return null;
+    const moved = await moveInvoice({ id: fresh.id, from: 'ISSUED', to: 'PAID',
+      patch: { providerStatus: input.providerStatus, paymentEntryId: entry.id,
+        paidAt: entry.occurredAt, stateReason: null } });
+    return moved ? entry : null;
+  });
+}
+
 async function paymentPass(projectId: string, pass: InvoicingPass, now: Date): Promise<void> {
   const reader = usablePaymentReader();
   if (!reader) return;
@@ -680,22 +722,20 @@ async function paymentPass(projectId: string, pass: InvoicingPass, now: Date): P
        * ISSUED for ever: one reference is one payment (§30), and the
        * settlement and the fee still have to be read.
        */
-      const adopted = payment.ok
-        ? null
-        : await customerPaymentByReference(projectId, reading.chargeId ?? current.providerInvoiceId ?? '');
-      // A payment another invoice already names is that invoice's money, never
-      // this one's too: one payment counted against two invoices is money
-      // counted twice.
-      const namedElsewhere =
-        adopted !== null &&
-        (await listInvoices({ projectId, opportunityId: current.opportunityId })).some(
-          (one) => one.id !== current.id && one.paymentEntryId === adopted.id,
-        );
-      const entry = payment.ok ? payment.value : namedElsewhere ? null : adopted;
-      if (!entry || entry.opportunityId !== current.opportunityId) {
+      const entry = await adoptInvoicePayment({
+        projectId, invoice: current, entryId: payment.ok ? payment.value.id : null,
+        reference: reading.chargeId ?? current.providerInvoiceId ?? '',
+        currency: reading.currency, amountCents: reading.amountPaidCents,
+        paidAt: reading.paidAt, providerStatus: reading.status,
+      });
+      if (!entry) {
+        // A competing pass may already have moved the invoice. Do not
+        // manufacture an attribution need against a stale ISSUED snapshot.
+        const stillIssued = await getInvoice(current.id);
+        if (!stillIssued || stillIssued.state !== 'ISSUED') continue;
         await holdWithReason(
-          current,
-          `The provider says this was paid and it could not be recorded: ${payment.ok ? 'it belongs to another piece' : payment.reason}`,
+          stillIssued,
+          `The provider says this was paid and it could not be recorded: ${payment.ok ? 'the receipt is not admitted for this invoice' : payment.reason}`,
           pass,
         );
         // Held is only honest if somebody is asked: the answer is attributing
@@ -710,7 +750,7 @@ async function paymentPass(projectId: string, pass: InvoicingPass, now: Date): P
           recommendedPath:
             'If a payment you recorded by hand is this invoice’s, attribute it to the invoice; otherwise record the agreement the extra money is for.',
           setupEffort: 'A minute.',
-          nextStep: payment.ok ? 'Check which piece this invoice belongs to.' : payment.reason,
+          nextStep: payment.ok ? 'Reconcile this invoice’s receipt scope, amount and timestamps.' : payment.reason,
           completionCondition: 'The invoice names its payment.',
           blocksState: null,
           requestKey: `invoice-payment-held:${current.id}`,
@@ -718,14 +758,18 @@ async function paymentPass(projectId: string, pass: InvoicingPass, now: Date): P
         await moveInvoice({ id: current.id, from: 'ISSUED', to: 'ISSUED', patch: { lastReadAt: readAt } });
         continue;
       }
-      if (!(await moveInvoice({ id: current.id, from: 'ISSUED', to: 'PAID', patch: { providerStatus: reading.status, paymentEntryId: entry.id, paidAt: reading.paidAt ?? readAt, stateReason: null } }))) {
-        // Recording the payment names the invoice in the same transaction, so
-        // it is usually PAID already; anything else is another pass's move.
-        const after = await getInvoice(current.id);
-        if (!after || after.state !== 'PAID' || after.paymentEntryId !== entry.id) continue;
-      }
       pass.paid.push(current.id);
       current = (await getInvoice(current.id)) ?? current;
+    }
+
+    if (current.state === 'PAID') {
+      const named = current.paymentEntryId ? await getMoneyEntry(current.paymentEntryId) : null;
+      if (!named || !invoicePaymentAdmitted(named, current, new Date().toISOString()) ||
+          await paymentNamedByAnotherInvoice(named.id, current.id)) {
+        await holdWithReason(current, 'The named payment receipt is not admitted for this invoice; reconcile it before settlement.', pass);
+        await moveInvoice({ id: current.id, from: 'PAID', to: 'PAID', patch: { lastReadAt: readAt } });
+        continue;
+      }
     }
 
     /*
@@ -780,6 +824,22 @@ async function paymentPass(projectId: string, pass: InvoicingPass, now: Date): P
         });
         if (!second.ok) {
           await holdWithReason(current, `The buyer paid this invoice as well as Brain's charge, and it could not be recorded: ${second.reason}`, pass);
+          await moveInvoice({ id: current.id, from: 'PAID', to: 'PAID', patch: { lastReadAt: readAt } });
+          continue;
+        }
+        // A second provider reading is money to preserve, not authority to
+        // refund a different, future or already-named receipt. Hold the
+        // refund recommendation and settlement until that row is admitted.
+        const secondReceipt = second.value;
+        if (secondReceipt.id === current.paymentEntryId ||
+            reading.currency !== current.currency || reading.amountPaidCents !== current.amountCents ||
+            !invoicePaymentAdmitted(secondReceipt, current, new Date().toISOString()) ||
+            secondReceipt.verifiedReference?.trim() !== providerRef?.trim() ||
+            (reading.paidAt !== null && canonicalMoneyOccurrence(reading.paidAt) !== canonicalMoneyOccurrence(secondReceipt.occurredAt)) ||
+            (secondReceipt.idempotencyKey?.startsWith('invoice-payment:') &&
+              secondReceipt.idempotencyKey !== `invoice-payment:${current.id}`) ||
+            await paymentNamedByAnotherInvoice(secondReceipt.id, current.id)) {
+          await holdWithReason(current, 'The second provider payment receipt is not admitted for this invoice; reconcile before refund or settlement.', pass);
           await moveInvoice({ id: current.id, from: 'PAID', to: 'PAID', patch: { lastReadAt: readAt } });
           continue;
         }

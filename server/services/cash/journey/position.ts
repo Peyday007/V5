@@ -23,7 +23,7 @@
  * contribution is read from payments, never from settlements.
  */
 import { fulfillmentsForOpportunity, unresolvedRefundCents } from '../../../repos/cashFulfillment.ts';
-import { entriesOfKinds, moneyEntryByKey, totalsByKind, unattributedPersonPayments } from '../../../repos/cashLedger.ts';
+import { entriesOfKinds, invoicePaymentAdmitted, moneyEntryByKey, totalsByKind, unattributedPersonPayments } from '../../../repos/cashLedger.ts';
 import { listInvoices } from '../../../repos/cashInvoices.ts';
 import { listCommitments } from '../../../repos/cashAuthority.ts';
 import { actionsFor } from '../../../repos/cashActions.ts';
@@ -275,7 +275,7 @@ async function owedBackWithReceipts(input: {
   opportunityId: string;
   currency: string;
   asOf?: string;
-}): Promise<{ reading: OwedBackReading; knownPaymentIds: Set<string>; receiptPending: boolean }> {
+}): Promise<{ reading: OwedBackReading; knownPaymentIds: Set<string>; admittedInvoiceIds: Set<string>; receiptPending: boolean }> {
   const agreements = (await agreementsFor(input.opportunityId)).filter((one) => one.currency === input.currency);
   const live = agreements.filter((one) => one.state === 'AGREED');
   const entries = await entriesFor(agreements);
@@ -297,14 +297,21 @@ async function owedBackWithReceipts(input: {
   // Preserve existing unbounded readers; a bounded position only credits
   // receipts actually admitted to its ledger snapshot.
   const knownPaymentIds = new Set(payments.map((one) => one.id));
-  const knownInvoicePayment = (id: string | null | undefined): boolean =>
-    !!id && (input.asOf === undefined || knownPaymentIds.has(id));
+  const paymentsById = new Map(payments.map((one) => [one.id, one]));
+  const markerCounts = new Map<string, number>();
+  for (const invoice of invoices) if (invoice.paymentEntryId) {
+    markerCounts.set(invoice.paymentEntryId, (markerCounts.get(invoice.paymentEntryId) ?? 0) + 1);
+  }
+  const admittedInvoiceIds = new Set(invoices.filter((invoice) => !!invoice.paymentEntryId &&
+    (input.asOf === undefined || (markerCounts.get(invoice.paymentEntryId) === 1 &&
+      invoicePaymentAdmitted(paymentsById.get(invoice.paymentEntryId), invoice, input.asOf)))).map((invoice) => invoice.id));
+  const knownInvoicePayment = (invoice: CashInvoice): boolean => admittedInvoiceIds.has(invoice.id);
   if (input.asOf !== undefined) {
     // A mutable paid marker naming no admitted payment is unresolved even if
     // the missing row is absent or belongs to another deal/currency.
     receiptPending ||= invoices.some((one) =>
       (one.paymentEntryId != null || one.state === 'PAID' || one.state === 'SETTLED')
-      && !knownInvoicePayment(one.paymentEntryId),
+      && !knownInvoicePayment(one),
     );
   }
   const refunds = money.filter((one) => one.kind === 'REFUND');
@@ -348,7 +355,7 @@ async function owedBackWithReceipts(input: {
   for (const entry of payments) {
     if (!entry.idempotencyKey?.startsWith('invoice-payment:')) continue;
     const invoice = invoices.find((one) => `invoice-payment:${one.id}` === entry.idempotencyKey);
-    if (!invoice || !knownInvoicePayment(invoice.paymentEntryId) || invoice.paymentEntryId === entry.id) continue;
+    if (!invoice || !knownInvoicePayment(invoice) || invoice.paymentEntryId === entry.id) continue;
     duplicates += entry.amountCents;
     duplicateOwed.push({ agreementId: agreementOfEntry.get(invoice.pipelineEntryId ?? '')?.id ?? null, cents: entry.amountCents });
   }
@@ -367,7 +374,7 @@ async function owedBackWithReceipts(input: {
         .filter(
           (one) =>
             one.pipelineEntryId === entries.get(agreement.id)?.id &&
-            knownInvoicePayment(one.paymentEntryId) &&
+            knownInvoicePayment(one) &&
             BILLED_INVOICE_STATES.includes(one.state),
         )
         .reduce((sum, one) => sum + one.amountCents, 0),
@@ -385,7 +392,7 @@ async function owedBackWithReceipts(input: {
   const liveInvoicePaid = invoices
     .filter(
       (one) =>
-        knownInvoicePayment(one.paymentEntryId) &&
+        knownInvoicePayment(one) &&
         BILLED_INVOICE_STATES.includes(one.state) &&
         live.some((agreement) => entries.get(agreement.id)?.id === one.pipelineEntryId),
     )
@@ -441,6 +448,7 @@ async function owedBackWithReceipts(input: {
       creditedNetCents: Math.max(0, paid - gross - other),
     },
     knownPaymentIds,
+    admittedInvoiceIds,
     receiptPending,
   };
 }
@@ -568,7 +576,7 @@ export async function dealPosition(input: {
   // three, so no reader can count the owed-back money as payment.
   // Owed back: a second payment of an already-paid invoice, and money paid on
   // an agreement that was since released.
-  const { reading, knownPaymentIds, receiptPending } = await owedBackWithReceipts({
+  const { reading, knownPaymentIds, admittedInvoiceIds, receiptPending } = await owedBackWithReceipts({
     projectId: opportunity.projectId, opportunityId: opportunity.id, currency, asOf,
   });
   const overpaidInvoices = reading.grossCents;
@@ -588,7 +596,7 @@ export async function dealPosition(input: {
   // rule) over-billed whenever money arrived outside an invoice and a second
   // agreement was invoiced afterwards.
   const paidAgainstInvoices = ours
-    .filter((one) => one.paymentEntryId && knownPaymentIds.has(one.paymentEntryId) && BILLED_INVOICE_STATES.includes(one.state))
+    .filter((one) => admittedInvoiceIds.has(one.id) && BILLED_INVOICE_STATES.includes(one.state))
     .reduce((sum, one) => sum + one.amountCents, 0);
   // A payment against an invoice names it: the provider's read, Brain's own
   // take-payment for that amount, a person who said which, or a person's later

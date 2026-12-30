@@ -1,0 +1,127 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_RECEIPT_ADMISSION",
+  "sources": {
+    "ledger": "d8739f5a23f5bed33f137184045e56aae25f87e5",
+    "invoices": "303552cf7063d678915bfdebf118dadff5b31b8c",
+    "opportunities": "bb1e407a756c01e352b547a19312936ce2902364",
+    "invoicing": "63038c8da23df693612bb3280e91f025a5a1d2fc",
+    "position": "d6b9e202240d27924fec0a7552cf183e7ead147a"
+  },
+  "passed": 28,
+  "total": 28,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "manual future receipt held until occurrence arrives",
+      "pass": true
+    },
+    {
+      "name": "manual late-known receipt held until record clock arrives",
+      "pass": true
+    },
+    {
+      "name": "manual invalid timestamp refused",
+      "pass": true
+    },
+    {
+      "name": "manual foreign invoice project refused despite same opening id",
+      "pass": true
+    },
+    {
+      "name": "manual wrong mode currency refused",
+      "pass": true
+    },
+    {
+      "name": "manual amount mismatch refused",
+      "pass": true
+    },
+    {
+      "name": "manual previously named receipt cannot pay another invoice",
+      "pass": true
+    },
+    {
+      "name": "manual accepted exact amount and offset, no second marker",
+      "pass": true
+    },
+    {
+      "name": "manual failed receipt append rolls back marker",
+      "pass": true
+    },
+    {
+      "name": "native provider writer retains future receipt, does not mark paid",
+      "pass": true
+    },
+    {
+      "name": "native provider writer retains actual mismatched amount without full invoice marker",
+      "pass": true
+    },
+    {
+      "name": "native ordinary provider writer marks exact current whole amount, once",
+      "pass": true
+    },
+    {
+      "name": "provider duplicate reference collision wrong amount remains issued, no extra ledger credit",
+      "pass": true
+    },
+    {
+      "name": "provider duplicate reference collision wrong currency remains issued, no extra credit",
+      "pass": true
+    },
+    {
+      "name": "provider duplicate reference on wrong opening remains issued",
+      "pass": true
+    },
+    {
+      "name": "provider same reference future receipt never adopted early; later exact read adopts once",
+      "pass": true
+    },
+    {
+      "name": "provider same reference but contradictory explicit occurrence remains issued",
+      "pass": true
+    },
+    {
+      "name": "provider receipt already named by foreign opening invoice held",
+      "pass": true
+    },
+    {
+      "name": "provider reference already recorded under another invoice key stays held",
+      "pass": true
+    },
+    {
+      "name": "provider exact previously hand recorded receipt adopts once; no new payment",
+      "pass": true
+    },
+    {
+      "name": "provider new future payment retained but not named; exact subsequent read adopted",
+      "pass": true
+    },
+    {
+      "name": "second provider reference wrong amount never opens refund request",
+      "pass": true
+    },
+    {
+      "name": "second future provider receipt is retained but refund request waits",
+      "pass": true
+    },
+    {
+      "name": "second exact current provider receipt opens one refund reconciliation need",
+      "pass": true
+    },
+    {
+      "name": "legacy invalid PAID marker cannot proceed to settlement",
+      "pass": true
+    },
+    {
+      "name": "legacy wrong amount invoice marker holds current decision",
+      "pass": true
+    },
+    {
+      "name": "legacy two invoices naming same ledger receipt hold",
+      "pass": true
+    },
+    {
+      "name": "legacy exact marker admits normally",
+      "pass": true
+    }
+  ]
+}
