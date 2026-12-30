@@ -431,6 +431,10 @@ export async function totalsByKind(input: {
   asOf?: string;
   /** Inclusive occurrence cutoff for a historical objective window, separately from receipt knowledge. */
   occurredThrough?: string;
+  /** Optional receipt-scope coverage for a durable window reconciliation.
+   * Count all visited append-only rows; a future-known row makes it unsafe
+   * to reuse this result at a later clock even if that count stays unchanged. */
+  onAsOfScope?: (scope: { rowCount: number; allKnown: boolean }) => void;
 }): Promise<Record<CashMoneyKind, number>> {
   const where = ['project_id = ?'];
   const params: SqlParam[] = [input.projectId];
@@ -460,6 +464,8 @@ export async function totalsByKind(input: {
     const out = {} as Record<CashMoneyKind, number>;
     const pageSize = 500;
     let after: string | null = null;
+    let rowCount = 0;
+    let allKnown = true;
     for (;;) {
       const page: { id: string; kind: string; amount_cents: number; occurred_at: string; created_at: string }[] =
         await getDb().all<{ id: string; kind: string; amount_cents: number; occurred_at: string; created_at: string }>(
@@ -470,9 +476,10 @@ export async function totalsByKind(input: {
           after === null ? params : [...params, after],
         );
       for (const row of page) {
+        rowCount += 1;
         const knownAt = canonicalMoneyOccurrence(row.created_at);
         if (knownAt === null) throw new Error('A ledger recording timestamp is unresolved; reconcile it before using this goal reading.');
-        if (knownAt > asOf) continue; // it was not yet available to this decision
+        if (knownAt > asOf) { allKnown = false; continue; } // not available to this decision
         const occurred = canonicalMoneyOccurrence(row.occurred_at);
         if (occurred === null) throw new Error('A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.');
         if (occurred > through || since !== null && occurred < since) continue;
@@ -486,7 +493,7 @@ export async function totalsByKind(input: {
         }
         out[kind] = sum;
       }
-      if (page.length < pageSize) return out;
+      if (page.length < pageSize) { input.onAsOfScope?.({ rowCount, allKnown }); return out; }
       const next = page[page.length - 1].id;
       if (next === after) throw new Error('The goal money snapshot could not advance its ledger page.');
       after = next;

@@ -1,0 +1,243 @@
+{
+  "mode": "controlled exact-source native receipt arithmetic, outcome writer and cohort query with SQLite; workstream event IO and goal scope controlled; no market observations",
+  "parent": "b3ac3da91adf03fefdb6937eb47104496e462482",
+  "red": {
+    "mode": "red",
+    "plan": "f3ca0007a6b8bfeb950c8c5524accdfc81ae3e4b",
+    "target": "7e031540afb5687cfa5621facc8ae7a9fa520348",
+    "cash": "1d2886a0dea06f1090c94b9a00dc0c44fb9c5337",
+    "passed": 5,
+    "total": 23,
+    "cases": [
+      {
+        "name": "early achievement remains visible but is not learned",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "closed same-kind on existing reading confirms durable success despite duplicate outcome",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+      },
+      {
+        "name": "close retry retains one event and one outcome",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n\n0 !== 1\n"
+      },
+      {
+        "name": "known timely refund invalidates immediately before outcome reconciliation, no ledger-page read",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "post-deadline refund holds stale snapshot then reconfirms genuinely timely success",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "future-known row already in scope cannot create reusable closed proof",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "future-known harmless row becomes admissible only after knowledge boundary and reconciliation",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "new receipt between scan and event write holds stale count",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "unrelated project and currency arrivals retain completed cohort",
+        "pass": true
+      },
+      {
+        "name": "decision before closing event cannot consume future proof",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "genuine missed objective retains denominator alongside confirmed success",
+        "pass": true
+      },
+      {
+        "name": "same workstream repeated adopted readings remain one outcome",
+        "pass": true
+      },
+      {
+        "name": "unadopted reading cannot manufacture trial",
+        "pass": true
+      },
+      {
+        "name": "changed amount or target origin/location cannot borrow historic closure",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "changed deadline and intent invalidate matching count",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "unknown malformed/latest event not replaced by older proof",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "non-Brain event cannot certify a cohort",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "exact deadline is not matured",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "no fixed end or unstarted commercial window not a closed trial",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "unresolved recurring receipt cannot certify ordinary prior achievement",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "inconsistent observed amount cannot certify success-shaped event",
+        "pass": false,
+        "error": "Cannot read properties of undefined (reading 'detail')"
+      },
+      {
+        "name": "bad anchored deadline is not a reusable trial",
+        "pass": false,
+        "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ [\n+   1,\n+   1\n+ ]\n- null\n"
+      },
+      {
+        "name": "projection freshness admission performs one SQL read and zero historical ledger pages",
+        "pass": true
+      }
+    ]
+  },
+  "green": {
+    "mode": "green",
+    "plan": "2c58f919bdbc5fac459c0a8c14d5691f8eedbe68",
+    "target": "8fefa158de746161e4a429151fa6d2e3043a8595",
+    "cash": "fc943773a6731532c28bfb53f453b2b5bd81b7f7",
+    "passed": 23,
+    "total": 23,
+    "cases": [
+      {
+        "name": "early achievement remains visible but is not learned",
+        "pass": true
+      },
+      {
+        "name": "closed same-kind on existing reading confirms durable success despite duplicate outcome",
+        "pass": true
+      },
+      {
+        "name": "close retry retains one event and one outcome",
+        "pass": true
+      },
+      {
+        "name": "known timely refund invalidates immediately before outcome reconciliation, no ledger-page read",
+        "pass": true
+      },
+      {
+        "name": "post-deadline refund holds stale snapshot then reconfirms genuinely timely success",
+        "pass": true
+      },
+      {
+        "name": "future-known row already in scope cannot create reusable closed proof",
+        "pass": true
+      },
+      {
+        "name": "future-known harmless row becomes admissible only after knowledge boundary and reconciliation",
+        "pass": true
+      },
+      {
+        "name": "new receipt between scan and event write holds stale count",
+        "pass": true
+      },
+      {
+        "name": "unrelated project and currency arrivals retain completed cohort",
+        "pass": true
+      },
+      {
+        "name": "decision before closing event cannot consume future proof",
+        "pass": true
+      },
+      {
+        "name": "genuine missed objective retains denominator alongside confirmed success",
+        "pass": true
+      },
+      {
+        "name": "same workstream repeated adopted readings remain one outcome",
+        "pass": true
+      },
+      {
+        "name": "unadopted reading cannot manufacture trial",
+        "pass": true
+      },
+      {
+        "name": "changed amount or target origin/location cannot borrow historic closure",
+        "pass": true
+      },
+      {
+        "name": "changed deadline and intent invalidate matching count",
+        "pass": true
+      },
+      {
+        "name": "unknown malformed/latest event not replaced by older proof",
+        "pass": true
+      },
+      {
+        "name": "non-Brain event cannot certify a cohort",
+        "pass": true
+      },
+      {
+        "name": "exact deadline is not matured",
+        "pass": true
+      },
+      {
+        "name": "no fixed end or unstarted commercial window not a closed trial",
+        "pass": true
+      },
+      {
+        "name": "unresolved recurring receipt cannot certify ordinary prior achievement",
+        "pass": true
+      },
+      {
+        "name": "inconsistent observed amount cannot certify success-shaped event",
+        "pass": true
+      },
+      {
+        "name": "bad anchored deadline is not a reusable trial",
+        "pass": true
+      },
+      {
+        "name": "projection freshness admission performs one SQL read and zero historical ledger pages",
+        "pass": true
+      }
+    ]
+  },
+  "held_target_regression": {
+    "plan": "2c58f919bdbc5fac459c0a8c14d5691f8eedbe68",
+    "passed": 33,
+    "tests": 33,
+    "failures": []
+  },
+  "harness_sha256": "770b785dc88ee982ca8ee16ddf69f6f4f393a7fa3fb6b452dc8291bad7b30da3",
+  "held_harness_sha256": "ff83759f1dca8db70a7cfaade8caf250e2cf6340f97c7bf265482e8ca932fc61",
+  "schema_pins": {
+    "sqlite_goal_targets": "f08248728466e5ce4ab6b92a535d276cf2976b88",
+    "pg_goal_targets": "f08248728466e5ce4ab6b92a535d276cf2976b88",
+    "sqlite_work_register": "57662fd5345f2e76db994ec766d967b134a9b880",
+    "pg_work_register": "8dfeb5dd77a09e4347b62e4d96569562f87473e7",
+    "sqlite_cash": "5d443a4fc5eedef4ecc4b011fe0d0f52cec574bd",
+    "pg_cash": "f2439594c477040a4423766828a11df558cdc119"
+  },
+  "full_file_transpile_diagnostics": 0
+}

@@ -1640,35 +1640,88 @@ export function everyCaseInfeasible(
 }
 
 /** This Brain's record of earlier recommended goal plans: achieved in time, out of all that ended. */
-export async function measuredPlanChance(): Promise<PlanReading['measuredChance']> {
-  /*
-   * The record counts every plan Brain adopted on evidence and judged at its
-   * end (Q2-9, 2026-11-14): RECOMMENDABLE readings, and readings whose
-   * acceptance was QUANTITATIVELY_CONSTRUCTED. Counting only RECOMMENDABLE
-   * ones was a deadlock — they exist only after an accepted plan, and this
-   * record is one of the ways a plan is accepted.
-   */
-  // The same goal may be read repeatedly as evidence and the clock change;
-  // these are not independent business trials. Count at most one outcome per
-  // workstream. Read every label before the adoption filter so a conflicting
-  // candidate reading, late receipt or invalid link cannot disappear.
-  // Without a verified distinct objective/receipt identity, a retargeted goal
-  // with a changed amount or contradictory history is held for reconciliation.
-  const rows = await getDb().all<{ kind: string }>(
-    `SELECT MIN(o.kind) AS kind FROM goal_outcomes o
-      LEFT JOIN goal_plan_readings r ON r.id = o.reading_id AND r.workstream_id = o.workstream_id
-      WHERE o.workstream_id IS NOT NULL
-      GROUP BY o.workstream_id
-      HAVING COUNT(r.id) = COUNT(*) AND COUNT(o.kind) = COUNT(*)
-        AND COUNT(DISTINCT o.kind) = 1 AND MIN(o.kind) IN ('ACHIEVED','MISSED')
-        AND COUNT(o.target_cents) = COUNT(*) AND COUNT(DISTINCT o.target_cents) = 1
-        AND MAX(CASE WHEN r.verdict = 'RECOMMENDABLE' OR r.forecast LIKE ? THEN 1 ELSE 0 END) = 1`,
-    ['%"verdict":"QUANTITATIVELY_CONSTRUCTED"%'],
+export async function measuredPlanChance(now: Date = new Date()): Promise<PlanReading['measuredChance']> {
+  if (!Number.isFinite(now.getTime())) return null;
+  // All immutable recorded labels must agree per goal, before filtering on
+  // adoption. A provisional achievement can be visible while still open,
+  // but only an independently scoped, closed-window ledger reconciliation
+  // may contribute to this learned cohort. The reconciliation is an existing
+  // workstream event, not a replacement of any outcome row.
+  const rows = await getDb().all<{
+    goal_id: string; kind: string; target_cents: number | string;
+    first_reading: string; last_reading: string; last_observed: string;
+    reading_id: string; detail: string; actor_ref: string; reconciled_at: string;
+    target_project_id: string; target_currency: string; target_metric: string;
+    target_set_at: string; target_amount_cents: number | string;
+    title: string; intent: string; outcome: string | null;
+    due_at: string | null; execution_window_days: number | string | null; execution_started_at: string | null;
+    ledger_rows: number | string;
+  }>(
+    `WITH cohorts AS (
+       SELECT o.workstream_id AS goal_id, MIN(o.kind) AS kind, MIN(o.target_cents) AS target_cents,
+              MIN(r.created_at) AS first_reading, MAX(r.created_at) AS last_reading, MAX(o.observed_at) AS last_observed
+         FROM goal_outcomes o
+         LEFT JOIN goal_plan_readings r ON r.id = o.reading_id AND r.workstream_id = o.workstream_id
+        WHERE o.workstream_id IS NOT NULL
+        GROUP BY o.workstream_id
+       HAVING COUNT(r.id) = COUNT(*) AND COUNT(o.kind) = COUNT(*)
+          AND COUNT(r.created_at) = COUNT(*) AND COUNT(o.observed_at) = COUNT(*)
+          AND COUNT(DISTINCT o.kind) = 1 AND MIN(o.kind) IN ('ACHIEVED','MISSED')
+          AND COUNT(o.target_cents) = COUNT(*) AND COUNT(DISTINCT o.target_cents) = 1
+          AND MAX(CASE WHEN r.verdict = 'RECOMMENDABLE' OR r.forecast LIKE ? THEN 1 ELSE 0 END) = 1
+     )
+     SELECT c.*, w.target_project_id, w.target_currency, w.target_metric, w.target_set_at, w.target_amount_cents,
+            w.title, w.intent, w.outcome, w.due_at, w.execution_window_days, w.execution_started_at,
+            e.detail, e.actor_ref, e.created_at AS reconciled_at,
+            (SELECT o2.reading_id FROM goal_outcomes o2
+              JOIN goal_plan_readings r2 ON r2.id = o2.reading_id AND r2.workstream_id = o2.workstream_id
+             WHERE o2.workstream_id = c.goal_id ORDER BY r2.created_at DESC, r2.id DESC LIMIT 1) AS reading_id,
+            (SELECT COUNT(*) FROM cash_money_entries m
+              WHERE m.project_id = w.target_project_id AND m.currency = w.target_currency) AS ledger_rows
+       FROM cohorts c JOIN workstreams w ON w.id = c.goal_id
+       JOIN workstream_events e ON e.id = (
+         SELECT e2.id FROM workstream_events e2 WHERE e2.workstream_id = c.goal_id
+           AND e2.kind = 'GOAL_OUTCOME_WINDOW_RECONCILED' AND e2.created_at <= ?
+         ORDER BY e2.created_at DESC, e2.rowid DESC LIMIT 1)`,
+    ['%"verdict":"QUANTITATIVELY_CONSTRUCTED"%', now.toISOString()],
   );
-  if (rows.length < RECOMMENDATION_POLICY.minPlanOutcomes) return null;
-  const achieved = rows.filter((one) => one.kind === 'ACHIEVED').length;
-  const bounds = wilson(achieved, rows.length);
-  return { estimate: achieved / rows.length, lowerBound: bounds.low, upperBound: bounds.high, sampleSize: rows.length, cohort: 'distinct goals with a nonconflicting recorded outcome and a recommended or evidence-adopted reading' };
+  const stable = rows.filter(row => {
+    if (row.actor_ref !== 'BRAIN' || (row.execution_window_days && !row.execution_started_at)) return false;
+    let dueAt: string | null;
+    try { dueAt = effectiveDueAtOfRow(row, now); } catch { return false; }
+    const due = dueAt ? Date.parse(dueAt) : NaN;
+    const since = Date.parse(row.target_set_at);
+    const first = Date.parse(row.first_reading), last = Date.parse(row.last_reading), observed = Date.parse(row.last_observed);
+    const confirmed = Date.parse(row.reconciled_at);
+    if (![due,since,first,last,observed,confirmed].every(Number.isFinite)
+      || now.getTime() <= due || confirmed <= due || confirmed > now.getTime()
+      || first < since || last < first || last > due || observed < last || observed > confirmed
+      || Number(row.target_cents) !== Number(row.target_amount_cents)) return false;
+    let proof: Record<string, unknown>;
+    try {
+      proof = JSON.parse(row.detail);
+      if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return false;
+    } catch { return false; }
+    const count = Number(row.ledger_rows), targetCents = Number(row.target_amount_cents);
+    // Count the exact append-only project/currency scope in SQL, not a scan
+    // of historical receipt rows into each plan. Any arrival (including a
+    // late refund) holds the old proof until the next scoped outcome pass.
+    return Number.isSafeInteger(count) && count >= 0 && proof.ledgerRows === count
+      && Number.isSafeInteger(targetCents) && targetCents > 0
+      && typeof proof.achievedCents === 'number' && Number.isSafeInteger(proof.achievedCents)
+      && (proof.achievedCents >= targetCents ? 'ACHIEVED' : 'MISSED') === row.kind
+      && proof.version === 1 && proof.readingId === row.reading_id && proof.kind === row.kind
+      && proof.projectId === row.target_project_id && proof.currency === row.target_currency
+      && proof.metric === row.target_metric && proof.targetCents === Number(row.target_amount_cents)
+      && proof.targetSetAt === row.target_set_at && proof.dueAt === dueAt
+      && proof.title === row.title && proof.intent === row.intent && proof.outcome === row.outcome
+      && proof.windowDays === (row.execution_window_days == null ? null : Number(row.execution_window_days))
+      && proof.executionStartedAt === row.execution_started_at;
+  });
+  if (stable.length < RECOMMENDATION_POLICY.minPlanOutcomes) return null;
+  const achieved = stable.filter(one => one.kind === 'ACHIEVED').length;
+  const bounds = wilson(achieved, stable.length);
+  return { estimate: achieved / stable.length, lowerBound: bounds.low, upperBound: bounds.high, sampleSize: stable.length, cohort: 'distinct reconciled closed goal windows with nonconflicting outcomes and a recommended or evidence-adopted reading' };
 }
 
 /**
@@ -3121,7 +3174,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const delivers = (await executionFrame(target.projectId, target.currency))?.delivers ?? [];
   const model = await composeGoalModel({ goal, target, now, arrangements, delivers });
   trace('composed');
-  const measuredChance = await measuredPlanChance();
+  const measuredChance = await measuredPlanChance(now);
   // The goal's configured objective (GOAL-18-4): the likelihood its own words require governs acceptance, or none (F-04).
   const objective = goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now);
   const aim = searchAim(objective.requiredConfidence.value);
@@ -6791,7 +6844,11 @@ export async function recordGoalOutcome(goalId: string, now: Date = new Date(), 
   // current knowledge cutoff. A delayed timely receipt can change the known
   // result; cash actually occurring after the deadline cannot.
   const occurrenceThrough = new Date(due === null ? now.getTime() : Math.min(now.getTime(), due)).toISOString();
-  const target = await readTarget(goal, now, { occurrenceThrough }).catch((error: unknown) => {
+  const closed = due !== null && now.getTime() > due && !(goal.executionWindowDays && !goal.executionStartedAt);
+  const observedScope: { value?: { rowCount: number; allKnown: boolean } } = {};
+  const target = await readTarget(goal, now, {
+    occurrenceThrough, ...(closed ? { onLedgerScope: scope => { observedScope.value = scope; } } : {}),
+  }).catch((error: unknown) => {
     observeOpen?.(null);
     throw error;
   });
@@ -6813,6 +6870,27 @@ export async function recordGoalOutcome(goalId: string, now: Date = new Date(), 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reading_id, kind) DO NOTHING`,
     [newId('gou'), goal.id, reading.id, kind, target.achievedCents, target.targetCents, JSON.stringify({ metric: target.metric, notCounted: target.notCounted, occurrenceThrough, knowledgeAsOf: now.toISOString() }), now.toISOString()],
   );
+  // A duplicate outcome can be the same early achievement confirmed at
+  // close. Persist closure separately even if the immutable outcome insert
+  // did nothing. No proof if this scan saw a receipt not yet known at 'now'.
+  const ledgerScope = observedScope.value;
+  if (closed && ledgerScope?.allKnown && Number.isSafeInteger(ledgerScope.rowCount)) {
+    const proof = {
+      version: 1, readingId: reading.id, kind, ledgerRows: ledgerScope.rowCount,
+      projectId: target.projectId, currency: target.currency, metric: target.metric,
+      targetCents: target.targetCents, achievedCents: target.achievedCents, targetSetAt: goal.target.setAt, dueAt: goal.dueAt,
+      title: goal.title, intent: goal.intent, outcome: goal.outcome ?? null,
+      windowDays: goal.executionWindowDays ?? null, executionStartedAt: goal.executionStartedAt ?? null,
+    };
+    const prior = (await workstreamEventsOfKind(goal.id, 'GOAL_OUTCOME_WINDOW_RECONCILED', goal.target.setAt, 1))[0];
+    if (!prior || prior.actorRef !== 'BRAIN' || Object.entries(proof).some(([key,val]) => prior.detail[key] !== val)) {
+      await recordWorkstreamEvent({
+        workstreamId: goal.id, kind: 'GOAL_OUTCOME_WINDOW_RECONCILED',
+        summary: 'Closed goal window checked against actual scoped receipts.', detail: proof,
+        actorRef: 'BRAIN', at: now.toISOString(),
+      });
+    }
+  }
   return (result.changes ?? 0) > 0 ? kind : null;
 }
 
