@@ -1,0 +1,112 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_SETTLEMENT_ADMISSION",
+  "sources": {
+    "ledger": "4e49eef13f0ad2b85ed9a2dc245b6696eb4e3cdd",
+    "invoices": "303552cf7063d678915bfdebf118dadff5b31b8c",
+    "opportunities": "b25d4897bb21a6f552557568907f999d8e849bbd",
+    "invoicing": "608735440bad95c104441ac4ab0d4ef5d8d4ec05",
+    "position": "d6b9e202240d27924fec0a7552cf183e7ead147a",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f"
+  },
+  "passed": 24,
+  "total": 24,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "unallocated settlement without paid money is refused",
+      "pass": true
+    },
+    {
+      "name": "unallocated scope cannot use paid money from named opening",
+      "pass": true
+    },
+    {
+      "name": "unallocated paid money permits exact settlement, once",
+      "pass": true
+    },
+    {
+      "name": "unallocated refund without matching payment is refused",
+      "pass": true
+    },
+    {
+      "name": "unallocated valid refund stays available",
+      "pass": true
+    },
+    {
+      "name": "future payment occurrence cannot fund current settlement",
+      "pass": true
+    },
+    {
+      "name": "late-known payment cannot fund present settlement",
+      "pass": true
+    },
+    {
+      "name": "backdated settlement before payment occurrence refused",
+      "pass": true
+    },
+    {
+      "name": "future availability not counted as settled now",
+      "pass": true
+    },
+    {
+      "name": "future settlement occurrence not a current cash fact",
+      "pass": true
+    },
+    {
+      "name": "untraceable positive receipt does not fund settlement",
+      "pass": true
+    },
+    {
+      "name": "same balance reference under another key cannot double credit",
+      "pass": true
+    },
+    {
+      "name": "same balance reference cannot double credit across openings",
+      "pass": true
+    },
+    {
+      "name": "future recorded settlement reserves its amount",
+      "pass": true
+    },
+    {
+      "name": "pending refund reserves amount",
+      "pass": true
+    },
+    {
+      "name": "recorded refund reserves even when future-dated",
+      "pass": true
+    },
+    {
+      "name": "exact partial settlement plus replay does not double count",
+      "pass": true
+    },
+    {
+      "name": "wrong project, currency or opening payment excluded",
+      "pass": true
+    },
+    {
+      "name": "invalid known payment clock holds rather than credits",
+      "pass": true
+    },
+    {
+      "name": "unsafe amount refused",
+      "pass": true
+    },
+    {
+      "name": "valid provider balance gross and fee recorded once",
+      "pass": true
+    },
+    {
+      "name": "provider amount mismatch held without cash credit",
+      "pass": true
+    },
+    {
+      "name": "provider fee above gross held before credit",
+      "pass": true
+    },
+    {
+      "name": "provider future availableOn held without current credit",
+      "pass": true
+    }
+  ]
+}

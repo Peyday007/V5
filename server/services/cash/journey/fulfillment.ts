@@ -59,7 +59,7 @@ import {
 import { agreementsFor, agreementsInProject, getAgreement, getObservation } from '../../../repos/cashJourney.ts';
 import { getDb } from '../../../db/database.ts';
 import { getCashMode, recordCashEvent } from '../../../repos/cashMode.ts';
-import { listMoneyEntries, refundAdmissionTotals } from '../../../repos/cashLedger.ts';
+import { commitmentReleaseRoom, listMoneyEntries, refundAdmissionTotals } from '../../../repos/cashLedger.ts';
 import { serializeCash } from '../../../repos/cashLock.ts';
 import { getOpportunity, listNeeds, needForKey, openNeedForKey, transitionOpportunity } from '../../../repos/cashPortfolio.ts';
 import { getCampaignByChangeRequest, getChangeRequest } from '../../../repos/factory.ts';
@@ -752,16 +752,11 @@ async function moneyKeyExists(projectId: string, key: string): Promise<boolean> 
 }
 
 /** What this obligation still owes its supplier, read from its own ledger keys. */
-async function owedToSupplier(projectId: string, fulfillmentId: string): Promise<number> {
-  const rows = await getDb().all<{ kind: string; total: number }>(
-    `SELECT kind, SUM(amount_cents) AS total FROM cash_money_entries
-      WHERE project_id = ? AND idempotency_key LIKE ?
-        AND kind IN ('UNPAID_COMMITMENT', 'COMMITMENT_PAID', 'COMMITMENT_RELEASED')
-      GROUP BY kind`,
-    [projectId, `fulfillment-cost:${fulfillmentId}:%`],
-  );
-  const of = (kind: string) => Number(rows.find((one) => one.kind === kind)?.total ?? 0);
-  return Math.max(0, of('UNPAID_COMMITMENT') - of('COMMITMENT_PAID') - of('COMMITMENT_RELEASED'));
+async function owedToSupplier(projectId: string, opportunityId: string, fulfillmentId: string, currency: string, asOf: string): Promise<number> {
+  // The exact obligation prefix is an identity, not a pattern. Only known,
+  // admitted commitments can finance a closure; all prior reductions/closures
+  // reserve room even when their own clock is disputed.
+  return commitmentReleaseRoom({ projectId, opportunityId, currency, asOf, keyPrefix: `fulfillment-cost:${fulfillmentId}:` });
 }
 
 /**
@@ -796,7 +791,7 @@ export async function recordCost(input: {
   }
   const kind = input.kind as FulfillmentCostKind;
   const amount = Math.trunc(input.amountCents);
-  if (!Number.isFinite(input.amountCents) || amount !== input.amountCents || amount <= 0) {
+  if (!Number.isSafeInteger(input.amountCents) || amount <= 0) {
     return refuse('An amount is a whole number of cents greater than zero.');
   }
   const detail = input.detail.trim();
@@ -820,6 +815,23 @@ export async function recordCost(input: {
    */
   const written = await serializeCash(input.projectId, mode.currency, async (): Promise<Outcome<null>> => {
     if (await moneyKeyExists(input.projectId, key)) return { ok: true, value: null, message: 'Already recorded.' };
+    const asOf = new Date().toISOString();
+    const owed = async () => {
+      try { return await owedToSupplier(input.projectId, agreement.opportunityId, fulfillment.id, mode.currency, asOf); }
+      catch { throw new RefusedInLock('Supplier liability receipts have unresolved clocks or amounts; reconcile before changing what is owed.'); }
+    };
+    if (kind === 'SUPPLIER_PAYMENT' && reference) {
+      // A different description cannot re-record the same bank/payment receipt.
+      // This is a conservative hold if one receipt aggregates multiple jobs:
+      // reconcile its allocation instead of counting it again.
+      const prior = await getDb().get<{ id: string }>(
+        `SELECT id FROM cash_money_entries WHERE project_id = ? AND currency = ? AND kind = 'COST'
+          AND TRIM(verified_reference) = ? AND SUBSTR(idempotency_key,1,17) = 'fulfillment-cost:'
+          AND idempotency_key LIKE '%:SUPPLIER_PAYMENT:%' LIMIT 1`,
+        [input.projectId, mode.currency, reference],
+      );
+      if (prior) throw new RefusedInLock('This supplier payment reference already has a cost receipt; reconcile its allocation rather than recording it again.');
+    }
     const write = async (entry: { kind: 'UNPAID_COMMITMENT' | 'COMMITMENT_PAID' | 'COMMITMENT_RELEASED' | 'COST'; amount: number; key: string; note: string }) => {
       const done = await recordMoneyEvent({
         projectId: input.projectId,
@@ -831,26 +843,27 @@ export async function recordCost(input: {
         note: entry.note,
         idempotencyKey: entry.key,
         actorRef: input.actorRef,
+        confirmsSupplierPayment: entry.kind === 'COMMITMENT_PAID' ? { fulfillmentId: fulfillment.id, costLedgerKey: key } : undefined,
       });
       if (!done.ok) throw new RefusedInLock(done.reason);
     };
     if (kind === 'SUPPLIER_COMMITMENT') {
       await write({ kind: 'UNPAID_COMMITMENT', amount, key, note: `${supplier}: ${detail}` });
     } else if (kind === 'SUPPLIER_COST_REDUCED') {
-      const owed = await owedToSupplier(input.projectId, fulfillment.id);
-      if (amount > owed) {
+      const remaining = await owed();
+      if (amount > remaining) {
         throw new RefusedInLock(
-          `${owed} cents are still owed to ${supplier} on this obligation, so it cannot fall by ${amount}. ` +
+          `${remaining} cents are still owed to ${supplier} on this obligation, so it cannot fall by ${amount}. ` +
             'A cost that went down after it was paid is money back from the supplier, which is its own entry.',
         );
       }
       await write({ kind: 'COMMITMENT_RELEASED', amount, key, note: `${supplier} now costs less: ${detail}` });
     } else {
-      if (kind === 'SUPPLIER_PAYMENT') {
-        const closes = Math.min(amount, await owedToSupplier(input.projectId, fulfillment.id));
-        if (closes > 0) await write({ kind: 'COMMITMENT_PAID', amount: closes, key: `${key}:closes`, note: `closes what was owed to ${supplier}` });
-      }
+      const closes = kind === 'SUPPLIER_PAYMENT' ? Math.min(amount, await owed()) : 0;
+      // Append COST first; the liability closure proves that exact durable row.
+      // Both remain in the existing enclosing transaction and roll back together.
       await write({ kind: 'COST', amount, key, note: detail });
+      if (closes > 0) await write({ kind: 'COMMITMENT_PAID', amount: closes, key: `${key}:closes`, note: `closes what was owed to ${supplier}` });
     }
     return { ok: true, value: null, message: 'Recorded.' };
   }).catch((error: unknown) => {

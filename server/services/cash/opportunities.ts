@@ -56,7 +56,7 @@ import { getDb } from '../../db/database.ts';
 import { serializeCash } from '../../repos/cashLock.ts';
 import { canonicalMoneyOccurrence, commitmentReleaseRoom, getMoneyEntry, invoicePaymentAdmitted, moneyEntryByKey, recordMoney, refundAdmissionTotals, settlementAdmissionRoom, totalsByKind, unattributedPersonPayments } from '../../repos/cashLedger.ts';
 import { agreementsFor, getAgreement } from '../../repos/cashJourney.ts';
-import { fulfillmentsForOpportunity, unresolvedRefundCents } from '../../repos/cashFulfillment.ts';
+import { fulfillmentsForOpportunity, getFulfillment, unresolvedRefundCents } from '../../repos/cashFulfillment.ts';
 import { getInvoice, listInvoices, moveInvoice } from '../../repos/cashInvoices.ts';
 import { raiseNeed } from './needs.ts';
 import { collectable, dealPosition, owedBackReading, owedBackUnclaimedCents } from './journey/position.ts';
@@ -1567,6 +1567,10 @@ export async function recordMoneyEvent(input: {
    * (`invoicing.ts`). Only that pass passes it, and no route reads it.
    */
   besideBrainCharge?: boolean;
+  /** Internal: recordCost first appends the matching supplier COST in its
+   * enclosing cash transaction, then closes only the liability it actually
+   * paid. Never read from the public money route. */
+  confirmsSupplierPayment?: { fulfillmentId: string; costLedgerKey: string };
 }): Promise<Outcome<CashMoneyEntry>> {
   const check = checkMoneyEntry({
     kind: input.kind,
@@ -1909,6 +1913,39 @@ export async function recordMoneyEvent(input: {
           };
         }
       }
+    }
+    if (input.kind === 'COMMITMENT_PAID' && !(await moneyEntryByKey(input.projectId, input.idempotencyKey))) {
+      const proof = input.confirmsSupplierPayment;
+      const closeRef = input.verifiedReference?.trim();
+      const badClosure = (reason: string) => ({ ok: false as const, entry: null, replayed: false, reason });
+      if (!proof || !closeRef) return badClosure('A paid commitment needs the matched supplier payment and COST receipt; record the payment on its obligation.');
+      const fulfillment = await getFulfillment(proof.fulfillmentId);
+      const agreement = fulfillment ? await getAgreement(fulfillment.agreementId) : null;
+      const cost = await moneyEntryByKey(input.projectId, proof.costLedgerKey);
+      const prefix = `fulfillment-cost:${proof.fulfillmentId}:`;
+      const occurred = canonicalMoneyOccurrence(cost?.occurredAt);
+      const knownAt = canonicalMoneyOccurrence(cost?.createdAt);
+      const closureAt = canonicalMoneyOccurrence(input.occurredAt ?? asOf);
+      if (!fulfillment || fulfillment.projectId !== input.projectId || fulfillment.kind !== 'SUPPLIER' ||
+          !agreement || agreement.projectId !== input.projectId || agreement.opportunityId !== input.opportunityId ||
+          agreement.currency !== input.currency || !proof.costLedgerKey.startsWith(prefix + 'SUPPLIER_PAYMENT:') ||
+          input.idempotencyKey !== proof.costLedgerKey + ':closes' ||
+          !cost || cost.kind !== 'COST' || cost.projectId !== input.projectId ||
+          cost.opportunityId !== input.opportunityId || cost.currency !== input.currency ||
+          cost.verifiedReference?.trim() !== closeRef ||
+          occurred === null || knownAt === null || closureAt === null || occurred > closureAt || closureAt > asOf || knownAt > asOf ||
+          !Number.isSafeInteger(cost.amountCents) || !Number.isSafeInteger(input.amountCents) ||
+          input.amountCents <= 0 || input.amountCents > cost.amountCents) {
+        return badClosure('The supplier closure does not match an admitted cost on this exact obligation.');
+      }
+      const scope = { projectId: input.projectId, opportunityId: input.opportunityId ?? null, currency: input.currency, asOf };
+      let owed: number;
+      try {
+        owed = Math.min(await commitmentReleaseRoom(scope), await commitmentReleaseRoom({ ...scope, keyPrefix: prefix }));
+      } catch {
+        return badClosure('Supplier liability receipt amounts or clocks are unresolved; reconcile before closing.');
+      }
+      if (input.amountCents > owed) return badClosure('This payment would close more than the currently admitted supplier liability.');
     }
     if (input.kind === 'COMMITMENT_RELEASED' && !(await moneyEntryByKey(input.projectId, input.idempotencyKey))) {
       const owed = await commitmentReleaseRoom({

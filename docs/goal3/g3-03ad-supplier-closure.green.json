@@ -1,0 +1,81 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_SUPPLIER_CLOSURE",
+  "sources": {
+    "ledger": "4e49eef13f0ad2b85ed9a2dc245b6696eb4e3cdd",
+    "invoices": "303552cf7063d678915bfdebf118dadff5b31b8c",
+    "opportunities": "b25d4897bb21a6f552557568907f999d8e849bbd",
+    "invoicing": "608735440bad95c104441ac4ab0d4ef5d8d4ec05",
+    "position": "d6b9e202240d27924fec0a7552cf183e7ead147a",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+    "fulfillment": "2757e03d3a2ab7f6ce3405199d80f1d33d0c939d"
+  },
+  "passed": 16,
+  "total": 16,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "unbacked direct liability closure refused",
+      "pass": true
+    },
+    {
+      "name": "forged supplier key alone is not a cost receipt",
+      "pass": true
+    },
+    {
+      "name": "paid cost alone is not arbitrary authority for a liability closure",
+      "pass": true
+    },
+    {
+      "name": "native supplier cost reduction cannot use future occurrence",
+      "pass": true
+    },
+    {
+      "name": "future-known supplier commitment cannot close liability when real payment recorded",
+      "pass": true
+    },
+    {
+      "name": "wrong currency supplier commitment cannot fund closure",
+      "pass": true
+    },
+    {
+      "name": "wrong opening supplier commitment cannot fund closure",
+      "pass": true
+    },
+    {
+      "name": "SQL LIKE wildcard in obligation ID cannot borrow sibling commitment",
+      "pass": true
+    },
+    {
+      "name": "future recorded closure reserves supplier liability",
+      "pass": true
+    },
+    {
+      "name": "valid supplier payment writes cost and exact closed liability only once",
+      "pass": true
+    },
+    {
+      "name": "valid exact supplier reduction succeeds; unrelated sibling liability remains",
+      "pass": true
+    },
+    {
+      "name": "closure cannot consume supplier payment proof from a different opening",
+      "pass": true
+    },
+    {
+      "name": "closure amount may not exceed the matching cost",
+      "pass": true
+    },
+    {
+      "name": "duplicate bank reference with changed detail cannot create second paid cost",
+      "pass": true
+    },
+    {
+      "name": "closure cannot predate its matched cost occurrence",
+      "pass": true
+    },
+    {
+      "name": "failure after writing cost but before complete closure rolls back both entries",
+      "pass": true
+    }
+  ]
+}

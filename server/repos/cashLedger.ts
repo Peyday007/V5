@@ -727,17 +727,21 @@ export async function commitmentReleaseRoom(input: {
   opportunityId: string | null;
   currency: string;
   asOf: string;
+  /** Exact server-owned obligation key prefix; never SQL LIKE wildcards. */
+  keyPrefix?: string;
 }): Promise<number> {
   const asOf = canonicalMoneyOccurrence(input.asOf);
   if (asOf === null) throw new Error('The commitment snapshot has an invalid timestamp boundary.');
   const where = input.opportunityId === null ? 'opportunity_id IS NULL' : 'opportunity_id = ?';
   const params: SqlParam[] = [input.projectId, input.currency];
   if (input.opportunityId !== null) params.push(input.opportunityId);
+  if (input.keyPrefix !== undefined) params.push(input.keyPrefix.length, input.keyPrefix);
   const rows = await getDb().all<{ kind: string; amount_cents: number; occurred_at: string; created_at: string }>(
     `SELECT kind, amount_cents, occurred_at, created_at
        FROM cash_money_entries
       WHERE project_id = ? AND currency = ? AND ${where}
-        AND kind IN ('UNPAID_COMMITMENT', 'COMMITMENT_PAID', 'COMMITMENT_RELEASED')`,
+        AND kind IN ('UNPAID_COMMITMENT', 'COMMITMENT_PAID', 'COMMITMENT_RELEASED')
+        ${input.keyPrefix === undefined ? '' : 'AND SUBSTR(idempotency_key, 1, ?) = ?'}`,
     params,
   );
   let committed = 0;

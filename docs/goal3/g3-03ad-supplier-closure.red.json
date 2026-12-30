@@ -1,0 +1,92 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_SUPPLIER_CLOSURE",
+  "sources": {
+    "ledger": "00935dd069e1a0f4c99743559caebe59b31fdf58",
+    "invoices": "303552cf7063d678915bfdebf118dadff5b31b8c",
+    "opportunities": "8ed8ce98e969fb514a7f38e118db7a994c0caef1",
+    "invoicing": "608735440bad95c104441ac4ab0d4ef5d8d4ec05",
+    "position": "d6b9e202240d27924fec0a7552cf183e7ead147a",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+    "fulfillment": "70ba55976c5cf76dc867e5d5abba01352d2cca9c"
+  },
+  "passed": 5,
+  "total": 16,
+  "failed": 11,
+  "cases": [
+    {
+      "name": "unbacked direct liability closure refused",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "forged supplier key alone is not a cost receipt",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "paid cost alone is not arbitrary authority for a liability closure",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "native supplier cost reduction cannot use future occurrence",
+      "pass": true
+    },
+    {
+      "name": "future-known supplier commitment cannot close liability when real payment recorded",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "wrong currency supplier commitment cannot fund closure",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "wrong opening supplier commitment cannot fund closure",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "SQL LIKE wildcard in obligation ID cannot borrow sibling commitment",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "future recorded closure reserves supplier liability",
+      "pass": true
+    },
+    {
+      "name": "valid supplier payment writes cost and exact closed liability only once",
+      "pass": true
+    },
+    {
+      "name": "valid exact supplier reduction succeeds; unrelated sibling liability remains",
+      "pass": true
+    },
+    {
+      "name": "closure cannot consume supplier payment proof from a different opening",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "closure amount may not exceed the matching cost",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "duplicate bank reference with changed detail cannot create second paid cost",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "closure cannot predate its matched cost occurrence",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "failure after writing cost but before complete closure rolls back both entries",
+      "pass": true
+    }
+  ]
+}

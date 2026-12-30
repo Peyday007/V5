@@ -1,0 +1,74 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_COMMITMENT_RELEASE_ADMISSION",
+  "sources": {
+    "ledger": "4e49eef13f0ad2b85ed9a2dc245b6696eb4e3cdd",
+    "opportunities": "b25d4897bb21a6f552557568907f999d8e849bbd",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+    "migration": "7e96d73812697c259e638d7df7dbc97a2f2e628b"
+  },
+  "passed": 15,
+  "total": 15,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "current admitted matching liability can be reduced exactly once",
+      "pass": true
+    },
+    {
+      "name": "future-occurrence liability cannot fund a fresh reduction; can once it occurs",
+      "pass": true
+    },
+    {
+      "name": "future-known liability cannot fund a fresh reduction; can once known",
+      "pass": true
+    },
+    {
+      "name": "unassigned reduction cannot borrow named-opening room",
+      "pass": true
+    },
+    {
+      "name": "named-opening reduction cannot borrow unassigned room",
+      "pass": true
+    },
+    {
+      "name": "matching unassigned liability reduction excludes other openings",
+      "pass": true
+    },
+    {
+      "name": "unassigned reduction unaffected by sibling opening closures",
+      "pass": true
+    },
+    {
+      "name": "other project, opening or currency cannot fund reduction",
+      "pass": true
+    },
+    {
+      "name": "future paid liability closure still reserves its amount",
+      "pass": true
+    },
+    {
+      "name": "future-known release still reserves its amount",
+      "pass": true
+    },
+    {
+      "name": "malformed closure time retains reservation",
+      "pass": true
+    },
+    {
+      "name": "invalid known positive occurrence fails closed, no write",
+      "pass": true
+    },
+    {
+      "name": "unsafe aggregate positive amount fails closed, no write",
+      "pass": true
+    },
+    {
+      "name": "valid UTC offset positive admits same instant",
+      "pass": true
+    },
+    {
+      "name": "replay keeps its original accepted cap after later liability changes",
+      "pass": true
+    }
+  ]
+}
