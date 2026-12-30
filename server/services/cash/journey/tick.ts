@@ -25,7 +25,7 @@
  *   8. what the deal taught is recorded as outcomes (`learning.ts`);
  *   9. an exception its commitments show — a missed date, a failed payment, a rejected
  *      delivery, a released commitment — is detected, its consequence quantified and its
- *      remedy worked out inside the authority held, and recorded once
+ *      remedy worked out inside the authority held, and recorded on change
  *      (`deliverables/exceptions.ts`); a refund that would remedy it is asked
  *      for as a person's approval, and a sourced case is traced as a rehearsal
  *      whenever it changed. Nothing is carried out here;
@@ -79,7 +79,7 @@ export interface JourneyTickReport {
   delivering: number;
   collected: number;
   outcomes: number;
-  /** Exceptions the commitment rows show, and the new ones recorded this pass. */
+  /** Exceptions the commitment rows show, and new/changed scoped decision readings recorded this pass (not unique incidents). */
   exceptions: { detected: number; recorded: number; rehearsed: number };
   /** Realization readings recorded this pass, and repeat-business signals newly on record. */
   realization: { recorded: number; aftercare: number };

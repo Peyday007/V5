@@ -1,0 +1,139 @@
+{
+  "classification": "CONTROLLED exact native approved remedy path with mocked effect call, no actual financial action or new outcome",
+  "source": "2026c9ea7a9864893f6abaf8a13a2fd529f26798",
+  "passed": 3,
+  "total": 11,
+  "checks": [
+    {
+      "name": "exact unchanged resolved scoped request",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "amount and consequence changed before next tick",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "changed consequence observed and revised",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "original recorded failure no longer in current reading",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "currency changed since approval",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "opening scope changed",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "unauthorized actor rejected",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The person who resolved this need may not approve a refund (it needs a project owner or administrator)."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "emergency stop rejected",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refused at the moment of effect: the emergency stop is on, so the approved remedy was not carried out; what it owes stays owed."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "current standing partial-delivery remedy now chosen",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "approved amount altered after request",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "A-B-A stale original approval not restored",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1
+      }
+    }
+  ]
+}

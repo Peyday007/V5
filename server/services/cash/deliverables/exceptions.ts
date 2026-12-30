@@ -388,7 +388,7 @@ const SPENDING_REMEDIES: readonly Remedy[] = ['SUBSTITUTE_PROVIDER'];
  * approvals are not standing authority and are passed by the caller that holds
  * them (`rehearseStoredCase`, `carryOutApprovedRefund`).
  */
-export async function remedyAuthorityFor(input: { projectId: string; currency: string; at?: string }): Promise<RemedyAuthority> {
+export async function remedyAuthorityFor(input: { projectId: string; currency: string; at?: string; record?: boolean }): Promise<RemedyAuthority> {
   const standing: Remedy[] = [];
   let grant: RemedyAuthority['grant'] = null;
   let ceiling: number | null = null;
@@ -398,7 +398,7 @@ export async function remedyAuthorityFor(input: { projectId: string; currency: s
     if (!action || COMMITTING_REMEDIES.includes(remedy)) continue;
     let decision = decisions.get(action);
     if (!decision) {
-      decision = await checkCommercialAuthority({ projectId: input.projectId, action, at: input.at, ...actionContext({ principal: BRAIN_PRINCIPAL }) });
+      decision = await checkCommercialAuthority({ projectId: input.projectId, action, at: input.at, ...actionContext({ principal: BRAIN_PRINCIPAL }) }, { record: input.record !== false });
       decisions.set(action, decision);
     }
     if (decision.authority) {
@@ -784,7 +784,7 @@ async function prepareStoredCase(input: StoredCaseInput, observed?: Awaited<Retu
   const entries = await listMoneyEntries({ projectId: input.projectId, opportunityId: input.opportunityId, limit: 2000 });
   const detected = [...fromRows, ...statedExceptions(input.signals ?? [])];
   const authority: RemedyAuthority =
-    input.authority ?? (await remedyAuthorityFor({ projectId: input.projectId, currency: input.currency, at: input.now }));
+    input.authority ?? (await remedyAuthorityFor({ projectId: input.projectId, currency: input.currency, at: input.now, record: observed === undefined }));
   const facts = factsFromReading(reading, input.facts);
   const selections = detected.map((exception) => selectRemedy({ reading, exception, facts, authority }));
   const opportunity = await getOpportunity(input.opportunityId);
