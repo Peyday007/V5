@@ -113,7 +113,7 @@ import type { Workstream } from '../../domain/register.ts';
 import { decideResearch, type ResearchDecision } from '../quant/deadline.ts';
 import { goalExecutionPolicy, MAX_CONCURRENT_SALES, type GoalExecutionPolicy } from '../../domain/goalPolicy.ts';
 import { established, evaluationKey, heldEvaluation, inputEvidence, statedContactsPerDay, type evaluateGoalPortfolio, type PlannedOpening, type GoalPortfolio, type InputEvidence, type PortfolioCombination, type UnpricedPopulation } from './portfolio.ts';
-import { sendCommitteeNeeds, sendPlanQuestions, sendPortfolioNeeds } from './portfolioNeeds.ts';
+import { restructureEvidenceOf, sendCommitteeNeeds, sendPlanQuestions, sendPortfolioNeeds } from './portfolioNeeds.ts';
 import { diagnoseGoalResearch, diagnosisInstructions, recentGoalRounds, type ResearchDiagnosis } from './researchYield.ts';
 import type { EvidenceTier } from '../../domain/quant.ts';
 import { namesABuyerPopulation } from '../../domain/industry.ts';
@@ -7035,9 +7035,10 @@ const lastReadAt = new Map<string, number>();
 const lastFailedAt = new Map<string, number>();
 
 /**
- * What a goal's plan is composed from, as one cheap reading: the project's
+ * What a goal's plan is composed from: the project's
  * openings (a harvest creates one; validation, pricing and reconsideration
- * update one), their value layers, the money ledger and the goal's own terms.
+ * update one), their value layers, the money ledger and the goal's own terms,
+ * plus the existing scoped admitted restructuring answer read.
  */
 export async function planInputsFingerprint(projectId: string, goalId: string): Promise<string> {
   const row = await getDb().get<{ o: number | string; ou: string | null; oc: string | null; v: number | string; vu: string | null; m: number | string; g: string | null; f: number | string; fc: string | null; k: number | string; ku: string | null }>(
@@ -7054,15 +7055,23 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
             (SELECT MAX(updated_at) FROM cash_card_facts WHERE project_id = ?) AS ku`,
     [projectId, projectId, projectId, projectId, projectId, projectId, goalId, projectId, goalId, projectId, goalId, projectId, projectId],
   );
-  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, row?.k, row?.ku].map((one) => String(one ?? '')).join('|');
+  // Accepted scoped restructuring claims can move the portfolio without
+  // changing any opening, card, construction fact or money row. Reuse the
+  // actual admitted projection; withdrawals and corrections count too.
+  const restructuring = await restructureEvidenceOf(projectId, goalId);
+  const funding = [...new Set([...restructuring].flatMap(([openingId, answers]) =>
+    answers.map(a => canonicalJson([openingId, a.mechanism, a.claimId, a.sourceUrl, a.basis, a.share ?? null, a.termDays ?? null]))))].sort();
+  const fundingKey = sha256(canonicalJson(funding));
+  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, row?.k, row?.ku, fundingKey].map((one) => String(one ?? '')).join('|');
 }
 
 /**
  * The parts of `planInputsFingerprint` only arriving evidence moves: the
  * project's opening count and the newest opening's `created_at` (positions 0
  * and 2), and the count and newest `created_at` of construction facts filed
- * from research claims (positions 7 and 8). The plan pass files neither, so
- * one filed while a reading runs still reads as new on the next pass.
+ * from research claims (positions 7 and 8), and the admitted scoped funding
+ * set (position 11). The pass cannot consume an arrival, correction or
+ * withdrawal that comes while the reading is running.
  *
  * Before 2026-11-17 the fingerprint saw only openings, value layers, money and
  * the goal row, so a research claim that became a construction fact or a card
@@ -7071,7 +7080,8 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
  * NOT_SUPPORTED, was never read at all): production's runpod-report on
  * 04b754ce traced 5 accepted goal claims with "no plan evaluation since".
  */
-const ARRIVAL_PARTS = new Set([0, 2, 7, 8]);
+// The admitted restructuring set (11) can arrive, change or be withdrawn during a read.
+const ARRIVAL_PARTS = new Set([0, 2, 7, 8, 11]);
 
 /**
  * The inputs a reading was actually taken over. Pure.

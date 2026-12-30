@@ -217,3 +217,26 @@ describe('the question and the answer are read from Brain\'s own wording', () =>
     expect(restructureAnswerOf({ ...claim, claim: 'Suppliers do not extend terms to new accounts.' }, 'SUPPLIER_TERMS')).toMatchObject({ refused: expect.any(String) });
   });
 });
+
+describe('accepted funding changes wake the existing held-plan reader', () => {
+  it('re-reads after an admitted scoped answer even when the opening and money rows did not change', async () => {
+    const { planInputsFingerprint, inputsTakenOver, planDue, PLAN_EVIDENCE_FLOOR_MS, PLAN_REFRESH_MS } = await import('../server/services/goals/plan.ts');
+    const ideas = await askRestructuring();
+    const before = await planInputsFingerprint(projectId, GOAL);
+    await answer(ideas.get('supplier terms')!, 'Suppliers invoice net 30.', { accepted: false });
+    expect(await planInputsFingerprint(projectId, GOAL)).toBe(before);
+    const when = { since: 1, now: PLAN_EVIDENCE_FLOOR_MS + 1, lastInputs: before };
+    expect(planDue({ ...when, inputs: before })).toBeNull();
+    await answer(ideas.get('supplier terms')!, 'Restaurant equipment distributors invoice new commercial accounts on net 30 terms.');
+    expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toHaveLength(1);
+    const after = await planInputsFingerprint(projectId, GOAL);
+    expect(after).not.toBe(before);
+    expect(planDue({ ...when, inputs: after })).toBe('EVIDENCE');
+    expect(inputsTakenOver(before, after)).toBe(before);
+    expect(planDue({ ...when, inputs: after, lastInputs: after })).toBeNull();
+    expect(await planInputsFingerprint(projectId, GOAL)).toBe(after);
+    expect(planDue({ ...when, now: PLAN_REFRESH_MS + 1, inputs: after })).toBe('REFRESH');
+    // A held portfolio can take the same ordinary read; no new approval.
+    expect((await nextRead()).d.capitalAtStart).toBe(1_700);
+  });
+});

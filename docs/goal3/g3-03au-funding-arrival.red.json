@@ -1,0 +1,118 @@
+{
+  "pass": 8,
+  "total": 17,
+  "baseReads": 11,
+  "scopeReads": 0,
+  "tests": [
+    {
+      "name": "new admitted terms fingerprint",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "new terms wake",
+      "actual": null,
+      "expected": "EVIDENCE",
+      "pass": false
+    },
+    {
+      "name": "bounded floor",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "held refresh no longer suppressed",
+      "actual": null,
+      "expected": "REFRESH",
+      "pass": false
+    },
+    {
+      "name": "unchanged held refresh suppressed",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "arrival during read retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "identical read not due",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "same ID correction changes",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "correction wakes",
+      "actual": null,
+      "expected": "EVIDENCE",
+      "pass": false
+    },
+    {
+      "name": "same ID mid-read correction retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "withdrawal restores empty projection",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "withdrawal wakes",
+      "actual": null,
+      "expected": "EVIDENCE",
+      "pass": false
+    },
+    {
+      "name": "duplicate reorder stable",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "opening identity differs",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "source change differs",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "basis change differs",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "prior arrival vs own write",
+      "actual": [
+        "1",
+        "changed"
+      ],
+      "expected": [
+        "1",
+        "changed"
+      ],
+      "pass": true
+    }
+  ],
+  "hashAdapter": "identityHash",
+  "stub": "admitted scoped evidence projection and existing aggregate DB row, controlled historical native fixture"
+}
