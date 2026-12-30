@@ -221,10 +221,33 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     expect(admissibleCashLedger({ ...raw, outcomes: [root!] }, rows, ['another-project']).outcomes).toEqual([]);
     const prior = ledger();
     prior.outcomes.push(stale);
+    const correction = await recordCashOutcomes('p', rows, prior.deps as never);
+    expect(correction).toHaveLength(1);
+    expect(correction[0]).toMatchObject({ evidence: root!.evidence + '#corrected', realized: 100 });
+    // The raw prior survives, but exactly one canonical calibration sample is admitted.
+    expect(prior.outcomes).toEqual([stale]);
+    prior.outcomes.push(...correction);
+    expect(admissibleCashLedger(prior, rows, ['p']).outcomes).toEqual(correction);
     expect(await recordCashOutcomes('p', rows, prior.deps as never)).toEqual([]);
+    const sameTag = ledger();
+    sameTag.outcomes.push(falseCause);
+    const fixed = await recordCashOutcomes('p', rows, sameTag.deps as never);
+    expect(fixed).toEqual(correction);
+    const persisted = ledgerFromRows([falseCause, ...fixed, ...fixed].map(row => ({ measures: JSON.stringify({ ledger: 'OUTCOME', row }) })));
+    expect(persisted.outcomes).toEqual([falseCause, ...fixed]);
+    expect(admissibleCashLedger({ ...sameTag, outcomes: persisted.outcomes }, rows, ['p']).outcomes).toEqual(fixed);
+    expect(admissibleCashLedger({ ...sameTag, outcomes: [...fixed, falseCause, root!] }, rows, ['p']).outcomes).toEqual([root!]);
+    expect(admissibleCashLedger({ ...sameTag, outcomes: fixed }, rows, ['p']).outcomes).toEqual([]);
+    // A competing historical correction cannot be replaced by a second corrected variant.
+    const wrongCorrection = { ...fixed[0]!, evidence: stale.evidence + '#corrected', realized: 50 };
+    expect(admissibleCashLedger({ ...sameTag, outcomes: [stale, wrongCorrection, ...fixed] }, rows, ['p']).outcomes).toEqual([]);
+    expect(admissibleCashLedger({ ...sameTag, outcomes: [stale, wrongCorrection, ...fixed, root!] }, rows, ['p']).outcomes).toEqual([root!]);
+    expect(admissibleCashLedger({ ...sameTag, outcomes: [falseCause, ...fixed] }, rows.slice(0,-1), ['p']).outcomes).toEqual([]);
+    sameTag.outcomes.push(...fixed);
+    expect(await recordCashOutcomes('p', rows, sameTag.deps as never)).toEqual([]);
   });
 
-
+  it('does not record an unexposed version or recover an unidentified prior claimant', async () => {
     const l = ledger();
     l.exposures.length = 0;
     expect(await recordCashOutcomes('p', [ended('a', 'o1', 900, '2026-01-20T00:00:00Z')], l.deps as never)).toEqual([]);

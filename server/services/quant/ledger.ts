@@ -686,26 +686,72 @@ function cashDraws(
   return result;
 }
 
-/** The append-only ledger is retained for audit/dedup, but an old or torn receipt cannot judge a forecast.
- * Recheck exact first reading, version/exposure, number, time and measured cause before the learning consumers.
- * An absent/mismatched source holds the draw (not the prediction or unrelated outcomes), without rewriting it.
+/** The one correction is keyed by the exact first-source draw, never a later revision. */
+function correctedCashTag(draw: CashDraw): string {
+  return `${draw.tag}#corrected`;
+}
+
+function matchesCashDraw(row: OutcomeRow, draw: CashDraw): boolean {
+  return row.predictionId === draw.prediction.id && row.observedAt === draw.endedAt &&
+    row.realized === draw.realized && row.occurred === draw.occurred &&
+    (Array.isArray(row.observedCauses) || row.observedCauses === undefined) &&
+    JSON.stringify([...(row.observedCauses ?? [])].sort()) === JSON.stringify(observedCausesOf(draw.prediction, draw.signals).sort());
+}
+
+/** Index existing rows by the opening's terminal receipt and figure, preserving raw history. */
+function cashHistory(outcomes: readonly OutcomeRow[]): Map<string, OutcomeRow[]> {
+  const byTerminal = new Map<string, OutcomeRow[]>();
+  for (const row of outcomes) {
+    if (typeof row.evidence !== 'string') continue;
+    const match = /^cash_outcomes:([^+#]+)(?:\+[^#]+)?#(revenue|contribution)(?:#corrected)?$/.exec(row.evidence);
+    if (!match) continue;
+    const key = JSON.stringify([match[1], match[2]]);
+    const held = byTerminal.get(key) ?? [];
+    held.push(row);
+    byTerminal.set(key, held);
+  }
+  return byTerminal;
+}
+
+function cashDrawHistory(draw: CashDraw, history: ReturnType<typeof cashHistory>): OutcomeRow[] {
+  return [...draw.terminalIds].flatMap(id => history.get(JSON.stringify([id, draw.figure])) ?? []);
+}
+
+/** Recover only an identified same-claim historical defect. Unknown/conflicting claimant or a
+ * previously written correction stays held; the original outcome remains immutable.
+ */
+function recoverableCashHistory(draw: CashDraw, old: readonly OutcomeRow[], predictions: readonly PredictionRow[]): boolean {
+  const predecessors = old.filter(row => !row.evidence?.endsWith('#corrected'));
+  return predecessors.length > 0 &&
+    predecessors.every(row => predictions.some(p => p.id === row.predictionId && p.claimId === draw.prediction.claimId)) &&
+    !predecessors.some(row => row.evidence === draw.tag && matchesCashDraw(row, draw));
+}
+
+/** The append-only ledger is retained for audit/dedup. Recheck exact first reading, version/exposure,
+ * number, time and measured cause before learning. One valid canonical draw per opening and figure;
+ * prefer an original valid row over a reconstructive correction, independently of raw event order.
  */
 export function admissibleCashLedger(
   ledger: Awaited<ReturnType<typeof readLedger>>,
   measured: readonly CashOutcome[],
   projectIds: readonly string[],
 ): Awaited<ReturnType<typeof readLedger>> {
-  const expected = new Map(projectIds.flatMap(projectId => cashDraws(projectId, measured, ledger)).map(draw => [draw.tag, draw]));
-  const seen = new Set<string>();
-  return { ...ledger, outcomes: ledger.outcomes.filter(row => {
-    if (typeof row.evidence !== 'string' || !row.evidence.startsWith('cash_outcomes:')) return true;
-    const draw = expected.get(row.evidence);
-    if (!draw || seen.has(row.evidence) || row.predictionId !== draw.prediction.id ||
-      row.observedAt !== draw.endedAt || row.realized !== draw.realized || row.occurred !== draw.occurred ||
-      (!Array.isArray(row.observedCauses) && row.observedCauses !== undefined ? 'invalid' : JSON.stringify([...(row.observedCauses ?? [])].sort())) !== JSON.stringify(observedCausesOf(draw.prediction, draw.signals).sort())) return false;
-    seen.add(row.evidence);
-    return true;
-  }) };
+  const history = cashHistory(ledger.outcomes);
+  const admitted = new Set<OutcomeRow>();
+  for (const projectId of new Set(projectIds)) {
+    for (const draw of cashDraws(projectId, measured, ledger)) {
+      const old = cashDrawHistory(draw, history);
+      const original = old.find(row => row.evidence === draw.tag && matchesCashDraw(row, draw));
+      if (original) { admitted.add(original); continue; }
+      if (!recoverableCashHistory(draw, old, ledger.predictions)) continue;
+      const corrections = old.filter(row => row.evidence?.endsWith('#corrected'));
+      // An already attempted correction may not be replaced by a second canonical reading.
+      // Identical duplicates are harmless; any competing tag or payload holds the draw.
+      if (corrections.length && corrections.every(row => row.evidence === correctedCashTag(draw) && matchesCashDraw(row, draw))) admitted.add(corrections[0]!);
+    }
+  }
+  return { ...ledger, outcomes: ledger.outcomes.filter(row =>
+    typeof row.evidence !== 'string' || !row.evidence.startsWith('cash_outcomes:') || admitted.delete(row)) };
 }
 
 /** Direct assessment uses the same admission; ordinary refresh supplies its existing measured read instead. */
@@ -728,19 +774,21 @@ export async function recordCashOutcomes(
   deps: LedgerDeps = {},
 ): Promise<OutcomeRow[]> {
   const ledger = await defaultRead({ ...deps, projectId }, `cash:${projectId}:`)();
-  const used = new Set(ledger.outcomes.map((o) => o.evidence).filter((e): e is string => typeof e === 'string'));
+  const history = cashHistory(ledger.outcomes);
   const written: OutcomeRow[] = [];
   const held = async () => ({ predictions: ledger.predictions, exposures: ledger.exposures, outcomes: [...ledger.outcomes, ...written] });
   for (const draw of cashDraws(projectId, measured, ledger)) {
-    const { tag, terminalIds, figure } = draw;
-    // Preserve any prior immutable draw from this opening; admission separately holds an invalid reading.
-    if (used.has(tag) || [...used].some(old => old.endsWith(`#${figure}`) &&
-      old.startsWith('cash_outcomes:') && terminalIds.has(old.slice('cash_outcomes:'.length).split(/[+#]/)[0]!))) continue;
+    const old = cashDrawHistory(draw, history);
+    // A valid existing root always stands. A wrong historical reading is neither overwritten
+    // nor counted a second time; append one source-bound correction only for a known claim.
+    if (old.some(row => row.evidence === draw.tag && matchesCashDraw(row, draw))) continue;
+    if (old.some(row => row.evidence?.endsWith('#corrected'))) continue;
+    if (old.length && !recoverableCashHistory(draw, old, ledger.predictions)) continue;
+    const tag = old.length ? correctedCashTag(draw) : draw.tag;
     const row = await recordOutcome(draw.prediction.id, draw.occurred, draw.signals, {
       ...deps, projectId, read: held, now: () => draw.endedAt, evidence: tag, realized: draw.realized,
     });
     written.push(row);
-    used.add(tag);
   }
   return written;
 }
