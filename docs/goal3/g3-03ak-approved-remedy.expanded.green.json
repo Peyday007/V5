@@ -1,0 +1,267 @@
+{
+  "classification": "CONTROLLED exact native approved remedy path with mocked effect call, no actual financial action or new outcome",
+  "source": "d36d82ebb42d8b7f65f47faa65dbc4196f472e5d",
+  "passed": 19,
+  "total": 19,
+  "checks": [
+    {
+      "name": "exact unchanged resolved scoped request",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "effectAttempts": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "amount and consequence changed before next tick",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The current decision no longer calls for exactly the approved refund."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "changed consequence observed and revised",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The current decision no longer calls for exactly the approved refund."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "original recorded failure no longer in current reading",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The original scoped exception or agreement is no longer established."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "currency changed since approval",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "controlled scope mismatch"
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "opening scope changed",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The approved refund no longer matches the current project, opening or currency."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "unauthorized actor rejected",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The person who resolved this need may not approve a refund (it needs a project owner or administrator)."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "emergency stop rejected",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refused at the moment of effect: the emergency stop is on, so the approved remedy was not carried out; what it owes stays owed."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "current standing partial-delivery remedy now chosen",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The current decision no longer calls for exactly the approved refund."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "approved amount altered after request",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The approved refund amount differs from its immutable decision binding."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "A-B-A stale original approval not restored",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The approved exception decision has changed or is no longer current."
+        },
+        "effectAttempts": 0
+      }
+    },
+    {
+      "name": "legacy unbound approval cannot authorize fresh refund",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "This approval has no immutable scoped decision binding; an existing refund may be reconciled, but no fresh refund is authorized."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "mismatched opening on resolved need",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "controlled scope mismatch"
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "tampered decision fingerprint",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The approved exception decision has changed or is no longer current."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "tampered revision",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The approved exception decision has changed or is no longer current."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "unreadable current commitment proof",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The current approved remedy decision could not be read; no fresh refund was authorized."
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "scope currency altered in key",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "controlled scope mismatch"
+        },
+        "effectAttempts": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "stale request receipt does not represent a current approved decision",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The current decision no longer calls for exactly the approved refund."
+        },
+        "authority": {
+          "basis": "NOT_APPROVED",
+          "commercialAction": null,
+          "commercialActionNeeded": false,
+          "approvalRequestId": "need1",
+          "approvedBy": "owner",
+          "grantId": null,
+          "grantName": null,
+          "policyVersion": null,
+          "consequenceClass": null,
+          "cause": null,
+          "disposition": null,
+          "decisionId": null,
+          "emergencyStop": null,
+          "allowed": false,
+          "reason": "The current decision no longer calls for exactly the approved refund.",
+          "obligations": {
+            "remedy": {
+              "remedy": "APPROVED_REFUND",
+              "agreementId": "a",
+              "exceptionId": "dispute:t",
+              "amountCents": 100
+            },
+            "heldCents": 0,
+            "heldCommitmentIds": []
+          },
+          "checkedAt": "2026-12-30T12:15:57.600Z"
+        },
+        "requests": 1
+      }
+    },
+    {
+      "name": "versioned request parses actual colon-bearing exception ID",
+      "pass": true,
+      "actual": {
+        "key": {
+          "remedy": "APPROVED_REFUND",
+          "agreementId": "a",
+          "exceptionId": "dispute:t",
+          "binding": {
+            "currency": "USD",
+            "revision": 1,
+            "amountCents": 100,
+            "fingerprint": "4a61231220132668ab51bbdfc03b1e765e64961875ab69d26c1d5541e4453681"
+          }
+        }
+      }
+    }
+  ]
+}

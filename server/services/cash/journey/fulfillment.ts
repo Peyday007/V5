@@ -917,6 +917,12 @@ export async function authorizeRefund(input: {
   amountCents: number;
   reason: string;
   actorRef: string;
+  /** Internal approved-remedy proof for a fresh authorization; existing receipts join by their exact original key. */
+  remedyGuard?: {
+    opportunityId: string;
+    currency?: string;
+    beforeFreshAuthorize: () => Promise<string | null>;
+  };
 }): Promise<Outcome<ObligationReading>> {
   const agreement = await agreementInProject(input.projectId, input.agreementId);
   if (!agreement) return refuse('No agreement with that id.');
@@ -941,6 +947,20 @@ export async function authorizeRefund(input: {
     input.projectId,
     mode.currency,
     async (): Promise<{ refundKey: string; created: boolean } | { refused: string }> => {
+      let currentAgreement = agreement;
+      if (input.remedyGuard) {
+        // Bind even a matched receipt to the same opening and currency. Re-read
+        // under the lock: the initial agreement and mode were read before it.
+        const live = await agreementInProject(input.projectId, input.agreementId);
+        const currentMode = await getCashMode(input.projectId);
+        const currentFulfillment = live ? await fulfillmentForAgreement(live.id) : null;
+        if (!live || live.opportunityId !== input.remedyGuard.opportunityId ||
+            live.opportunityId !== agreement.opportunityId || live.currency !== mode.currency ||
+            currentMode?.currency !== mode.currency || (input.remedyGuard.currency !== undefined && input.remedyGuard.currency !== mode.currency) ||
+            currentFulfillment?.id !== fulfillment.id || currentFulfillment.opportunityId !== live.opportunityId ||
+            currentFulfillment.projectId !== input.projectId) return { refused: 'The approved remedy no longer matches this agreement, fulfillment or currency.' };
+        currentAgreement = live;
+      }
       const refunds = readRefunds(await fulfillmentEvents(fulfillment.id));
       const failedBefore = refunds.filter((one) => one.state === 'FAILED' && one.amountCents === amount && one.reason === reason).length;
       const refundKey = failedBefore === 0 ? digest('refund', amount, reason) : digest('refund', amount, reason, failedBefore);
@@ -949,7 +969,7 @@ export async function authorizeRefund(input: {
       // On a released agreement, what may be refunded is the money still owed
       // back that no other refund has claimed — the bound the money route
       // checks too, so the same money is never paid back by both.
-      if (agreement.state !== 'AGREED') {
+      if (currentAgreement.state !== 'AGREED') {
         // Imported here: position.ts reads obligations from this module.
         const { owedBackUnclaimedCents } = await import('./position.ts');
         const owedBack = await owedBackUnclaimedCents({
@@ -974,6 +994,14 @@ export async function authorizeRefund(input: {
             `recorded for refund and ${room.unresolved} in refunds not yet resolved. A refund larger than what was paid ` +
             'is a payment, not a refund.',
         };
+      }
+      // Only a new refund authorization (including a failed prior attempt)
+      // needs current decision proof. Confirmed/unknown/pending exact-key
+      // receipts above remain the original reservation, never a new approval.
+      if (input.remedyGuard) {
+        const held = await input.remedyGuard.beforeFreshAuthorize()
+          .catch(() => 'The current approved remedy decision could not be read; no fresh refund was authorized.');
+        if (held !== null) return { refused: held };
       }
       const recorded = await recordFulfillmentEvent({
         projectId: input.projectId,

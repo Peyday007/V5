@@ -583,6 +583,7 @@ export async function carryOutApprovedRefund(input: {
   amountCents: number;
   reason: string;
   approval: { approvedBy: string; ceilingCents?: number } | null;
+  remedyGuard?: Parameters<typeof authorizeRefund>[0]['remedyGuard'];
 }): Promise<{ ok: true; detail: string } | { ok: false; reason: string }> {
   if (!input.approval?.approvedBy.trim()) return { ok: false, reason: 'A refund needs a named person’s approval; none was given.' };
   if (input.approval.ceilingCents !== undefined && input.amountCents > input.approval.ceilingCents) {
@@ -594,6 +595,7 @@ export async function carryOutApprovedRefund(input: {
     amountCents: input.amountCents,
     reason: input.reason,
     actorRef: input.approval.approvedBy,
+    ...(input.remedyGuard ? { remedyGuard: input.remedyGuard } : {}),
   });
   const result = outcome as { ok?: boolean; error?: string; message?: string; reason?: string };
   if (result.ok === false) return { ok: false, reason: String(result.error ?? result.message ?? result.reason ?? 'The refund was refused.') };
@@ -925,7 +927,10 @@ export async function recordDetectedExceptions(input: {
       // A changed reading is not another refund approval request. raiseNeed can
       // create a new occurrence after resolution; never do that here for a known
       // exception. Preserve the prior request and require a separate adjudication.
-      if (previous.length === 0) await raiseRefundApproval({ projectId: input.projectId, opportunityId: input.opportunityId, reading, selection });
+      if (previous.length === 0) await raiseRefundApproval({
+        projectId: input.projectId, opportunityId: input.opportunityId, reading, selection,
+        currency: input.currency, revision: latest.revision + 1, fingerprint,
+      });
     }
     return { detected: detected.length, recorded };
   });
@@ -948,11 +953,27 @@ export async function recordDetectedExceptions(input: {
  */
 export const REMEDY_APPROVAL_PREFIX = 'remedy-approval:';
 
-export function remedyApprovalKey(remedy: Remedy, agreementId: string, exceptionId: string): string {
-  return `${REMEDY_APPROVAL_PREFIX}${remedy}:${agreementId}:${exceptionId}`;
+interface RemedyApprovalBinding {
+  currency: string;
+  revision: number;
+  amountCents: number;
+  fingerprint: string;
+}
+interface ParsedRemedyApproval {
+  remedy: Remedy;
+  agreementId: string;
+  exceptionId: string;
+  binding?: RemedyApprovalBinding;
 }
 
-export function parseRemedyApprovalKey(key: string | null | undefined): { remedy: Remedy; agreementId: string; exceptionId: string } | null {
+const REMEDY_BINDING_MARKER = ':decision-v1:';
+
+export function remedyApprovalKey(remedy: Remedy, agreementId: string, exceptionId: string, binding?: RemedyApprovalBinding): string {
+  const base = `${REMEDY_APPROVAL_PREFIX}${remedy}:${agreementId}:${exceptionId}`;
+  return binding ? `${base}${REMEDY_BINDING_MARKER}${binding.currency}:${binding.revision}:${binding.amountCents}:${binding.fingerprint}` : base;
+}
+
+export function parseRemedyApprovalKey(key: string | null | undefined): ParsedRemedyApproval | null {
   if (!key?.startsWith(REMEDY_APPROVAL_PREFIX)) return null;
   const rest = key.slice(REMEDY_APPROVAL_PREFIX.length);
   const first = rest.indexOf(':');
@@ -960,7 +981,18 @@ export function parseRemedyApprovalKey(key: string | null | undefined): { remedy
   if (first <= 0 || second <= first + 1 || second === rest.length - 1) return null;
   const remedy = rest.slice(0, first) as Remedy;
   if (!REMEDIES.includes(remedy)) return null;
-  return { remedy, agreementId: rest.slice(first + 1, second), exceptionId: rest.slice(second + 1) };
+  const agreementId = rest.slice(first + 1, second);
+  const exceptionAndBinding = rest.slice(second + 1);
+  const marker = exceptionAndBinding.lastIndexOf(REMEDY_BINDING_MARKER);
+  if (marker === -1) return { remedy, agreementId, exceptionId: exceptionAndBinding };
+  const parts = exceptionAndBinding.slice(marker + REMEDY_BINDING_MARKER.length).split(':');
+  const [currency, revisionText, amountText, fingerprint] = parts;
+  const revision = Number(revisionText), amountCents = Number(amountText);
+  if (marker === 0 || parts.length !== 4 || !currency || !/^[A-Z]{3}$/.test(currency) ||
+      !Number.isSafeInteger(revision) || revision <= 0 || String(revision) !== revisionText ||
+      !Number.isSafeInteger(amountCents) || amountCents <= 0 || String(amountCents) !== amountText ||
+      !fingerprint || !/^[a-f0-9]{64}$/.test(fingerprint)) return null;
+  return { remedy, agreementId, exceptionId: exceptionAndBinding.slice(0, marker), binding: { currency, revision, amountCents, fingerprint } };
 }
 
 /** The agreement an exception's transition belongs to, read from the transition's own parties. */
@@ -974,6 +1006,9 @@ async function raiseRefundApproval(input: {
   opportunityId: string;
   reading: CommitmentReading;
   selection: RemedySelection;
+  currency: string;
+  revision: number;
+  fingerprint: string;
 }): Promise<void> {
   const { selection } = input;
   if (selection.chosen) return;
@@ -995,7 +1030,9 @@ async function raiseRefundApproval(input: {
     setupEffort: 'One decision by a project owner or administrator.',
     nextStep: 'Resolve to approve, or withdraw to decline.',
     completionCondition: `A project owner or administrator resolves this need, approving a refund of at most ${amount} cents on agreement ${agreementId}.`,
-    requestKey: remedyApprovalKey('APPROVED_REFUND', agreementId, selection.exception.id),
+    requestKey: remedyApprovalKey('APPROVED_REFUND', agreementId, selection.exception.id, {
+      currency: input.currency, revision: input.revision, amountCents: amount, fingerprint: input.fingerprint,
+    }),
   });
 }
 
@@ -1200,6 +1237,33 @@ export async function remedyAuthorityAtEffect(input: {
  * authority is re-read at the moment of effect, so a stop, revocation or
  * expiry after the approval refuses the remedy rather than carrying it out.
  */
+// Runs under the existing fresh refund authorization lock. A historical
+// resolved need does not itself approve today's materially changed decision.
+// This is a read-only proof; it neither refreshes the decision nor raises a need.
+async function freshRemedyApprovalHold(need: CashNeed, key: ParsedRemedyApproval, approvedBy: string): Promise<string | null> {
+  const binding = key.binding;
+  if (!binding || !need.opportunityId) return 'This approval has no immutable scoped decision binding; an existing refund may be reconciled, but no fresh refund is authorized.';
+  if (need.expectedCostCents !== binding.amountCents) return 'The approved refund amount differs from its saved decision binding.';
+  const scope = { projectId: need.projectId, opportunityId: need.opportunityId, currency: binding.currency };
+  const opportunity = await getOpportunity(scope.opportunityId);
+  const mode = await getCashMode(scope.projectId);
+  if (!opportunity || opportunity.projectId !== scope.projectId || opportunity.currency !== scope.currency || mode?.currency !== scope.currency) return 'The approved refund no longer matches the current project, opening or currency.';
+  const current = await detectFromRows(scope);
+  const matching = current.detected.filter((one) => one.id === key.exceptionId);
+  if (matching.length !== 1 || agreementOf(current.reading, matching[0]!) !== key.agreementId) return 'The original scoped exception or agreement is no longer established.';
+  const authority = await remedyAuthorityFor({ projectId: scope.projectId, currency: scope.currency, record: false });
+  const selection = selectRemedy({ reading: current.reading, exception: matching[0]!, facts: factsFromReading(current.reading), authority });
+  const refund = selection.options.find((o) => o.remedy === 'APPROVED_REFUND');
+  if (selection.chosen || !refund?.feasible || refund.withinAuthority || refund.costCents !== binding.amountCents) return 'The current decision no longer calls for exactly the approved refund.';
+  const prior = (await cashEventsOfKind(scope.opportunityId, 'exception.detected')).filter((event) =>
+    (event.detail as { exceptionId?: unknown } | null)?.exceptionId === key.exceptionId);
+  const latest = latestDecision(prior, scope);
+  if (latest.revision !== binding.revision || latest.fingerprint !== binding.fingerprint ||
+      decisionFingerprint([scope.currency, selection, authority]) !== binding.fingerprint) return 'The approved exception decision has changed or is no longer current.';
+  if (!(await mayApproveRefund(scope.projectId, approvedBy)) || await emergencyStopOn(scope.projectId)) return 'The approver or emergency-stop authority changed before fresh refund authorization.';
+  return null;
+}
+
 export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: boolean; note: string }> {
   const key = parseRemedyApprovalKey(need.requestKey);
   if (!key) return { ok: false, note: 'This need does not approve a remedy.' };
@@ -1216,6 +1280,7 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
         remedy: key.remedy,
         agreementId: key.agreementId,
         amountCents: need.expectedCostCents,
+        ...(key.binding ? { decisionBinding: key.binding } : {}),
         approvedBy,
         ok,
         note,
@@ -1244,8 +1309,12 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
     return record(false, note, approvedBy, notReached('NOT_EVALUATED', approvedBy, note));
   }
   const amount = need.expectedCostCents;
-  if (amount === null || amount <= 0) {
+  if (amount === null || !Number.isSafeInteger(amount) || amount <= 0 || !need.opportunityId) {
     const note = 'The approval states no amount.';
+    return record(false, note, approvedBy, notReached('NOT_APPROVED', approvedBy, note));
+  }
+  if (key.binding && amount !== key.binding.amountCents) {
+    const note = 'The approved refund amount differs from its immutable decision binding.';
     return record(false, note, approvedBy, notReached('NOT_APPROVED', approvedBy, note));
   }
   // The moment of effect: the stop and the authority are read now, not when the approval was given.
@@ -1260,14 +1329,28 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
     approvedBy,
   });
   if (!authority.allowed) return record(false, `Refused at the moment of effect: ${authority.reason}.`, approvedBy, authority);
+  let freshHold: string | null = null;
   const done = await carryOutApprovedRefund({
     projectId: need.projectId,
     agreementId: key.agreementId,
     amountCents: amount,
     reason: `Approved remedy for ${key.exceptionId}: ${need.resolution ?? 'approved'}`,
     approval: { approvedBy, ceilingCents: amount },
+    remedyGuard: {
+      opportunityId: need.opportunityId,
+      ...(key.binding ? { currency: key.binding.currency } : {}),
+      beforeFreshAuthorize: async () => {
+        freshHold = await freshRemedyApprovalHold(need, key, approvedBy)
+          .catch(() => 'The current approved remedy decision could not be read; no fresh refund was authorized.');
+        return freshHold;
+      },
+    },
   });
   if (done.ok) return record(true, done.detail, approvedBy, authority);
+  if (freshHold) return record(false, done.reason, approvedBy, {
+    ...notReached('NOT_APPROVED', approvedBy, freshHold),
+    obligations: await obligationsLeft(need.projectId, { remedy: key.remedy, agreementId: key.agreementId, exceptionId: key.exceptionId, amountCents: amount }),
+  });
   return record(false, done.reason, approvedBy, {
     ...authority,
     obligations: await obligationsLeft(need.projectId, { remedy: key.remedy, agreementId: key.agreementId, exceptionId: key.exceptionId, amountCents: amount }),
