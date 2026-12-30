@@ -188,22 +188,21 @@ export async function recordMoney(input: MoneyWrite): Promise<MoneyOutcome> {
    * the insert so a retry still replays rather than being refused.
    */
   const reference = input.verifiedReference?.trim() ?? '';
-  if (input.kind === 'CUSTOMER_PAYMENT' && reference) {
+  if ((input.kind === 'CUSTOMER_PAYMENT' || input.kind === 'SETTLEMENT') && reference) {
     const taken = await getDb().all<{ id: string }>(
       `SELECT id FROM cash_money_entries
-        WHERE project_id = ? AND kind = 'CUSTOMER_PAYMENT'
+        WHERE project_id = ? AND kind = ?
           AND TRIM(verified_reference) = ? AND idempotency_key <> ?
         LIMIT 1`,
-      [input.projectId, reference, input.idempotencyKey],
+      [input.projectId, input.kind, reference, input.idempotencyKey],
     );
     if (taken.length > 0) {
       return {
         ok: false,
         entry: null,
         reason:
-          `a customer payment with the provider reference ${reference} is already on the ` +
-          'ledger. One provider payment is one entry; if this is a different payment it ' +
-          'carries a different reference.',
+          `A ${input.kind === 'SETTLEMENT' ? 'settlement' : 'customer payment'} with that provider reference is already on the ledger. ` +
+          'One provider receipt is one entry of this kind; a different receipt carries a different reference.',
         replayed: false,
       };
     }
@@ -458,7 +457,7 @@ function addKnownMoneyCents(total: number, rawAmount: unknown): number {
  */
 export async function totalsByKind(input: {
   projectId: string;
-  opportunityId?: string;
+  opportunityId?: string | null;
   /**
    * The sprint's own currency.
    *
@@ -483,7 +482,9 @@ export async function totalsByKind(input: {
 }): Promise<Record<CashMoneyKind, number>> {
   const where = ['project_id = ?'];
   const params: SqlParam[] = [input.projectId];
-  if (input.opportunityId) {
+  if (input.opportunityId === null) {
+    where.push('opportunity_id IS NULL');
+  } else if (input.opportunityId !== undefined) {
     where.push('opportunity_id = ?');
     params.push(input.opportunityId);
   }
@@ -661,7 +662,7 @@ export async function paidOpportunityIds(projectId: string): Promise<Set<string>
  */
 export async function refundAdmissionTotals(input: {
   projectId: string;
-  opportunityId: string;
+  opportunityId: string | null;
   currency: string;
   asOf: string;
 }): Promise<Partial<Record<CashMoneyKind, number>>> {
@@ -672,6 +673,87 @@ export async function refundAdmissionTotals(input: {
     CUSTOMER_PAYMENT: addKnownMoneyCents(0, admitted.CUSTOMER_PAYMENT ?? 0),
     REFUND: addKnownMoneyCents(0, recorded.REFUND ?? 0),
   };
+}
+
+/**
+ * Fresh settlement room, not a second source of realized cash. Exact opening
+ * (including unallocated NULL), project and currency; only traceable positive
+ * payments known now and occurring no later than the settlement can fund it.
+ * All existing settlement/refund rows reserve room even if their clocks are
+ * disputed. Call under serializeCash.
+ */
+export async function settlementAdmissionRoom(input: {
+  projectId: string;
+  opportunityId: string | null;
+  currency: string;
+  asOf: string;
+  occursAt: string;
+}): Promise<number> {
+  const asOf = canonicalMoneyOccurrence(input.asOf);
+  const occursAt = canonicalMoneyOccurrence(input.occursAt);
+  if (asOf === null || occursAt === null || occursAt > asOf) throw new Error('The settlement is not currently available.');
+  const rows = await getDb().all<{ kind: CashMoneyKind; amount_cents: number; verified_reference: string | null; occurred_at: string; created_at: string }>(
+    `SELECT kind, amount_cents, verified_reference, occurred_at, created_at FROM cash_money_entries
+      WHERE project_id = ? AND currency = ? AND ${input.opportunityId === null ? 'opportunity_id IS NULL' : 'opportunity_id = ?'}
+        AND kind IN ('CUSTOMER_PAYMENT','SETTLEMENT','REFUND')`,
+    input.opportunityId === null ? [input.projectId, input.currency] : [input.projectId, input.currency, input.opportunityId],
+  );
+  let paid = 0, reserved = 0;
+  const refs = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== 'CUSTOMER_PAYMENT') {
+      reserved = addKnownMoneyCents(reserved, row.amount_cents);
+      continue;
+    }
+    const occurred = knownMoneyOccurrence(row, asOf);
+    if (occurred === null || occurred > occursAt) continue;
+    const ref = row.verified_reference?.trim();
+    if (!ref || refs.has(ref)) throw new Error('A payment reference is missing or duplicated; reconcile before settlement.');
+    refs.add(ref);
+    paid = addKnownMoneyCents(paid, row.amount_cents);
+  }
+  return paid - reserved;
+}
+
+/**
+ * Fresh commitment release admission, not the historical liability reading.
+ * Only admitted commitments can fund a reduction; all already recorded
+ * payments/releases reserve their amount even if their clocks are unresolved.
+ * A null opening is an exact unassigned scope, never a whole-project sum.
+ * Read under the existing cash lock; replay bypasses this fresh cap.
+ */
+export async function commitmentReleaseRoom(input: {
+  projectId: string;
+  opportunityId: string | null;
+  currency: string;
+  asOf: string;
+}): Promise<number> {
+  const asOf = canonicalMoneyOccurrence(input.asOf);
+  if (asOf === null) throw new Error('The commitment snapshot has an invalid timestamp boundary.');
+  const where = input.opportunityId === null ? 'opportunity_id IS NULL' : 'opportunity_id = ?';
+  const params: SqlParam[] = [input.projectId, input.currency];
+  if (input.opportunityId !== null) params.push(input.opportunityId);
+  const rows = await getDb().all<{ kind: string; amount_cents: number; occurred_at: string; created_at: string }>(
+    `SELECT kind, amount_cents, occurred_at, created_at
+       FROM cash_money_entries
+      WHERE project_id = ? AND currency = ? AND ${where}
+        AND kind IN ('UNPAID_COMMITMENT', 'COMMITMENT_PAID', 'COMMITMENT_RELEASED')`,
+    params,
+  );
+  let committed = 0;
+  let reserved = 0;
+  for (const row of rows) {
+    if (row.kind === 'UNPAID_COMMITMENT') {
+      const occurred = knownMoneyOccurrence(row, asOf);
+      if (occurred === null || occurred > asOf) continue;
+      committed = addKnownMoneyCents(committed, row.amount_cents);
+    } else {
+      // Even if not yet admitted economically, a recorded liability closure
+      // can already consume this room. Never reuse it for a new release.
+      reserved = addKnownMoneyCents(reserved, row.amount_cents);
+    }
+  }
+  return Math.max(0, committed - reserved);
 }
 
 /** Every entry of these kinds on one piece in one currency, unlimited, oldest first. */

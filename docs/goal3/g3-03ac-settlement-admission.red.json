@@ -1,0 +1,128 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_SETTLEMENT_ADMISSION",
+  "sources": {
+    "ledger": "d8739f5a23f5bed33f137184045e56aae25f87e5",
+    "invoices": "303552cf7063d678915bfdebf118dadff5b31b8c",
+    "opportunities": "bb1e407a756c01e352b547a19312936ce2902364",
+    "invoicing": "63038c8da23df693612bb3280e91f025a5a1d2fc",
+    "position": "d6b9e202240d27924fec0a7552cf183e7ead147a",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f"
+  },
+  "passed": 8,
+  "total": 24,
+  "failed": 16,
+  "cases": [
+    {
+      "name": "unallocated settlement without paid money is refused",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "unallocated scope cannot use paid money from named opening",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "unallocated paid money permits exact settlement, once",
+      "pass": true
+    },
+    {
+      "name": "unallocated refund without matching payment is refused",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "unallocated valid refund stays available",
+      "pass": true
+    },
+    {
+      "name": "future payment occurrence cannot fund current settlement",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "late-known payment cannot fund present settlement",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "backdated settlement before payment occurrence refused",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "future availability not counted as settled now",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "future settlement occurrence not a current cash fact",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "untraceable positive receipt does not fund settlement",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "same balance reference under another key cannot double credit",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "same balance reference cannot double credit across openings",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "future recorded settlement reserves its amount",
+      "pass": true
+    },
+    {
+      "name": "pending refund reserves amount",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "recorded refund reserves even when future-dated",
+      "pass": true
+    },
+    {
+      "name": "exact partial settlement plus replay does not double count",
+      "pass": true
+    },
+    {
+      "name": "wrong project, currency or opening payment excluded",
+      "pass": true
+    },
+    {
+      "name": "invalid known payment clock holds rather than credits",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\ntrue !== false\n"
+    },
+    {
+      "name": "unsafe amount refused",
+      "pass": true
+    },
+    {
+      "name": "valid provider balance gross and fee recorded once",
+      "pass": true
+    },
+    {
+      "name": "provider amount mismatch held without cash credit",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'SETTLED' !== 'PAID'\n"
+    },
+    {
+      "name": "provider fee above gross held before credit",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'SETTLED' !== 'PAID'\n"
+    },
+    {
+      "name": "provider future availableOn held without current credit",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n'SETTLED' !== 'PAID'\n"
+    }
+  ]
+}

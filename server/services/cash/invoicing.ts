@@ -872,6 +872,15 @@ async function paymentPass(projectId: string, pass: InvoicingPass, now: Date): P
       await moveInvoice({ id: current.id, from: 'PAID', to: 'PAID', patch: { lastReadAt: readAt, stateReason: reason } });
       continue;
     }
+    // A provider balance transaction may not credit a different amount or
+    // currency, or create cash before its fee is arithmetically valid.
+    if (balance.currency !== current.currency || balance.amountCents !== current.amountCents ||
+        !Number.isSafeInteger(balance.amountCents) || balance.amountCents <= 0 ||
+        !Number.isSafeInteger(balance.feeCents) || balance.feeCents < 0 || balance.feeCents > balance.amountCents) {
+      await holdWithReason(current, 'The provider balance amount, currency or fee disagrees with the admitted invoice receipt; reconcile before settlement.', pass);
+      await moveInvoice({ id: current.id, from: 'PAID', to: 'PAID', patch: { lastReadAt: readAt } });
+      continue;
+    }
     const settlement = await recordMoneyEvent({
       projectId,
       opportunityId: current.opportunityId,

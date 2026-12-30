@@ -54,7 +54,7 @@ import { countActions, recordAction } from '../../repos/cashActions.ts';
 import { cardFact, cardFactsFor, mayReplace, recordCardFact } from '../../repos/cashCardFacts.ts';
 import { getDb } from '../../db/database.ts';
 import { serializeCash } from '../../repos/cashLock.ts';
-import { getMoneyEntry, invoicePaymentAdmitted, moneyEntryByKey, recordMoney, refundAdmissionTotals, totalsByKind, unattributedPersonPayments } from '../../repos/cashLedger.ts';
+import { canonicalMoneyOccurrence, commitmentReleaseRoom, getMoneyEntry, invoicePaymentAdmitted, moneyEntryByKey, recordMoney, refundAdmissionTotals, settlementAdmissionRoom, totalsByKind, unattributedPersonPayments } from '../../repos/cashLedger.ts';
 import { agreementsFor, getAgreement } from '../../repos/cashJourney.ts';
 import { fulfillmentsForOpportunity, unresolvedRefundCents } from '../../repos/cashFulfillment.ts';
 import { getInvoice, listInvoices, moveInvoice } from '../../repos/cashInvoices.ts';
@@ -1712,38 +1712,42 @@ export async function recordMoneyEvent(input: {
      * the same entry again rather than more money.
      */
     if (
-      input.opportunityId &&
       (input.kind === 'SETTLEMENT' || input.kind === 'REFUND') &&
       !(await moneyEntryByKey(input.projectId, input.idempotencyKey))
     ) {
-      // A refund still pending or unknown may already have left the account,
-      // so it counts against what may be refunded — except the one this entry
-      // confirms.
-      const unresolved =
-        input.kind === 'REFUND'
-          ? await unresolvedRefundCents({
-              projectId: input.projectId,
-              opportunityId: input.opportunityId,
-              except: input.confirmsRefund
-                ? `${input.confirmsRefund.fulfillmentId}:${input.confirmsRefund.refundKey}`
-                : null,
-            })
-          : 0;
-      const scope = { projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency };
-      // A fresh manual refund requires admitted payments, but already recorded
-      // refund claims still reserve their amount. A provider-confirmed refund
-      // is reconciliation of an already authorized effect, not fresh authority;
-      // preserve the existing confirmation/replay ledger path.
-      const totals = input.kind === 'REFUND' && !input.confirmsRefund
-        ? await refundAdmissionTotals({ ...scope, asOf })
-        : await totalsByKind(scope);
-      const paid = Number(totals.CUSTOMER_PAYMENT ?? 0);
-      const room =
-        input.kind === 'SETTLEMENT'
-          ? paid - Number(totals.REFUND ?? 0) - Number(totals.SETTLEMENT ?? 0)
-          : paid - Number(totals.REFUND ?? 0) - unresolved;
-      if (input.kind === 'REFUND' && !input.confirmsRefund &&
-          (!Number.isSafeInteger(room) || !Number.isSafeInteger(unresolved) || unresolved < 0)) {
+      // A refund still pending or unknown may already have left the account.
+      const unresolved = input.opportunityId
+        ? await unresolvedRefundCents({
+            projectId: input.projectId,
+            opportunityId: input.opportunityId,
+            except: input.kind === 'REFUND' && input.confirmsRefund
+              ? `${input.confirmsRefund.fulfillmentId}:${input.confirmsRefund.refundKey}`
+              : null,
+          })
+        : 0;
+      const scope = { projectId: input.projectId, opportunityId: input.opportunityId ?? null, currency: input.currency };
+      let room: number;
+      try {
+        if (input.kind === 'SETTLEMENT') {
+          const occursAt = canonicalMoneyOccurrence(input.occurredAt ?? asOf);
+          const availableAt = input.fundsAvailableAt == null ? occursAt : canonicalMoneyOccurrence(input.fundsAvailableAt);
+          if (occursAt === null || availableAt === null || availableAt > occursAt || occursAt > asOf) {
+            return { ok: false as const, entry: null, replayed: false, reason: 'A settlement must name funds already available at its recorded occurrence.' };
+          }
+          room = await settlementAdmissionRoom({ ...scope, asOf, occursAt }) - unresolved;
+        } else {
+          // Retain the existing confirmed-refund reconciliation path, not a
+          // new refund authorization. Manual rows use admitted payments.
+          const totals = input.confirmsRefund
+            ? await totalsByKind(scope)
+            : await refundAdmissionTotals({ ...scope, asOf });
+          room = Number(totals.CUSTOMER_PAYMENT ?? 0) - Number(totals.REFUND ?? 0) - unresolved;
+        }
+      } catch {
+        return { ok: false as const, entry: null, replayed: false, reason: 'Money/refund reservations or payment receipt clocks are unresolved; reconcile the ledger before a fresh entry.' };
+      }
+      if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0 ||
+          !Number.isSafeInteger(room) || !Number.isSafeInteger(unresolved) || unresolved < 0) {
         return { ok: false as const, entry: null, replayed: false, reason: 'Money/refund reservations are unresolved; reconcile the ledger before a fresh entry.' };
       }
       if (input.amountCents > room) {
@@ -1755,7 +1759,7 @@ export async function recordMoneyEvent(input: {
             input.kind === 'SETTLEMENT'
               ? `Only ${Math.max(0, room)} cents paid on this piece has not settled, and this settlement is ` +
                 `for ${input.amountCents}. A settlement is a payment becoming usable, never a second sale — ` +
-                'record the payment first.'
+                'reconcile the payment and refunds first.'
               : `Only ${Math.max(0, room)} cents paid on this piece is not already refunded or in a ` +
                 `refund still unresolved, so a refund of ${input.amountCents} would return money that ` +
                 'never arrived — or that may already have gone back.',
@@ -1907,15 +1911,12 @@ export async function recordMoneyEvent(input: {
       }
     }
     if (input.kind === 'COMMITMENT_RELEASED' && !(await moneyEntryByKey(input.projectId, input.idempotencyKey))) {
-      const totals = await totalsByKind({
+      const owed = await commitmentReleaseRoom({
         projectId: input.projectId,
-        opportunityId: input.opportunityId ?? undefined,
+        opportunityId: input.opportunityId ?? null,
         currency: input.currency,
+        asOf,
       });
-      const owed =
-        Number(totals.UNPAID_COMMITMENT ?? 0) -
-        Number(totals.COMMITMENT_PAID ?? 0) -
-        Number(totals.COMMITMENT_RELEASED ?? 0);
       if (input.amountCents > owed) {
         return {
           ok: false as const,
