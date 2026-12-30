@@ -1574,6 +1574,105 @@ export function caseSourceRef(opportunity: { source: string | null; sourceClaimI
  * a rehearsal is of a real, sourced case, and an unsourced one is left alone
  * rather than recorded as a refusal every tick.
  */
+/** The exact tick decision, without recording corrections or any event. */
+async function prepareTickCase(input: DecisionScope & { now?: string }, sourceRef: string,
+    observed: Awaited<ReturnType<typeof detectFromRows>>, history: readonly CashDecisionEvent[]) {
+  const episodes = [...new Set(observed.detected.map(d => d.id))].sort().map(id => {
+    const events = historyForException(history, id);
+    return { id, correctedThrough: lastCorrectionRevision(events, input), current: latestDecision(events, input) };
+  });
+  // Rehearse a positively observed correction as a changed (not qualifying)
+  // reading once; a missing/unreadable source alone is not a correction.
+  const latestCorrections = history.filter(event => {
+    if (event.kind !== EXCEPTION_CORRECTED) return false;
+    const d = event.detail as { exceptionId?: unknown; decisionRevision?: unknown; decisionCurrency?: unknown; fingerprint?: unknown;
+      transitionId?: unknown; agreementId?: unknown } | null;
+    if (typeof d?.exceptionId !== 'string' || d.decisionCurrency !== input.currency ||
+        observed.detected.some(e => e.id === d.exceptionId)) return false;
+    const latest = latestDecision(historyForException(history, d.exceptionId), input);
+    return latest.revision === d.decisionRevision && latest.fingerprint === d.fingerprint &&
+      typeof d.transitionId === 'string' && !!acceptedCorrection(observed.reading, d.transitionId, d.agreementId);
+  });
+  if (observed.detected.length === 0 && latestCorrections.length === 0) return null;
+  const historical = await recoveredRemedies(input.opportunityId, input.projectId, true);
+  const recovered = historical.filter(receipt => {
+    const episode = episodes.find(e => e.id === receipt.exceptionId);
+    if (!episode) return false;
+    const binding = receipt.decisionBinding;
+    if (!binding) return episode.correctedThrough === 0; // legacy historical proof only before any correction
+    if (binding.currency !== input.currency || binding.revision <= episode.correctedThrough ||
+        binding.revision > episode.current.revision) return false;
+    const bound = historyForException(history, receipt.exceptionId).filter(event => {
+      const d = event.detail as { decisionRevision?: unknown; decisionCurrency?: unknown } | null;
+      return d?.decisionCurrency === input.currency && d.decisionRevision === binding.revision;
+    });
+    return bound.every(event => event.kind === 'exception.detected') &&
+      latestDecision(bound, input).fingerprint === binding.fingerprint;
+  }).map(({ decisionBinding: _binding, ...receipt }) => receipt);
+  const request = { ...input, sourceRef, actorRef: 'BRAIN', recovered };
+  const prepared = await prepareStoredCase(request, observed);
+  // Fingerprint the exact prepared decision and trace that will be persisted,
+  // not just transition IDs or a second read of a changing case.
+  const fingerprint = decisionFingerprint([input.currency, prepared.rehearsal, prepared.selections, prepared.authority, prepared.reading, recovered,
+    ...(episodes.some(e => e.correctedThrough > 0) || latestCorrections.length
+      ? [episodes, [...new Set(latestCorrections.map(event => {
+        const d = event.detail as { exceptionId: string; decisionRevision: number; fingerprint: string };
+        return decisionFingerprint([d.exceptionId, d.decisionRevision, d.fingerprint]);
+      }))].sort()] : [])]);
+  return { request, prepared, fingerprint };
+}
+
+/** The release reader must not treat an older corrected episode or another
+ * scope as current proof. Reuse the same decision/trace preparation as the
+ * tick, with no authority audit or effect writes. */
+export async function currentExceptionProbeEvidence(input: DecisionScope) {
+  const opportunity = await getOpportunity(input.opportunityId);
+  if (!opportunity || opportunity.projectId !== input.projectId || opportunity.currency !== input.currency) {
+    return { detected: 0, missing: 'unreadable opportunity scope', trace: null };
+  }
+  const observed = await detectFromRows(input);
+  const history = await exceptionHistory(input);
+  const authority = await remedyAuthorityFor({ projectId: input.projectId, currency: input.currency, record: false });
+  const facts = factsFromReading(observed.reading);
+  const distinct = [...new Map(observed.detected.map(e => [e.id, e])).values()];
+  for (const exception of distinct) {
+    const events = historyForException(history, exception.id);
+    const latest = latestDecision(events, input);
+    const fingerprint = decisionFingerprint([input.currency, selectRemedy({ reading: observed.reading, exception, facts, authority }), authority]);
+    const matching = events.filter(event => {
+      const d = event.detail as { decisionCurrency?: unknown; decisionRevision?: unknown } | null;
+      return d?.decisionCurrency === input.currency && d.decisionRevision === latest.revision;
+    });
+    if (latest.fingerprint !== fingerprint || !matching.length || matching.some(event => event.kind !== 'exception.detected')) {
+      return { detected: distinct.length, missing: exception.id, trace: null };
+    }
+  }
+  const sourceRef = caseSourceRef(opportunity);
+  const current = sourceRef ? await prepareTickCase(input, sourceRef, observed, history) : null;
+  if (!current?.prepared.rehearsal.valid) return { detected: distinct.length, missing: null, trace: null };
+  const prior = (await Promise.all(['rehearsal.traced', 'rehearsal.refused'].map(kind =>
+    cashEventsOfKind(input.opportunityId, kind)))).flat().filter(event =>
+    event.projectId === input.projectId && event.opportunityId === input.opportunityId);
+  const latest = latestDecision(prior, input);
+  const matching = prior.filter(event => {
+    const d = event.detail as { decisionRevision?: unknown; decisionCurrency?: unknown } | null;
+    return d?.decisionCurrency === input.currency && d.decisionRevision === latest.revision;
+  });
+  // Unversioned manual/legacy traces remain history; a genuine matching
+  // current tick trace can be recorded on the next ordinary read.
+  if (latest.fingerprint !== current.fingerprint || !matching.length ||
+      matching.some(event => event.kind !== 'rehearsal.traced')) {
+    return { detected: distinct.length, missing: null, trace: null };
+  }
+  // Return the persisted record, not a newly prepared rehearsal masquerading
+  // as an observed receipt. Contradictory same-version detail fails closed.
+  const detail = matching[0]!.detail;
+  if (matching.some(event => decisionFingerprint(event.detail) !== decisionFingerprint(detail))) {
+    return { detected: distinct.length, missing: null, trace: null };
+  }
+  return { detected: distinct.length, missing: null, trace: detail };
+}
+
 export async function rehearseCaseOnTick(input: {
   projectId: string;
   opportunityId: string;
@@ -1588,48 +1687,9 @@ export async function rehearseCaseOnTick(input: {
     const observed = await detectFromRows({ projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency, now: input.now });
     let history = await exceptionHistory(input);
     if (await recordExplicitCorrections(input, observed.reading, observed.detected, history)) history = await exceptionHistory(input);
-    const episodes = [...new Set(observed.detected.map(d => d.id))].sort().map(id => {
-      const events = historyForException(history, id);
-      return { id, correctedThrough: lastCorrectionRevision(events, input), current: latestDecision(events, input) };
-    });
-    // Rehearse a positively observed correction as a changed (not qualifying)
-    // reading once; a missing/unreadable source alone is not a correction.
-    const latestCorrections = history.filter(event => {
-      if (event.kind !== EXCEPTION_CORRECTED) return false;
-      const d = event.detail as { exceptionId?: unknown; decisionRevision?: unknown; decisionCurrency?: unknown; fingerprint?: unknown;
-        transitionId?: unknown; agreementId?: unknown } | null;
-      if (typeof d?.exceptionId !== 'string' || d.decisionCurrency !== input.currency ||
-          observed.detected.some(e => e.id === d.exceptionId)) return false;
-      const latest = latestDecision(historyForException(history, d.exceptionId), input);
-      return latest.revision === d.decisionRevision && latest.fingerprint === d.fingerprint &&
-        typeof d.transitionId === 'string' && !!acceptedCorrection(observed.reading, d.transitionId, d.agreementId);
-    });
-    if (observed.detected.length === 0 && latestCorrections.length === 0) return { rehearsed: false, eventKind: null };
-    const historical = await recoveredRemedies(input.opportunityId, input.projectId, true);
-    const recovered = historical.filter(receipt => {
-      const episode = episodes.find(e => e.id === receipt.exceptionId);
-      if (!episode) return false;
-      const binding = receipt.decisionBinding;
-      if (!binding) return episode.correctedThrough === 0; // legacy historical proof only before any correction
-      if (binding.currency !== input.currency || binding.revision <= episode.correctedThrough ||
-          binding.revision > episode.current.revision) return false;
-      const bound = historyForException(history, receipt.exceptionId).filter(event => {
-        const d = event.detail as { decisionRevision?: unknown; decisionCurrency?: unknown } | null;
-        return d?.decisionCurrency === input.currency && d.decisionRevision === binding.revision;
-      });
-      return bound.every(event => event.kind === 'exception.detected') &&
-        latestDecision(bound, input).fingerprint === binding.fingerprint;
-    }).map(({ decisionBinding: _binding, ...receipt }) => receipt);
-    const request = { ...input, sourceRef, actorRef: 'BRAIN', recovered };
-    const prepared = await prepareStoredCase(request, observed);
-    // Fingerprint the exact prepared decision and trace that will be persisted,
-    // not just transition IDs or a second read of a changing case.
-    const fingerprint = decisionFingerprint([input.currency, prepared.rehearsal, prepared.selections, prepared.authority, prepared.reading, recovered,
-      ...(episodes.some(e => e.correctedThrough > 0) || latestCorrections.length
-        ? [episodes, [...new Set(latestCorrections.map(event => {
-          const d = event.detail as { exceptionId: string; decisionRevision: number; fingerprint: string };
-          return decisionFingerprint([d.exceptionId, d.decisionRevision, d.fingerprint]);
-        }))].sort()] : [])]);
+    const current = await prepareTickCase(input, sourceRef, observed, history);
+    if (!current) return { rehearsed: false, eventKind: null };
+    const { request, prepared, fingerprint } = current;
     const prior = (await Promise.all(['rehearsal.traced', 'rehearsal.refused'].map((kind) =>
       cashEventsOfKind(input.opportunityId, kind)))).flat();
     const latest = latestDecision(prior, input);

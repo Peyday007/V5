@@ -1,0 +1,84 @@
+{
+  "passed": 5,
+  "total": 13,
+  "results": [
+    {
+      "name": "current exact",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "no detected receipt",
+      "expected": false,
+      "actual": false,
+      "pass": true
+    },
+    {
+      "name": "no trace",
+      "expected": false,
+      "actual": false,
+      "pass": true
+    },
+    {
+      "name": "relapse before new decision",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "relapse recorded then refused",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "relapse recorded before rehearsal",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "wrong currency",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "unrelated global trace",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "conflicting latest trace kind",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "exact duplicate trace",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "changed economics or reading",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "legacy trace not current",
+      "expected": false,
+      "actual": true,
+      "pass": false
+    },
+    {
+      "name": "fresh post-relapse trace",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    }
+  ]
+}

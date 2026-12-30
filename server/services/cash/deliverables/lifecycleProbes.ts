@@ -140,30 +140,21 @@ export function rehearsalDemonstrates(d: StoredTraceDetail): boolean {
 }
 
 export async function exceptionsHoldOnRows(): Promise<ProbeResult> {
-  const { detectFromRows } = await import('./exceptions.ts');
-  const db = getDb();
+  const { currentExceptionProbeEvidence } = await import('./exceptions.ts');
   const deals = await dealsWithAgreements();
   if (deals.length === 0) return { ok: null, detail: 'no opportunity has an agreement: no transaction whose exceptions can be read' };
   let detected = 0;
+  let demonstrated = 0;
   for (const deal of deals) {
-    // The commitment rows and the buyer's recorded answers: a scope change or a dispute is checked like any other.
-    const { detected: rows } = await detectFromRows({ projectId: deal.project_id, opportunityId: deal.opportunity_id, currency: deal.currency });
-    if (rows.length === 0) continue;
-    const recorded = await db.all<{ detail: string }>(`SELECT detail FROM cash_events WHERE opportunity_id = ? AND kind = 'exception.detected'`, [deal.opportunity_id]);
-    const ids = new Set(recorded.map((r) => String((JSON.parse(r.detail) as { exceptionId?: unknown }).exceptionId ?? '')));
-    const missing = rows.find((e) => !ids.has(e.id));
-    if (missing) return { ok: false, detail: `opportunity ${deal.opportunity_id}: exception ${missing.id} is shown by the rows but not on record` };
-    detected += rows.length;
+    const evidence = await currentExceptionProbeEvidence({ projectId: deal.project_id, opportunityId: deal.opportunity_id, currency: deal.currency });
+    if (evidence.missing) return { ok: false, detail: `opportunity ${deal.opportunity_id}: exception ${evidence.missing} has no matching current decision on record` };
+    detected += evidence.detected;
+    if (evidence.trace && rehearsalDemonstrates(evidence.trace as StoredTraceDetail)) demonstrated += 1;
   }
-  const traces = await db.all<{ id: string; detail: string }>(`SELECT id, detail FROM cash_events WHERE kind = 'rehearsal.traced' ORDER BY created_at, id`);
-  const demonstrated = traces.filter((t) => rehearsalDemonstrates(JSON.parse(t.detail) as StoredTraceDetail));
-  if (demonstrated.length === 0) {
-    return {
-      ok: false,
-      detail: `${detected} exception(s) detected and on record, but no valid, sourced rehearsal with a failure path has been traced end to end yet — from the request through accepted fulfilment and funds reconciliation (${traces.length} rehearsal trace(s) in all)`,
-    };
+  if (demonstrated === 0) {
+    return { ok: false, detail: `${detected} exception(s) detected and on record, but no valid, sourced rehearsal with a failure path has been traced end to end on its current scoped decision yet — from the request through accepted fulfilment and funds reconciliation` };
   }
-  return { ok: true, detail: `${detected} exception(s) shown by the rows are all on record; ${demonstrated.length} sourced rehearsal(s) traced end to end, from the request through accepted fulfilment and funds reconciliation, including a failure path` };
+  return { ok: true, detail: `${detected} exception(s) shown by the rows are all on record; ${demonstrated} sourced rehearsal(s) traced end to end, from the request through accepted fulfilment and funds reconciliation, including a failure path` };
 }
 
 /** Why a realization reading breaks LIFE-29-2's rules, or null. Pure. */
