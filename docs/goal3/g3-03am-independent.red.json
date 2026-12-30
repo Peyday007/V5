@@ -1,0 +1,418 @@
+{
+  "classification": "CONTROLLED exact native approved remedy path with mocked effect call, no actual financial action or new outcome",
+  "source": "8eb125e2fc0afbc82ed99b1fc96b1033d0a37124",
+  "passed": 23,
+  "total": 27,
+  "checks": [
+    {
+      "name": "positive recorded correction advances exactly one revision, relapse advances again, no stale effect or duplicate need",
+      "pass": false,
+      "actual": {
+        "observed": 1,
+        "repeated": 1,
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "relapse": {
+          "d": {
+            "detected": 1,
+            "recorded": 0
+          },
+          "r": {
+            "rehearsed": false,
+            "eventKind": null
+          }
+        },
+        "result": {
+          "ok": true,
+          "note": "the exact refund is confirmed in the obligation and ledger"
+        },
+        "effects": 1,
+        "requests": 1
+      }
+    },
+    {
+      "name": "missing cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "missing → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "pending cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "pending → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "unknown cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "unknown → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "duplicate cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "duplicate → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "no canonical stage evidence cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "no canonical stage evidence → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "missing evidence cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "missing evidence → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "blank evidence cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "blank evidence → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "foreign project cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "foreign project → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "foreign currency cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "foreign currency → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "changed agreement cannot become authoritative correction or authorize a fresh refund",
+      "pass": true,
+      "actual": {
+        "interim": 1,
+        "blocked": {
+          "ok": false
+        },
+        "effects": 0,
+        "requests": 1
+      }
+    },
+    {
+      "name": "changed agreement → unchanged original observation does not create false new episode",
+      "pass": true,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "name": "unreadable commitment does not write authoritative correction",
+      "pass": true,
+      "actual": {
+        "threw": true,
+        "events": 1
+      }
+    },
+    {
+      "name": "unreadable → unchanged original observation does not fabricate new episode",
+      "pass": true,
+      "actual": {
+        "events": 1
+      }
+    },
+    {
+      "name": "previous exact confirmed receipt remains in history, never same-id relapse recovery",
+      "pass": false,
+      "actual": {
+        "done": {
+          "ok": true,
+          "note": "the exact refund is confirmed in the obligation and ledger"
+        },
+        "before": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "after": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "baseline": [
+          {
+            "at": "2026-12-30T01:00:00.000Z",
+            "kind": "RECOVERY",
+            "detail": "APPROVED_REFUND decided by owner",
+            "ref": "dispute:t"
+          }
+        ],
+        "latest": [
+          {
+            "at": "2026-12-30T01:00:00.000Z",
+            "kind": "RECOVERY",
+            "detail": "APPROVED_REFUND decided by owner",
+            "ref": "dispute:t"
+          }
+        ],
+        "newTrace": false,
+        "requests": 1,
+        "effects": 1
+      }
+    },
+    {
+      "name": "confirmed recovery remains attached during material changed decision in same unresolved episode",
+      "pass": true,
+      "actual": {
+        "done": {
+          "ok": true,
+          "note": "the exact refund is confirmed in the obligation and ledger"
+        },
+        "changed": {
+          "d": {
+            "detected": 1,
+            "recorded": 1
+          },
+          "r": {
+            "rehearsed": true,
+            "eventKind": "rehearsal.refused"
+          }
+        },
+        "recovery": [
+          {
+            "at": "2026-12-30T01:00:00.000Z",
+            "kind": "RECOVERY",
+            "detail": "APPROVED_REFUND decided by owner",
+            "ref": "dispute:t"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "explicit correction of original dispute is recorded even with unrelated active exception",
+      "pass": false,
+      "actual": {
+        "corrected": 1,
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "result": {
+          "ok": true,
+          "note": "the exact refund is confirmed in the obligation and ledger"
+        },
+        "effects": 1,
+        "requests": 2
+      }
+    },
+    {
+      "name": "identical prior same-version duplicate decision does not erase proven correction or authorize a stale effect",
+      "pass": false,
+      "actual": {
+        "events": [
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          },
+          {
+            "kind": "exception.detected",
+            "revision": 1
+          }
+        ],
+        "result": {
+          "ok": true,
+          "note": "the exact refund is confirmed in the obligation and ledger"
+        },
+        "effects": 1,
+        "requests": 1
+      }
+    }
+  ]
+}

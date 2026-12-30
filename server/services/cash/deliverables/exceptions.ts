@@ -885,19 +885,98 @@ type CashDecisionEvent = Awaited<ReturnType<typeof cashEventsOfKind>>[number];
 function latestDecision(events: readonly CashDecisionEvent[], scope: { projectId: string; opportunityId: string; currency: string }) {
   let revision = 0;
   let fingerprint: string | null = null;
+  let origin: string | null = null;
   for (const event of events) {
     if (event.projectId !== scope.projectId || event.opportunityId !== scope.opportunityId) continue;
-    const d = event.detail as { decisionRevision?: number; decisionCurrency?: string; fingerprint?: string } | null;
+    const d = event.detail as { decisionRevision?: number; decisionCurrency?: string; fingerprint?: string;
+      kind?: unknown; source?: unknown; transitionId?: unknown; agreementId?: unknown } | null;
     if (d?.decisionCurrency !== scope.currency || !Number.isSafeInteger(d.decisionRevision) || d.decisionRevision! <= 0) continue;
+    const eventOrigin = event.kind === 'exception.detected' || event.kind === 'exception.corrected'
+      ? JSON.stringify([event.kind, d.kind, d.source, d.transitionId, d.agreementId]) : null;
     if (d.decisionRevision! > revision) {
       revision = d.decisionRevision!;
       fingerprint = typeof d.fingerprint === 'string' ? d.fingerprint : null;
-    } else if (d.decisionRevision === revision && d.fingerprint !== fingerprint) {
+      origin = eventOrigin;
+    } else if (d.decisionRevision === revision && (d.fingerprint !== fingerprint || eventOrigin !== origin)) {
       // Contradictory same-version legacy/imported records cannot suppress a fresh reading.
       fingerprint = null;
     }
   }
   return { revision, fingerprint };
+}
+
+// These are revisions of the same decision, not a second exception or a remedy.
+const EXCEPTION_CORRECTED = 'exception.corrected';
+type DecisionScope = { projectId: string; opportunityId: string; currency: string };
+async function exceptionHistory(scope: DecisionScope): Promise<CashDecisionEvent[]> {
+  return (await Promise.all(['exception.detected', EXCEPTION_CORRECTED].map(kind =>
+    cashEventsOfKind(scope.opportunityId, kind)))).flat().filter(event =>
+    event.projectId === scope.projectId && event.opportunityId === scope.opportunityId);
+}
+function historyForException(events: readonly CashDecisionEvent[], exceptionId: string) {
+  return events.filter(event => (event.detail as { exceptionId?: unknown } | null)?.exceptionId === exceptionId);
+}
+
+function acceptedCorrection(reading: CommitmentReading, transitionId: string, agreementId?: unknown): CommitmentTransition | null {
+  const matches = reading.transitions.filter(t => t.id === transitionId);
+  if (matches.length !== 1) return null;
+  const t = matches[0]!;
+  const parties = t.parties.filter(p => p.role === 'agreement' && p.ref.trim());
+  if (parties.length !== 1 || (typeof agreementId === 'string' ? parties[0]!.ref !== agreementId :
+      t.id !== `acceptance:${parties[0]!.ref}`)) return null;
+  return t.stage === 'WORK_ACCEPTED' && t.kind === 'acceptance' && t.outcome === 'DONE' &&
+    t.evidence.some(e => e.trim()) && reading.stages.WORK_ACCEPTED.evidence?.includes(t.id) ? t : null;
+}
+
+/** A missing exception alone proves nothing. For a row-derived rejection the
+ * native accepted-stage evidence explicitly names each delivered, accepted
+ * agreement (even in a partially accepted opening). A declared fallback cannot
+ * supply this native stage evidence. Only that same transition can close its
+ * episode; other kinds need their own positive correction proof. */
+async function recordExplicitCorrections(scope: DecisionScope, reading: CommitmentReading,
+    detected: readonly DetectedException[], history: readonly CashDecisionEvent[]): Promise<number> {
+  if (reading.opportunityId !== scope.opportunityId || reading.currency !== scope.currency) return 0;
+  const ids = new Set(detected.map(exception => exception.id));
+  let recorded = 0;
+  for (const exceptionId of new Set(history.map(event =>
+      (event.detail as { exceptionId?: unknown } | null)?.exceptionId).filter((id): id is string => typeof id === 'string'))) {
+    if (ids.has(exceptionId)) continue;
+    const prior = historyForException(history, exceptionId);
+    const latest = latestDecision(prior, scope);
+    if (!latest.fingerprint) continue;
+    const current = prior.filter(event => {
+      const d = event.detail as { decisionRevision?: unknown; fingerprint?: unknown; decisionCurrency?: unknown } | null;
+      return d?.decisionCurrency === scope.currency && d.decisionRevision === latest.revision && d.fingerprint === latest.fingerprint;
+    });
+    if (!current.length || current.some(event => event.kind !== 'exception.detected')) continue;
+    type CorrectionOrigin = { kind?: unknown; source?: unknown; transitionId?: unknown; agreementId?: unknown };
+    const d = current[0]!.detail as CorrectionOrigin;
+    // Identical imported/replayed observations are one decision; disagreeing
+    // origin metadata is not positive evidence for a correction.
+    if (current.some(event => {
+      const other = event.detail as CorrectionOrigin;
+      return other.kind !== d.kind || other.source !== d.source || other.transitionId !== d.transitionId ||
+        other.agreementId !== d.agreementId;
+    })) continue;
+    if (d.kind !== 'DISPUTE' || d.source !== 'ROWS' || typeof d.transitionId !== 'string' ||
+        exceptionId !== `dispute:${d.transitionId}`) continue;
+    const t = acceptedCorrection(reading, d.transitionId, d.agreementId);
+    if (!t) continue;
+    const fingerprint = decisionFingerprint([scope.currency, 'CORRECTED', exceptionId, t]);
+    await recordCashEvent({
+      projectId: scope.projectId, opportunityId: scope.opportunityId, kind: EXCEPTION_CORRECTED,
+      actorRef: 'BRAIN', summary: 'Recorded rejection explicitly corrected by accepted delivery evidence',
+      detail: { exceptionId, decisionCurrency: scope.currency, decisionRevision: latest.revision + 1,
+        fingerprint, kind: 'DISPUTE', source: 'ROWS', transitionId: t.id,
+        agreementId: t.parties.find(p => p.role === 'agreement')!.ref,
+        evidence: t.evidence, supersedesRevision: latest.revision, supersedesFingerprint: latest.fingerprint },
+    });
+    recorded += 1;
+  }
+  return recorded;
+}
+function lastCorrectionRevision(events: readonly CashDecisionEvent[], scope: DecisionScope): number {
+  return latestDecision(events.filter(event => event.kind === EXCEPTION_CORRECTED), scope).revision;
 }
 
 /**
@@ -928,19 +1007,19 @@ export async function recordDetectedExceptions(input: {
     const opportunity = await getOpportunity(input.opportunityId);
     if (!opportunity || opportunity.projectId !== input.projectId || opportunity.currency !== input.currency) return { detected: 0, recorded: 0 };
     const { reading, detected } = await detectFromRows({ projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency, now: input.now });
-    if (detected.length === 0) return { detected: 0, recorded: 0 };
-    const prior = (await cashEventsOfKind(input.opportunityId, 'exception.detected'))
-      .filter((event) => event.projectId === input.projectId && event.opportunityId === input.opportunityId);
+    const prior = await exceptionHistory(input);
+    const corrected = await recordExplicitCorrections(input, reading, detected, prior);
+    if (detected.length === 0) return { detected: 0, recorded: corrected };
     const seen = new Set<string>();
     // The project's own limits: its live commercial grant, read through the one authority path.
     const authority = await remedyAuthorityFor({ projectId: input.projectId, currency: input.currency, at: input.now });
     const facts = factsFromReading(reading);
-    let recorded = 0;
+    let recorded = corrected;
     for (const exception of detected) {
       if (seen.has(exception.id)) continue;
       seen.add(exception.id);
       const selection = selectRemedy({ reading, exception, facts, authority });
-      const previous = prior.filter((event) => (event.detail as { exceptionId?: unknown } | null)?.exceptionId === exception.id);
+      const previous = historyForException(prior, exception.id);
       const latest = latestDecision(previous, input);
       const fingerprint = decisionFingerprint([input.currency, selection, authority]);
       if (latest.fingerprint === fingerprint) continue;
@@ -958,6 +1037,7 @@ export async function recordDetectedExceptions(input: {
           kind: exception.kind,
           source: exception.source,
           transitionId: exception.transitionId,
+          agreementId: agreementOf(reading, exception),
           evidence: exception.evidence,
           consequence: selection.consequence,
           authority: { grant: authority.grant ?? null, standing: authority.standing, standingCeilingCents: authority.standingCeilingCents ?? null },
@@ -1302,8 +1382,7 @@ async function freshRemedyApprovalHold(need: CashNeed, key: ParsedRemedyApproval
   const selection = selectRemedy({ reading: current.reading, exception: matching[0]!, facts: factsFromReading(current.reading), authority });
   const refund = selection.options.find((o) => o.remedy === 'APPROVED_REFUND');
   if (selection.chosen || !refund?.feasible || refund.withinAuthority || refund.costCents !== binding.amountCents) return 'The current decision no longer calls for exactly the approved refund.';
-  const prior = (await cashEventsOfKind(scope.opportunityId, 'exception.detected')).filter((event) =>
-    (event.detail as { exceptionId?: unknown } | null)?.exceptionId === key.exceptionId);
+  const prior = historyForException(await exceptionHistory(scope), key.exceptionId);
   const latest = latestDecision(prior, scope);
   if (latest.revision !== binding.revision || latest.fingerprint !== binding.fingerprint ||
       decisionFingerprint([scope.currency, selection, authority]) !== binding.fingerprint) return 'The approved exception decision has changed or is no longer current.';
@@ -1412,8 +1491,10 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
   }, done.refund);
 }
 
-/** Recovery decisions actually carried out on this case, for the trace. */
-export async function recoveredRemedies(opportunityId: string, projectId?: string): Promise<{ exceptionId: string; remedy: Remedy; at: string; by: string }[]> {
+type RecoveredRemedy = { exceptionId: string; remedy: Remedy; at: string; by: string; decisionBinding?: RemedyApprovalBinding };
+/** Recovery decisions actually carried out on this case, for the trace. The
+ * historical reader stays independent of whether that episode is still current. */
+export async function recoveredRemedies(opportunityId: string, projectId?: string, includeBinding = false): Promise<RecoveredRemedy[]> {
   const opportunity = await getOpportunity(opportunityId).catch(() => null);
   if (!opportunity || (projectId !== undefined && opportunity.projectId !== projectId)) return [];
   const scope = opportunity.projectId;
@@ -1421,7 +1502,7 @@ export async function recoveredRemedies(opportunityId: string, projectId?: strin
     .flat().filter(event => event.projectId === scope && event.opportunityId === opportunityId);
   if (!events.length) return [];
   const obligations = await readObligations(opportunityId).catch(() => []);
-  const recovered: { exceptionId: string; remedy: Remedy; at: string; by: string }[] = [];
+  const recovered: RecoveredRemedy[] = [];
   const counted = new Set<string>();
   for (const event of events) {
     const d = (event.detail ?? {}) as { exceptionId?: unknown; remedy?: unknown; approvedBy?: unknown; agreementId?: unknown;
@@ -1472,7 +1553,8 @@ export async function recoveredRemedies(opportunityId: string, projectId?: strin
     const at = await confirmedRefundAt(scope, obligation, refund);
     if (!at) continue;
     counted.add(identity);
-    recovered.push({ exceptionId, remedy, at, by: d.approvedBy });
+    recovered.push({ exceptionId, remedy, at, by: d.approvedBy,
+      ...(includeBinding && parsed.binding ? { decisionBinding: parsed.binding } : {}) });
   }
   return recovered;
 }
@@ -1504,13 +1586,50 @@ export async function rehearseCaseOnTick(input: {
     const sourceRef = caseSourceRef(opportunity);
     if (!sourceRef) return { rehearsed: false, eventKind: null };
     const observed = await detectFromRows({ projectId: input.projectId, opportunityId: input.opportunityId, currency: input.currency, now: input.now });
-    if (observed.detected.length === 0) return { rehearsed: false, eventKind: null };
-    const recovered = await recoveredRemedies(input.opportunityId, input.projectId);
+    let history = await exceptionHistory(input);
+    if (await recordExplicitCorrections(input, observed.reading, observed.detected, history)) history = await exceptionHistory(input);
+    const episodes = [...new Set(observed.detected.map(d => d.id))].sort().map(id => {
+      const events = historyForException(history, id);
+      return { id, correctedThrough: lastCorrectionRevision(events, input), current: latestDecision(events, input) };
+    });
+    // Rehearse a positively observed correction as a changed (not qualifying)
+    // reading once; a missing/unreadable source alone is not a correction.
+    const latestCorrections = history.filter(event => {
+      if (event.kind !== EXCEPTION_CORRECTED) return false;
+      const d = event.detail as { exceptionId?: unknown; decisionRevision?: unknown; decisionCurrency?: unknown; fingerprint?: unknown;
+        transitionId?: unknown; agreementId?: unknown } | null;
+      if (typeof d?.exceptionId !== 'string' || d.decisionCurrency !== input.currency ||
+          observed.detected.some(e => e.id === d.exceptionId)) return false;
+      const latest = latestDecision(historyForException(history, d.exceptionId), input);
+      return latest.revision === d.decisionRevision && latest.fingerprint === d.fingerprint &&
+        typeof d.transitionId === 'string' && !!acceptedCorrection(observed.reading, d.transitionId, d.agreementId);
+    });
+    if (observed.detected.length === 0 && latestCorrections.length === 0) return { rehearsed: false, eventKind: null };
+    const historical = await recoveredRemedies(input.opportunityId, input.projectId, true);
+    const recovered = historical.filter(receipt => {
+      const episode = episodes.find(e => e.id === receipt.exceptionId);
+      if (!episode) return false;
+      const binding = receipt.decisionBinding;
+      if (!binding) return episode.correctedThrough === 0; // legacy historical proof only before any correction
+      if (binding.currency !== input.currency || binding.revision <= episode.correctedThrough ||
+          binding.revision > episode.current.revision) return false;
+      const bound = historyForException(history, receipt.exceptionId).filter(event => {
+        const d = event.detail as { decisionRevision?: unknown; decisionCurrency?: unknown } | null;
+        return d?.decisionCurrency === input.currency && d.decisionRevision === binding.revision;
+      });
+      return bound.every(event => event.kind === 'exception.detected') &&
+        latestDecision(bound, input).fingerprint === binding.fingerprint;
+    }).map(({ decisionBinding: _binding, ...receipt }) => receipt);
     const request = { ...input, sourceRef, actorRef: 'BRAIN', recovered };
     const prepared = await prepareStoredCase(request, observed);
     // Fingerprint the exact prepared decision and trace that will be persisted,
     // not just transition IDs or a second read of a changing case.
-    const fingerprint = decisionFingerprint([input.currency, prepared.rehearsal, prepared.selections, prepared.authority, prepared.reading, recovered]);
+    const fingerprint = decisionFingerprint([input.currency, prepared.rehearsal, prepared.selections, prepared.authority, prepared.reading, recovered,
+      ...(episodes.some(e => e.correctedThrough > 0) || latestCorrections.length
+        ? [episodes, [...new Set(latestCorrections.map(event => {
+          const d = event.detail as { exceptionId: string; decisionRevision: number; fingerprint: string };
+          return decisionFingerprint([d.exceptionId, d.decisionRevision, d.fingerprint]);
+        }))].sort()] : [])]);
     const prior = (await Promise.all(['rehearsal.traced', 'rehearsal.refused'].map((kind) =>
       cashEventsOfKind(input.opportunityId, kind)))).flat();
     const latest = latestDecision(prior, input);

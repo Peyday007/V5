@@ -1,0 +1,325 @@
+{
+  "classification": "CONTROLLED exact native approved remedy path with mocked effect call, no actual financial action or new outcome",
+  "source": "5160ffe0d750bc4eead076bb5bb03506d6c90eb8",
+  "passed": 33,
+  "total": 33,
+  "checks": [
+    {
+      "name": "confirmed exact receipt",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the exact refund is confirmed in the obligation and ledger"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "pending authorization",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund pending: controlled PENDING Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "recovered": [],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "unknown outcome",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund unknown: controlled UNKNOWN Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "recovered": [],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "provider failed",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund failed: controlled FAILED Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "recovered": [],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "no exact authorization receipt",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The exact scoped refund receipt is missing or unverified; do not repeat the effect."
+        },
+        "recovered": [],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "wrong refund key",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The exact refund receipt and obligation disagree; reconcile without repeating the effect."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt currency",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The exact scoped refund receipt is missing or unverified; do not repeat the effect."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt amount",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The exact scoped refund receipt is missing or unverified; do not repeat the effect."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt reason",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The exact scoped refund receipt is missing or unverified; do not repeat the effect."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt opening",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The exact scoped refund receipt is missing or unverified; do not repeat the effect."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong fulfillment",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "The exact scoped refund receipt is missing or unverified; do not repeat the effect."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "confirmed label without reference",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund confirmed: controlled CONFIRMED Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "missing exact ledger",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund confirmed: controlled CONFIRMED Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong ledger currency",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund confirmed: controlled CONFIRMED Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "PENDING later exact receipt confirmed without new effect",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund pending: controlled PENDING Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "before": [],
+        "after": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T02:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "UNKNOWN later exact receipt confirmed without new effect",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": false,
+          "note": "Refund unknown: controlled UNKNOWN Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval."
+        },
+        "before": [],
+        "after": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T02:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "unknown later failed not recovered",
+      "pass": true,
+      "actual": {
+        "recovered": [],
+        "effects": 1
+      }
+    },
+    {
+      "name": "same receipt duplicate event counted once",
+      "pass": true,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy unique scoped exact authorization",
+      "pass": true,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy missing original need",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "legacy ambiguous matching retries",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "legacy authorization is later than historical event",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "legacy wrong currency scope",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "legacy matching confirmed but missing ledger",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "unreadable obligations fail closed",
+      "pass": true,
+      "actual": null
+    },
+    {
+      "name": "foreign fulfillment cannot recover",
+      "pass": true,
+      "actual": null
+    },
+    {
+      "name": "explicit wrong link never falls back to legacy",
+      "pass": true,
+      "actual": null
+    },
+    {
+      "name": "linked event wrong exception",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "linked event wrong approved actor",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "linked event missing original need",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "linked event wrong immutable decision",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "explicit null receipt link must not fall back",
+      "pass": true,
+      "actual": []
+    },
+    {
+      "name": "linked event authorization outside approval chronology",
+      "pass": true,
+      "actual": []
+    }
+  ]
+}

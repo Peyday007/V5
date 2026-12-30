@@ -1,0 +1,46 @@
+{
+  "classification": "CONTROLLED exact native approved remedy path with mocked effect call, no actual financial action or new outcome",
+  "source": "8eb125e2fc0afbc82ed99b1fc96b1033d0a37124",
+  "passed": 0,
+  "total": 1,
+  "checks": [
+    {
+      "name": "explicit corrected then same-id rejection must invalidate original approval",
+      "pass": false,
+      "actual": {
+        "initial": 2,
+        "correction": {
+          "d": {
+            "detected": 0,
+            "recorded": 0
+          },
+          "r": {
+            "rehearsed": false,
+            "eventKind": null
+          }
+        },
+        "relapse": {
+          "d": {
+            "detected": 1,
+            "recorded": 0
+          },
+          "r": {
+            "rehearsed": false,
+            "eventKind": null
+          }
+        },
+        "result": {
+          "ok": true,
+          "note": "the exact refund is confirmed in the obligation and ledger"
+        },
+        "effects": 1,
+        "kinds": [
+          "exception.detected",
+          "rehearsal.refused",
+          "remedy.carried_out"
+        ],
+        "requests": 1
+      }
+    }
+  ]
+}
