@@ -777,6 +777,59 @@ export function contentOccurrence(detail: string, reference?: string | null): st
   return createHash('sha256').update(canonical, 'utf8').digest('hex').slice(0, 16);
 }
 
+/** Record the collection conclusion at the same serialized decision boundary
+ * as money and agreement writers. A previously read position is not authority:
+ * read the current opening, scope and predicate inside the lock, then commit
+ * both the guarded state and its historical receipt or neither. The tick may
+ * only collect DELIVERING; a person retains the existing EXECUTING shortcut
+ * only when the very same current collection predicate is satisfied.
+ */
+export async function collectCurrentOpportunity(input: {
+  opportunity: Pick<CashOpportunity, 'id' | 'projectId' | 'currency'>;
+  actorRef: string;
+  source: 'TICK' | 'MANUAL';
+  outcome?: string | null;
+}): Promise<Outcome<CashOpportunity>> {
+  const expected = input.opportunity;
+  return serializeCash<Outcome<CashOpportunity>>(expected.projectId, expected.currency, async () => {
+    const current = await getOpportunity(expected.id);
+    if (!current || current.projectId !== expected.projectId || current.currency !== expected.currency) {
+      return refuse('The opening or its cash scope has changed; read its current position before collecting.');
+    }
+    const from: CashOpportunityState[] = input.source === 'TICK' ? ['DELIVERING'] : ['EXECUTING', 'DELIVERING'];
+    if (!from.includes(current.state)) return refuse(`This is ${current.state.toLowerCase()}, and collected does not follow it.`);
+    const mode = await getCashMode(current.projectId);
+    if (!mode || mode.currency !== current.currency) return refuse('The current Cash Mode currency does not match this opening.');
+    const position = await dealPosition({ opportunity: current, currency: current.currency });
+    if (position.pnl.settledCashCents <= 0) {
+      return refuse(
+        'Nothing has settled against this opportunity yet, so Brain cannot record that the money ' +
+          'is in. Record the customer payment and its settlement on this opportunity first — ' +
+          'each with the provider or bank reference that makes it verifiable.',
+      );
+    }
+    const ready = collectable(position);
+    if (!ready.ok) return refuse(ready.reason);
+    const moved = await transitionOpportunity({
+      id: current.id, from, to: 'COLLECTED', outcome: input.outcome ?? undefined,
+    });
+    if (!moved) return refuse('The opening changed while collection was being recorded; read its current position.');
+    await recordCashEvent({
+      projectId: current.projectId,
+      opportunityId: current.id,
+      kind: 'CASH_COLLECTED',
+      actorRef: input.actorRef,
+      summary: 'The money is in and the delivery is done.',
+      detail: { contributionCents: position.pnl.contributionCents, outcome: input.outcome ?? null },
+    });
+    const after = await getOpportunity(current.id);
+    if (!after || after.projectId !== current.projectId || after.currency !== current.currency || after.state !== 'COLLECTED') {
+      throw new Error('Collection readback changed before committing its receipt.');
+    }
+    return { ok: true, value: after, message: 'Recorded.' };
+  });
+}
+
 /** Delivery has begun, or the money is in. Neither costs anything to record. */
 export async function advance(input: {
   opportunityId: string;
@@ -786,74 +839,35 @@ export async function advance(input: {
 }): Promise<Outcome<CashOpportunity>> {
   const opportunity = await getOpportunity(input.opportunityId);
   if (!opportunity) return refuse('No opportunity with that id.');
-  /*
-   * "The money is in" is a statement about the ledger, so the ledger has to
-   * say it first (invariant 37). It used to be a button: `COLLECTED` could be
-   * written over an opportunity with no payment recorded against it at all,
-   * and every reader downstream — the plan, the roadmap, the shared frontier —
-   * then reported a sale that no row establishes. A `SETTLEMENT` is the one
-   * entry that is cash (`money.ts`: a payment is not funds), so it is what is
-   * asked for, attributed to *this* opportunity and net of refunds. Nothing is
-   * written on a refusal, and the remedy is named.
-   */
-  /*
-   * Neither state may be claimed from an intention. DELIVERING means something
-   * agreed has been delivered (`journey/fulfillment.ts` records it and moves
-   * the piece itself); COLLECTED means every live agreement's obligation is
-   * complete — accepted, nothing failed, every refund resolved — and the money
-   * is paid and settled — the one predicate the
-   * journey tick also asks, so a button and the tick cannot disagree. "The
-   * money is in" is still a statement about the ledger first (invariant 37):
-   * a SETTLEMENT is the one entry that is cash. Nothing is written on a
-   * refusal, and the remedy is named.
-   */
+  if (input.to === 'COLLECTED') {
+    return collectCurrentOpportunity({ opportunity, actorRef: input.actorRef, source: 'MANUAL', outcome: input.outcome });
+  }
+  // DELIVERING means something agreed has been delivered, not an intention.
   const mode = await getCashMode(opportunity.projectId);
   if (!mode) return refuse('Cash Mode has not been activated for this project.');
   const position = await dealPosition({ opportunity, currency: mode.currency });
-  if (input.to === 'DELIVERING') {
-    const begun = position.obligations.some(
-      (one) => one.agreement.state === 'AGREED' && one.delivery.state !== 'NOT_DELIVERED',
+  const begun = position.obligations.some(
+    (one) => one.agreement.state === 'AGREED' && one.delivery.state !== 'NOT_DELIVERED',
+  );
+  if (!begun) {
+    return refuse(
+      'Nothing agreed has been delivered yet, so this is not being delivered. Record the delivery ' +
+        'on the agreement’s obligation; that moves the piece itself.',
     );
-    if (!begun) {
-      return refuse(
-        'Nothing agreed has been delivered yet, so this is not being delivered. Record the delivery ' +
-          'on the agreement’s obligation; that moves the piece itself.',
-      );
-    }
   }
-  if (input.to === 'COLLECTED') {
-    const settled = position.pnl.settledCashCents;
-    if (settled <= 0) {
-      return refuse(
-        'Nothing has settled against this opportunity yet, so Brain cannot record that the money ' +
-          'is in. Record the customer payment and its settlement on this opportunity first — ' +
-          'each with the provider or bank reference that makes it verifiable.',
-      );
-    }
-    const ready = collectable(position);
-    if (!ready.ok) return refuse(ready.reason);
-  }
-  const from = input.to === 'DELIVERING' ? (['EXECUTING'] as const) : (['EXECUTING', 'DELIVERING'] as const);
   const moved = await transitionOpportunity({
     id: opportunity.id,
-    from: [...from],
-    to: input.to,
+    from: ['EXECUTING'],
+    to: 'DELIVERING',
     outcome: input.outcome ?? undefined,
   });
-  if (!moved) {
-    return refuse(
-      `This is ${opportunity.state.toLowerCase()}, and ${input.to.toLowerCase()} does not follow it.`,
-    );
-  }
+  if (!moved) return refuse(`This is ${opportunity.state.toLowerCase()}, and delivering does not follow it.`);
   await recordCashEvent({
     projectId: opportunity.projectId,
     opportunityId: opportunity.id,
-    kind: `CASH_${input.to}`,
+    kind: 'CASH_DELIVERING',
     actorRef: input.actorRef,
-    summary:
-      input.to === 'DELIVERING'
-        ? 'The obligation is being delivered.'
-        : 'The money is in and the delivery is done.',
+    summary: 'The obligation is being delivered.',
     detail: { outcome: input.outcome ?? null },
   });
   const after = await getOpportunity(opportunity.id);

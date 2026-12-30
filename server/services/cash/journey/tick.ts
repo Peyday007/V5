@@ -37,8 +37,8 @@
  * It sends nothing. Every external effect is still a person's press or a
  * granted tick through `perform.ts`, and nothing here calls an adapter.
  */
-import { getOpportunity, transitionOpportunity, listOpportunities } from '../../../repos/cashPortfolio.ts';
-import { getCashMode, recordCashEvent } from '../../../repos/cashMode.ts';
+import { getOpportunity, listOpportunities } from '../../../repos/cashPortfolio.ts';
+import { getCashMode } from '../../../repos/cashMode.ts';
 import { actionsFor } from '../../../repos/cashActions.ts';
 import {
   agreementsFor,
@@ -54,7 +54,7 @@ import { offerVersion } from '../perform.ts';
 import type { CashAction, CashOpportunity } from '../../../domain/types.ts';
 import { acceptanceContested, agreementAnswering, isProviderInterestLabel, observationContact, observationMayAnswer } from '../../../domain/cashJourney.ts';
 import { advanceFulfillment, moveToDelivering, type FulfillmentPass } from './fulfillment.ts';
-import { collectable, dealPosition } from './position.ts';
+import { collectCurrentOpportunity } from '../opportunities.ts';
 import { recordOutcomes } from './learning.ts';
 import { recordDetectedExceptions, rehearseCaseOnTick } from '../deliverables/exceptions.ts';
 import { recordRealization } from '../deliverables/realization.ts';
@@ -137,30 +137,17 @@ export async function advanceJourney(
     if (listed.state === 'EXECUTING' && (await moveToDelivering(listed.id, BRAIN))) {
       report.delivering += 1;
     }
-    const opportunity = (await getOpportunity(listed.id))!;
+    const opportunity = await getOpportunity(listed.id);
+    if (!opportunity || opportunity.projectId !== projectId || opportunity.currency !== mode.currency) continue;
     if (opportunity.state === 'DELIVERING') {
-      const position = await dealPosition({ opportunity, currency: mode.currency });
-      if (collectable(position).ok) {
-        const moved = await transitionOpportunity({
-          id: opportunity.id,
-          from: ['DELIVERING'],
-          to: 'COLLECTED',
-          outcome: 'Paid, settled and accepted.',
-        });
-        if (moved) {
-          report.collected += 1;
-          await recordCashEvent({
-            projectId,
-            opportunityId: opportunity.id,
-            kind: 'CASH_COLLECTED',
-            actorRef: BRAIN,
-            summary: 'The money is in and the delivery is done.',
-            detail: { contributionCents: position.pnl.contributionCents },
-          });
-        }
-      }
+      const collected = await collectCurrentOpportunity({
+        opportunity, actorRef: BRAIN, source: 'TICK', outcome: 'Paid, settled and accepted.',
+      });
+      if (collected.ok) report.collected += 1;
     }
-    report.outcomes += await recordOutcomes((await getOpportunity(listed.id))!, mode.currency);
+    const current = await getOpportunity(listed.id);
+    if (!current || current.projectId !== projectId || current.currency !== mode.currency) continue;
+    report.outcomes += await recordOutcomes(current, mode.currency);
     if ((await agreementsFor(listed.id)).length > 0) {
       // Brain records the external dependencies the rows imply, once each time they change (LIFE-29-1).
       await recordRowDependencies({ projectId, opportunityId: listed.id, currency: mode.currency });

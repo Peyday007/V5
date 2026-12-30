@@ -1,0 +1,372 @@
+{
+  "classification": "controlled native TS lock/CAS/audit and predicate source, actual SQLite statements; adversarial interleaving simulated (not native two-client PG or new market outcome)",
+  "sources": {
+    "server/services/cash/journey/tick.ts": "49c908be963c69225c3157088d354659f94c63a6",
+    "server/services/cash/opportunities.ts": "0c213d930fe11bf9a73820424545b7697d856e51",
+    "server/services/cash/journey/position.ts": "2f45d13870f386d69fe33b3d8d982bf007b15b37",
+    "server/repos/cashLock.ts": "756d0978fcc3f7a59e30ef331749f32af9b85d07",
+    "server/repos/cashPortfolio.ts": "519dfeec5c1da9f6778db6c9b689258dbf6b0a01",
+    "server/repos/cashMode.ts": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+  },
+  "passed": 22,
+  "total": 22,
+  "failed": 0,
+  "results": [
+    {
+      "label": "tick adverse before lock refund",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "tick adverse before lock release",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "tick adverse before lock receipt",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "tick adverse before lock owed",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "tick adverse before lock currency",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": []
+    },
+    {
+      "label": "tick adverse before lock state",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": []
+    },
+    {
+      "label": "tick valid fresh write and idempotent subsequent pass",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "CAS",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "tick append failure rolls back collected marker",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "CAS"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "tick no linked settlement evidence (controlled negative; actual 03u remains missing, not zero)",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "tick collection acquires lock first; later refund invalidates current predicate but preserves prior history",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "CAS",
+        "commit",
+        "adverse"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual adverse before lock refund",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual adverse before lock release",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual adverse before lock receipt",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual adverse before lock owed",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual adverse before lock currency",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": []
+    },
+    {
+      "label": "manual adverse before lock state",
+      "pass": true,
+      "trace": [
+        "adverse",
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": []
+    },
+    {
+      "label": "manual valid fresh write and idempotent subsequent pass",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "CAS",
+        "commit",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual append failure rolls back collected marker",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "CAS"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual no linked settlement evidence (controlled negative; actual 03u remains missing, not zero)",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual collection acquires lock first; later refund invalidates current predicate but preserves prior history",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "CAS",
+        "commit",
+        "adverse"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "DELIVERING"
+        }
+      ]
+    },
+    {
+      "label": "manual legitimate EXECUTING direct collection preserved",
+      "pass": true,
+      "trace": [
+        "cash-lock",
+        "cash-lock",
+        "CAS",
+        "commit"
+      ],
+      "read": [
+        {
+          "held": true,
+          "project": "p",
+          "currency": "USD",
+          "state": "EXECUTING"
+        }
+      ]
+    },
+    {
+      "label": "tick does not collect an EXECUTING opening without its delivery transition",
+      "pass": true,
+      "trace": [],
+      "read": []
+    }
+  ]
+}
