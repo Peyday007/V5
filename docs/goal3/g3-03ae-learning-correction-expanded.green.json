@@ -1,0 +1,206 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_DELAYED_ADMISSION_LEARNING",
+  "baselineRef": "ccf715acf0fe940e693db2b621eb8814113bf852",
+  "sources": {
+    "learning": "f4cf2018a3a4e914016ef3f2bb40f238d256b212",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "ledger": "4e49eef13f0ad2b85ed9a2dc245b6696eb4e3cdd",
+    "migration": "7e96d73812697c259e638d7df7dbc97a2f2e628b"
+  },
+  "sourcePaths": {
+    "learning": "server/services/cash/journey/learning.ts",
+    "journey": "server/repos/cashJourney.ts",
+    "ledger": "server/repos/cashLedger.ts",
+    "migration": "server/db/migrations/109_cash_post_sale.sql"
+  },
+  "actualMarketEvidence": false,
+  "passed": 32,
+  "failed": 0,
+  "total": 32,
+  "timeline": [
+    {
+      "now": "2026-12-29T10:00:00.000Z",
+      "written": 4,
+      "actual": 100,
+      "lesson": 100,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:1:af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670",
+          "value_cents": 100,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":1,\"previousDigest\":null,\"digest\":\"af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670\",\"asOf\":\"2026-12-29T10:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":0,\"contributionCents\":100,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":0,\"contributionCents\":100},\"paymentState\":\"SETTLED\",\"receiptPending\":false,\"delivered\":true,\"ledgerDigest\":\"95728463758f40f14b1ff01924989d4e91f7ba800312689d76a4d811000587ec\",\"attributionDigest\":\"3e36cbc9c3654bb0448f2f3d8f94d7b18ab8984f50b2bb1bd453fe7cf77391cb\"}}"
+        }
+      ]
+    },
+    {
+      "now": "2026-12-29T11:00:00.000Z",
+      "written": 3,
+      "actual": 80,
+      "lesson": 80,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:1:af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670",
+          "value_cents": 100,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":1,\"previousDigest\":null,\"digest\":\"af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670\",\"asOf\":\"2026-12-29T10:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":0,\"contributionCents\":100,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":0,\"contributionCents\":100},\"paymentState\":\"SETTLED\",\"receiptPending\":false,\"delivered\":true,\"ledgerDigest\":\"95728463758f40f14b1ff01924989d4e91f7ba800312689d76a4d811000587ec\",\"attributionDigest\":\"3e36cbc9c3654bb0448f2f3d8f94d7b18ab8984f50b2bb1bd453fe7cf77391cb\"}}"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:2:537adc86cc40046b7e5f43b8f021fe56f1af0501ba2719fbf145828508f7d0d9",
+          "value_cents": 80,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":2,\"previousDigest\":\"af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670\",\"digest\":\"537adc86cc40046b7e5f43b8f021fe56f1af0501ba2719fbf145828508f7d0d9\",\"asOf\":\"2026-12-29T11:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":20,\"contributionCents\":80,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":20,\"contributionCents\":80},\"paymentState\":\"SETTLED\",\"receiptPending\":false,\"delivered\":true,\"ledgerDigest\":\"5dad05ba71e3b665a5d6100f1e44f1de229f91c1bae0870b4105dc7f2766dd10\",\"attributionDigest\":\"3e36cbc9c3654bb0448f2f3d8f94d7b18ab8984f50b2bb1bd453fe7cf77391cb\"}}"
+        }
+      ]
+    },
+    {
+      "now": "2026-12-29T12:00:00.000Z",
+      "written": 3,
+      "actual": 50,
+      "lesson": 50,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:1:af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670",
+          "value_cents": 100,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":1,\"previousDigest\":null,\"digest\":\"af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670\",\"asOf\":\"2026-12-29T10:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":0,\"contributionCents\":100,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":0,\"contributionCents\":100},\"paymentState\":\"SETTLED\",\"receiptPending\":false,\"delivered\":true,\"ledgerDigest\":\"95728463758f40f14b1ff01924989d4e91f7ba800312689d76a4d811000587ec\",\"attributionDigest\":\"3e36cbc9c3654bb0448f2f3d8f94d7b18ab8984f50b2bb1bd453fe7cf77391cb\"}}"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:2:537adc86cc40046b7e5f43b8f021fe56f1af0501ba2719fbf145828508f7d0d9",
+          "value_cents": 80,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":2,\"previousDigest\":\"af1159f91703eec5526eec98550adbacde9f2f29e094dc0e278aff602bdcc670\",\"digest\":\"537adc86cc40046b7e5f43b8f021fe56f1af0501ba2719fbf145828508f7d0d9\",\"asOf\":\"2026-12-29T11:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":20,\"contributionCents\":80,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":20,\"contributionCents\":80},\"paymentState\":\"SETTLED\",\"receiptPending\":false,\"delivered\":true,\"ledgerDigest\":\"5dad05ba71e3b665a5d6100f1e44f1de229f91c1bae0870b4105dc7f2766dd10\",\"attributionDigest\":\"3e36cbc9c3654bb0448f2f3d8f94d7b18ab8984f50b2bb1bd453fe7cf77391cb\"}}"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:3:1c1b622cc16775ea5cfe0dc99f2098b4a54ea49d7d0236337bb154673fd0c323",
+          "value_cents": 50,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":3,\"previousDigest\":\"537adc86cc40046b7e5f43b8f021fe56f1af0501ba2719fbf145828508f7d0d9\",\"digest\":\"1c1b622cc16775ea5cfe0dc99f2098b4a54ea49d7d0236337bb154673fd0c323\",\"asOf\":\"2026-12-29T12:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":50,\"contributionCents\":50,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":50,\"contributionCents\":50},\"paymentState\":\"SETTLED\",\"receiptPending\":false,\"delivered\":true,\"ledgerDigest\":\"37263d7c41a1f452f127baf521446fbf9b1c0c0289ab682372743f3a8897235d\",\"attributionDigest\":\"3e36cbc9c3654bb0448f2f3d8f94d7b18ab8984f50b2bb1bd453fe7cf77391cb\"}}"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "admitted economics 10",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 10",
+      "pass": true
+    },
+    {
+      "name": "append-only history 10",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 10",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 10",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 10",
+      "pass": true
+    },
+    {
+      "name": "admitted economics 11",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 11",
+      "pass": true
+    },
+    {
+      "name": "append-only history 11",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 11",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 11",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 11",
+      "pass": true
+    },
+    {
+      "name": "admitted economics 12",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 12",
+      "pass": true
+    },
+    {
+      "name": "append-only history 12",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 12",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 12",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 12",
+      "pass": true
+    },
+    {
+      "name": "initial complete zero refund row",
+      "pass": true
+    },
+    {
+      "name": "same contribution but different gross and cost produces new complete version",
+      "pass": true
+    },
+    {
+      "name": "same-millisecond descending id order uses explicit successor",
+      "pass": true
+    },
+    {
+      "name": "mutable card does not reattribute or double count old economics",
+      "pass": true
+    },
+    {
+      "name": "A to B to A exact snapshot digest appends new revision",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot concurrent writers append once",
+      "pass": true
+    },
+    {
+      "name": "partial financial revision failure rolls back all rows",
+      "pass": true
+    },
+    {
+      "name": "retry complete revision after rollback",
+      "pass": true
+    },
+    {
+      "name": "archive after collection not a second failure",
+      "pass": true
+    },
+    {
+      "name": "torn revision held, no stale economic total",
+      "pass": true
+    },
+    {
+      "name": "ambiguous same-clock legacy held",
+      "pass": true
+    },
+    {
+      "name": "ambiguous legacy superseded by admitted current revision without rewriting history",
+      "pass": true
+    },
+    {
+      "name": "mixed currency history withheld rather than summed",
+      "pass": true
+    },
+    {
+      "name": "mismatched mode currency cannot create new outcomes",
+      "pass": true
+    }
+  ]
+}

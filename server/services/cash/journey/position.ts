@@ -525,9 +525,11 @@ export async function owedBackForProject(input: {
 export async function dealPosition(input: {
   opportunity: CashOpportunity;
   currency: string;
+  /** Shared snapshot boundary for a locked terminal-learning read. */
+  asOf?: string;
 }): Promise<DealPosition> {
   const { opportunity, currency } = input;
-  const asOf = new Date().toISOString();
+  const asOf = input.asOf ?? new Date().toISOString();
   const [agreements, invoices, observations, actions, totals, operations, commitments] =
     await Promise.all([
       agreementsFor(opportunity.id),

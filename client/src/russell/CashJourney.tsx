@@ -79,8 +79,9 @@ export function JourneyLessons({ journey, currency }: { journey: JourneyView; cu
           <li key={`${lesson.mechanism ?? 'any'}-${lesson.channel ?? 'any'}-${index}`} className="rs-item-meta">
             {lesson.mechanism ? lesson.mechanism.toLowerCase().replace(/_/g, ' ') : 'Any kind of deal'}
             {lesson.channel ? ` via ${lesson.channel.toLowerCase().replace(/_/g, ' ')}` : ''}: {lesson.answered} of{' '}
-            {lesson.contacts} contacted answered, {lesson.agreements} agreed, {lesson.completed} completed,{' '}
-            {money(lesson.realizedContributionCents, currency)} earned after costs
+            {lesson.contacts} contacted answered, {lesson.agreements} agreed, {lesson.completed} terminal economic readings,{' '}
+            {lesson.economicReadingHeld ? 'economic total held pending reconciliation'
+              : `${money(lesson.realizedContributionCents, lesson.currency ?? currency)} earned after costs`}
             {lesson.anecdote ? ' — one result so far, not yet a pattern.' : '.'}
           </li>
         ))}

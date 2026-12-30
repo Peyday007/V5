@@ -17,9 +17,11 @@
  */
 import { createHash } from 'node:crypto';
 import { actionsFor } from '../../../repos/cashActions.ts';
-import { insertOutcome, observationsFor, outcomesFor } from '../../../repos/cashJourney.ts';
-import { listMoneyEntries } from '../../../repos/cashLedger.ts';
-import { dealPosition } from './position.ts';
+import { insertOutcome, journeyNow, observationsFor, outcomesFor } from '../../../repos/cashJourney.ts';
+import { entriesOfKinds } from '../../../repos/cashLedger.ts';
+import { serializeCash } from '../../../repos/cashLock.ts';
+import { getOpportunity } from '../../../repos/cashPortfolio.ts';
+import { dealPosition, type DealPosition } from './position.ts';
 import { contactOfferVersions } from '../effects.ts';
 import { composeBuyerMessage } from '../outreach.ts';
 import { offerVersion } from '../perform.ts';
@@ -43,6 +45,112 @@ export const LESSON_MIN_SAMPLE = 3;
 export const INBOUND_MIN_VISITORS = 200;
 
 const TERMINAL = new Set(['COLLECTED', 'DECLINED', 'ARCHIVED']);
+const MONEY_OUTCOMES = ['ACTUAL_COST', 'REFUNDED', 'REALIZED_CONTRIBUTION'] as const;
+type MoneyOutcomeKind = typeof MONEY_OUTCOMES[number];
+const MONEY_OUTCOME_SET = new Set<OutcomeKind>(MONEY_OUTCOMES);
+const ECONOMICS_TAG = 'economics-v2';
+type EconomicSnapshot = {
+  projectId: string; opportunityId: string; currency: string;
+  mechanism: string | null; channel: string | null; ending: string;
+  currentCardMechanism: string | null; currentCardChannel: string | null;
+  costCents: number; refundsCents: number; contributionCents: number;
+  pnl: DealPosition['pnl']; paymentState: DealPosition['paymentState'];
+  receiptPending: boolean; delivered: boolean; ledgerDigest: string; attributionDigest: string;
+};
+type EconomicRevision = {
+  version: typeof ECONOMICS_TAG; revision: number; previousDigest: string | null;
+  digest: string; asOf: string; snapshot: EconomicSnapshot;
+};
+const digestOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const revisionKey = (revision: EconomicRevision, kind: MoneyOutcomeKind) =>
+  `outcome:${revision.snapshot.opportunityId}:${kind}:${ECONOMICS_TAG}:${revision.snapshot.currency}:${revision.revision}:${revision.digest}`;
+function revisionCents(snapshot: EconomicSnapshot, kind: MoneyOutcomeKind): number {
+  return kind === 'ACTUAL_COST' ? snapshot.costCents : kind === 'REFUNDED' ? snapshot.refundsCents : snapshot.contributionCents;
+}
+
+/** Validate an atomic revision, independent of row clock and random ID order.
+ * A torn/conflicting revision is not a permission to resurrect an older value. */
+function economicChain(rows: readonly CashOutcome[], currency: string): {
+  latest: EconomicRevision | null; row: CashOutcome | null; invalid: boolean;
+} {
+  const revisions = new Map<number, { revision: EconomicRevision; rows: Map<MoneyOutcomeKind, CashOutcome>; basis: string }>();
+  const invalid = { latest: null, row: null, invalid: true };
+  for (const row of rows) {
+    if (!MONEY_OUTCOME_SET.has(row.kind) || row.currency !== currency || !row.requestKey.includes(`:${ECONOMICS_TAG}:`)) continue;
+    let revision: EconomicRevision;
+    try { revision = JSON.parse(row.basis) as EconomicRevision; } catch { return invalid; }
+    const snapshot = revision?.snapshot;
+    const kind = row.kind as MoneyOutcomeKind;
+    if (!snapshot || revision.version !== ECONOMICS_TAG || !Number.isSafeInteger(revision.revision) || revision.revision < 1 ||
+        revision.digest !== digestOf(snapshot) || !Number.isFinite(Date.parse(revision.asOf)) ||
+        snapshot.projectId !== row.projectId || snapshot.opportunityId !== row.opportunityId || snapshot.currency !== row.currency ||
+        snapshot.mechanism !== row.mechanism || snapshot.channel !== row.channel ||
+        !snapshot.pnl || snapshot.pnl.currency !== snapshot.currency ||
+        snapshot.costCents !== snapshot.pnl.incrementalCostsCents + snapshot.pnl.unpaidCommitmentsCents ||
+        snapshot.refundsCents !== snapshot.pnl.refundsCents || snapshot.contributionCents !== snapshot.pnl.contributionCents ||
+        !['COLLECTED','DECLINED','ARCHIVED','UNKNOWN'].includes(snapshot.ending) ||
+        !Number.isSafeInteger(snapshot.costCents) || snapshot.costCents < 0 ||
+        !Number.isSafeInteger(snapshot.refundsCents) || snapshot.refundsCents < 0 ||
+        !Number.isSafeInteger(snapshot.contributionCents) ||
+        row.requestKey !== revisionKey(revision, kind) || row.valueCents !== revisionCents(snapshot, kind)) return invalid;
+    const group = revisions.get(revision.revision) ?? { revision, rows: new Map<MoneyOutcomeKind, CashOutcome>(), basis: row.basis };
+    if (group.basis !== row.basis || group.rows.has(kind)) return invalid;
+    group.rows.set(kind, row);
+    revisions.set(revision.revision, group);
+  }
+  let latest: EconomicRevision | null = null;
+  let row: CashOutcome | null = null;
+  for (const [number, group] of [...revisions.entries()].sort(([a], [b]) => a - b)) {
+    if (number !== (latest?.revision ?? 0) + 1 || group.revision.previousDigest !== (latest?.digest ?? null) ||
+        MONEY_OUTCOMES.some(kind => !group.rows.has(kind))) return invalid;
+    latest = group.revision;
+    row = group.rows.get('REALIZED_CONTRIBUTION')!;
+  }
+  return { latest, row, invalid: false };
+}
+
+function firstEnding(rows: readonly CashOutcome[], opportunity: CashOpportunity, currency: string): string {
+  const roots = rows.filter(row => row.kind === 'REALIZED_CONTRIBUTION' && row.currency === currency &&
+    TERMINAL.has(row.requestKey.split(':').at(-1)!));
+  if (!roots.length) return rows.some(row => row.kind === 'REALIZED_CONTRIBUTION' && row.currency === currency) ? 'UNKNOWN' : opportunity.state;
+  const clocks = roots.map(row => Date.parse(row.createdAt));
+  if (clocks.some(clock => !Number.isFinite(clock))) return 'UNKNOWN';
+  const first = Math.min(...clocks);
+  const endings = new Set(roots.filter(row => Date.parse(row.createdAt) === first).map(row => row.requestKey.split(':').at(-1)!));
+  return endings.size === 1 ? [...endings][0]! : 'UNKNOWN';
+}
+
+/** Legacy rows remain history. Conflicting same-clock readings have no
+ * causal ordering witness and must wait for an admitted versioned snapshot. */
+function legacyContribution(rows: readonly CashOutcome[], currency: string): CashOutcome | null {
+  const legacy = rows.filter(row => row.currency === currency && row.kind === 'REALIZED_CONTRIBUTION' &&
+    !row.requestKey.includes(`:${ECONOMICS_TAG}:`));
+  if (!legacy.length || legacy.some(row => !Number.isSafeInteger(row.valueCents) || !Number.isFinite(Date.parse(row.createdAt)))) return null;
+  const max = Math.max(...legacy.map(row => Date.parse(row.createdAt)));
+  const latest = legacy.filter(row => Date.parse(row.createdAt) === max);
+  if (new Set(latest.map(row => JSON.stringify([row.valueCents, row.mechanism, row.channel]))).size !== 1) return null;
+  return latest[0]!;
+}
+
+/** Read the exact admitted receipts at the same decision boundary as pnl. */
+async function terminalSnapshot(opportunity: CashOpportunity, currency: string, position: DealPosition, asOf: string,
+  ending: string, attribution: { mechanism: string | null; channel: string | null }): Promise<EconomicSnapshot> {
+  const p = position.pnl;
+  const receipts = await entriesOfKinds({ projectId: opportunity.projectId, opportunityId: opportunity.id, currency, asOf,
+    kinds: ['PIPELINE_AGREED','PIPELINE_RELEASED','CUSTOMER_PAYMENT','SETTLEMENT','REFUND','COST','UNPAID_COMMITMENT','COMMITMENT_PAID','COMMITMENT_RELEASED'] });
+  const ledgerDigest = digestOf(receipts.map(row => [row.id,row.kind,row.amountCents,row.occurredAt,row.createdAt])
+    .sort((a,b) => String(a[0]).localeCompare(String(b[0]))));
+  const attributionDigest = digestOf([
+    position.agreements.map(row => [row.id,row.state,row.currency,row.amountCents]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))),
+    position.invoices.map(row => [row.id,row.state,row.currency,row.amountCents,row.paymentEntryId]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))),
+    position.unattributedPayments.map(row => row.id).sort(),
+  ]);
+  return { projectId: opportunity.projectId, opportunityId: opportunity.id, currency,
+    mechanism: attribution.mechanism, channel: attribution.channel, ending, currentCardMechanism: opportunity.mechanism, currentCardChannel: opportunity.reachableChannel,
+    costCents: p.incrementalCostsCents + p.unpaidCommitmentsCents, refundsCents: p.refundsCents,
+    contributionCents: p.contributionCents, pnl: p, paymentState: position.paymentState,
+    receiptPending: position.receiptPending, delivered: position.delivered, ledgerDigest, attributionDigest };
+}
 
 function ms(from: string, to: string): number {
   return Math.max(0, new Date(to).getTime() - new Date(from).getTime());
@@ -70,7 +178,21 @@ function contactResult<C extends { id: string; createdAt: string }>(
 }
 
 export async function recordOutcomes(opportunity: CashOpportunity, currency: string): Promise<number> {
-  const position = await dealPosition({ opportunity, currency });
+  if (!TERMINAL.has(opportunity.state)) return recordOutcomesScoped(opportunity, currency);
+  // Same existing project/currency lock as the money writers. Re-read both
+  // opportunity and admitted position after the lock, append the revision's
+  // three rows in one transaction, never let two ticks create siblings.
+  return serializeCash(opportunity.projectId, currency, async () => {
+    const current = await getOpportunity(opportunity.id);
+    if (!current || current.projectId !== opportunity.projectId || current.currency !== currency ||
+        !TERMINAL.has(current.state)) return 0;
+    return recordOutcomesScoped(current, currency);
+  });
+}
+
+async function recordOutcomesScoped(opportunity: CashOpportunity, currency: string): Promise<number> {
+  const asOf = journeyNow();
+  const position = await dealPosition({ opportunity, currency, asOf });
   const actions = await actionsFor(opportunity.id);
   const contacts = actions.filter((one) => one.action === 'CONTACT_BUYER');
   if (contacts.length === 0 && position.agreements.length === 0) return 0;
@@ -164,55 +286,41 @@ export async function recordOutcomes(opportunity: CashOpportunity, currency: str
     }
   }
 
-  /*
-   * The money figures, once, at the moment the deal ended — keyed by the end
-   * state rather than by the figure, so asking again writes nothing. A refund
-   * confirmed after that is terminal evidence of its own: it writes the refund
-   * and the contribution it leaves, beside (never over) what was learned.
-   * Readers take the latest figure per deal.
-   */
   if (ended) {
-    const p = position.pnl;
-    /*
-     * The end is the first terminal state the deal reached. COLLECTED and
-     * DECLINED may each be archived later; read as a second end, a collected
-     * deal archived afterwards would be learned as a failure, and a declined
-     * one archived afterwards counted as failing twice.
-     */
-    const earlier = (await outcomesFor({ projectId: opportunity.projectId, opportunityId: opportunity.id }))
-      .filter((one) => one.kind === 'REALIZED_CONTRIBUTION')
-      .map((one) => one.requestKey.split(':').at(-1)!)
-      .find((key) => TERMINAL.has(key));
-    const suffix = earlier ?? opportunity.state;
-    const cost = p.incrementalCostsCents + p.unpaidCommitmentsCents;
-    await write('ACTUAL_COST', suffix, { cents: cost }, 'ledger: COST + outstanding UNPAID_COMMITMENT');
-    if (p.refundsCents > 0) await write('REFUNDED', suffix, { cents: p.refundsCents }, 'ledger: REFUND');
-    await write('REALIZED_CONTRIBUTION', suffix, { cents: p.contributionCents }, 'money.ts contributionFrom: payments − refunds − costs − owed');
-    if (suffix !== 'COLLECTED') {
-      await write(
-        'FAILURE_REASON',
-        `ended-${suffix}`,
-        { text: opportunity.declinedReason ?? opportunity.archivedReason ?? opportunity.state },
-        `opportunity ended ${suffix.toLowerCase()}`,
-      );
+    const prior = await outcomesFor({ projectId: opportunity.projectId, opportunityId: opportunity.id });
+    const chain = economicChain(prior, currency);
+    if (chain.invalid) return created; // preserve history, but don't build on a torn chain
+    const ending = chain.latest?.snapshot.ending ?? firstEnding(prior, opportunity, currency);
+    // A mutable current card channel does not prove how a historical deal
+    // was acquired. Retain the first terminal attribution when known; a
+    // legacy contradictory scope is explicitly unassigned.
+    const legacy = prior.filter(row => row.kind === 'REALIZED_CONTRIBUTION' && row.currency === currency);
+    const legacyScopes = new Set(legacy.map(row => JSON.stringify([row.mechanism, row.channel])));
+    const attribution = chain.latest?.snapshot ?? (legacy.length
+      ? legacyScopes.size === 1 ? legacy[0]! : { mechanism: null, channel: null }
+      : { mechanism: opportunity.mechanism, channel: opportunity.reachableChannel });
+    const snapshot = await terminalSnapshot(opportunity, currency, position, asOf, ending, attribution);
+    if (!Number.isSafeInteger(snapshot.costCents) || snapshot.costCents < 0 ||
+        !Number.isSafeInteger(snapshot.refundsCents) || snapshot.refundsCents < 0 ||
+        !Number.isSafeInteger(snapshot.contributionCents)) return created;
+    const digest = digestOf(snapshot);
+    if (chain.latest?.digest !== digest) {
+      const revision: EconomicRevision = {
+        version: ECONOMICS_TAG, revision: (chain.latest?.revision ?? 0) + 1,
+        previousDigest: chain.latest?.digest ?? null, digest, asOf, snapshot,
+      };
+      const basis = JSON.stringify(revision);
+      for (const kind of MONEY_OUTCOMES) {
+        const fresh = await insertOutcome({ ...base, mechanism: snapshot.mechanism, channel: snapshot.channel, kind, valueCents: revisionCents(snapshot, kind), currency,
+          basis, requestKey: revisionKey(revision, kind) });
+        if (!fresh) throw new Error('Terminal economic revision conflicted; retry the whole locked reading.');
+        created += 1;
+      }
     }
-    /*
-     * A refund or a cost can still land after the deal ended. Each is terminal
-     * evidence of its own: when the figures no longer match what was learned,
-     * one row per figure is written beside (never over) the earlier ones,
-     * keyed by the newest ledger entry for this deal — so the same evidence
-     * writes once, however many passes ask. Readers take the latest per deal.
-     */
-    const learned = (await outcomesFor({ projectId: opportunity.projectId, opportunityId: opportunity.id }))
-      .filter((one) => one.kind === 'REALIZED_CONTRIBUTION');
-    const latest = learned.at(-1);
-    if (latest && latest.valueCents !== p.contributionCents) {
-      const newest = (await listMoneyEntries({ projectId: opportunity.projectId, opportunityId: opportunity.id, currency }))
-        .reduce<string | null>((most, one) => (most === null || one.createdAt >= most.split('|')[0]! ? `${one.createdAt}|${one.id}` : most), null);
-      const marker = `after-${newest?.split('|')[1] ?? 'ledger'}`;
-      await write('ACTUAL_COST', marker, { cents: cost }, 'ledger, after the deal ended');
-      if (p.refundsCents > 0) await write('REFUNDED', marker, { cents: p.refundsCents }, 'ledger: REFUND, after the deal ended');
-      await write('REALIZED_CONTRIBUTION', marker, { cents: p.contributionCents }, 'money.ts contributionFrom, after the deal ended');
+    if (ending !== 'COLLECTED' && ending !== 'UNKNOWN') {
+      await write('FAILURE_REASON', `ended-${ending}`,
+        { text: opportunity.declinedReason ?? opportunity.archivedReason ?? ending },
+        `opportunity ended ${ending.toLowerCase()}`);
     }
   }
   return created;
@@ -230,6 +338,9 @@ export interface CashLesson {
   medianAcceptedOverOfferedBp: number | null;
   completed: number;
   realizedContributionCents: number;
+  /** Unresolved/torn or mixed-currency terminal readings excluded from this sum. */
+  economicReadingHeld?: boolean;
+  currency?: string | null;
   failures: { reason: string; count: number }[];
   /** True below `LESSON_MIN_SAMPLE` contacts: a result, not a pattern. */
   anecdote: boolean;
@@ -245,11 +356,36 @@ function median(values: number[]): number | null {
 /** Measured outcomes, grouped by mechanism and channel, with the sample shown. */
 export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[]> {
   const rows = await outcomesFor({ projectId });
+  // Resolve money globally by opening before grouping by mutable card
+  // attribution. Superseded rows must never count in a second old channel.
+  const financial = rows.filter(row => MONEY_OUTCOME_SET.has(row.kind));
   const groups = new Map<string, CashOutcome[]>();
-  for (const row of rows) {
+  const moneyByOpportunity = new Map<string, CashOutcome[]>();
+  for (const row of financial) moneyByOpportunity.set(row.opportunityId, [...(moneyByOpportunity.get(row.opportunityId) ?? []), row]);
+  const currentMoney: CashOutcome[] = [];
+  const held = new Map<string, CashOutcome>();
+  const hold = (history: CashOutcome[]) => { for (const row of history) held.set(`${row.mechanism ?? ''}\u0000${row.channel ?? ''}`, row); };
+  for (const history of moneyByOpportunity.values()) {
+    const currencies = new Set(history.map(row => row.currency));
+    // Existing mode has one currency; do not give mixed histories a falsely
+    // converted number. The raw rows stay available for reconciliation.
+    if (currencies.size !== 1 || currencies.has(null)) { hold(history); continue; }
+    const currency = [...currencies][0]!;
+    const chain = economicChain(history, currency);
+    if (chain.invalid) { hold(history); continue; }
+    const current = chain.row ?? legacyContribution(history, currency);
+    if (current) currentMoney.push(current); else hold(history);
+  }
+  // A lesson's cents have no conversion contract. Do not pool currencies
+  // across openings in a single project; hold the economic aggregate.
+  const projectCurrencies = new Set(currentMoney.map(row => row.currency));
+  const usableMoney = projectCurrencies.size <= 1 ? currentMoney : [];
+  if (projectCurrencies.size > 1) hold(currentMoney);
+  for (const row of [...rows.filter(row => !MONEY_OUTCOME_SET.has(row.kind)), ...usableMoney]) {
     const key = `${row.mechanism ?? ''}\u0000${row.channel ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
+  for (const key of held.keys()) if (!groups.has(key)) groups.set(key, []);
   const observedContacts = new Map<string, { actionIds: Set<string>; answers: Set<string> }>();
   for (const opportunityId of new Set(rows.filter((row) => row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE').map((row) => row.opportunityId))) {
     const contacts = (await actionsFor(opportunityId)).filter((a) => a.projectId === projectId && a.opportunityId === opportunityId && a.action === 'CONTACT_BUYER');
@@ -260,17 +396,8 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     });
   }
   const out: CashLesson[] = [];
-  for (const items of groups.values()) {
-    // Money figures can be re-read after a deal ends; the latest row per deal
-    // is the figure, and the earlier ones are history.
-    const LATEST_ONLY = new Set<OutcomeKind>(['ACTUAL_COST', 'REFUNDED', 'REALIZED_CONTRIBUTION']);
-    const of = (kind: OutcomeKind) => {
-      const rows = items.filter((one) => one.kind === kind);
-      if (!LATEST_ONLY.has(kind)) return rows;
-      const latest = new Map<string, CashOutcome>();
-      for (const row of rows) latest.set(row.opportunityId, row);
-      return [...latest.values()];
-    };
+  for (const [key, items] of groups) {
+    const of = (kind: OutcomeKind) => items.filter((one) => one.kind === kind);
     const contactRows = of('CONTACT_RESULT');
     const offered = new Map(of('OFFERED_PRICE').map((one) => [one.opportunityId, one.valueCents ?? 0]));
     const ratios = of('ACCEPTED_PRICE')
@@ -304,8 +431,8 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     }
     const contacts = contactKeys.size;
     out.push({
-      mechanism: items[0]!.mechanism,
-      channel: items[0]!.channel,
+      mechanism: (items[0] ?? held.get(key)!).mechanism,
+      channel: (items[0] ?? held.get(key)!).channel,
       contacts,
       answered: answerKeys.size,
       agreements: of('ACCEPTED_PRICE').length,
@@ -313,6 +440,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       medianAcceptedOverOfferedBp: median(ratios),
       completed: completed.length,
       realizedContributionCents: completed.reduce((sum, one) => sum + (one.valueCents ?? 0), 0),
+      economicReadingHeld: held.has(key), currency: completed[0]?.currency ?? null,
       failures: [...failures.entries()].map(([reason, count]) => ({ reason, count })),
       anecdote: contacts < LESSON_MIN_SAMPLE,
     });

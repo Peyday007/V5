@@ -1,0 +1,216 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_DELAYED_ADMISSION_LEARNING",
+  "baselineRef": "ccf715acf0fe940e693db2b621eb8814113bf852",
+  "sources": {
+    "learning": "bef2060e845afdb8f7ded21e1986d7ef0eed1a72",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "ledger": "4e49eef13f0ad2b85ed9a2dc245b6696eb4e3cdd",
+    "migration": "7e96d73812697c259e638d7df7dbc97a2f2e628b"
+  },
+  "sourcePaths": {
+    "learning": "server/services/cash/journey/learning.ts",
+    "journey": "server/repos/cashJourney.ts",
+    "ledger": "server/repos/cashLedger.ts",
+    "migration": "server/db/migrations/109_cash_post_sale.sql"
+  },
+  "actualMarketEvidence": false,
+  "passed": 17,
+  "failed": 15,
+  "total": 32,
+  "timeline": [
+    {
+      "now": "2026-12-29T10:00:00.000Z",
+      "written": 3,
+      "actual": 100,
+      "lesson": 100,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:COLLECTED",
+          "value_cents": 100,
+          "basis": "money.ts contributionFrom: payments − refunds − costs − owed"
+        }
+      ]
+    },
+    {
+      "now": "2026-12-29T11:00:00.000Z",
+      "written": 4,
+      "actual": 80,
+      "lesson": 80,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:COLLECTED",
+          "value_cents": 100,
+          "basis": "money.ts contributionFrom: payments − refunds − costs − owed"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:after-m04",
+          "value_cents": 80,
+          "basis": "money.ts contributionFrom, after the deal ended"
+        }
+      ]
+    },
+    {
+      "now": "2026-12-29T12:00:00.000Z",
+      "written": 0,
+      "actual": 50,
+      "lesson": 80,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:COLLECTED",
+          "value_cents": 100,
+          "basis": "money.ts contributionFrom: payments − refunds − costs − owed"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:after-m04",
+          "value_cents": 80,
+          "basis": "money.ts contributionFrom, after the deal ended"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "admitted economics 10",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 10",
+      "pass": true
+    },
+    {
+      "name": "append-only history 10",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 10",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 10",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 10",
+      "pass": true
+    },
+    {
+      "name": "admitted economics 11",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 11",
+      "pass": true
+    },
+    {
+      "name": "append-only history 11",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 11",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 11",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 11",
+      "pass": true
+    },
+    {
+      "name": "admitted economics 12",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 12",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n80 !== 50\n"
+    },
+    {
+      "name": "append-only history 12",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    100,\n    80,\n-   50\n  ]\n"
+    },
+    {
+      "name": "previous facts unchanged 12",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 12",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 12",
+      "pass": true
+    },
+    {
+      "name": "initial complete zero refund row",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert(revisions().length&&db.prepare(\"SELECT COUNT(*) n FROM cash_outcomes WHERE kind='REFUNDED' AND value_cents=0\").get().n===1)\n"
+    },
+    {
+      "name": "same contribution but different gross and cost produces new complete version",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 4\n"
+    },
+    {
+      "name": "same-millisecond descending id order uses explicit successor",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n50 !== 45\n"
+    },
+    {
+      "name": "mutable card does not reattribute or double count old economics",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ undefined\n- 'CONTROLLED'\n"
+    },
+    {
+      "name": "A to B to A exact snapshot digest appends new revision",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 7\n"
+    },
+    {
+      "name": "same-snapshot concurrent writers append once",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n50 !== 43\n"
+    },
+    {
+      "name": "partial financial revision failure rolls back all rows",
+      "pass": true
+    },
+    {
+      "name": "retry complete revision after rollback",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n50 !== 40\n"
+    },
+    {
+      "name": "archive after collection not a second failure",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ undefined\n- 'COLLECTED'\n"
+    },
+    {
+      "name": "torn revision held, no stale economic total",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert(tornLessons.some(x=>x.economicReadingHeld))\n"
+    },
+    {
+      "name": "ambiguous same-clock legacy held",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert(legacyLessons.some(x=>x.economicReadingHeld))\n"
+    },
+    {
+      "name": "ambiguous legacy superseded by admitted current revision without rewriting history",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n60 !== 40\n"
+    },
+    {
+      "name": "mixed currency history withheld rather than summed",
+      "pass": false,
+      "error": "The expression evaluated to a falsy value:\n\n  assert(mixed.some(x=>x.economicReadingHeld))\n"
+    },
+    {
+      "name": "mismatched mode currency cannot create new outcomes",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n... Skipped lines\n\n  [\n    [Object: null prototype] {\n      kind: 'ACCEPTED_PRICE',\n      request_key: 'outcome:o:ACCEPTED_PRICE:a',\n      value_cents: 100\n...\n      kind: 'ACTUAL_COST',\n+     request_key: 'outcome:o:ACTUAL_COST:after-ledger',\n+     value_cents: 12\n+   },\n+   [Object: null prototype] {\n+     kind: 'ACTUAL_COST',\n      request_key: 'outcome:o:ACTUAL_COST:after-m05',\n      value_cents: 12\n    },\n    [Object: null prototype] {\n      kind: 'REALIZED_CONTRIBUTION',\n...\n      kind: 'REALIZED_CONTRIBUTION',\n+     request_key: 'outcome:o:REALIZED_CONTRIBUTION:after-ledger',\n+     value_cents: 40\n+   },\n+   [Object: null prototype] {\n+     kind: 'REALIZED_CONTRIBUTION',\n      request_key: 'outcome:o:REALIZED_CONTRIBUTION:after-m03',\n      value_cents: 60\n    },\n    [Object: null prototype] {\n      kind: 'REALIZED_CONTRIBUTION',\n...\n      kind: 'REFUNDED',\n+     request_key: 'outcome:o:REFUNDED:after-ledger',\n+     value_cents: 58\n+   },\n+   [Object: null prototype] {\n+     kind: 'REFUNDED',\n      request_key: 'outcome:o:REFUNDED:after-m05',\n      value_cents: 58\n    }\n  ]\n"
+    }
+  ]
+}
