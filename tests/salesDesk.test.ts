@@ -2,7 +2,8 @@
  * The sales desk (§107): Sellbird's sales mind on every Brain business, with
  * Brain deciding, Instantly sending and every reply recorded once.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as cardWindow from '../server/domain/neighborCardWindow.ts';
 import { freshProject, teardown } from './helpers.ts';
 import { recordSalesLearning, recordSalesReply, salesLead, salesReplies, salesRepliesFrom } from '../server/repos/salesDesk.ts';
 import {
@@ -94,8 +95,28 @@ describe('what Brain checks on top of Sellbird\'s own gate', () => {
 });
 
 describe('a reply on a business campaign', () => {
+  beforeEach(() => { vi.spyOn(cardWindow, 'neighborCardClosed').mockReturnValue(false); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
   beforeEach(async () => {
     await freshProject();
+  });
+
+  it('holds an expired acceptance without triggering fulfillment or outbound calls', async () => {
+    vi.mocked(cardWindow.neighborCardClosed).mockReturnValue(true);
+    const { deps, calls, reply } = world({ decision: { intent: 'accepted_offer', answer: '' } });
+    const out = await handleOneReply(deps, salesBusiness('neighbor-card')!, mail(reply), [mail(reply)]);
+    expect(out?.action).toBe('HELD');
+    expect(posted(calls, '/emails/reply')).toHaveLength(0);
+    expect(posted(calls, '/leads/update-interest-status')).toHaveLength(0);
+  });
+
+  it('still suppresses an opt-out after the booking deadline', async () => {
+    vi.mocked(cardWindow.neighborCardClosed).mockReturnValue(true);
+    const { deps, calls, reply } = world({ decision: { intent: 'unsubscribe', answer: '', optOut: { rule: 'phrase', matched: 'unsubscribe' } } });
+    const out = await handleOneReply(deps, salesBusiness('neighbor-card')!, mail(reply), [mail(reply)]);
+    expect(out?.action).toBe('SUPPRESSED');
+    expect(posted(calls, '/emails/reply')).toHaveLength(0);
   });
 
   it('answers a question with the business\'s own figures, in the thread, from the mailbox that received it', async () => {

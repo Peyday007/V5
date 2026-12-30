@@ -11,6 +11,7 @@
  *
  *   npx tsx scripts/launch/mailer.ts dry-run | run
  */
+import { neighborCardClosed } from '../../server/domain/neighborCardWindow.ts';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,6 +63,9 @@ function copyDir(from: string, to: string): void {
 
 export async function runMailer(ctx: StageContext): Promise<StageResult> {
   const stage = 'mailer';
+  if (!ctx.dryRun && neighborCardClosed()) {
+    return { stage, status: 'WAITING', detail: 'Camp Hill booking closed Dec 9, 2026. This edition is no longer for sale.', items: [] };
+  }
   const kit = path.join(ctx.root, KIT);
   const textFiles = [
     ...fs.readdirSync(kit).filter((f) => f.endsWith('.md')),

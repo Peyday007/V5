@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { SPACES, contactFromAccount, runStripe } from '../scripts/launch/stripe.ts';
 import { fill, runMailer } from '../scripts/launch/mailer.ts';
 
@@ -52,6 +52,18 @@ function tmpRoot(): string {
 }
 
 describe('launch: Stripe payment links', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime('2026-11-11T18:00:00Z'); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('does not generate new checkout links or payment materials at the booking cutoff', async () => {
+    vi.setSystemTime('2026-12-09T22:00:00Z');
+    const s = fakeStripe(ACCOUNT);
+    const ctx = { env: { STRIPE_SECRET_KEY: 'sk_test_fixture' }, dryRun: false, fetch: s.fetchImpl, log: () => {}, root: tmpRoot() };
+    expect((await runStripe(ctx)).status).toBe('WAITING');
+    expect((await runMailer(ctx)).status).toBe('WAITING');
+    expect(s.calls).toEqual([]);
+  });
+
   it('asks the owner for the key when there is none, and calls nothing', async () => {
     const s = fakeStripe(ACCOUNT);
     const r = await runStripe({ env: {}, dryRun: false, fetch: s.fetchImpl, log: () => {}, root: tmpRoot() });

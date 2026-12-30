@@ -34,6 +34,7 @@
  * Nothing here sends a first email: Instantly does, on campaigns the owner
  * authorized. Nothing here spends money. Every model call is Brain's own model.
  */
+import { neighborCardClosed } from '../../domain/neighborCardWindow.ts';
 import { recordIntegrationEvent } from '../../repos/integrationEvents.ts';
 import {
   latestSalesLearning, recordSalesLearning, recordSalesReply, salesLead, salesLeadCounts, salesReplies,
@@ -225,7 +226,8 @@ export async function handleOneReply(deps: Deps, business: SalesBusiness, reply:
 
   const answeredAlready = thread.some((m) => m.ours && m.at > reply.at);
   const automated = decision.intent === 'unsubscribe' && automatedNotOptOut(reply.text, decision.optOut?.rule);
-  const interest = automated ? undefined : INTEREST[decision.intent];
+  const expired = business.id === 'neighbor-card' && neighborCardClosed();
+  const interest = automated || (expired && decision.intent !== 'unsubscribe') ? undefined : INTEREST[decision.intent];
   let action = 'RECORDED';
   let detail = '';
   let answerEmailId: string | null = null;
@@ -252,6 +254,9 @@ export async function handleOneReply(deps: Deps, business: SalesBusiness, reply:
   } else if (decision.intent === 'escalate' || decision.status === 'needs_human' && !decision.answer) {
     action = 'WITH_OWNER';
     detail += decision.escalations.map((e) => e.reason ?? 'escalated').join('; ') || `intent ${decision.intent}: Sellbird hands this to a person`;
+  } else if (expired && (decision.intent === 'accepted_offer' || decision.answer)) {
+    action = 'HELD';
+    detail += 'Camp Hill booking closed Dec 9, 2026. Review only, no reply or fulfillment.';
   } else if (decision.intent === 'accepted_offer') {
     action = 'FULFILL';
     detail += `said yes to the offer; deliver ${business.deliverable ?? business.offer.product.entry ?? 'it'}`;

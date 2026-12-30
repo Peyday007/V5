@@ -1,6 +1,7 @@
 /**
  * Mailer replies: answers the Neighbor Card campaign's prospects so the sale
- * keeps moving without a person reading the unibox.
+ * keeps moving while booking is open. After the deadline the stage only reads
+ * the campaign and reports aggregate intent for review.
  *
  * Every run reads the received mail on the campaign, and for each reply that
  * has not been answered yet:
@@ -26,6 +27,7 @@
  * Credential: INSTANTLY_API_KEY, which lives on the production machine (§94),
  * so launch.yml runs this stage there over `flyctl ssh`, as neighbor-card.yml does.
  */
+import { neighborCardClosed } from '../../server/domain/neighborCardWindow.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StageContext, StageResult } from './types.ts';
@@ -144,8 +146,12 @@ export function signatureFrom(campaign: Json): string {
   const steps = ((campaign['sequences'] as Json[] | undefined)?.[0]?.['steps'] as Json[] | undefined) ?? [];
   const body = String(((steps[0]?.['variants'] as Json[] | undefined)?.[0]?.['body']) ?? '');
   const at = body.search(/<p>[^<]*The Neighbor Card ·/);
-  if (at < 0) throw new Error('campaign step 1 has no "… · The Neighbor Card · …" signature to copy');
-  return body.slice(at);
+  if (at >= 0 && !body.slice(at).includes('{{')) return body.slice(at);
+  // Current first step uses a sender placeholder. A direct reply cannot render
+  // that token. Use only the published identity, contact details and opt-out.
+  const current = body.match(/<p>— \{\{sendingAccountFirstName\}\}, The Neighbor Card<br\s*\/?>Published by ([^<>{}·]+ · [^<>{}·]+ · [^<>{}]+)<\/p>(<p><i>[^<>{}]*opt out[^<>{}]*<\/i><\/p>|<p><i>[^<>{}]*won't contact you again\.<\/i><\/p>)\s*$/i);
+  if (!current) throw new Error('unrecognized Neighbor Card publisher signature');
+  return `<p>The Neighbor Card<br>Published by ${current[1]}</p>${current[2]}`;
 }
 
 class Instantly {
@@ -179,17 +185,18 @@ export async function runMailerReplies(ctx: StageContext): Promise<StageResult> 
     return {
       stage: STAGE, status: 'NEEDS_OWNER', items: [],
       detail: 'no Instantly key: the campaign sends, but replies wait in the Instantly unibox',
-      ownerAction: 'The production machine has no INSTANTLY_API_KEY (§94). It is set there once with `flyctl secrets set INSTANTLY_API_KEY=…`; Brain then answers card requests and order replies every hour.',
+      ownerAction: 'The production machine has no INSTANTLY_API_KEY (§94). It is set there once with `flyctl secrets set INSTANTLY_API_KEY=…`. Only unexpired editions can send replies.',
     };
   }
 
   const api = new Instantly(ctx);
   const campaignId = ctx.env['NEIGHBOR_CARD_CAMPAIGN_ID'] || NEIGHBOR_CARD_CAMPAIGN;
-  let signature: string;
+  let signature: string | undefined;
   try {
     signature = signatureFrom(await api.call('GET', `/campaigns/${campaignId}`));
-  } catch (e) {
-    return { stage: STAGE, status: 'FAILED', detail: `could not read the campaign: ${(e as Error).message}`, items: [] };
+  } catch {
+    // A missing signature blocks sending, not the read-only demand report.
+    // Never surface the campaign body or raw API error.
   }
 
   const received: Json[] = [];
@@ -197,9 +204,18 @@ export async function runMailerReplies(ctx: StageContext): Promise<StageResult> 
   for (let page = 0; page < 20; page++) {
     const q = new URLSearchParams({ campaign_id: campaignId, email_type: 'received', limit: '100' });
     if (after) q.set('starting_after', after);
-    const r = await api.call('GET', `/emails?${q}`);
-    received.push(...(((r['items'] as Json[]) ?? []).filter((e) => e['campaign_id'] === campaignId && Number(e['ue_type']) === 2)));
-    after = String(r['next_starting_after'] ?? '');
+    try {
+      const r = await api.call('GET', `/emails?${q}`);
+      if (!Array.isArray(r['items'])) throw new Error('Missing reply list');
+      for (const e of r['items'] as Json[]) {
+        if (e['campaign_id'] !== campaignId || Number(e['ue_type']) !== 2) continue;
+        if (!e['id'] || !e['thread_id'] || !Number.isFinite(Date.parse(String(e['timestamp_email'])))) throw new Error('Incomplete reply');
+        received.push(e);
+      }
+      after = String(r['next_starting_after'] ?? '');
+    } catch {
+      return { stage: STAGE, status: 'FAILED', detail: 'Could not verify the campaign reply list. No replies sent.', items: [] };
+    }
     if (!after) break;
   }
 
@@ -208,24 +224,37 @@ export async function runMailerReplies(ctx: StageContext): Promise<StageResult> 
   for (const e of received) {
     const t = String(e['thread_id']);
     const prev = latest.get(t);
-    if (!prev || String(e['timestamp_email']) > String(prev['timestamp_email'])) latest.set(t, e);
+    if (!prev || Date.parse(String(e['timestamp_email'])) > Date.parse(String(prev['timestamp_email']))) latest.set(t, e);
   }
 
   const counts: Record<string, number> = { CARD: 0, YES: 0, OPT_OUT: 0, AUTO: 0, OTHER: 0, answered: 0 };
   const items: StageResult['items'] = [];
+  let heldOrders = 0;
+  let heldInfo = 0;
+  let unreadable = 0;
   for (const [thread, e] of latest) {
     const intent = Number(e['is_auto_reply']) === 1 ? 'AUTO' : classify(String((e['body'] as Json | undefined)?.['text'] ?? e['content_preview'] ?? ''), String(e['subject'] ?? ''));
     counts[intent] = (counts[intent] ?? 0) + 1;
     if (intent !== 'CARD' && intent !== 'YES') continue;
-    const key = `thread ${thread.slice(-8)} · ${intent === 'CARD' ? 'card sent' : 'order form sent'}`;
     try {
       const t = await api.call('GET', `/emails?${new URLSearchParams({ search: `thread:${thread}`, limit: '50' })}`);
-      const answered = ((t['items'] as Json[]) ?? []).some((x) => Number(x['ue_type']) === 3 && String(x['timestamp_email']) > String(e['timestamp_email']));
+      if (!Array.isArray(t['items']) || !t['items'].some((x: Json) => x['thread_id'] === thread && x['id'] === e['id']) ||
+          t['items'].some((x: Json) => x['thread_id'] !== thread || !Number.isFinite(Date.parse(String(x['timestamp_email']))))) { unreadable++; continue; }
+      const answered = (t['items'] as Json[]).some((x) => x['thread_id'] === thread &&
+        Number(x['ue_type']) === 3 && Date.parse(String(x['timestamp_email'])) > Date.parse(String(e['timestamp_email'])));
       if (answered) { counts['answered']!++; continue; }
-    } catch (err) {
-      items.push({ key, state: 'FAILED', note: `thread unreadable, not answered: ${(err as Error).message}` });
+      if (t['next_starting_after'] || t['items'].some((x: Json) => Number(x['ue_type']) === 4 ||
+          (Number(x['ue_type']) === 1 && Date.parse(String(x['timestamp_email'])) > Date.parse(String(e['timestamp_email']))))) { unreadable++; continue; }
+    } catch {
+      unreadable++;
       continue;
     }
+    if (neighborCardClosed() || !signature || after) {
+      if (intent === 'YES') heldOrders++;
+      else heldInfo++;
+      continue;
+    }
+    const key = `thread ${thread.slice(-8)} · ${intent === 'CARD' ? 'card sent' : 'order form sent'}`;
     const subject = String(e['subject'] ?? '');
     try {
       await api.call('POST', '/emails/reply', {
@@ -244,6 +273,16 @@ export async function runMailerReplies(ctx: StageContext): Promise<StageResult> 
   const failed = items.filter((i) => i.state === 'FAILED').length;
   const sent = items.length - failed;
   const detail = `${received.length} replies in ${latest.size} threads: ${sent} answered now, ${counts['answered']} answered before; ` +
-    `${counts['CARD']} wanted the card, ${counts['YES']} said yes, ${counts['OPT_OUT']} opted out, ${counts['AUTO']} auto-replies, ${counts['OTHER']} for a person to read in the Instantly unibox. ${api.calls} API calls.`;
+    `${counts['CARD']} possible information requests, ${counts['YES']} possible order requests, ${counts['OPT_OUT']} opted out, ${counts['AUTO']} auto-replies, ${counts['OTHER']} for a person to read in the Instantly unibox. ${api.calls} API calls.`;
+  const reasons = [
+    ...(neighborCardClosed() ? ['Dec 9, 2026 booking cutoff passed'] : []),
+    ...(!signature ? ['publisher signature unavailable'] : []),
+    ...(after ? ['incomplete reply pagination'] : []),
+  ];
+  const summary = `${detail} Held for review: ${heldOrders} possible orders, ${heldInfo} information requests. ${unreadable} thread checks incomplete.`;
+  if (reasons.length || unreadable) {
+    return { stage: STAGE, status: failed || unreadable || after ? 'FAILED' : 'PARTIAL',
+      detail: [summary, ...reasons].join(' '), items };
+  }
   return { stage: STAGE, status: failed ? (sent ? 'PARTIAL' : 'FAILED') : 'DONE', detail, items };
 }

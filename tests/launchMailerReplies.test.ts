@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { classify, NEIGHBOR_CARD_CAMPAIGN, ORDER_FORM, orderForm, ownWords, runMailerReplies } from '../scripts/launch/mailerReplies.ts';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { classify, NEIGHBOR_CARD_CAMPAIGN, ORDER_FORM, orderForm, ownWords, signatureFrom, runMailerReplies } from '../scripts/launch/mailerReplies.ts';
 import type { StageContext } from '../scripts/launch/types.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -10,7 +10,7 @@ const SIG = '<p>Sam Owner · The Neighbor Card · 555-0100<br />1 Main St, Town,
 interface Mail { id: string; thread_id: string; ue_type: number; timestamp_email: string; campaign_id: string; subject: string; eaccount: string; body: { text: string }; is_auto_reply?: number }
 
 /** An in-memory Instantly: the campaign, the unibox, and replies posted into threads. */
-function fakeInstantly(mails: Mail[]) {
+function fakeInstantly(mails: Mail[], signature = SIG) {
   const posted: Array<Record<string, unknown>> = [];
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -18,7 +18,7 @@ function fakeInstantly(mails: Mail[]) {
     const p = url.pathname;
     if ((init?.headers as Record<string, string>)['Authorization'] !== 'Bearer k') return json(401, { message: 'bad key' });
     if (p === `/api/v2/campaigns/${C}`) {
-      return json(200, { id: C, sequences: [{ steps: [{ variants: [{ body: `<p>Hi {{greeting}}, offer.</p>${SIG}` }] }] }] });
+      return json(200, { id: C, sequences: [{ steps: [{ variants: [{ body: `<p>Hi {{greeting}}, offer.</p>${signature}` }] }] }] });
     }
     if (p === '/api/v2/emails' && (init?.method ?? 'GET') === 'GET') {
       const search = url.searchParams.get('search');
@@ -46,6 +46,68 @@ const ctx = (fetchImpl: typeof fetch, env: Record<string, string> = { INSTANTLY_
   ({ env, dryRun, fetch: fetchImpl, log: () => {}, root: ROOT });
 
 describe('mailer replies stage', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime('2026-11-11T18:00:00Z'); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const current = '<p>— {{sendingAccountFirstName}}, The Neighbor Card<br>Published by Sam Owner · 555-0100 · 1 Main St</p>' +
+    '<p><i>This is an advertising offer. Reply "no thanks" and we won\'t contact you again.</i></p>';
+
+  it('recognizes the current publisher footer without forwarding an unexpanded sender token', () => {
+    const signature = signatureFrom({ sequences: [{ steps: [{ variants: [{ body: '<p>Offer</p>' + current }] }] }] });
+    expect(signature).toContain('Published by Sam Owner · 555-0100 · 1 Main St');
+    expect(signature).toContain('no thanks');
+    expect(signature).not.toContain('{{');
+    expect(signature).not.toContain('Offer');
+  });
+
+  it('reports demand without posting if the campaign signature is missing', async () => {
+    const fake = fakeInstantly([mail('a', 'thread-a', 'send the card')], '');
+    const result = await runMailerReplies(ctx(fake.fetch));
+    expect(result.status).toBe('PARTIAL');
+    expect(result.detail).toContain('publisher signature unavailable');
+    expect(result.detail).toContain('Held for review: 0 possible orders, 1 information requests');
+    expect(fake.posted).toEqual([]);
+  });
+
+  it('at the exact cutoff reports only aggregates and leaves previously answered threads alone', async () => {
+    vi.setSystemTime('2026-12-09T22:00:00Z');
+    const fake = fakeInstantly([
+      mail('a', 'thread-a', 'Card please'), mail('b', 'thread-b', 'Yes, hold it for me'),
+      mail('c', 'thread-c', 'No thanks'), mail('d', 'thread-d', 'Yes', { is_auto_reply: 1 }),
+      mail('sent', 'thread-a', '', { ue_type: 3, timestamp_email: '2026-11-12T00:00:00Z' }),
+    ], current);
+    const result = await runMailerReplies(ctx(fake.fetch));
+    expect(result.status).toBe('PARTIAL');
+    expect(result.detail).toContain('1 answered before');
+    expect(result.detail).toContain('Held for review: 1 possible orders, 0 information requests');
+    expect(result.detail).toContain('1 opted out, 1 auto-replies');
+    expect(result.detail).toContain('booking cutoff passed');
+    expect(JSON.stringify(result)).not.toMatch(/thread-a|thread-b|Sam Owner|sender@example|Card please/);
+    expect(fake.posted).toEqual([]);
+  });
+
+  it('does not count a queued reply as an unanswered order', async () => {
+    vi.setSystemTime('2026-12-29T22:00:00Z');
+    const fake = fakeInstantly([
+      mail('a', 'thread-a', 'Hold it'),
+      mail('queued', 'thread-a', '', { ue_type: 4, timestamp_email: '2026-11-12T00:00:00Z' }),
+    ], current);
+    const result = await runMailerReplies(ctx(fake.fetch));
+    expect(result.status).toBe('FAILED');
+    expect(result.detail).toContain('Held for review: 0 possible orders');
+    expect(result.detail).toContain('1 thread checks incomplete');
+    expect(fake.posted).toHaveLength(0);
+  });
+
+  it('does not turn a malformed or failed inbox read into zero demand or leak raw responses', async () => {
+    for (const status of [200, 503]) {
+      const result = await runMailerReplies(ctx(async () => new Response('{"message":"private-example"}', { status })));
+      expect(result.status).toBe('FAILED');
+      expect(result.detail).toContain('No replies sent');
+      expect(JSON.stringify(result)).not.toContain('private-example');
+    }
+  });
+
   it('classifies a reply by its own words, not the quoted offer', () => {
     const quoted = 'Card please\n\nOn Wed, Nov 11, 2026 at 9:00 AM Sam wrote:\n> Reply "no thanks" and I won\'t contact you again.';
     expect(ownWords(quoted)).toBe('Card please');

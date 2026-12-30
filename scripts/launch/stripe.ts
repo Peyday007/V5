@@ -14,6 +14,7 @@
  *
  *   npx tsx scripts/launch/stripe.ts dry-run | run
  */
+import { neighborCardClosed } from '../../server/domain/neighborCardWindow.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StageContext, StageResult } from './types.ts';
@@ -87,6 +88,9 @@ export function contactFromAccount(account: Json): OwnerContact {
 
 export async function runStripe(ctx: StageContext): Promise<StageResult> {
   const stage = 'stripe';
+  if (!ctx.dryRun && neighborCardClosed()) {
+    return { stage, status: 'WAITING', detail: 'Camp Hill booking closed Dec 9, 2026. This edition is no longer for sale.', items: [] };
+  }
   const key = ctx.env.STRIPE_SECRET_KEY;
   if (ctx.dryRun) {
     return {
