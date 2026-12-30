@@ -1,0 +1,520 @@
+{
+  "classification": "CONTROLLED exact native approved remedy path with mocked effect call, no actual financial action or new outcome",
+  "source": "d36d82ebb42d8b7f65f47faa65dbc4196f472e5d",
+  "passed": 2,
+  "total": 33,
+  "checks": [
+    {
+      "name": "confirmed exact receipt",
+      "pass": true,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "pending authorization",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "unknown outcome",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "provider failed",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "no exact authorization receipt",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effectAttempts": 1
+      }
+    },
+    {
+      "name": "wrong refund key",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt currency",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt amount",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt reason",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong receipt opening",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong fulfillment",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "confirmed label without reference",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "missing exact ledger",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "wrong ledger currency",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "PENDING later exact receipt confirmed without new effect",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "before": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "after": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "UNKNOWN later exact receipt confirmed without new effect",
+      "pass": false,
+      "actual": {
+        "result": {
+          "ok": true,
+          "note": "the refund went through the existing refund path"
+        },
+        "before": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "after": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "unknown later failed not recovered",
+      "pass": false,
+      "actual": {
+        "recovered": [
+          {
+            "exceptionId": "dispute:t",
+            "remedy": "APPROVED_REFUND",
+            "at": "2026-12-30T01:00:00.000Z",
+            "by": "owner"
+          }
+        ],
+        "effects": 1
+      }
+    },
+    {
+      "name": "same receipt duplicate event counted once",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        },
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy unique scoped exact authorization",
+      "pass": true,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy missing original need",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy ambiguous matching retries",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy authorization is later than historical event",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy wrong currency scope",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "legacy matching confirmed but missing ledger",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "unreadable obligations fail closed",
+      "pass": false,
+      "actual": null
+    },
+    {
+      "name": "foreign fulfillment cannot recover",
+      "pass": false,
+      "actual": null
+    },
+    {
+      "name": "explicit wrong link never falls back to legacy",
+      "pass": false,
+      "actual": null
+    },
+    {
+      "name": "linked event wrong exception",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "other",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "linked event wrong approved actor",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "other"
+        }
+      ]
+    },
+    {
+      "name": "linked event missing original need",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "linked event wrong immutable decision",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "explicit null receipt link must not fall back",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    },
+    {
+      "name": "linked event authorization outside approval chronology",
+      "pass": false,
+      "actual": [
+        {
+          "exceptionId": "dispute:t",
+          "remedy": "APPROVED_REFUND",
+          "at": "2026-12-30T01:00:00.000Z",
+          "by": "owner"
+        }
+      ]
+    }
+  ]
+}

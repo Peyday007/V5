@@ -1,0 +1,1780 @@
+{
+  "classification": "CONTROLLED exact native authorizeRefund/readRefunds/agreementInProject/digest selected receipt identity; 17 prior controls retained; cash lock/repositories/settlement mocked, no provider call or financial effects; not native PG concurrency",
+  "source": "4a0f66e9cfcccf9020e07bc532a308128c8b429b",
+  "passed": 30,
+  "total": 30,
+  "checks": [
+    {
+      "name": "fresh unchanged bound approval validates inside lock after room read",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "PENDING",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": null,
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh stale approval never appends or settles",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "controlled stale revised decision"
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "unlock"
+        ],
+        "guardCalls": 1,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "refunds": []
+      }
+    },
+    {
+      "name": "fresh unreadable approval guard fails closed",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "The current approved remedy decision could not be read; no fresh refund was authorized."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "unlock"
+        ],
+        "guardCalls": 1,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "refunds": []
+      }
+    },
+    {
+      "name": "approval changes during refund-room read before append",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "controlled change during room read"
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "unlock"
+        ],
+        "guardCalls": 1,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "refunds": []
+      }
+    },
+    {
+      "name": "matching confirmed historical refund never re-authorizes",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "controlled retained receipt",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled CONFIRMED",
+              "confirmedAt": "2026-12-30T01:00:00.000Z"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "CONFIRMED",
+          "reference": "controlled retained receipt",
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled CONFIRMED",
+          "confirmedAt": "2026-12-30T01:00:00.000Z",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "A refund of this amount for this reason is already confirmed. A second refund needs its own reason, so it cannot be mistaken for a retry of the first."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "CONFIRMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "matching unknown historical refund never re-authorizes",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "UNKNOWN",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled UNKNOWN"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "UNKNOWN",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled UNKNOWN",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Sent, and the provider did not say what happened. It is recorded as unknown and will not be sent again."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock",
+          "mock settlement"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "UNKNOWN"
+          }
+        ],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "UNKNOWN"
+          }
+        ]
+      }
+    },
+    {
+      "name": "matching pending historical refund joins same reservation",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "PENDING",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": null,
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock",
+          "mock settlement"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "prior failed refund requires fresh current approval before retry",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "stale"
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "unlock"
+        ],
+        "guardCalls": 1,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "FAILED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "prior failed refund with valid approval creates next occurrence",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "FAILED",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled FAILED"
+            },
+            {
+              "refundKey": "5e808a11d79ca1e9",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "5e808a11d79ca1e9",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "PENDING",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": null,
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "5e808a11d79ca1e9"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "5e808a11d79ca1e9",
+            "state": "PENDING"
+          }
+        ],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "FAILED"
+          },
+          {
+            "key": "5e808a11d79ca1e9",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "same-project wrong opening refuses fresh authorization",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "The approved remedy no longer matches this agreement, fulfillment or currency."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "refunds": []
+      }
+    },
+    {
+      "name": "same-project wrong opening refuses matching pending replay",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "The approved remedy no longer matches this agreement, fulfillment or currency."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong currency refuses fresh authorization",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "The approved remedy no longer matches this agreement, fulfillment or currency."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p EUR",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "refunds": []
+      }
+    },
+    {
+      "name": "wrong currency refuses matching pending replay",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "The approved remedy no longer matches this agreement, fulfillment or currency."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p EUR",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ordinary direct refund without remedy guard remains existing path",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "PENDING",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": null,
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "room",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 0,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "insufficient ordinary refund room still refuses",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "50 cents are refundable: 1000 admitted paid, 0 already recorded for refund and 0 in refunds not yet resolved. A refund larger than what was paid is a payment, not a refund."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "refunds": []
+      }
+    },
+    {
+      "name": "released-agreement owed-back bound retained",
+      "pass": true,
+      "result": {
+        "ok": false,
+        "reason": "Only 50 cents of fresh refund room is established on this released agreement. Reconcile unresolved receipts or existing refund claims before another authorization."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "released bound",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "refunds": []
+      }
+    },
+    {
+      "name": "concurrent duplicate bound refund creates only one authorization with one guard",
+      "pass": true,
+      "results": [
+        {
+          "ok": true,
+          "value": {
+            "refunds": [
+              {
+                "refundKey": "729e8e526b9203d8",
+                "amountCents": 100,
+                "reason": "Approved remedy for dispute:controlled: controlled approval",
+                "state": "PENDING",
+                "reference": null,
+                "authorizedAt": "2026-12-30T01:00:00.000Z",
+                "outcomeDetail": null
+              }
+            ]
+          },
+          "refundReceipt": {
+            "refundKey": "729e8e526b9203d8",
+            "amountCents": 100,
+            "reason": "Approved remedy for dispute:controlled: controlled approval",
+            "state": "PENDING",
+            "reference": null,
+            "authorizedAt": "2026-12-30T01:00:00.000Z",
+            "outcomeDetail": null,
+            "projectId": "p",
+            "opportunityId": "o",
+            "agreementId": "a",
+            "fulfillmentId": "f",
+            "currency": "USD"
+          },
+          "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+        },
+        {
+          "ok": true,
+          "value": {
+            "refunds": [
+              {
+                "refundKey": "729e8e526b9203d8",
+                "amountCents": 100,
+                "reason": "Approved remedy for dispute:controlled: controlled approval",
+                "state": "PENDING",
+                "reference": null,
+                "authorizedAt": "2026-12-30T01:00:00.000Z",
+                "outcomeDetail": null
+              }
+            ]
+          },
+          "refundReceipt": {
+            "refundKey": "729e8e526b9203d8",
+            "amountCents": 100,
+            "reason": "Approved remedy for dispute:controlled: controlled approval",
+            "state": "PENDING",
+            "reference": null,
+            "authorizedAt": "2026-12-30T01:00:00.000Z",
+            "outcomeDetail": null,
+            "projectId": "p",
+            "opportunityId": "o",
+            "agreementId": "a",
+            "fulfillmentId": "f",
+            "currency": "USD"
+          },
+          "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+        }
+      ],
+      "data": {
+        "trace": [
+          "read agreement",
+          "read agreement",
+          "read fulfillment",
+          "read fulfillment",
+          "read mode",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "lock p USD",
+          "read agreement",
+          "cash event",
+          "mock settlement",
+          "read mode",
+          "read fulfillment",
+          "unlock",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          },
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "confirmed replay returns only scoped original receipt and confirmation time",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "controlled retained receipt",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled CONFIRMED",
+              "confirmedAt": "2026-12-30T01:00:00.000Z"
+            },
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "CONFIRMED",
+          "reference": "controlled retained receipt",
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled CONFIRMED",
+          "confirmedAt": "2026-12-30T01:00:00.000Z",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "A refund of this amount for this reason is already confirmed. A second refund needs its own reason, so it cannot be mistaken for a retry of the first."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PENDING replay returns scoped unresolved original receipt, not unrelated confirmed",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            },
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "PENDING",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": null,
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock",
+          "mock settlement"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          },
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UNKNOWN replay returns scoped unresolved original receipt, not unrelated confirmed",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "UNKNOWN",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled UNKNOWN"
+            },
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "UNKNOWN",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled UNKNOWN",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Sent, and the provider did not say what happened. It is recorded as unknown and will not be sent again."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock",
+          "mock settlement"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "UNKNOWN"
+          }
+        ],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "UNKNOWN"
+          },
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh pending authorization returns exact scoped pending receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "PENDING",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": null,
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Authorized. Brain cannot send refunds here, so a person pays it out and confirms it with the reference."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh controlled UNKNOWN result returns exact scoped receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "UNKNOWN",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled UNKNOWN"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "UNKNOWN",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled UNKNOWN",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Sent, and the provider did not say what happened. It is recorded as unknown and will not be sent again."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "UNKNOWN"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh controlled FAILED result returns exact scoped receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "FAILED",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled FAILED"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "FAILED",
+          "reference": null,
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled FAILED",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "The provider refused the refund. Nothing left the account."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "FAILED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh controlled CONFIRMED result returns exact scoped receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "controlled settled receipt",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled CONFIRMED",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "729e8e526b9203d8",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "CONFIRMED",
+          "reference": "controlled settled receipt",
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled CONFIRMED",
+          "confirmedAt": "2026-12-30T02:00:00.000Z",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Refunded. The provider confirmed it and the ledger records it."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "CONFIRMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "valid retry after failed selects new receipt not old failure",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "FAILED",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled FAILED"
+            },
+            {
+              "refundKey": "5e808a11d79ca1e9",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "controlled settled receipt",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled CONFIRMED",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            }
+          ]
+        },
+        "refundReceipt": {
+          "refundKey": "5e808a11d79ca1e9",
+          "amountCents": 100,
+          "reason": "Approved remedy for dispute:controlled: controlled approval",
+          "state": "CONFIRMED",
+          "reference": "controlled settled receipt",
+          "authorizedAt": "2026-12-30T01:00:00.000Z",
+          "outcomeDetail": "controlled CONFIRMED",
+          "confirmedAt": "2026-12-30T02:00:00.000Z",
+          "projectId": "p",
+          "opportunityId": "o",
+          "agreementId": "a",
+          "fulfillmentId": "f",
+          "currency": "USD"
+        },
+        "message": "Refunded. The provider confirmed it and the ledger records it."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "5e808a11d79ca1e9"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "5e808a11d79ca1e9",
+            "state": "PENDING"
+          }
+        ],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "FAILED"
+          },
+          {
+            "key": "5e808a11d79ca1e9",
+            "state": "CONFIRMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh missing selected projection never substitutes unrelated receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            }
+          ]
+        },
+        "message": "The exact refund receipt could not be read; the outcome is unverified."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh duplicate selected projection never substitutes unrelated receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "message": "The exact refund receipt could not be read; the outcome is unverified."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh wrong-amount selected projection never substitutes unrelated receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 999,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "message": "The exact refund receipt could not be read; the outcome is unverified."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fresh wrong-reason selected projection never substitutes unrelated receipt",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            },
+            {
+              "refundKey": "729e8e526b9203d8",
+              "amountCents": 100,
+              "reason": "foreign reason",
+              "state": "PENDING",
+              "reference": null,
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": null
+            }
+          ]
+        },
+        "message": "The exact refund receipt could not be read; the outcome is unverified."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "room",
+          "guard",
+          "authorize insert",
+          "unlock",
+          "cash event",
+          "mock settlement"
+        ],
+        "guardCalls": 1,
+        "authorizations": [
+          "729e8e526b9203d8"
+        ],
+        "cashEvents": 1,
+        "settlements": [
+          {
+            "refundKey": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ],
+        "refunds": [
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "729e8e526b9203d8",
+            "state": "PENDING"
+          }
+        ]
+      }
+    },
+    {
+      "name": "confirmed replay selected receipt missing does not substitute unrelated",
+      "pass": true,
+      "result": {
+        "ok": true,
+        "value": {
+          "refunds": [
+            {
+              "refundKey": "unrelated",
+              "amountCents": 100,
+              "reason": "Approved remedy for dispute:controlled: controlled approval",
+              "state": "CONFIRMED",
+              "reference": "unrelated-ref",
+              "authorizedAt": "2026-12-30T01:00:00.000Z",
+              "outcomeDetail": "controlled unrelated",
+              "confirmedAt": "2026-12-30T02:00:00.000Z"
+            }
+          ]
+        },
+        "message": "A refund of this amount for this reason is already confirmed. A second refund needs its own reason, so it cannot be mistaken for a retry of the first."
+      },
+      "data": {
+        "trace": [
+          "read agreement",
+          "read fulfillment",
+          "read mode",
+          "lock p USD",
+          "read agreement",
+          "read mode",
+          "read fulfillment",
+          "unlock"
+        ],
+        "guardCalls": 0,
+        "authorizations": [],
+        "cashEvents": 0,
+        "settlements": [],
+        "priorKey": "729e8e526b9203d8",
+        "refunds": [
+          {
+            "key": "729e8e526b9203d8",
+            "state": "CONFIRMED"
+          },
+          {
+            "key": "unrelated",
+            "state": "CONFIRMED"
+          }
+        ]
+      }
+    }
+  ]
+}

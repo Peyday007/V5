@@ -27,7 +27,7 @@
  * a source and at least one recorded failure.
  */
 import type { CashMoneyEntry } from '../../../domain/types.ts';
-import { authorizeRefund } from '../journey/fulfillment.ts';
+import { authorizeRefund, readObligations, refundLedgerKey, type ObligationReading, type RefundReading } from '../journey/fulfillment.ts';
 import {
   AUTHORITY_DECISION_KIND,
   BRAIN_PRINCIPAL,
@@ -43,8 +43,8 @@ import { createHash } from 'node:crypto';
 import { serializeCash } from '../../../repos/cashLock.ts';
 import type { CashNeed } from '../../../domain/types.ts';
 import { cashEventsOfKind, cashEventsOfKindInProject, getCashMode, recordCashEvent } from '../../../repos/cashMode.ts';
-import { listMoneyEntries } from '../../../repos/cashLedger.ts';
-import { getOpportunity } from '../../../repos/cashPortfolio.ts';
+import { listMoneyEntries, moneyEntryByKey } from '../../../repos/cashLedger.ts';
+import { getNeed, getOpportunity } from '../../../repos/cashPortfolio.ts';
 import { observationsFor } from '../../../repos/cashJourney.ts';
 import type { CashObservation } from '../../../domain/cashJourney.ts';
 import { getMembership } from '../../../repos/identity.ts';
@@ -572,6 +572,36 @@ export function selectRemedy(input: {
   return { exception, consequence, options, chosen, needs: chosen ? null : blocked?.needsApproval ?? 'no feasible remedy is stated; name the missing fact', safeWork };
 }
 
+interface RemedyRefundLink {
+  refundKey: string;
+  fulfillmentId: string;
+  currency: string;
+  amountCents: number;
+  reason: string;
+  authorizedAt: string;
+  state: RefundReading['state'];
+}
+
+/** Recovery means exact confirmed obligation receipt AND the existing scoped refund ledger entry. */
+async function confirmedRefundAt(projectId: string, obligation: ObligationReading, refund: RefundReading): Promise<string | null> {
+  const { agreement, fulfillment, opportunityId } = obligation;
+  if (!fulfillment || refund.state !== 'CONFIRMED' || !refund.reference?.trim() || !refund.confirmedAt ||
+      !Number.isFinite(Date.parse(refund.confirmedAt)) || !Number.isFinite(Date.parse(refund.authorizedAt)) ||
+      Date.parse(refund.confirmedAt) < Date.parse(refund.authorizedAt)) return null;
+  const key = refundLedgerKey(fulfillment.id, refund.refundKey);
+  const money = await moneyEntryByKey(projectId, key).catch(() => null);
+  return money && money.projectId === projectId && money.opportunityId === opportunityId && money.idempotencyKey === key &&
+    money.kind === 'REFUND' && money.currency === agreement.currency && money.amountCents === refund.amountCents &&
+    money.verifiedReference === refund.reference && money.note === refund.reason ? refund.confirmedAt : null;
+}
+
+function scopedRefundObligation(obligation: ObligationReading, projectId: string, opportunityId: string, agreementId: string, currency: string): boolean {
+  const { agreement, fulfillment } = obligation;
+  return !!agreement && obligation.opportunityId === opportunityId && agreement.id === agreementId && agreement.projectId === projectId &&
+    agreement.opportunityId === opportunityId && agreement.currency === currency && !!fulfillment && fulfillment.projectId === projectId &&
+    fulfillment.opportunityId === opportunityId && fulfillment.agreementId === agreementId;
+}
+
 /**
  * Carries out an approved refund through the existing refund path, which
  * bounds it under the cash lock. Refuses without a named approver and outside
@@ -584,7 +614,7 @@ export async function carryOutApprovedRefund(input: {
   reason: string;
   approval: { approvedBy: string; ceilingCents?: number } | null;
   remedyGuard?: Parameters<typeof authorizeRefund>[0]['remedyGuard'];
-}): Promise<{ ok: true; detail: string } | { ok: false; reason: string }> {
+}): Promise<{ ok: true; detail: string; refund: RemedyRefundLink } | { ok: false; reason: string; refund?: RemedyRefundLink }> {
   if (!input.approval?.approvedBy.trim()) return { ok: false, reason: 'A refund needs a named person’s approval; none was given.' };
   if (input.approval.ceilingCents !== undefined && input.amountCents > input.approval.ceilingCents) {
     return { ok: false, reason: `The approval covers ${input.approval.ceilingCents} cents; this refund is ${input.amountCents}.` };
@@ -597,9 +627,24 @@ export async function carryOutApprovedRefund(input: {
     actorRef: input.approval.approvedBy,
     ...(input.remedyGuard ? { remedyGuard: input.remedyGuard } : {}),
   });
-  const result = outcome as { ok?: boolean; error?: string; message?: string; reason?: string };
-  if (result.ok === false) return { ok: false, reason: String(result.error ?? result.message ?? result.reason ?? 'The refund was refused.') };
-  return { ok: true, detail: 'the refund went through the existing refund path' };
+  if (outcome.ok === false) return { ok: false, reason: outcome.reason };
+  const receipt = outcome.refundReceipt;
+  const obligation = outcome.value;
+  const opportunityId = input.remedyGuard?.opportunityId ?? receipt?.opportunityId;
+  const currency = input.remedyGuard?.currency ?? receipt?.currency;
+  if (!receipt || !obligation || !opportunityId || !currency || !receipt.refundKey || receipt.projectId !== input.projectId ||
+      receipt.opportunityId !== opportunityId || receipt.agreementId !== input.agreementId || receipt.currency !== currency ||
+      receipt.amountCents !== input.amountCents || receipt.reason !== input.reason.trim() ||
+      !scopedRefundObligation(obligation, input.projectId, opportunityId, input.agreementId, currency) ||
+      obligation.fulfillment?.id !== receipt.fulfillmentId) return { ok: false, reason: 'The exact scoped refund receipt is missing or unverified; do not repeat the effect.' };
+  const matches = obligation.refunds.filter((r) => r.refundKey === receipt.refundKey);
+  const current = matches.length === 1 ? matches[0] : undefined;
+  if (!current || current.amountCents !== receipt.amountCents || current.reason !== receipt.reason || current.state !== receipt.state ||
+      current.reference !== receipt.reference || current.confirmedAt !== receipt.confirmedAt || current.authorizedAt !== receipt.authorizedAt) return { ok: false, reason: 'The exact refund receipt and obligation disagree; reconcile without repeating the effect.' };
+  const refund: RemedyRefundLink = { refundKey: receipt.refundKey, fulfillmentId: receipt.fulfillmentId, currency,
+    amountCents: receipt.amountCents, reason: receipt.reason, authorizedAt: receipt.authorizedAt, state: receipt.state };
+  if (await confirmedRefundAt(input.projectId, obligation, current)) return { ok: true, detail: 'the exact refund is confirmed in the obligation and ledger', refund };
+  return { ok: false, reason: `Refund ${receipt.state.toLowerCase()}: ${outcome.message} Recovery is not confirmed; reconcile through the existing refund path, do not repeat this approval.`, refund };
 }
 
 export interface RehearsalStep {
@@ -1046,6 +1091,8 @@ async function mayApproveRefund(projectId: string, userId: string): Promise<bool
 
 export const REMEDY_CARRIED_OUT = 'remedy.carried_out';
 export const REMEDY_REFUSED = 'remedy.refused';
+/** Linked refund outcome awaiting or lacking confirmed recovery; never another approval or effect. */
+export const REMEDY_REFUND_OUTCOME = 'remedy.refund_outcome';
 
 /**
  * The authority a remedy was carried out or refused under (INT-38-AUTHORITY,
@@ -1267,11 +1314,11 @@ async function freshRemedyApprovalHold(need: CashNeed, key: ParsedRemedyApproval
 export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: boolean; note: string }> {
   const key = parseRemedyApprovalKey(need.requestKey);
   if (!key) return { ok: false, note: 'This need does not approve a remedy.' };
-  const record = async (ok: boolean, note: string, approvedBy: string | null, authority: RemedyAuthorityRecord): Promise<{ ok: boolean; note: string }> => {
+  const record = async (ok: boolean, note: string, approvedBy: string | null, authority: RemedyAuthorityRecord, refund?: RemedyRefundLink): Promise<{ ok: boolean; note: string }> => {
     await recordCashEvent({
       projectId: need.projectId,
       opportunityId: need.opportunityId,
-      kind: ok ? REMEDY_CARRIED_OUT : REMEDY_REFUSED,
+      kind: ok ? REMEDY_CARRIED_OUT : refund ? REMEDY_REFUND_OUTCOME : REMEDY_REFUSED,
       actorRef: approvedBy ?? 'BRAIN',
       summary: `${key.remedy.toLowerCase().replace(/_/g, ' ')}: ${note}`.slice(0, 300),
       detail: {
@@ -1281,6 +1328,7 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
         agreementId: key.agreementId,
         amountCents: need.expectedCostCents,
         ...(key.binding ? { decisionBinding: key.binding } : {}),
+        ...(refund ? { refund } : {}),
         approvedBy,
         ok,
         note,
@@ -1346,7 +1394,14 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
       },
     },
   });
-  if (done.ok) return record(true, done.detail, approvedBy, authority);
+  if (done.ok) {
+    const approvedAt = Date.parse(need.resolvedAt ?? '');
+    const authorizedAt = Date.parse(done.refund.authorizedAt);
+    if (!Number.isFinite(approvedAt) || !Number.isFinite(authorizedAt) || authorizedAt < approvedAt) {
+      return record(false, 'The confirmed refund predates or cannot be linked to this exact approval; preserve its original receipt, do not claim new recovery.', approvedBy, authority, done.refund);
+    }
+    return record(true, done.detail, approvedBy, authority, done.refund);
+  }
   if (freshHold) return record(false, done.reason, approvedBy, {
     ...notReached('NOT_APPROVED', approvedBy, freshHold),
     obligations: await obligationsLeft(need.projectId, { remedy: key.remedy, agreementId: key.agreementId, exceptionId: key.exceptionId, amountCents: amount }),
@@ -1354,15 +1409,72 @@ export async function carryOutApprovedRemedy(need: CashNeed): Promise<{ ok: bool
   return record(false, done.reason, approvedBy, {
     ...authority,
     obligations: await obligationsLeft(need.projectId, { remedy: key.remedy, agreementId: key.agreementId, exceptionId: key.exceptionId, amountCents: amount }),
-  });
+  }, done.refund);
 }
 
 /** Recovery decisions actually carried out on this case, for the trace. */
 export async function recoveredRemedies(opportunityId: string, projectId?: string): Promise<{ exceptionId: string; remedy: Remedy; at: string; by: string }[]> {
-  return (await cashEventsOfKind(opportunityId, REMEDY_CARRIED_OUT)).filter((event) => projectId === undefined || (event.projectId === projectId && event.opportunityId === opportunityId)).map((event) => {
-    const d = (event.detail ?? {}) as { exceptionId?: unknown; remedy?: unknown; approvedBy?: unknown };
-    return { exceptionId: String(d.exceptionId ?? ''), remedy: String(d.remedy ?? '') as Remedy, at: event.createdAt, by: String(d.approvedBy ?? event.actorRef) };
-  }).filter((r) => r.exceptionId !== '' && REMEDIES.includes(r.remedy));
+  const opportunity = await getOpportunity(opportunityId).catch(() => null);
+  if (!opportunity || (projectId !== undefined && opportunity.projectId !== projectId)) return [];
+  const scope = opportunity.projectId;
+  const events = (await Promise.all([REMEDY_CARRIED_OUT, REMEDY_REFUND_OUTCOME].map(kind => cashEventsOfKind(opportunityId, kind))))
+    .flat().filter(event => event.projectId === scope && event.opportunityId === opportunityId);
+  if (!events.length) return [];
+  const obligations = await readObligations(opportunityId).catch(() => []);
+  const recovered: { exceptionId: string; remedy: Remedy; at: string; by: string }[] = [];
+  const counted = new Set<string>();
+  for (const event of events) {
+    const d = (event.detail ?? {}) as { exceptionId?: unknown; remedy?: unknown; approvedBy?: unknown; agreementId?: unknown;
+      needId?: unknown; amountCents?: unknown; refund?: Partial<RemedyRefundLink>; decisionBinding?: RemedyApprovalBinding; ok?: unknown };
+    const exceptionId = typeof d.exceptionId === 'string' ? d.exceptionId : '';
+    const remedy = d.remedy as Remedy;
+    if (!exceptionId || !REMEDIES.includes(remedy)) continue;
+    if (remedy !== 'APPROVED_REFUND') {
+      if (event.kind === REMEDY_CARRIED_OUT) recovered.push({ exceptionId, remedy, at: event.createdAt, by: String(d.approvedBy ?? event.actorRef) });
+      continue;
+    }
+    if (typeof d.agreementId !== 'string' || typeof d.needId !== 'string' || typeof d.approvedBy !== 'string' || !d.approvedBy ||
+        typeof d.amountCents !== 'number' || !Number.isSafeInteger(d.amountCents) || d.amountCents <= 0) continue;
+    const matching = obligations.filter(o => scopedRefundObligation(o, scope, opportunityId, d.agreementId as string, opportunity.currency));
+    if (matching.length !== 1) continue;
+    const obligation = matching[0]!;
+    if (d.decisionBinding && (d.decisionBinding.currency !== obligation.agreement.currency || d.decisionBinding.amountCents !== d.amountCents)) continue;
+    const need = await getNeed(d.needId).catch(() => null);
+    const parsed = parseRemedyApprovalKey(need?.requestKey);
+    if (!need || need.projectId !== scope || need.opportunityId !== opportunityId || need.state !== 'RESOLVED' ||
+        need.resolvedByUserId !== d.approvedBy || need.expectedCostCents !== d.amountCents || !need.resolvedAt ||
+        !parsed || parsed.remedy !== remedy || parsed.exceptionId !== exceptionId || parsed.agreementId !== d.agreementId ||
+        (parsed.binding && (parsed.binding.currency !== obligation.agreement.currency || parsed.binding.amountCents !== d.amountCents))) continue;
+    if (d.decisionBinding && (!parsed.binding || d.decisionBinding.revision !== parsed.binding.revision ||
+        d.decisionBinding.fingerprint !== parsed.binding.fingerprint)) continue;
+    const from = Date.parse(need.resolvedAt), to = Date.parse(event.createdAt);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from > to) continue;
+    const reason = `Approved remedy for ${exceptionId}: ${need.resolution ?? 'approved'}`;
+    const inOriginalWindow = (r: RefundReading) => r.reason === reason && r.amountCents === d.amountCents &&
+      Date.parse(r.authorizedAt) >= from && Date.parse(r.authorizedAt) <= to;
+    let candidates: RefundReading[];
+    if (Object.hasOwn(d, 'refund')) {
+      const link = d.refund;
+      if (!link || link.fulfillmentId !== obligation.fulfillment?.id || link.currency !== obligation.agreement.currency ||
+          link.amountCents !== d.amountCents || typeof link.refundKey !== 'string' || !link.refundKey || link.reason !== reason ||
+          (!!parsed.binding && !d.decisionBinding)) continue;
+      candidates = obligation.refunds.filter(r => inOriginalWindow(r) && r.refundKey === link.refundKey && r.authorizedAt === link.authorizedAt);
+    } else {
+      // Legacy carried-out rows contain no reservation key. Only the exact original need and a unique
+      // contemporaneous authorization can recover that history; never attach a later retry by resemblance.
+      if (event.kind !== REMEDY_CARRIED_OUT || d.ok !== true) continue;
+      candidates = obligation.refunds.filter(inOriginalWindow);
+    }
+    if (candidates.length !== 1) continue;
+    const refund = candidates[0]!;
+    const identity = refundLedgerKey(obligation.fulfillment!.id, refund.refundKey);
+    if (counted.has(identity)) continue;
+    const at = await confirmedRefundAt(scope, obligation, refund);
+    if (!at) continue;
+    counted.add(identity);
+    recovered.push({ exceptionId, remedy, at, by: d.approvedBy });
+  }
+  return recovered;
 }
 
 /** Where a case came from, as the opportunity records it. Null: it names no source. */

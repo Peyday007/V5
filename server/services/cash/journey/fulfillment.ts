@@ -262,7 +262,18 @@ export interface RefundReading {
   /** The provider's or bank's reference, on a confirmed refund. */
   reference: string | null;
   authorizedAt: string;
+  /** Recorded confirmation time, not the earlier authorization time. */
+  confirmedAt?: string;
   outcomeDetail: string | null;
+}
+
+/** The exact reservation returned by this authorizeRefund invocation, not another refund on the obligation. */
+export interface ScopedRefundReceipt extends RefundReading {
+  projectId: string;
+  opportunityId: string;
+  agreementId: string;
+  fulfillmentId: string;
+  currency: string;
 }
 
 export interface ObligationReading {
@@ -427,6 +438,7 @@ function readRefunds(events: CashFulfillmentEvent[]): RefundReading[] {
     if (event.kind === 'REFUND_CONFIRMED') {
       refund.state = 'CONFIRMED';
       refund.reference = event.evidenceRef;
+      refund.confirmedAt = event.createdAt;
       refund.outcomeDetail = event.detail;
     } else if (event.kind === 'REFUND_FAILED') {
       refund.state = 'FAILED';
@@ -923,7 +935,7 @@ export async function authorizeRefund(input: {
     currency?: string;
     beforeFreshAuthorize: () => Promise<string | null>;
   };
-}): Promise<Outcome<ObligationReading>> {
+}): Promise<Outcome<ObligationReading> & { refundReceipt?: ScopedRefundReceipt }> {
   const agreement = await agreementInProject(input.projectId, input.agreementId);
   if (!agreement) return refuse('No agreement with that id.');
   const fulfillment = await fulfillmentForAgreement(agreement.id);
@@ -1019,6 +1031,11 @@ export async function authorizeRefund(input: {
   );
   if ('refused' in decided) return refuse(decided.refused);
   const { refundKey } = decided;
+  const receiptFor = (reading: ObligationReading): ScopedRefundReceipt | undefined => {
+    const matches = reading.refunds.filter((one) => one.refundKey === refundKey && one.amountCents === amount && one.reason === reason);
+    return matches.length === 1 ? { ...matches[0]!, projectId: input.projectId, opportunityId: agreement.opportunityId,
+      agreementId: agreement.id, fulfillmentId: fulfillment.id, currency: mode.currency } : undefined;
+  };
   if (decided.created) {
     await recordCashEvent({
       projectId: input.projectId,
@@ -1031,9 +1048,11 @@ export async function authorizeRefund(input: {
   } else {
     const prior = readRefunds(await fulfillmentEvents(fulfillment.id)).find((one) => one.refundKey === refundKey);
     if (prior?.state === 'CONFIRMED') {
+      const after = await readObligation(agreement);
       return {
         ok: true,
-        value: await readObligation(agreement),
+        value: after,
+        refundReceipt: receiptFor(after),
         message:
           'A refund of this amount for this reason is already confirmed. A second refund needs its own ' +
           'reason, so it cannot be mistaken for a retry of the first.',
@@ -1042,12 +1061,14 @@ export async function authorizeRefund(input: {
   }
   await settleRefund({ fulfillment, agreement, refundKey });
   const after = await readObligation(agreement);
-  const refund = after.refunds.find((one) => one.refundKey === refundKey)!;
+  const refund = receiptFor(after);
   return {
     ok: true,
     value: after,
+    refundReceipt: refund,
     message:
-      refund.state === 'CONFIRMED'
+      !refund ? 'The exact refund receipt could not be read; the outcome is unverified.'
+      : refund.state === 'CONFIRMED'
         ? 'Refunded. The provider confirmed it and the ledger records it.'
         : refund.state === 'UNKNOWN'
           ? 'Sent, and the provider did not say what happened. It is recorded as unknown and will not be sent again.'
