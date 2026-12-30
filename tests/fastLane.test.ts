@@ -11,7 +11,7 @@
  * ceiling each of them individually respected, and an unknown outcome keeps its
  * hold rather than assuming the cheap answer.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { getDb } from '../server/db/database.ts';
@@ -226,6 +226,62 @@ describe('a ceiling is a guarantee, not a check', () => {
     expect(budget.remainingMicros).toBe(0);
   });
 
+  it('commits one hold for simultaneous attempts using the same operation key', async () => {
+    const priced = await model();
+    const auth = await authorization({ allowedModelIds: [priced.id], ceilingMicros: 15 });
+    const input = {
+      authorization: auth, model: priced, ownerUserId: ownerId,
+      maxInputTokens: 10_000, maxOutputTokens: 1_000, idempotencyKey: 'same-operation', at: AT,
+    };
+    const results = await Promise.all([reserve(input), reserve(input)]);
+    expect(results).toEqual([
+      expect.objectContaining({ ok: true }),
+      expect.objectContaining({ ok: true }),
+    ]);
+    expect(results.filter((result) => result.ok && result.replayed)).toHaveLength(1);
+    expect(await remainingFor(auth, AT)).toMatchObject({ heldMicros: 15, remainingMicros: 0 });
+  });
+
+  it('rolls back reservation, settlement and release when the ledger write fails', async () => {
+    const priced = await model();
+    const auth = await authorization({ allowedModelIds: [priced.id], ceilingMicros: 15 });
+    const input = {
+      authorization: auth, model: priced, ownerUserId: ownerId,
+      maxInputTokens: 10_000, maxOutputTokens: 1_000, idempotencyKey: 'interrupted', at: AT,
+    };
+    const db = getDb();
+    const run = db.run.bind(db);
+    const interrupted = vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+      if (sql.startsWith('UPDATE spend_ledger')) throw new Error('interrupted ledger write');
+      return run(sql, params);
+    });
+    try {
+      await expect(reserve(input)).rejects.toThrow('interrupted ledger write');
+      expect(await reservationByKey(input.idempotencyKey)).toBeNull();
+      expect(await remainingFor(auth, AT)).toMatchObject({ heldMicros: 0, remainingMicros: 15 });
+    } finally {
+      interrupted.mockRestore();
+    }
+
+    const reserved = await reserve(input);
+    if (!reserved.ok) throw new Error(reserved.reason);
+    const reservationId = reserved.reservation.id;
+    const interruptedResolution = vi.spyOn(db, 'run').mockImplementation(async (sql, params) => {
+      if (sql.startsWith('UPDATE spend_ledger')) throw new Error('interrupted ledger write');
+      return run(sql, params);
+    });
+    try {
+      await expect(settle({ reservationId, inputTokens: 1, outputTokens: 1, at: AT })).rejects.toThrow('interrupted ledger write');
+      await expect(release({ reservationId, reason: 'fixture', at: AT })).rejects.toThrow('interrupted ledger write');
+      expect(await reservationByKey(input.idempotencyKey)).toMatchObject({ state: 'HELD' });
+      expect(await remainingFor(auth, AT)).toMatchObject({ heldMicros: 15, settledMicros: 0 });
+    } finally {
+      interruptedResolution.mockRestore();
+    }
+    expect(await release({ reservationId, reason: 'fixture', at: AT })).toBe(true);
+    expect(await remainingFor(auth, AT)).toMatchObject({ heldMicros: 0, remainingMicros: 15 });
+  });
+
   it('makes over-commitment impossible in the database, not merely unlikely', async () => {
     const priced = await model();
     const auth = await authorization({ allowedModelIds: [priced.id], ceilingMicros: 10 });
@@ -378,6 +434,22 @@ describe('an unknown outcome keeps its hold', () => {
       at: AT,
     });
     expect((await remainingFor(auth, AT)).heldMicros).toBe(0);
+  });
+
+  it('never dispatches a second provider request for the same reservation', async () => {
+    const priced = await model();
+    const auth = await authorization({ allowedModelIds: [priced.id] });
+    const adapter = scriptedAdapter([{ kind: 'ERROR', failure: 'TIMEOUT', detail: 'elapsed', retryable: true }]);
+    const stream = vi.spyOn(adapter, 'stream');
+    const input = {
+      adapter, provider: 'anthropic', ownerUserId: ownerId, conversationId, messageId: 'same-turn',
+      projectId, projectName: 'Deal Dispatch', text: 'what did we decide about the fee', turnCount: 2, at: AT,
+    };
+    const results = await Promise.all([answerFast(input), answerFast(input)]);
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(results.map((result) => result.failure)).toEqual(expect.arrayContaining(['TIMEOUT', 'ALREADY_RESERVED']));
+    expect(results[0]?.reservationId).toBe(results[1]?.reservationId);
+    expect((await remainingFor(auth, AT)).heldMicros).toBeGreaterThan(0);
   });
 
   it('keeps the hold when a turn times out end to end', async () => {

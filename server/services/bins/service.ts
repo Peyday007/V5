@@ -65,7 +65,7 @@ import {
   type ReopenOutcome,
   dispatchExhaustedFor,
 } from '../../repos/bins.ts';
-import { getOrchestration } from '../../repos/research.ts';
+import { getOrchestrationBinState } from '../../repos/research.ts';
 import { recordWorkerArrival } from '../../repos/fleet.ts';
 import { auditAdmission, lineageForWorker } from '../research/auditAdmission.ts';
 import { distinctSessionPossibleAt } from '../research/sessionWindow.ts';
@@ -1903,7 +1903,7 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
      * attempt; if the packet is ever restored, the launch builds it a new bin.
      */
     if (bin.completionContract === 'RESEARCH_PACKET_V1' && bin.orchestrationId) {
-      const packet = await getOrchestration(bin.orchestrationId);
+      const packet = await getOrchestrationBinState(bin.orchestrationId);
       if (packet?.status === 'CANCELLED') {
         const reason =
           `Its packet ${packet.id} was cancelled, so nobody is waiting on this bin and there is ` +
@@ -1996,7 +1996,7 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
      * event; the goal's own continuation then asks for research that can run.
      */
     if (bin.state === 'READY' && bin.completionContract === 'RESEARCH_PACKET_V1' && bin.orchestrationId && !(await binWorkReady(bin))) {
-      const packet = await getOrchestration(bin.orchestrationId);
+      const packet = await getOrchestrationBinState(bin.orchestrationId);
       if (packet && (packet.status === 'FAILED' || packet.status === 'CANCELLED')) {
         const reason =
           `Its packet ${packet.id} is ${packet.status} and holds no work a worker can claim, so there is nothing in this ` +
@@ -2057,7 +2057,7 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
      * escalates it exactly as before.
      */
     if (full.completionContract === 'RESEARCH_PACKET_V1' && full.orchestrationId) {
-      const packet = await getOrchestration(full.orchestrationId);
+      const packet = await getOrchestrationBinState(full.orchestrationId);
       const ended =
         !packet || ['COMPLETE', 'COMPLETE_WITH_GAPS', 'FAILED', 'CANCELLED'].includes(packet.status);
       const nowIso = new Date().toISOString();
@@ -2192,7 +2192,7 @@ export async function reopenParkedBin(input: {
           'is no packet whose state could have changed.',
       };
     }
-    const orchestration = await getOrchestration(orchestrationId);
+    const orchestration = await getOrchestrationBinState(orchestrationId);
     if (!orchestration) {
       return {
         ok: false,

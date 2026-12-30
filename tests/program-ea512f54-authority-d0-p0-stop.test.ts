@@ -12,7 +12,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createAuthority } from '../server/repos/cashAuthority.ts';
-import { cashEventsOfKindInProject } from '../server/repos/cashMode.ts';
+import { cashEventsOfKindInProject, recordCashEvent } from '../server/repos/cashMode.ts';
+import { getDb } from '../server/db/database.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import {
   ALWAYS_PROHIBITED_COMMERCIAL,
@@ -53,6 +54,25 @@ beforeEach(async () => {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe('the emergency stop terminal', () => {
+  it('uses the latest timestamps and leaves a tied stop in force', async () => {
+    async function record(kind: string, second: number) {
+      const event = await recordCashEvent({ projectId, kind, actorRef: ownerId, summary: kind });
+      await getDb().run('UPDATE cash_events SET created_at = ? WHERE id = ?', [
+        `2026-12-16T00:00:0${second}.000Z`, event.id,
+      ]);
+    }
+
+    await record(EMERGENCY_RESUME_KIND, 1);
+    expect(await emergencyStopOn(projectId)).toBe(false);
+    await record(EMERGENCY_STOP_KIND, 2);
+    await record(EMERGENCY_STOP_KIND, 3);
+    await record(EMERGENCY_RESUME_KIND, 3);
+    expect(await emergencyStopOn(projectId)).toBe(true);
+    await record(EMERGENCY_RESUME_KIND, 4);
+    await record(EMERGENCY_STOP_KIND, 1);
+    expect(await emergencyStopOn(projectId)).toBe(false);
+  });
+
   it('stops consequential actions on the real action path and resumes them, recording who and why', async () => {
     expect((await decideAction({ projectId, action: 'QUOTE_AND_INVOICE', principal: ownerId })).ok).toBe(true);
 

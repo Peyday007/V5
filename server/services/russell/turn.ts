@@ -311,6 +311,17 @@ export async function beginTurn(input: {
     };
   }
 
+  if (fast.failure === 'ALREADY_RESERVED') {
+    return {
+      ok: true,
+      reason: 'turn already reserved',
+      userMessage,
+      pendingMessage: (await getMessage(pendingMessage.id)) ?? pendingMessage,
+      binId: null,
+      attachedProjectId,
+    };
+  }
+
   const bin = await createTurnBin({
     projectId,
     conversationId: conversation.id,

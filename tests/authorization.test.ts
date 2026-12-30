@@ -430,6 +430,14 @@ describe('a project member is not an administrator', () => {
     expect(result.status).toBe(404);
   });
 
+  it('refuses a worker credential that tries to enable paid overages', async () => {
+    const result = await call('POST', '/api/providers/connections/antigravity/paid-overage', {
+      bearer: workerCredential,
+      body: { enabled: true },
+    });
+    expect(result.status).toBe(404);
+  });
+
   it('cannot administer a project it merely owns elsewhere', async () => {
     // Bob owns B. That grants him nothing at all about A.
     const patched = await call('PATCH', `/api/projects/${projectA}`, {

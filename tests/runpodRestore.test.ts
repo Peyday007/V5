@@ -145,6 +145,19 @@ describe('recipes, benchmark pods and the account (§108)', () => {
     expect(runway(10, 0)).toBeNull();
     expect(runway(null, 0.2)).toBeNull();
   });
+
+  it('keeps incomplete account telemetry unknown while preserving an explicit zero', async () => {
+    const { accountReading } = await import('../server/services/cheap/runpodAccount.ts');
+    const fetchImpl = async () => Response.json({
+      data: { myself: { clientBalance: null, currentSpendPerHr: '0' } },
+    });
+    expect(await accountReading('k', fetchImpl)).toEqual({
+      balance: null,
+      spendPerHour: 0,
+      runwayHours: null,
+      error: 'RunPod account billing telemetry is incomplete',
+    });
+  });
 });
 
 /**

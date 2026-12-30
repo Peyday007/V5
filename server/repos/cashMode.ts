@@ -286,6 +286,21 @@ export async function cashEventsOfKindInProject(projectId: string, kind: string)
   return rows.map(mapEvent);
 }
 
+/** The newest timestamp for each event kind, read in one snapshot. */
+export async function latestCashEventTimes(
+  projectId: string,
+  firstKind: string,
+  secondKind: string,
+): Promise<{ first: string | null; second: string | null }> {
+  const row = await getDb().get<{ first_at: string | null; second_at: string | null }>(
+    `SELECT
+       (SELECT created_at FROM cash_events WHERE project_id = ? AND kind = ? ORDER BY created_at DESC LIMIT 1) AS first_at,
+       (SELECT created_at FROM cash_events WHERE project_id = ? AND kind = ? ORDER BY created_at DESC LIMIT 1) AS second_at`,
+    [projectId, firstKind, projectId, secondKind],
+  );
+  return { first: row?.first_at ?? null, second: row?.second_at ?? null };
+}
+
 /**
  * Replace the sprint's objective text, guarded on the text the caller read.
  *

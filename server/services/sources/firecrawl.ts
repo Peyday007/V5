@@ -42,7 +42,7 @@ const SCRAPE_TIMEOUT_MS = 45_000;
 
 /** What one scrape did, for the record. Never carries a secret. */
 export interface FirecrawlScrapeEvent {
-  outcome: 'READ' | 'UNREADABLE' | 'REFUSED' | 'ERROR' | 'CEILING';
+  outcome: 'READ' | 'UNREADABLE' | 'REFUSED' | 'ERROR' | 'CEILING' | 'BUDGET_UNKNOWN';
   status: number | null;
   url: string;
   detail: string;
@@ -93,7 +93,15 @@ export async function firecrawlScrape(url: string, deps: FirecrawlDeps = {}): Pr
   if (keyedProviderResting(FIRECRAWL_PROVIDER_ID, now)) return null;
   const ceiling = dailySearchCeiling(firecrawlSearch, env);
   // Counted before it is sent: a scrape whose answer never arrived may still be billed.
-  const claim = claimKeyedCredits(FIRECRAWL_PROVIDER_ID, FIRECRAWL_SCRAPE_COST, ceiling, now);
+  const claim = await claimKeyedCredits(FIRECRAWL_PROVIDER_ID, FIRECRAWL_SCRAPE_COST, ceiling, now);
+  if (!claim) {
+    noteKeyedOutcome(FIRECRAWL_PROVIDER_ID, 'BUDGET_UNKNOWN', now);
+    await record({
+      outcome: 'BUDGET_UNKNOWN', status: null, url,
+      detail: 'Firecrawl daily usage could not be verified. Continuing without Firecrawl.',
+    });
+    return null;
+  }
   if (!claim.ok) {
     if (firstCeilingToday(FIRECRAWL_PROVIDER_ID, now)) {
       await record({

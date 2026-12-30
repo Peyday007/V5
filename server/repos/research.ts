@@ -413,6 +413,25 @@ export async function getOrchestration(id: string): Promise<ResearchOrchestratio
   return row ? mapOrchestration(row) : null;
 }
 
+/** State and reopen evidence for bin reconciliation, without packet content. */
+export async function getOrchestrationBinState(id: string): Promise<Pick<
+  ResearchOrchestration, 'id' | 'status' | 'documentId' | 'auditId' | 'verdict'
+> | null> {
+  const row = await getDb().get<Pick<
+    ResearchOrchestrationRow, 'id' | 'status' | 'document_id' | 'audit_id' | 'verdict'
+  >>(
+    'SELECT id, status, document_id, audit_id, verdict FROM research_orchestrations WHERE id = ?',
+    [id],
+  );
+  return row ? {
+    id: row.id,
+    status: row.status as OrchestrationStatus,
+    documentId: row.document_id,
+    auditId: row.audit_id,
+    verdict: row.verdict,
+  } : null;
+}
+
 /** Many packets by id, keyed — `getOrchestration` for each. An id with no row is absent. */
 export async function getOrchestrations(ids: readonly string[]): Promise<Map<string, ResearchOrchestration>> {
   const rows = await rowsByIds<ResearchOrchestrationRow>('research_orchestrations', [...new Set(ids)]);
