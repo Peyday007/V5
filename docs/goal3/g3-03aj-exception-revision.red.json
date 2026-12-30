@@ -1,0 +1,48 @@
+{
+  "classification": "CONTROLLED exact source exception/rehearsal consumers, dependency adapters; no real business action or receipt",
+  "source": "32ef0dff6a304bfc461dba20e580127fbfc0b0a6",
+  "passed": 4,
+  "total": 10,
+  "records": [
+    {
+      "label": "initial",
+      "expected": true,
+      "detectedRecorded": true,
+      "rehearsed": true,
+      "detectedPass": true,
+      "rehearsalPass": true
+    },
+    {
+      "label": "changed cash consequence",
+      "expected": true,
+      "detectedRecorded": false,
+      "rehearsed": false,
+      "detectedPass": false,
+      "rehearsalPass": false
+    },
+    {
+      "label": "unchanged exact repeat",
+      "expected": false,
+      "detectedRecorded": false,
+      "rehearsed": false,
+      "detectedPass": true,
+      "rehearsalPass": true
+    },
+    {
+      "label": "authority revoked",
+      "expected": true,
+      "detectedRecorded": false,
+      "rehearsed": false,
+      "detectedPass": false,
+      "rehearsalPass": false
+    },
+    {
+      "label": "A-B-A restore",
+      "expected": true,
+      "detectedRecorded": false,
+      "rehearsed": false,
+      "detectedPass": false,
+      "rehearsalPass": false
+    }
+  ]
+}
