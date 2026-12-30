@@ -38,13 +38,13 @@ export function forecast({now=new Date().toISOString(),pilot,goals,runs=[],phase
   const claimed=Date.parse(pilot.claim?.at)
   const counting=['AWAITING_INDEPENDENT_VERDICT','AWAITING_INDEPENDENT_ADJUDICATION'].includes(pilot.state)&&pilot.claim?.word==='DONE'&&claimed<=at
   const floor=passed?0:counting?Math.max(0,day-(at-claimed)/min):pilot.claim&&['ADJUDICATION_UNRESOLVED','ADJUDICATION_ORDER_UNRESOLVED','ASSIGNMENT_LINK_UNRESOLVED'].includes(pilot.state)?0:day
-  const done=passed&&goals.every(Boolean)
-  const out={asOf:iso(0),pilot:pilot.state,verifiedGoals:goals.filter(Boolean).length,
+  const reportedComplete=passed&&goals.every(Boolean)
+  const out={asOf:iso(0),pilot:pilot.state,reportedGoals:goals.filter(Boolean).length,
     labelEligibleAt:counting?new Date(claimed+day*min).toISOString():null,
     minimumRemainingMinutes:Math.ceil(floor),deploy:stats(success),failures,
     // Next success can be a different change. This measures cadence, not same-fix recovery.
     deploymentStartThroughNextSuccess:stats(cycles),missing:[],window:null,
-    withinHours:Object.fromEntries([8,12,24,48].map(h=>[h,done?1:h*60<floor?0:null]))}
+    withinHours:Object.fromEntries([8,12,24,48].map(h=>[h,h*60<floor?0:null]))}
   // One remaining serial deployment, if required before a fresh DONE.
   // R excludes deployment and includes all other work up to that claim.
   // These are sensitivity cases, never a whole-rollout confidence interval.
@@ -55,7 +55,12 @@ export function forecast({now=new Date().toISOString(),pilot,goals,runs=[],phase
       slowerCadence:iso(hours*60+q(cycles,.9)+day)
     }))
   }
-  if(done){out.window='verified';return out}
+  // A trial status row describes records only. Independent live proof belongs
+  // to the supervisor. Even unanimous flags cannot certify completion.
+  if(reportedComplete){
+    out.missing.push('independent operational sign-off')
+    return out
+  }
   const base=new Map(),samples=new Map()
   for(const p of phases){
     if(!p.id||base.has(p.id)||!Array.isArray(p.after)||p.after.some(k=>!base.has(k)))throw Error('Invalid dependency order')
@@ -114,7 +119,8 @@ export function planning(out, {anchor, restart=[12,24], repair=[6,12], adoption=
   const due=restart.map(stamp)
   const baseline=restart.map((v,i)=>stamp(v+repair[i]+24+adoption[i]))
   const base={conditionalFinish:undefined,baseline,restartTargets:due,allowanceHours:{restart,repair,adoption},assumes:'one shared 24h wait, release included in repair, six adoptions in parallel'}
-  if(out.window==='verified')return {...base,status:'verified'}
+  if(typeof out.window==='string'||out.missing?.includes('independent operational sign-off'))
+    return {...base,status:'awaiting operational sign-off'}
   const stalled=out.pilot==='INTERRUPTED'
   const missed=stalled&&age>=restart[1]
   const drift=now>=Date.parse(baseline[1])||missed

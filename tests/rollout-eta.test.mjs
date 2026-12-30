@@ -54,10 +54,16 @@ test('failures include gap to next success, deduplicate and ignore other branche
  assert.equal(f.deploymentStartThroughNextSuccess.p90Minutes,70)
  assert.equal(f.conditionalLabelCases[0].medianCadence,'2026-12-31T08:10:00.000Z')
 })
-test('only verified shared and six individual outcomes close',()=>{
+test('recorded acceptance and flags alone never certify rollout',()=>{
  assert.throws(()=>forecast({...root,goals:[true]}))
  assert.equal(forecast({...root,goals:goals.map(()=>true)}).window,null)
- assert.equal(forecast({...root,pilot:{state:'RECORDED_ACCEPTANCE'},goals:goals.map(()=>true)}).window,'verified')
+ const f=forecast({...root,pilot:{state:'RECORDED_ACCEPTANCE'},goals:goals.map(()=>true)})
+ assert.equal(f.window,null)
+ assert.equal(f.missing.includes('independent operational sign-off'),true)
+ assert.equal(f.withinHours[48],null)
+ assert.equal(planning(f,{anchor:now}).status,'awaiting operational sign-off')
+ assert.equal('verifiedGoals' in f,false)
+ assert.equal(f.reportedGoals,6)
 })
 
 import {planning} from '../scripts/rollout-eta.mjs'
@@ -73,8 +79,19 @@ test('fixed budget, late alert, no silent extension',()=>{
  assert.deepEqual(run(24).baseline,run(0).baseline)
  assert.equal(f.window,null)
 })
-test('claim clock replaces budget and acceptance closes it',()=>{
+test('claim clock replaces budget and legacy completion labels cannot certify a rollout',()=>{
  const f=forecast({...root,pilot:{state:'AWAITING_INDEPENDENT_ADJUDICATION',claim:{at:'2026-12-29T07:00:00Z',word:'DONE'}}})
  assert.equal(planning(f,{anchor:now}).conditionalFinish[0],'2026-12-30T13:00:00.000Z')
- assert.equal(planning({...f,window:'verified'},{anchor:now}).status,'verified')
+ assert.equal(planning({...f,window:'verified'},{anchor:now}).status,'awaiting operational sign-off')
+})
+
+test('all 128 combinations of pilot status and adoption flags stay advisory',()=>{
+ for(const state of ['INTERRUPTED','RECORDED_ACCEPTANCE']){
+  for(let mask=0;mask<64;mask++){
+   const f=forecast({...root,pilot:{state},goals:goals.map((_,i)=>Boolean(mask&(1<<i)))})
+   assert.equal(f.window,null)
+   assert.equal(f.withinHours[48],null)
+   assert.notEqual(planning(f,{anchor:now}).status,'verified')
+  }
+ }
 })
