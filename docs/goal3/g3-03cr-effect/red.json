@@ -1,0 +1,255 @@
+{
+  "pass": 11,
+  "total": 24,
+  "sources": {
+    "services/intent/gate.ts": "36b5944397880e84918a779712674c49582fb34cbf0c41f48b40361e7d170584",
+    "domain/instructionFidelity.ts": "a523f5e28706178b16135ae738c319a572498be70a8e65aa8312f0d4405cb5ac",
+    "repos/intents.ts": "eda0c5d46713a953d1c4fcf7500c8d58fa9971a434ad7b1c8b55fe7986d7d161",
+    "repos/util.ts": "46a505326747e920e507bf63a34afefd5e7b2bf528ba0e303921ed8f81a2a9f5",
+    "services/intent/registry.ts": "251ef25b49bfb8428d5a8816666319e99170f55bfc6d1f19b06bac1e870f72d5"
+  },
+  "checks": [
+    {
+      "name": "delayed PLAN historical intent not reattributed after supersession",
+      "pass": false,
+      "actual": {
+        "intentId": "INT-PLANNING-SYSTEM",
+        "version": 2,
+        "digest": "91ec2c334d83f95590bd476ef57960a07c6d2e966956f47c835a6aa4db76e700"
+      },
+      "expected": {
+        "intentId": "INT-PLANNING-SYSTEM",
+        "version": 1,
+        "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+      }
+    },
+    {
+      "name": "fidelityStatus stale rather than false current",
+      "pass": false,
+      "actual": [
+        [
+          2,
+          "CURRENT"
+        ]
+      ],
+      "expected": [
+        [
+          1,
+          "STALE"
+        ]
+      ]
+    },
+    {
+      "name": "invalidation sweep notices superseded publication",
+      "pass": false,
+      "actual": 0,
+      "expected": 1
+    },
+    {
+      "name": "replanning called once and only for exact goal",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        "wst_controlled"
+      ]
+    },
+    {
+      "name": "repeat sweep is deduped",
+      "pass": true
+    },
+    {
+      "name": "same-intent withdrawal preserves exact historical binding rather than pretending it never existed",
+      "pass": true
+    },
+    {
+      "name": "CURRENT here labels only intent provenance, not plan authorization",
+      "pass": true
+    },
+    {
+      "name": "no owner-intent supersession route for same-intent withdrawal (planningState owns this)",
+      "pass": true
+    },
+    {
+      "name": "same-intent dissent retains historical provenance",
+      "pass": true
+    },
+    {
+      "name": "same-intent dissent not a new instruction",
+      "pass": true
+    },
+    {
+      "name": "matching repeat FINAL and stable valid revision bind",
+      "pass": true
+    },
+    {
+      "name": "idempotent repeated bind",
+      "pass": true
+    },
+    {
+      "name": "one actual binding row",
+      "pass": true
+    },
+    {
+      "name": "no durable FINAL, no forged binding",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_fdf6312d14634f77a718",
+        "createdAt": "2026-12-31T23:15:37.009Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "foreign goal FINAL cannot confer provenance",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_5a6fe81a49f946df9b3e",
+        "createdAt": "2026-12-31T23:15:37.157Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "conflicting FINAL intent stamps held",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_7ae146201ab6407b98fd",
+        "createdAt": "2026-12-31T23:15:37.269Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "no durable revision, no binding",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_22d7e17af5654fb18c12",
+        "createdAt": "2026-12-31T23:15:37.437Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "conflicting or duplicate revision history held",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_4eda701b5ef54da29c4d",
+        "createdAt": "2026-12-31T23:15:37.571Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "publication payload mismatches exact revision held",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_9cd35e266be14060acdf",
+        "createdAt": "2026-12-31T23:15:37.743Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "header must correspond to verified chain",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_eb11d34405d342dca503",
+        "createdAt": "2026-12-31T23:15:37.889Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "unavailable exact FINAL read cannot bind current intent",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_94325912693b48319768",
+        "createdAt": "2026-12-31T23:15:37.960Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "missing historical provenance cannot be silently upgraded",
+      "pass": false,
+      "actual": {
+        "artifactKind": "PLAN",
+        "artifactRef": "final:wst_controlled:rev_controlled",
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "0f16924d3a1c0ab43ae4623087bf7113905fc113d441b45a53924cf8c484fcd3"
+        },
+        "requirementIds": [],
+        "id": "ibind_a0be1f5bb8e8489fbbda",
+        "createdAt": "2026-12-31T23:15:38.044Z"
+      },
+      "expected": null
+    },
+    {
+      "name": "unrelated SPECIFICATION current binding unchanged",
+      "pass": true
+    },
+    {
+      "name": "nonfinal PLAN binding behavior unchanged",
+      "pass": true
+    }
+  ],
+  "controlled": "Synthetic native SQLite rows, actual gate/intents/register/domain code, controlled continuation and failure recording sinks; no effects, review or real outcomes."
+}

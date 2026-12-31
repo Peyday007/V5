@@ -1,0 +1,78 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -164,6 +164,8 @@
+ const actorOf = (e: PlanExecutor) => `${e.kind.toLowerCase()}:${e.id}`;
+ 
+ async function events(goalId: string, kind: string) {
++  // A later unrelated review must never evict an outstanding objection.
++  if (kind === PLANNING_EVENTS.review) return (await allWorkstreamEventsOfKind(goalId, kind)).reverse();
+   // Oldest first: state is the replay of these, in the order they happened.
+   return (await workstreamEventsOfKind(goalId, kind, SINCE_EVER, 500)).reverse();
+ }
+@@ -2078,6 +2080,8 @@
+  * answered (nothing is certified).
+  */
+ export async function recordReview(input: { goalId: string; revisionId: string; reviewer: PlanExecutor; verdict: PlanReview['verdict']; reasons: string; findings: string[]; conditions?: ReviewCondition[]; resolution?: string | null }) {
++  // Capture the server submission clock before any asynchronous reads.
++  const submittedAt = new Date().toISOString();
+   const rev = (await revisions(input.goalId)).find((r) => r.revisionId === input.revisionId);
+   if (!rev) throw new PlanningRefusal(`no revision ${input.revisionId} on this goal`, 'planning:review');
+   if (!input.reviewer.id.trim()) throw new PlanningRefusal('the reviewer must be explicitly identified', 'planning:review');
+@@ -2089,7 +2093,7 @@
+   const established = Object.fromEntries((lastRun?.openings ?? []).map((o) => [o.opportunityId, (o.links ?? []).filter((l) => l.ok).map((l) => l.link)]));
+   const wrong = conditionProblems(conditions, rev, await cardFactsOf([...new Set([...rev.strategy.opportunityIds, ...(rev.chain ?? []).map((c) => c.opportunityId)])]), established);
+   if (wrong.length) throw new PlanningRefusal(`each proposed condition must identify its evidence or a missing prerequisite: ${wrong.join('; ')}`, 'planning:review');
+-  const review: PlanReview = { revisionId: rev.revisionId, revisionDigest: rev.digest, author: rev.author, reviewer: input.reviewer, verdict: input.verdict, reasons: input.reasons, findings: input.findings, resolution: input.resolution ?? null, at: new Date().toISOString() };
++  const review: PlanReview = { revisionId: rev.revisionId, revisionDigest: rev.digest, author: rev.author, reviewer: input.reviewer, verdict: input.verdict, reasons: input.reasons, findings: input.findings, resolution: input.resolution ?? null, at: submittedAt };
+   // Instruction fidelity: a reviewer's PASS is recorded, and is never evidence. A PASS on a plan whose chain or steps are
+   // structurally incomplete is refused as evidence (P04) and shown so the reviewer's approval cannot carry finalization.
+   const { readingOfRevision, constraintsOf } = await import('../intent/planning.ts');
+@@ -2135,9 +2139,22 @@
+ /** Latest verdict per independent principal; another reviewer's PASS cannot erase dissent. */
+ export function activeIndependentReviews(reviews: readonly PlanReview[], author: PlanExecutor): PlanReview[] {
+   const latest = new Map<string, PlanReview>();
++  const caution = (review: PlanReview) => review.verdict === 'REVISE' ? 2 : review.verdict === 'UNAVAILABLE' ? 1 : 0;
+   for (const review of reviews) {
+-    if (principalOf(review.reviewer.id) === principalOf(author.id)) continue;
+-    latest.set(principalOf(review.reviewer.id), review);
++    const principal = principalOf(review.reviewer.id);
++    if (principal === principalOf(author.id)) continue;
++    const prior = latest.get(principal);
++    if (prior) {
++      // A later append may be an earlier judgment delayed in policy/referee reads.
++      const submitted = Date.parse(review.at), previous = Date.parse(prior.at);
++      if (Number.isFinite(submitted) && Number.isFinite(previous) && submitted !== previous) {
++        if (submitted < previous) continue;
++      } else {
++        if (caution(review) < caution(prior)) continue;
++        if (caution(review) === caution(prior) && !Number.isFinite(submitted) && Number.isFinite(previous)) continue;
++      }
++    }
++    latest.set(principal, review);
+   }
+   return [...latest.values()];
+ }
+@@ -2223,7 +2240,7 @@
+ export async function planningState(goalId: string, options: { resumePending?: boolean } = {}) {
+   const contract = await currentContract(goalId);
+   const revs = await revisions(goalId);
+-  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis });
++  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => ({ ...(e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis }), checkId: e.id }));
+   const reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...(e.detail['review'] as PlanReview), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
+   const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
+   const current = revs[revs.length - 1] ?? null;
+@@ -2542,6 +2559,14 @@
+   const lateEpochProblem = await serializePlanningAuthority(input.goalId, async () => {
+     const problem = await revisionContractEpochProblem(input.goalId, rev, state.contract);
+     if (problem) return problem;
++    // Match the durable check/revision and active independent review after acquiring the writer lock.
++    const lockedRev = (await revisions(input.goalId)).at(-1);
++    const lockedCheck = (await events(input.goalId, PLANNING_EVENTS.check)).filter(e => e.detail['revisionId'] === rev.revisionId).at(-1);
++    if (lockedRev?.revisionId !== rev.revisionId || lockedRev.digest !== rev.digest || !lockedCheck || lockedCheck.id !== state.currentCheck?.checkId) return 'revision or exact check changed before publication';
++    const rows = await events(input.goalId, PLANNING_EVENTS.review);
++    const activeNow = activeIndependentReviews(rows.map(e => e.detail['review'] as PlanReview).filter(r => r.revisionId === rev.revisionId && r.revisionDigest === rev.digest), rev.author);
++    const refusedNow = await refusedPasses(input.goalId);
++    if (activeNow.some(r => r.verdict === 'REVISE' || (r.verdict === 'PASS' && refusedNow.has(`${r.revisionId}|${r.at}`))) || !activeNow.some(r => r.verdict === 'PASS' && r.reviewer.id === review.reviewer.id && r.at === review.at)) return 'independent review changed before publication';
+     await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
+     return null;
+   }).catch(() => 'the planning authority lock or durable publication could not be verified');

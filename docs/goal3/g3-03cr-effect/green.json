@@ -1,0 +1,113 @@
+{
+  "pass": 24,
+  "total": 24,
+  "sources": {
+    "services/intent/gate.ts": "d589ad6e3feb636a746c752580490b0741d7e6c7ebcd5cd5bb3dc9ba5cbf2415",
+    "domain/instructionFidelity.ts": "a523f5e28706178b16135ae738c319a572498be70a8e65aa8312f0d4405cb5ac",
+    "repos/intents.ts": "eda0c5d46713a953d1c4fcf7500c8d58fa9971a434ad7b1c8b55fe7986d7d161",
+    "repos/util.ts": "46a505326747e920e507bf63a34afefd5e7b2bf528ba0e303921ed8f81a2a9f5",
+    "services/intent/registry.ts": "251ef25b49bfb8428d5a8816666319e99170f55bfc6d1f19b06bac1e870f72d5",
+    "repos/register.ts": "c6fcd5f2a0d43daa6738cd97a2f49f3416f2597b35fb53b804b402dc146ca533",
+    "domain/register.ts": "2cc19952cf8a2e4b1db944afc77381a4a23d902f37240836f2ee6174ddd05969",
+    "domain/executionWindow.ts": "603a01f4cee5e7d2054f88589f28e49f0352cdd006e2582098451f5aa258e7f0"
+  },
+  "checks": [
+    {
+      "name": "delayed PLAN historical intent not reattributed after supersession",
+      "pass": true
+    },
+    {
+      "name": "fidelityStatus stale rather than false current",
+      "pass": true
+    },
+    {
+      "name": "invalidation sweep notices superseded publication",
+      "pass": true
+    },
+    {
+      "name": "replanning called once and only for exact goal",
+      "pass": true
+    },
+    {
+      "name": "repeat sweep is deduped",
+      "pass": true
+    },
+    {
+      "name": "same-intent withdrawal preserves exact historical binding rather than pretending it never existed",
+      "pass": true
+    },
+    {
+      "name": "CURRENT here labels only intent provenance, not plan authorization",
+      "pass": true
+    },
+    {
+      "name": "no owner-intent supersession route for same-intent withdrawal (planningState owns this)",
+      "pass": true
+    },
+    {
+      "name": "same-intent dissent retains historical provenance",
+      "pass": true
+    },
+    {
+      "name": "same-intent dissent not a new instruction",
+      "pass": true
+    },
+    {
+      "name": "matching repeat FINAL and stable valid revision bind",
+      "pass": true
+    },
+    {
+      "name": "idempotent repeated bind",
+      "pass": true
+    },
+    {
+      "name": "one actual binding row",
+      "pass": true
+    },
+    {
+      "name": "no durable FINAL, no forged binding",
+      "pass": true
+    },
+    {
+      "name": "foreign goal FINAL cannot confer provenance",
+      "pass": true
+    },
+    {
+      "name": "conflicting FINAL intent stamps held",
+      "pass": true
+    },
+    {
+      "name": "no durable revision, no binding",
+      "pass": true
+    },
+    {
+      "name": "conflicting or duplicate revision history held",
+      "pass": true
+    },
+    {
+      "name": "publication payload mismatches exact revision held",
+      "pass": true
+    },
+    {
+      "name": "header must correspond to verified chain",
+      "pass": true
+    },
+    {
+      "name": "unavailable exact FINAL read cannot bind current intent",
+      "pass": true
+    },
+    {
+      "name": "missing historical provenance cannot be silently upgraded",
+      "pass": true
+    },
+    {
+      "name": "unrelated SPECIFICATION current binding unchanged",
+      "pass": true
+    },
+    {
+      "name": "nonfinal PLAN binding behavior unchanged",
+      "pass": true
+    }
+  ],
+  "controlled": "Synthetic native SQLite rows, actual gate/intents/register/domain code, controlled continuation and failure recording sinks; no effects, review or real outcomes."
+}

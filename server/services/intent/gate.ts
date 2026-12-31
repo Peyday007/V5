@@ -319,6 +319,35 @@ export async function proposeRequirement(p: RequirementProposal, ctx: { goalId?:
 }
 
 export async function bindArtifact(kind: Binding['artifactKind'], ref: string, requirementIds: string[] = [], intentId: string = PLANNER_INTENT): Promise<Binding | null> {
+  // FINAL is append-only history. Its postcommit continuation may await work while
+  // the owner supersedes the governing intent. Binding the intent at *this* call
+  // would freshly bless the older publication and defeat supersession reporting.
+  if (kind === 'PLAN' && ref.startsWith('final:')) {
+    const [, goalId, revisionId, extra] = ref.split(':');
+    if (!goalId || !revisionId || extra !== undefined) return null;
+    const { allWorkstreamEventsOfKind } = await import('../../repos/register.ts');
+    const matching = (await allWorkstreamEventsOfKind(goalId, 'PLANNING_FINAL'))
+      .filter((e) => e.detail['revisionId'] === revisionId);
+    const revisions = (await allWorkstreamEventsOfKind(goalId, 'PLANNING_REVISION'))
+      .filter((e) => (e.detail['revision'] as { revisionId?: string } | undefined)?.revisionId === revisionId);
+    if (!matching.length || revisions.length !== 1) return null;
+    const saved = revisions[0]!.detail;
+    const stamp = saved['intent'] as IntentHeader | undefined;
+    const revision = saved['revision'] as { goalId?: string; revisionId?: string; digest?: string; contractDigest?: string };
+    if (!stamp || stamp.intentId !== intentId || !Number.isSafeInteger(stamp.version) || stamp.version < 1 || !stamp.digest ||
+        revision.goalId !== goalId || !revision.digest || !revision.contractDigest) return null;
+    const consistent = matching.every(({ detail }) => {
+      const final = detail['intent'] as IntentHeader | undefined;
+      const plan = detail['plan'] as typeof revision | undefined;
+      return final?.intentId === stamp.intentId && final.version === stamp.version && final.digest === stamp.digest &&
+        detail['digest'] === revision.digest && detail['contractDigest'] === revision.contractDigest &&
+        plan?.goalId === goalId && plan.revisionId === revisionId && plan.digest === revision.digest && plan.contractDigest === revision.contractDigest;
+    });
+    if (!consistent) return null;
+    const { intents } = await storedIntents(intentId);
+    const exact = intents.find((i) => i.version === stamp.version && i.digest === stamp.digest && i.intentId === stamp.intentId);
+    return exact ? insertBinding({ artifactKind: kind, artifactRef: ref, intent: headerOf(exact), requirementIds }) : null;
+  }
   const g = await governing(intentId);
   return g ? insertBinding({ artifactKind: kind, artifactRef: ref, intent: headerOf(g), requirementIds }) : null;
 }
