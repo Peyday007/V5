@@ -1,0 +1,126 @@
+diff --git a/server/repos/cashAuthority.ts b/server/repos/cashAuthority.ts
+index 3dfc0bc..4faa2d2 100644
+--- a/server/repos/cashAuthority.ts
++++ b/server/repos/cashAuthority.ts
+@@ -40,6 +40,25 @@ export function cashAuthorityNow(): string {
+   return nowIso();
+ }
+ 
++/** Explicit instants or legacy ISO calendar dates (UTC midnight). */
++function authorityInstant(value: string): number | null {
++  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
++  const day = Date.parse(value.slice(0, 10));
++  const time = Date.parse(value);
++  if (!Number.isFinite(day) || !Number.isFinite(time) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10)) return null;
++  return time;
++}
++
++export function cashAuthorityTimeState(authority: Pick<CashAuthority, 'startsAt' | 'expiresAt'>, at: string): 'LIVE' | 'NOT_STARTED' | 'EXPIRED' | 'UNREADABLE' {
++  const now = authorityInstant(at);
++  const start = authorityInstant(authority.startsAt);
++  const end = authority.expiresAt === null ? null : authorityInstant(authority.expiresAt);
++  if (now === null || start === null || (authority.expiresAt !== null && end === null) || (end !== null && end <= start)) return 'UNREADABLE';
++  if (start > now) return 'NOT_STARTED';
++  if (end !== null && end <= now) return 'EXPIRED';
++  return 'LIVE';
++}
++
+ function mapAuthority(row: CashAuthorityRow): CashAuthority {
+   return {
+     id: row.id,
+@@ -169,13 +188,22 @@ export async function liveAuthority(
+       ORDER BY created_at DESC, id DESC`,
+     [projectId],
+   );
++  let newest: CashAuthority | null = null;
++  let newestClock = -Infinity;
+   for (const row of rows) {
+     const authority = mapAuthority(row);
+-    if (authority.startsAt > now) continue;
+-    if (authority.expiresAt && authority.expiresAt <= now) continue;
+-    return authority;
++    const timeState = cashAuthorityTimeState(authority, now);
++    // An unreadable active grant could be the actual latest live grant.
++    if (timeState === 'UNREADABLE') return null;
++    if (timeState !== 'LIVE') continue;
++    const created = authorityInstant(authority.createdAt);
++    if (created === null) return null;
++    if (created > newestClock || (created === newestClock && newest && authority.id > newest.id)) {
++      newest = authority;
++      newestClock = created;
++    }
+   }
+-  return null;
++  return newest;
+ }
+ 
+ export async function revokeAuthority(input: {
+@@ -348,11 +376,11 @@ export async function commit(input: {
+   }
+ 
+   const now = input.at ?? cashAuthorityNow();
+-  if (authority.startsAt > now) {
+-    return { ok: false, commitment: null, reason: 'the commercial authority has not started', replayed: false };
+-  }
+-  if (authority.expiresAt && authority.expiresAt <= now) {
+-    return { ok: false, commitment: null, reason: 'the commercial authority has expired', replayed: false };
++  const timeState = cashAuthorityTimeState(authority, now);
++  if (timeState !== 'LIVE') {
++    const reason = timeState === 'NOT_STARTED' ? 'the commercial authority has not started' :
++      timeState === 'EXPIRED' ? 'the commercial authority has expired' : 'the commercial authority clock is unreadable';
++    return { ok: false, commitment: null, reason, replayed: false };
+   }
+   if (authority.currency !== input.currency) {
+     return {
+@@ -537,14 +565,17 @@ export async function commit(input: {
+       // follows the admitted commitment. Existing equivalent replay returned
+       // earlier and does not acquire this new-admission lock.
+       const admittedAt = input.at ?? cashAuthorityNow();
++      if (cashAuthorityTimeState(authority, admittedAt) !== 'LIVE') {
++        throw new CommitRefused('The original commercial grant expired or has an unreadable clock.', 'AUTHORITY_CHANGED');
++      }
+       const grantFence = await getDb().run(
+         `UPDATE cash_authorities SET policy_version = policy_version
+           WHERE id = ? AND project_id = ? AND currency = ? AND policy_version = ?
+-            AND state = 'ACTIVE' AND starts_at <= ? AND (expires_at IS NULL OR expires_at > ?)
++            AND state = 'ACTIVE' AND starts_at = ? AND expires_at IS NOT DISTINCT FROM ?
+             AND max_per_action_cents = ? AND max_committed_cents = ?`,
+         [
+           input.authorityId, input.projectId, input.currency, authority.policyVersion,
+-          admittedAt, admittedAt, authority.maxPerActionCents, authority.maxCommittedCents,
++          authority.startsAt, authority.expiresAt, authority.maxPerActionCents, authority.maxCommittedCents,
+         ],
+       );
+       if (grantFence.changes !== 1) {
+@@ -561,6 +592,10 @@ export async function commit(input: {
+         const refusal = await input.authorityAdmissionAfter();
+         if (refusal !== null) throw new CommitRefused(refusal, 'AUTHORITY_CHANGED');
+       }
++      // The row lock or journal write can wait beyond the actual expiry.
++      if (cashAuthorityTimeState(authority, input.at ?? cashAuthorityNow()) !== 'LIVE') {
++        throw new CommitRefused('The original commercial grant expired before the commitment was admitted.', 'AUTHORITY_CHANGED');
++      }
+       return {
+         ok: true,
+         commitment: mine ? mapCommitment(mine) : null,
+diff --git a/server/services/cash/authority.ts b/server/services/cash/authority.ts
+index b82ead6..e23a6f6 100644
+--- a/server/services/cash/authority.ts
++++ b/server/services/cash/authority.ts
+@@ -40,6 +40,7 @@
+  * real money.
+  */
+ import {
++  cashAuthorityTimeState,
+   heldCentsForProject,
+   listAuthorities,
+   listCommitments,
+@@ -690,7 +691,7 @@ export function judgeAction(input: JudgeInput, state: JudgeState): ActionDecisio
+   if (!authority) {
+     return finish(false, 'NO_AUTHORITY', 'no standing commercial authority exists for this project', ask(`a standing grant covering ${input.action}`));
+   }
+-  if (authority.startsAt > at || (authority.expiresAt !== null && authority.expiresAt <= at)) {
++  if (cashAuthorityTimeState(authority, at) !== 'LIVE') {
+     return finish(false, 'EXPIRED_OR_NOT_STARTED', 'the standing authority is not in force', ask(`renewed authority covering ${input.action}`));
+   }
+   if (authority.prohibitions.includes(input.action)) {

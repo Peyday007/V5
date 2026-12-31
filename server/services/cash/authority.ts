@@ -40,6 +40,7 @@
  * real money.
  */
 import {
+  cashAuthorityTimeState,
   heldCentsForProject,
   listAuthorities,
   listCommitments,
@@ -690,7 +691,7 @@ export function judgeAction(input: JudgeInput, state: JudgeState): ActionDecisio
   if (!authority) {
     return finish(false, 'NO_AUTHORITY', 'no standing commercial authority exists for this project', ask(`a standing grant covering ${input.action}`));
   }
-  if (authority.startsAt > at || (authority.expiresAt !== null && authority.expiresAt <= at)) {
+  if (cashAuthorityTimeState(authority, at) !== 'LIVE') {
     return finish(false, 'EXPIRED_OR_NOT_STARTED', 'the standing authority is not in force', ask(`renewed authority covering ${input.action}`));
   }
   if (authority.prohibitions.includes(input.action)) {

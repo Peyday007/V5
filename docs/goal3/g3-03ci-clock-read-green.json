@@ -1,0 +1,67 @@
+{
+  "classification": "CONTROLLED native liveAuthority SQL and pure judgeAction; no actual authority or effect",
+  "passed": 15,
+  "total": 15,
+  "checks": [
+    {
+      "name": "canonical current",
+      "pass": true
+    },
+    {
+      "name": "expired offset later lexically",
+      "pass": true
+    },
+    {
+      "name": "future offset earlier lexically",
+      "pass": true
+    },
+    {
+      "name": "live offset starts later lexically",
+      "pass": true
+    },
+    {
+      "name": "live offset expiry earlier lexically",
+      "pass": true
+    },
+    {
+      "name": "equivalent expiry instant",
+      "pass": true
+    },
+    {
+      "name": "equivalent start instant",
+      "pass": true
+    },
+    {
+      "name": "invalid date normalized silently",
+      "pass": true
+    },
+    {
+      "name": "invalid expiry",
+      "pass": true
+    },
+    {
+      "name": "empty expiry",
+      "pass": true
+    },
+    {
+      "name": "naive local time",
+      "pass": true
+    },
+    {
+      "name": "date-only legacy start",
+      "pass": true
+    },
+    {
+      "name": "canonical expired",
+      "pass": true
+    },
+    {
+      "name": "unreadable current clock",
+      "pass": true
+    },
+    {
+      "name": "newest actual creation clock selects current authority",
+      "pass": true
+    }
+  ]
+}
