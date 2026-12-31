@@ -1,0 +1,137 @@
+{
+  "mode": "before",
+  "passed": 1,
+  "total": 11,
+  "cases": [
+    {
+      "name": "old delayed receipts do not prove correction improvement",
+      "actual": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "actual corrected sample remains improved with delayed prior cohort",
+      "actual": [
+        20,
+        40,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "pass": false
+    },
+    {
+      "name": "late stale cohort cannot dilute actual failed correction",
+      "actual": [
+        20,
+        40,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        20,
+        "NOT_IMPROVED"
+      ],
+      "pass": false
+    },
+    {
+      "name": "corrected candidate issued after observation cannot count",
+      "actual": [
+        40,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "known exposure after observation cannot count",
+      "actual": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "actual equivalent offset anchor is identical",
+      "actual": [
+        0,
+        60,
+        "TOO_FEW"
+      ],
+      "expected": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "pass": false
+    },
+    {
+      "name": "new forecast but no qualifying outcomes stays pending",
+      "actual": "2026-12-29T10:00:01Z",
+      "expected": "2026-12-29T10:00:01Z",
+      "pass": true
+    },
+    {
+      "name": "stale delayed receipts not judgeable as post-correction",
+      "actual": "2026-12-29T10:00:02Z",
+      "expected": null,
+      "pass": false
+    },
+    {
+      "name": "competing revision cannot be correction anchor",
+      "actual": "2026-12-29T10:00:01Z",
+      "expected": "2026-12-29T10:00:03Z",
+      "pass": false
+    },
+    {
+      "name": "invalid cutoff does not fabricate improvement",
+      "actual": [
+        40,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        0,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "20 corrected observations still qualify when input shuffled",
+      "actual": [
+        20,
+        40,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "pass": false
+    }
+  ]
+}

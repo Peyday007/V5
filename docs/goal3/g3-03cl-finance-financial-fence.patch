@@ -1,0 +1,222 @@
+--- a/server/repos/cashAuthority.ts
++++ b/server/repos/cashAuthority.ts
+@@ -355,7 +355,7 @@
+   goalLimitAfter?: () => Promise<string | null>;
+   /** Final read-only authority check for a new provisional commitment.
+    * Runs after the budget/evidence reads and grant fence; replay never reaches it. */
+-  authorityAdmissionAfter?: () => Promise<string | null>;
++  authorityAdmissionAfter?: (provisionalCommitmentId: string) => Promise<string | null>;
+   /** Persist the existing new-admission journal event inside the hold's transaction.
+    * A lost event write rolls the hold back; equivalent copies never invoke it. */
+   recordAdmissionBefore?: () => Promise<void>;
+@@ -593,7 +593,7 @@
+       // refusal rolls both back, rather than leaving a durable false receipt.
+       if (input.recordAdmissionBefore) await input.recordAdmissionBefore();
+       if (input.authorityAdmissionAfter) {
+-        const refusal = await input.authorityAdmissionAfter();
++        const refusal = await input.authorityAdmissionAfter(id);
+         if (refusal !== null) throw new CommitRefused(refusal, 'AUTHORITY_CHANGED');
+       }
+       // The row lock or journal write can wait beyond the actual expiry.
+@@ -688,11 +688,11 @@
+  * With a currency, only holds in that currency: an amount in one currency is not
+  * a claim on money in another, and no rate is chosen here to make it one.
+  */
+-export async function heldCentsForProject(projectId: string, currency?: string): Promise<number> {
++export async function heldCentsForProject(projectId: string, currency?: string, excludedProvisionalCommitmentId?: string): Promise<number> {
+   const rows = await getDb().all<{ total: number }>(
+     `SELECT COALESCE(SUM(amount_cents), 0) AS total
+-       FROM cash_commitments WHERE project_id = ? AND state = 'HELD'${currency ? ' AND currency = ?' : ''}`,
+-    currency ? [projectId, currency] : [projectId],
++       FROM cash_commitments WHERE project_id = ? AND state = 'HELD'${currency ? ' AND currency = ?' : ''}${excludedProvisionalCommitmentId ? ' AND id <> ?' : ''}`,
++    [projectId, ...(currency ? [currency] : []), ...(excludedProvisionalCommitmentId ? [excludedProvisionalCommitmentId] : [])],
+   );
+   return Number(rows[0]?.total ?? 0);
+ }
+--- a/server/services/cash/money.ts
++++ b/server/services/cash/money.ts
+@@ -123,6 +123,8 @@
+    * wearing a label that says it was checked.
+    */
+   currency?: string;
++  /** Only the treasury repository’s own provisional row in an admission basis read. */
++  excludedProvisionalCommitmentId?: string;
+ }): Promise<CashPosition> {
+   // All ledger-derived money in this position uses one receipt cutoff.
+   const asOf = new Date().toISOString();
+@@ -159,7 +161,7 @@
+   // that shrank before it was paid: no longer owed, and never a cost.
+   const unpaidCommitments = Math.max(0, unpaid - paidOff);
+ 
+-  const held = input.opportunityId ? 0 : await heldCentsForProject(input.projectId, input.currency ?? 'USD');
++  const held = input.opportunityId ? 0 : await heldCentsForProject(input.projectId, input.currency ?? 'USD', input.excludedProvisionalCommitmentId);
+   const reserves = Math.max(0, reserved - released);
+ 
+   // Received and owed back to a buyer: in the account until it is refunded,
+--- a/server/services/goals/spending.ts
++++ b/server/services/goals/spending.ts
+@@ -60,7 +60,7 @@
+   return { historical };
+ }
+ 
+-async function goalFundingReading(goal: GoalRow, target: TargetReading, now: Date, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>) {
++async function goalFundingReading(goal: GoalRow, target: TargetReading, now: Date, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>, excludedProvisionalCommitmentId?: string) {
+   const { historical } = scope ?? await fundingOpeningScope(goal.id, opportunity?.id);
+   const openings = await getOpportunitiesByIds([...historical]);
+   if (opportunity) openings.set(opportunity.id, opportunity);
+@@ -78,10 +78,12 @@
+     if (opening.currency !== target.currency) throw new Error('goal and opening currencies disagree');
+     scoped.push(opening);
+   }
+-  const [holds, totals] = await Promise.all([listCommitments(target.projectId), scopedGoalMoneyTotals({
++  const [allHolds, totals] = await Promise.all([listCommitments(target.projectId), scopedGoalMoneyTotals({
+     projectId: target.projectId, currency: target.currency, opportunityIds: scoped.map(o=>o.id),
+     goalSince: goal.target!.setAt, proofSince: target.since, asOf: now.toISOString(),
+   })]);
++  // Exclude one exact provisional hold from both current and weekly exposure.
++  const holds = allHolds.filter(h => h.id !== excludedProvisionalCommitmentId);
+   const byOpening = [];
+   for (const opening of scoped) {
+     const id = opening.id;
+@@ -113,11 +115,11 @@
+  * Mere research/source links with no attributed money or active exposure
+  * do not stale a checked revision; adding a previous costly pursuit does.
+  * Stable id order binds attribution even when competing scopes sum equally. */
+-export async function goalFundingBasis(goal: GoalRow, target: TargetReading | null, now: Date = new Date(), selectedIds: readonly string[] = []) {
++export async function goalFundingBasis(goal: GoalRow, target: TargetReading | null, now: Date = new Date(), selectedIds: readonly string[] = [], excludedProvisionalCommitmentId?: string) {
+   if (!goal.target) return null;
+   if (!target) throw new Error('missing live financial target');
+   if (target.capitalBeforeProofCents === null && target.capitalCeilingCents === null && target.capitalPerWeekCents === null) return null;
+-  const actual = await goalFundingReading(goal, target, now, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds));
++  const actual = await goalFundingReading(goal, target, now, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds), excludedProvisionalCommitmentId);
+   const rows = actual.byOpening.map(row => ({
+     id: row.opening.id, spent: row.spent, held: row.held, unpaid: row.unpaid,
+     payments: row.payments, refunds: row.refunds,
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2250,32 +2250,29 @@
+ 
+ const fingerprint = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
+ 
+-async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
+-  const goal = await liveGoal(goalId);
+-  const now = new Date();
+-  // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
+-  const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId, now);
+-  const openings: Record<string, string> = {};
+-  const ids = [...new Set(opportunityIds)].sort();
+-  const records = await openingRecords(ids, true);
+-  for (const id of ids) openings[id] = records.get(id)!.basisKey ?? 'unreadable';
++/** Read exactly the existing material financial basis. A new-admission
++ * final fence compares it without the one treasury-provisional row, not by
++ * ignoring all commitments or changing the checked plan's accounting. */
++async function planFinancialFeedback(goal: Awaited<ReturnType<typeof liveGoal>>, now: Date, ids: readonly string[],
++  { projectId, currency, proven, actualProgressCents }: Pick<Awaited<ReturnType<typeof storedTerms>>, 'projectId' | 'currency' | 'proven' | 'actualProgressCents'>,
++  excludedProvisionalCommitmentId?: string): Promise<string | undefined> {
+   // Actual money and obligations can change while every card and the owner's
+   // stated terms remain identical. A fresh check/review is required even for
+   // a conditional plan with no exact-plan forecast. Unknown scope is not
+   // assigned an invented currency; nonfinancial goals need no ledger query.
+   let financialFeedback: string | undefined;
+-  if (projectId && terms.currency) {
+-    const ledger = await cashPlanningBasis({ projectId, currency: terms.currency });
++  if (projectId && currency) {
++    const ledger = await cashPlanningBasis({ projectId, currency: currency });
+     // The live position also incorporates liabilities derived from invoice
+     // and agreement state. A changed obligation need not append money yet.
+-    const position = goal.executionStartedAt ? await cashPosition({ projectId, currency: terms.currency }) : null;
++    const position = goal.executionStartedAt ? await cashPosition({ projectId, currency, excludedProvisionalCommitmentId }) : null;
+     // An existing expense can become attributable to the goal by a changed
+     // pursuit link, even if the ledger, forecast cards and owner words are
+     // untouched. Bind the exact material scope used by the spending guard.
+     const currentTarget = goal.target ? await readTarget(goal, now) : null;
+-    const scopedFunding = goal.target ? await goalFundingBasis(goal, currentTarget, now, ids) : null;
++    const scopedFunding = goal.target ? await goalFundingBasis(goal, currentTarget, now, ids, excludedProvisionalCommitmentId) : null;
+     financialFeedback = createHash('sha256').update(JSON.stringify({
+-      ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, terms.currency),
++      ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, currency, excludedProvisionalCommitmentId),
+       deployable: position?.deployableCents ?? null,
+       proven, actualProgressCents, metric: goal.target?.metric ?? null, setAt: goal.target?.setAt ?? null,
+       executionStartedAt: goal.executionStartedAt ?? null,
+@@ -2287,6 +2284,28 @@
+       ...(currentTarget?.recurringAttribution ? { recurringAttribution: currentTarget.recurringAttribution } : {}),
+     })).digest('hex');
+   }
++  return financialFeedback;
++}
++
++/** Admission-only, read-only financial identity; never resumes planning. */
++export async function publishedPlanFinancialIdentity(goalId: string, opportunityIds: readonly string[], excludedProvisionalCommitmentId?: string): Promise<string | undefined> {
++  const goal = await liveGoal(goalId);
++  const now = new Date();
++  return planFinancialFeedback(goal, now, [...new Set(opportunityIds)].sort(), await storedTerms(goalId, now), excludedProvisionalCommitmentId);
++}
++
++async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
++  const goal = await liveGoal(goalId);
++  const now = new Date();
++  // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
++  const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId, now);
++  const openings: Record<string, string> = {};
++  const ids = [...new Set(opportunityIds)].sort();
++  const records = await openingRecords(ids, true);
++  for (const id of ids) openings[id] = records.get(id)!.basisKey ?? 'unreadable';
++  const financialFeedback = await planFinancialFeedback(goal, now, ids, {
++    projectId, currency: terms.currency, proven, actualProgressCents,
++  });
+   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings, ...(financialFeedback ? { financialFeedback } : {}) };
+ }
+ 
+--- a/server/services/planning/contactAdmission.ts
++++ b/server/services/planning/contactAdmission.ts
+@@ -33,7 +33,7 @@
+  * count the reservation itself. This read detects a changed publication or
+  * live goal identity or opening evidence which changed without a transition, or an intervening contract/revision/check/review/
+  * invalidation without reconstructing a plan or authorizing any action. */
+-export async function spendPublicationIdentity(opportunityId: string): Promise<string> {
++export async function spendPublicationIdentity(opportunityId: string, excludedProvisionalCommitmentId?: string): Promise<string> {
+   const scoped = [];
+   for (const goalId of await publishedOpeningGoalIds(opportunityId)) {
+     const goal = await getWorkstream(goalId);
+@@ -48,11 +48,13 @@
+       if (typeof basis.quantProjectId !== 'string' || typeof basis.quantEvidence !== 'string' || !basis.quantEvidence ||
+           basis.quantProjectId !== (goal.target?.projectId ?? goal.projectId)) throw new Error('unreadable forecast evidence scope');
+     }
+-    const { publishedPlanEvidenceIdentity } = await import('./sessionPlanning.ts');
+-    const evidence = await publishedPlanEvidenceIdentity(openingIdsOfPublication(latest), basis?.quantProjectId);
++    const { publishedPlanEvidenceIdentity, publishedPlanFinancialIdentity } = await import('./sessionPlanning.ts');
++    const ids = openingIdsOfPublication(latest);
++    const evidence = await publishedPlanEvidenceIdentity(ids, basis?.quantProjectId);
++    const financial = await publishedPlanFinancialIdentity(goalId, ids, excludedProvisionalCommitmentId);
+     scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
+       goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
+-      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence]);
++      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence, financial]);
+   }
+   return JSON.stringify(scoped);
+ }
+--- a/server/services/cash/opportunities.ts
++++ b/server/services/cash/opportunities.ts
+@@ -1415,7 +1415,7 @@
+     // New reservations must still be authorized after budget/evidence reads;
+     // this also covers a reservation without an opening. The repository calls
+     // this only on a provisional new hold, before transaction commit.
+-    authorityAdmissionAfter: async () => {
++    authorityAdmissionAfter: async (provisionalCommitmentId) => {
+       try {
+         const current = await checkCommercialAuthority({
+           projectId: input.projectId, action: input.action,
+@@ -1424,10 +1424,10 @@
+         if (!current.ok || current.authority?.id !== decision.authority!.id) {
+           return 'The original commercial grant is no longer current for this commitment; make a new authorized decision.';
+         }
+-        // Check immutable publication membership/identity, not the mutable
+-        // financial basis, which already includes this provisional hold.
++        // Recheck current publication, evidence and financial basis, excluding
++        // only the repository-owned reservation introduced by this admission.
+         if (input.opportunityId && (publicationIdentity === null ||
+-            await spendPublicationIdentity(input.opportunityId) !== publicationIdentity)) {
++            await spendPublicationIdentity(input.opportunityId, provisionalCommitmentId) !== publicationIdentity)) {
+           return 'The linked published plan or live goal changed before the commitment was admitted; recheck it.';
+         }
+         // A stop can have arrived while the preceding authority judgment was

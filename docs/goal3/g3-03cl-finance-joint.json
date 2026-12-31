@@ -1,0 +1,397 @@
+{
+  "classification": "CONTROLLED exact native commitSpend + cashAuthority.commit SQL and SQLite rollback, independent controlled SQLite emergency-stop writer/read, native publication identity + exact SQL event-scope reads on independent controlled publication SQLite DB, mocked goal and preflight reads; no real spending. Native cash event INSERT on same controlled SQLite cash transaction. Independent stop ledger. Planning event additions are controlled late-event perturbations of immutable publication/goal preimages, not actual plan events; preflight is controlled and not full planningState. Added native openingRecords and source admissibility/canonical basis via controlled read-only card/fact/claim/agreement dependencies; quantitative fingerprint read is controlled adapter, not full native quant repo. Not proof of PG serialization or cross-final-read stop ordering.",
+  "sources": [
+    {
+      "path": "g3-03cl-finance-owned/joint-after/server/services/cash/opportunities.ts",
+      "blob": "d15140f402cb84800f09ed788ab48b3a75625ff6"
+    },
+    {
+      "path": "g3-03cl-finance-owned/joint-after/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "g3-03cg-spend-owned/authority.ts",
+      "blob": "b82ead6a7fd10e8f0c8007ac8b252e78a5fd588e"
+    },
+    {
+      "path": "g3-03cg-spend-owned/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "g3-03cl-finance-owned/joint-after/server/services/planning/contactAdmission.ts",
+      "blob": "c9343965010622cee1ce0f16c0bbc9dbfb010b4a"
+    },
+    {
+      "path": "g3-03cg-spend-owned/register.ts",
+      "blob": "613fac1cc57a99ef7e84ef467ad0a1d0e8003c4a"
+    },
+    {
+      "path": "g3-03cl-finance-owned/joint-after/server/services/planning/sessionPlanning.ts",
+      "blob": "76e91045df9d037529622c581469384643b76405"
+    },
+    {
+      "path": "g3-03ck-basis-owned/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "g3-03cl-finance-owned/joint-after/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "g3-03cl-finance-owned/joint-after/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "g3-03cl-finance-owned/joint-after/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    }
+  ],
+  "passed": 86,
+  "total": 86,
+  "checks": [
+    {
+      "name": "linked stop during cash-position await leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "unlinked stop during cash-position await leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "linked stop during goal-limit await leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "unlinked stop during final authority judgment leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "linked stop during final authority judgment leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "late stop reader failure leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "late replacement grant leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "initial stop leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "current stale plan leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "over capital leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "goal limit leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "linked fresh keeps one authorized hold/event",
+      "pass": true
+    },
+    {
+      "name": "unlinked fresh keeps one authorized hold/event",
+      "pass": true
+    },
+    {
+      "name": "later authorized resume retries same key after rollback",
+      "pass": true
+    },
+    {
+      "name": "equivalent replay never reads cash/plan/limit again or appends event",
+      "pass": true
+    },
+    {
+      "name": "equivalent unlinked replay never reads cash again or appends event",
+      "pass": true
+    },
+    {
+      "name": "different payload same key remains refused",
+      "pass": true
+    },
+    {
+      "name": "failed event write rolls back the fresh new reservation and event",
+      "pass": true
+    },
+    {
+      "name": "same key after recovered audit write creates one matching hold+event",
+      "pass": true
+    },
+    {
+      "name": "stop arriving during provisional event write rolls back hold and notice",
+      "pass": true
+    },
+    {
+      "name": "interruption after final gate but before transaction commit leaves neither row",
+      "pass": true
+    },
+    {
+      "name": "event content preserved once on successful replay",
+      "pass": true
+    },
+    {
+      "name": "replacement during cash read refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "new publication of same opening during cash read refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "new dependent publication during cash read refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "goal paused during cash read refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "goal cancelled during cash read refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "publication read fails during cash read refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "publication replaces while preflight is awaiting refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "publication replaces while audit write awaits refuses the provisional hold",
+      "pass": true
+    },
+    {
+      "name": "new pending revision after preflight refuses provisional hold despite unchanged publication/goal IDs",
+      "pass": true
+    },
+    {
+      "name": "new review objection while audit awaits refuses provisional hold despite unchanged publication/goal IDs",
+      "pass": true
+    },
+    {
+      "name": "new contract after identity read refuses provisional hold despite unchanged publication/goal IDs",
+      "pass": true
+    },
+    {
+      "name": "new pending forecast check after preflight refuses provisional hold despite unchanged publication/goal IDs",
+      "pass": true
+    },
+    {
+      "name": "new explicit invalidation after preflight refuses provisional hold despite unchanged publication/goal IDs",
+      "pass": true
+    },
+    {
+      "name": "planning transition query becomes unreadable after preflight refuses provisional hold despite unchanged publication/goal IDs",
+      "pass": true
+    },
+    {
+      "name": "unrelated new revision does not spuriously hold",
+      "pass": true
+    },
+    {
+      "name": "same-goal unrelated continuation does not spuriously hold",
+      "pass": true
+    },
+    {
+      "name": "same-key replay after dissent remains original hold/event and performs no new planning reads",
+      "pass": true
+    },
+    {
+      "name": "independent opening retains current independent/authorized hold",
+      "pass": true
+    },
+    {
+      "name": "unrelated added publication retains current independent/authorized hold",
+      "pass": true
+    },
+    {
+      "name": "existing key replay after publication replacement remains the one original hold/event and does not re-read the plan",
+      "pass": true
+    },
+    {
+      "name": "unlinked replay performs no publication read",
+      "pass": true
+    },
+    {
+      "name": "future start 1 us UTC actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "future start 999 us offset actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "valid expiry 1 us UTC actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "valid expiry 999 us offset actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "exact start padded fraction actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "past start 1ms padded actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "exact expiry padded fraction actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "future start 1ns actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "invalid 24-hour fractional start actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "valid 24-hour midnight start actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "expired offset actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "future offset actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "live offset start actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "live offset expiry actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "unreadable grant expiry actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "expiry during cash read actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "expiry during audit actual native hold/audit",
+      "pass": true
+    },
+    {
+      "name": "price changes after preflight holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "second weighed opening changes after preflight holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "supplier costs change during audit holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "claim invalidated after preflight holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "claim expires during audit holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "claim becomes contested after preflight holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "claim unreadable after preflight holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "source witness changes with stable field value holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "supplier agreement changes during audit holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "fact read fails during audit holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "exact forecast evidence input changes holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "exact forecast evidence unreadable holds despite unchanged publication/transition identity",
+      "pass": true
+    },
+    {
+      "name": "unweighed opening changes retains current permission",
+      "pass": true
+    },
+    {
+      "name": "same fact replay touches row timestamp only retains current permission",
+      "pass": true
+    },
+    {
+      "name": "conditional experiment churns unrelated forecast retains current permission",
+      "pass": true
+    },
+    {
+      "name": "exact forecast stable retains current permission",
+      "pass": true
+    },
+    {
+      "name": "original commitment replay after source reversal is not a new decision",
+      "pass": true
+    },
+    {
+      "name": "late project cost rolls back provisional hold and audit",
+      "pass": true
+    },
+    {
+      "name": "late settled cash rolls back provisional hold and audit",
+      "pass": true
+    },
+    {
+      "name": "late collection rolls back provisional hold and audit",
+      "pass": true
+    },
+    {
+      "name": "late buyer refund liability rolls back provisional hold and audit",
+      "pass": true
+    },
+    {
+      "name": "late attribution of historical spend rolls back provisional hold and audit",
+      "pass": true
+    },
+    {
+      "name": "late distinct native hold rolls back provisional hold and audit",
+      "pass": true
+    },
+    {
+      "name": "unreadable financial basis late rolls back provisional hold and audit",
+      "pass": true
+    },
+    {
+      "name": "unrelated project receipt permits stable same-scope basis",
+      "pass": true
+    },
+    {
+      "name": "other currency receipt permits stable same-scope basis",
+      "pass": true
+    }
+  ]
+}

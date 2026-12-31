@@ -355,7 +355,7 @@ export async function commit(input: {
   goalLimitAfter?: () => Promise<string | null>;
   /** Final read-only authority check for a new provisional commitment.
    * Runs after the budget/evidence reads and grant fence; replay never reaches it. */
-  authorityAdmissionAfter?: () => Promise<string | null>;
+  authorityAdmissionAfter?: (provisionalCommitmentId: string) => Promise<string | null>;
   /** Persist the existing new-admission journal event inside the hold's transaction.
    * A lost event write rolls the hold back; equivalent copies never invoke it. */
   recordAdmissionBefore?: () => Promise<void>;
@@ -593,7 +593,7 @@ export async function commit(input: {
       // refusal rolls both back, rather than leaving a durable false receipt.
       if (input.recordAdmissionBefore) await input.recordAdmissionBefore();
       if (input.authorityAdmissionAfter) {
-        const refusal = await input.authorityAdmissionAfter();
+        const refusal = await input.authorityAdmissionAfter(id);
         if (refusal !== null) throw new CommitRefused(refusal, 'AUTHORITY_CHANGED');
       }
       // The row lock or journal write can wait beyond the actual expiry.
@@ -688,11 +688,11 @@ export async function heldCents(authorityId: string): Promise<number> {
  * With a currency, only holds in that currency: an amount in one currency is not
  * a claim on money in another, and no rate is chosen here to make it one.
  */
-export async function heldCentsForProject(projectId: string, currency?: string): Promise<number> {
+export async function heldCentsForProject(projectId: string, currency?: string, excludedProvisionalCommitmentId?: string): Promise<number> {
   const rows = await getDb().all<{ total: number }>(
     `SELECT COALESCE(SUM(amount_cents), 0) AS total
-       FROM cash_commitments WHERE project_id = ? AND state = 'HELD'${currency ? ' AND currency = ?' : ''}`,
-    currency ? [projectId, currency] : [projectId],
+       FROM cash_commitments WHERE project_id = ? AND state = 'HELD'${currency ? ' AND currency = ?' : ''}${excludedProvisionalCommitmentId ? ' AND id <> ?' : ''}`,
+    [projectId, ...(currency ? [currency] : []), ...(excludedProvisionalCommitmentId ? [excludedProvisionalCommitmentId] : [])],
   );
   return Number(rows[0]?.total ?? 0);
 }

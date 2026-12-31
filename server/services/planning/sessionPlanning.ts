@@ -2250,32 +2250,29 @@ interface PlanBasis { intent: string; terms: string; openings: Record<string, st
 
 const fingerprint = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
 
-async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
-  const goal = await liveGoal(goalId);
-  const now = new Date();
-  // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
-  const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId, now);
-  const openings: Record<string, string> = {};
-  const ids = [...new Set(opportunityIds)].sort();
-  const records = await openingRecords(ids, true);
-  for (const id of ids) openings[id] = records.get(id)!.basisKey ?? 'unreadable';
+/** Read exactly the existing material financial basis. A new-admission
+ * final fence compares it without the one treasury-provisional row, not by
+ * ignoring all commitments or changing the checked plan's accounting. */
+async function planFinancialFeedback(goal: Awaited<ReturnType<typeof liveGoal>>, now: Date, ids: readonly string[],
+  { projectId, currency, proven, actualProgressCents }: Pick<Awaited<ReturnType<typeof storedTerms>>, 'projectId' | 'currency' | 'proven' | 'actualProgressCents'>,
+  excludedProvisionalCommitmentId?: string): Promise<string | undefined> {
   // Actual money and obligations can change while every card and the owner's
   // stated terms remain identical. A fresh check/review is required even for
   // a conditional plan with no exact-plan forecast. Unknown scope is not
   // assigned an invented currency; nonfinancial goals need no ledger query.
   let financialFeedback: string | undefined;
-  if (projectId && terms.currency) {
-    const ledger = await cashPlanningBasis({ projectId, currency: terms.currency });
+  if (projectId && currency) {
+    const ledger = await cashPlanningBasis({ projectId, currency: currency });
     // The live position also incorporates liabilities derived from invoice
     // and agreement state. A changed obligation need not append money yet.
-    const position = goal.executionStartedAt ? await cashPosition({ projectId, currency: terms.currency }) : null;
+    const position = goal.executionStartedAt ? await cashPosition({ projectId, currency, excludedProvisionalCommitmentId }) : null;
     // An existing expense can become attributable to the goal by a changed
     // pursuit link, even if the ledger, forecast cards and owner words are
     // untouched. Bind the exact material scope used by the spending guard.
     const currentTarget = goal.target ? await readTarget(goal, now) : null;
-    const scopedFunding = goal.target ? await goalFundingBasis(goal, currentTarget, now, ids) : null;
+    const scopedFunding = goal.target ? await goalFundingBasis(goal, currentTarget, now, ids, excludedProvisionalCommitmentId) : null;
     financialFeedback = createHash('sha256').update(JSON.stringify({
-      ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, terms.currency),
+      ledger, held: position?.heldCommitmentsCents ?? await heldCentsForProject(projectId, currency, excludedProvisionalCommitmentId),
       deployable: position?.deployableCents ?? null,
       proven, actualProgressCents, metric: goal.target?.metric ?? null, setAt: goal.target?.setAt ?? null,
       executionStartedAt: goal.executionStartedAt ?? null,
@@ -2287,6 +2284,28 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
       ...(currentTarget?.recurringAttribution ? { recurringAttribution: currentTarget.recurringAttribution } : {}),
     })).digest('hex');
   }
+  return financialFeedback;
+}
+
+/** Admission-only, read-only financial identity; never resumes planning. */
+export async function publishedPlanFinancialIdentity(goalId: string, opportunityIds: readonly string[], excludedProvisionalCommitmentId?: string): Promise<string | undefined> {
+  const goal = await liveGoal(goalId);
+  const now = new Date();
+  return planFinancialFeedback(goal, now, [...new Set(opportunityIds)].sort(), await storedTerms(goalId, now), excludedProvisionalCommitmentId);
+}
+
+async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
+  const goal = await liveGoal(goalId);
+  const now = new Date();
+  // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
+  const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId, now);
+  const openings: Record<string, string> = {};
+  const ids = [...new Set(opportunityIds)].sort();
+  const records = await openingRecords(ids, true);
+  for (const id of ids) openings[id] = records.get(id)!.basisKey ?? 'unreadable';
+  const financialFeedback = await planFinancialFeedback(goal, now, ids, {
+    projectId, currency: terms.currency, proven, actualProgressCents,
+  });
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings, ...(financialFeedback ? { financialFeedback } : {}) };
 }
 

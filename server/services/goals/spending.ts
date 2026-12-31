@@ -60,7 +60,7 @@ async function fundingOpeningScope(goalId: string, opportunityId?: string, selec
   return { historical };
 }
 
-async function goalFundingReading(goal: GoalRow, target: TargetReading, now: Date, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>) {
+async function goalFundingReading(goal: GoalRow, target: TargetReading, now: Date, opportunity?: CashOpportunity, scope?: Awaited<ReturnType<typeof fundingOpeningScope>>, excludedProvisionalCommitmentId?: string) {
   const { historical } = scope ?? await fundingOpeningScope(goal.id, opportunity?.id);
   const openings = await getOpportunitiesByIds([...historical]);
   if (opportunity) openings.set(opportunity.id, opportunity);
@@ -78,10 +78,12 @@ async function goalFundingReading(goal: GoalRow, target: TargetReading, now: Dat
     if (opening.currency !== target.currency) throw new Error('goal and opening currencies disagree');
     scoped.push(opening);
   }
-  const [holds, totals] = await Promise.all([listCommitments(target.projectId), scopedGoalMoneyTotals({
+  const [allHolds, totals] = await Promise.all([listCommitments(target.projectId), scopedGoalMoneyTotals({
     projectId: target.projectId, currency: target.currency, opportunityIds: scoped.map(o=>o.id),
     goalSince: goal.target!.setAt, proofSince: target.since, asOf: now.toISOString(),
   })]);
+  // Exclude one exact provisional hold from both current and weekly exposure.
+  const holds = allHolds.filter(h => h.id !== excludedProvisionalCommitmentId);
   const byOpening = [];
   for (const opening of scoped) {
     const id = opening.id;
@@ -113,11 +115,11 @@ function weeklyCommitments(goal: GoalRow, target: TargetReading, actual: Awaited
  * Mere research/source links with no attributed money or active exposure
  * do not stale a checked revision; adding a previous costly pursuit does.
  * Stable id order binds attribution even when competing scopes sum equally. */
-export async function goalFundingBasis(goal: GoalRow, target: TargetReading | null, now: Date = new Date(), selectedIds: readonly string[] = []) {
+export async function goalFundingBasis(goal: GoalRow, target: TargetReading | null, now: Date = new Date(), selectedIds: readonly string[] = [], excludedProvisionalCommitmentId?: string) {
   if (!goal.target) return null;
   if (!target) throw new Error('missing live financial target');
   if (target.capitalBeforeProofCents === null && target.capitalCeilingCents === null && target.capitalPerWeekCents === null) return null;
-  const actual = await goalFundingReading(goal, target, now, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds));
+  const actual = await goalFundingReading(goal, target, now, undefined, await fundingOpeningScope(goal.id, undefined, selectedIds), excludedProvisionalCommitmentId);
   const rows = actual.byOpening.map(row => ({
     id: row.opening.id, spent: row.spent, held: row.held, unpaid: row.unpaid,
     payments: row.payments, refunds: row.refunds,

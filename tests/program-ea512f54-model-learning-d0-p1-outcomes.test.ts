@@ -12,8 +12,9 @@ import {
   recordOutcome,
 } from '../server/services/quant/ledger.ts';
 import type { CashOutcome } from '../server/domain/cashJourney.ts';
-import { MIN_CALIBRATION_SAMPLE, buildLedger, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
+import { MIN_CALIBRATION_SAMPLE, buildLedger, compareAfterCorrection, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
 import { assessModelLearning } from '../server/services/quant/learning.ts';
+import { correctionRounds } from '../server/services/quant/knowledge.ts';
 
 /*
  * F-NO-OUTCOME-PRODUCER: the outcome ledger has a production producer. A deal
@@ -466,6 +467,44 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     l2.outcomes.push({ predictionId: 'other@v1', observedAt: 't', occurred: true, evidence: 'cash_outcomes:a#contribution' });
     expect(await recordCashOutcomes('p', [ended('a', 'o1', 900, '2026-01-20T00:00:00Z')], l2.deps as never)).toEqual([]);
   });
+  it('does not mistake a late receipt under the previous forecast for a result of the correction', async () => {
+    // Existing controlled 03ae terminal receipt: known through 10:00:00Z,
+    // appended after the next forecast was issued. This is not a market case.
+    const l = ledger();
+    const cut = '2026-12-29T10:00:01Z';
+    const delayed = '2026-12-29T10:00:02Z';
+    const before = '2026-12-29T10:00:00Z';
+    const after = '2026-12-29T10:00:03Z';
+    const [old, revised] = l.predictions;
+    old!.madeAt = l.exposures[0]!.exposedAt = '2026-12-29T09:00:00Z';
+    revised!.madeAt = l.exposures[1]!.exposedAt = cut;
+    const rows = revisedTerminalRows().slice(0,3).map(row => ({ ...row, createdAt: delayed }));
+    const [receipt] = await recordCashOutcomes('p', rows, l.deps as never);
+    expect(receipt).toMatchObject({ predictionId: old!.id, observedAt: delayed, realized: 100 });
+    const admitted = admissibleCashLedger({ ...l, outcomes: [receipt!] }, rows, ['p']);
+    expect(admitted.outcomes).toEqual([receipt]);
+    const key = old!.comparableKey;
+    // Synthetic independent ids/outcomes test the statistical denominator only.
+    const sample = (p: PredictionRow, at: string, occurred: boolean, prefix: string, n = 20): OutcomeRow[] =>
+      Array.from({length:n}, (_,i) => ({predictionId:p.id, observedAt:at, occurred, evidence: 'controlled:' + prefix + i}));
+    const baseline = sample(old!, before, false, 'baseline');
+    const legacy = sample(old!, delayed, true, 'delayed', 16).concat(sample(old!, delayed, false, 'delayed-loss', 4));
+    const corrected = sample(revised!, after, true, 'new', 16).concat(sample(revised!, after, false, 'new-loss', 4));
+    const reading = (outcomes: OutcomeRow[], predictions = l.predictions, exposures = l.exposures) =>
+      assessModelLearning({ predictions, exposures, outcomes });
+    const actual = (outcomes: OutcomeRow[], at = cut) => compareAfterCorrection(reading(outcomes).ledger, key, at);
+    expect(actual([...baseline, ...legacy, ...admitted.outcomes])).toMatchObject({nBefore:20,nAfter:0,verdict:'NO_NEW_OBSERVATIONS'});
+    expect(actual([...baseline, ...legacy, ...corrected], '2026-12-29T05:00:01-05:00')).toMatchObject({nBefore:20,nAfter:20,verdict:'IMPROVED'});
+    expect(actual([...baseline, ...legacy, ...sample(revised!, after, false, 'failed')])).toMatchObject({nBefore:20,nAfter:20,verdict:'NOT_IMPROVED'});
+    expect(actual([...baseline, ...sample(revised!, before, true, 'impossible')])).toMatchObject({nBefore:20,nAfter:0,verdict:'NO_NEW_OBSERVATIONS'});
+    const futureExposure = [{...l.exposures[0]!},{...l.exposures[1]!,exposedAt:'2026-12-29T10:00:05Z'}];
+    expect(compareAfterCorrection(reading([...baseline,...corrected],l.predictions,futureExposure).ledger,key,cut)).toMatchObject({nAfter:0,verdict:'NO_NEW_OBSERVATIONS'});
+    const later = {...revised!,id:old!.claimId+'@v3',version:3,madeAt:after};
+    const ambiguous = [old!,revised!,{...revised!,outcome:'conflicting immutable revision'},later];
+    const base = reading(baseline,ambiguous);
+    expect(correctionRounds(base,ambiguous).get(key)?.correctedAt).toBe(after);
+  });
+
 });
 
 describe('the production path: an ended deal reaches the outcome ledger through loadCashKnowledge', () => {

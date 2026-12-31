@@ -1415,7 +1415,7 @@ export async function commitSpend(input: {
     // New reservations must still be authorized after budget/evidence reads;
     // this also covers a reservation without an opening. The repository calls
     // this only on a provisional new hold, before transaction commit.
-    authorityAdmissionAfter: async () => {
+    authorityAdmissionAfter: async (provisionalCommitmentId) => {
       try {
         const current = await checkCommercialAuthority({
           projectId: input.projectId, action: input.action,
@@ -1424,10 +1424,10 @@ export async function commitSpend(input: {
         if (!current.ok || current.authority?.id !== decision.authority!.id) {
           return 'The original commercial grant is no longer current for this commitment; make a new authorized decision.';
         }
-        // Check immutable publication membership/identity, not the mutable
-        // financial basis, which already includes this provisional hold.
+        // Recheck current publication, evidence and financial basis, excluding
+        // only the repository-owned reservation introduced by this admission.
         if (input.opportunityId && (publicationIdentity === null ||
-            await spendPublicationIdentity(input.opportunityId) !== publicationIdentity)) {
+            await spendPublicationIdentity(input.opportunityId, provisionalCommitmentId) !== publicationIdentity)) {
           return 'The linked published plan or live goal changed before the commitment was admitted; recheck it.';
         }
         // A stop can have arrived while the preceding authority judgment was

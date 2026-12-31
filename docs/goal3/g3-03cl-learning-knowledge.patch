@@ -1,0 +1,58 @@
+--- a/server/services/quant/knowledge.ts
++++ b/server/services/quant/knowledge.ts
+@@ -45,7 +45,7 @@
+ import { assessProjectIndependence } from './fallbackIndependence.ts';
+ import { watchForecastPath, type FallbackWatch } from './fallbackWatch.ts';
+ import { assessModelLearning, type ModelLearningReading } from './learning.ts';
+-import { compareAfterCorrection, impliedProbability, MIN_CALIBRATION_SAMPLE } from './forecast.ts';
++import { compareAfterCorrection, correctionObservationSide, MIN_CALIBRATION_SAMPLE, unambiguousPredictions } from './forecast.ts';
+ import type { Correction, CorrectionComparison, ExposureRow, OutcomeRow, PredictionRow } from './forecast.ts';
+ import { getDb } from '../../db/database.ts';
+ import { listWorkstreamEvents, recordWorkstreamEvent } from '../../repos/register.ts';
+@@ -397,9 +397,9 @@
+ /** When the MIN_CALIBRATION_SAMPLE-th resolved forecast in a bucket at or after `from` was observed: the moment it could be judged. */
+ function judgeableAt(ledger: ModelLearningReading['ledger'], comparableKey: string, from: string): string | null {
+   const times = ledger
+-    .filter((e) => e.prediction.comparableKey === comparableKey && e.outcome && e.outcome.observedAt >= from && impliedProbability(e.prediction) !== null)
++    .filter((e) => correctionObservationSide(e, comparableKey, from || null) === (from ? 'AFTER' : 'BEFORE'))
+     .map((e) => e.outcome!.observedAt)
+-    .sort();
++    .sort((a, b) => Date.parse(a) - Date.parse(b));
+   return times[MIN_CALIBRATION_SAMPLE - 1] ?? null;
+ }
+ 
+@@ -426,20 +426,20 @@
+         .filter((d) => d.kind === 'SYSTEMATIC' && d.claimId === claimId && d.causes.includes(correction.cause))
+         .map((d) => entry.get(keyOf(d.predictionId, d.observedAt, d.evidence)))
+         .filter((e): e is NonNullable<typeof e> => !!e?.outcome)
+-        .sort((a, b) => a.outcome!.observedAt.localeCompare(b.outcome!.observedAt));
++        .sort((a, b) => Date.parse(a.outcome!.observedAt) - Date.parse(b.outcome!.observedAt));
+       const firstMiss = misses[0];
+       if (!firstMiss) continue;
+-      const versions = predictions.filter((p) => p.claimId === claimId).sort((a, b) => a.madeAt.localeCompare(b.madeAt));
++      const versions = [...unambiguousPredictions(predictions).values()].filter((p) => p.claimId === claimId).sort((a, b) => Date.parse(a.madeAt) - Date.parse(b.madeAt));
+       const exposed = judgeableAt(reading.ledger, firstMiss.prediction.comparableKey, '');
+-      const from = exposed && exposed > firstMiss.outcome!.observedAt ? exposed : firstMiss.outcome!.observedAt;
+-      let revision = versions.find((p) => p.madeAt > from);
++      const from = Math.max(exposed ? Date.parse(exposed) : -Infinity, Date.parse(firstMiss.outcome!.observedAt));
++      let revision = versions.find((p) => Date.parse(p.madeAt) > from);
+       if (!revision) continue;
+       const failed: CorrectionVerdict[] = [];
+       for (let guard = 0; guard < 50; guard++) {
+         const comparison = compareAfterCorrection(reading.ledger, revision.comparableKey, revision.madeAt);
+         if (comparison.verdict !== 'NOT_IMPROVED') break;
+         const judged = judgeableAt(reading.ledger, revision.comparableKey, revision.madeAt);
+-        const next = judged ? versions.find((p) => p.madeAt > judged) : undefined;
++        const next = judged ? versions.find((p) => Date.parse(p.madeAt) > Date.parse(judged)) : undefined;
+         if (!next) break;
+         failed.push({ comparableKey: revision.comparableKey, correctedAt: revision.madeAt, comparison });
+         revision = next;
+@@ -447,7 +447,7 @@
+       // One comparison per bucket: the latest round on it is the one being judged, and every failed round is kept.
+       const held = out.get(revision.comparableKey);
+       out.set(revision.comparableKey, {
+-        correctedAt: held && held.correctedAt > revision.madeAt ? held.correctedAt : revision.madeAt,
++        correctedAt: held && Date.parse(held.correctedAt) > Date.parse(revision.madeAt) ? held.correctedAt : revision.madeAt,
+         failed: [...(held?.failed ?? []), ...failed],
+       });
+     }

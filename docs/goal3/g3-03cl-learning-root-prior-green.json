@@ -1,0 +1,1403 @@
+{
+  "classification": "controlled diagnostic; extracted actual source bodies, stub ledger I/O, not native integration or market outcome",
+  "passed": 133,
+  "total": 133,
+  "cases": [
+    {
+      "name": "full sealed first",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "torn first",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "torn tip",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "same-clock reversed ids",
+      "actual": [
+        [
+          100,
+          100
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "mixed currency",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy conflicting same-clock",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy cost",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "legacy missing cost",
+      "actual": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          -50,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "earlier legacy migration",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "ambiguous legacy migration",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy versus version root same-clock conflict",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "negative legacy cost is not revenue evidence",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign cost not paired",
+      "actual": [
+        [
+          700,
+          null
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          null
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "producer first draw unaffected by later refunds",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-clock refund revisions not first causes",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "wrong-scope refund not a cause",
+      "actual": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "expected": [
+        [
+          100,
+          {}
+        ],
+        [
+          100,
+          {}
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "prior wrong revision draw not duplicated",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION+row-1-ACTUAL_COST#revenue"
+      ],
+      "pass": true
+    },
+    {
+      "name": "old wrong historical draw absent from actual calibration",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "valid root preserved",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": true
+    },
+    {
+      "name": "valid root once even with duplicate and old revision",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": true
+    },
+    {
+      "name": "correct dollars with false later refund cause held",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "wrong amount/boolean/clock/version held",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "torn tip source holds prior draw",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "unreadable evidence holds tagged but preserves generic",
+      "actual": [
+        "untagged"
+      ],
+      "expected": [
+        "untagged"
+      ],
+      "pass": true
+    },
+    {
+      "name": "missing exposure holds root",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "foreign project source cannot back root",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "stored ledger unchanged after projection",
+      "actual": [
+        {
+          "predictionId": "cash:p:USD:contribution@v1",
+          "observedAt": "2026-12-29T10:00:00.000Z",
+          "occurred": false,
+          "evidence": "cash_outcomes:row-3-REALIZED_CONTRIBUTION#contribution",
+          "realized": 50,
+          "observedCauses": [
+            "EXECUTION_BEHAVIOR"
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "predictionId": "cash:p:USD:contribution@v1",
+          "observedAt": "2026-12-29T10:00:00.000Z",
+          "occurred": false,
+          "evidence": "cash_outcomes:row-3-REALIZED_CONTRIBUTION#contribution",
+          "realized": 50,
+          "observedCauses": [
+            "EXECUTION_BEHAVIOR"
+          ]
+        }
+      ],
+      "pass": true
+    },
+    {
+      "name": "known wrong revision recovers one first-root draw",
+      "actual": {
+        "written": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "expected": {
+        "written": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "pass": true
+    },
+    {
+      "name": "known wrong same-tag row recovers without overwrite",
+      "actual": {
+        "written": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "expected": {
+        "written": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "pass": true
+    },
+    {
+      "name": "known wrong same-tag causal attribution recovers",
+      "actual": {
+        "written": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "expected": {
+        "written": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "pass": true
+    },
+    {
+      "name": "valid prior retains ordinary row without new write",
+      "actual": {
+        "written": [],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 1
+      },
+      "expected": {
+        "written": [],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 1
+      },
+      "pass": true
+    },
+    {
+      "name": "corrected prior is idempotent",
+      "actual": {
+        "written": [],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "expected": {
+        "written": [],
+        "admitted": [
+          [
+            "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected",
+            100
+          ]
+        ],
+        "repeat": 0,
+        "n": 1,
+        "rate": 1,
+        "history": 2
+      },
+      "pass": true
+    },
+    {
+      "name": "valid ordinary wins correction even in reverse raw order",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": true
+    },
+    {
+      "name": "same object duplicate still counts once",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": true
+    },
+    {
+      "name": "unknown claimant cannot supply correction precedent",
+      "actual": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 1
+      },
+      "expected": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 1
+      },
+      "pass": true
+    },
+    {
+      "name": "unknown claimant mixed with known prior holds correction",
+      "actual": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 2
+      },
+      "expected": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 2
+      },
+      "pass": true
+    },
+    {
+      "name": "an orphan correction is not an ordinary observation",
+      "actual": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 1
+      },
+      "expected": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 1
+      },
+      "pass": true
+    },
+    {
+      "name": "wrong prior correction stays held without second recovery",
+      "actual": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 2
+      },
+      "expected": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 2
+      },
+      "pass": true
+    },
+    {
+      "name": "competing earlier corrected suffix prevents later correction admission",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "conflicting corrected payload holds even with one matching row",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "ordinary valid still wins competing correction",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": true
+    },
+    {
+      "name": "identical corrected duplicate counts once",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+      ],
+      "pass": true
+    },
+    {
+      "name": "torn source blocks recovery",
+      "actual": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 1
+      },
+      "expected": {
+        "written": [],
+        "admitted": [],
+        "repeat": 0,
+        "n": 0,
+        "rate": null,
+        "history": 1
+      },
+      "pass": true
+    },
+    {
+      "name": "torn source also withholds prior correction",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "wrong scope cannot re-admit correction",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "known outcome cannot judge a forecast made after read cutoff",
+      "actual": [
+        [
+          "cash:p:USD:contribution@v1",
+          100,
+          "2026-12-29T10:00:02.000Z"
+        ]
+      ],
+      "expected": [
+        [
+          "cash:p:USD:contribution@v1",
+          100,
+          "2026-12-29T10:00:02.000Z"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "no prior version means no draw",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "exposure after read cutoff cannot back older forecast",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "persisted post-cutoff forecast draw is invalidated without deleting raw row",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "same known claim correction selects eligible v1 once",
+      "actual": [
+        [
+          "cash:p:USD:contribution@v1",
+          "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+        ]
+      ],
+      "expected": [
+        [
+          "cash:p:USD:contribution@v1",
+          "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "first admissible correction projects exactly once",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "replay does not write another correction",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "pre-cutoff valid original append-clock evidence stays admitted",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "a later failure reason does not qualify as a cause of first reading",
+      "actual": {},
+      "expected": {},
+      "pass": true
+    },
+    {
+      "name": "pre-cutoff observed failure stays a cause",
+      "actual": {
+        "assumptionBroke": true
+      },
+      "expected": {
+        "assumptionBroke": true
+      },
+      "pass": true
+    },
+    {
+      "name": "backwards first triplet append clock held",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "legacy in gap with competing amount held",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "valid first legacy historical amount remains",
+      "actual": [
+        [
+          700,
+          900
+        ]
+      ],
+      "expected": [
+        [
+          700,
+          900
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "identical in-gap legacy record does not override sealed reading",
+      "actual": [
+        "row-1-REALIZED_CONTRIBUTION"
+      ],
+      "expected": [
+        "row-1-REALIZED_CONTRIBUTION"
+      ],
+      "pass": true
+    },
+    {
+      "name": "equivalent negative-offset cutoff retains known UTC version",
+      "actual": [
+        [
+          "cash:p:USD:contribution@v1",
+          100,
+          "2026-12-29T10:00:02.000Z"
+        ]
+      ],
+      "expected": [
+        [
+          "cash:p:USD:contribution@v1",
+          100,
+          "2026-12-29T10:00:02.000Z"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "newer offset version genuinely known before cutoff wins",
+      "actual": [
+        [
+          "cash:p:USD:contribution@v2",
+          100
+        ]
+      ],
+      "expected": [
+        [
+          "cash:p:USD:contribution@v2",
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "wrong old version on offset chronology is withheld",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "known offset chronology old version corrects once",
+      "actual": [
+        [
+          "cash:p:USD:contribution@v2",
+          "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+        ]
+      ],
+      "expected": [
+        [
+          "cash:p:USD:contribution@v2",
+          "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "corrected offset draw admitted once and raw old preserved",
+      "actual": [
+        [
+          "cash:p:USD:contribution@v2"
+        ],
+        2
+      ],
+      "expected": [
+        [
+          "cash:p:USD:contribution@v2"
+        ],
+        2
+      ],
+      "pass": true
+    },
+    {
+      "name": "corrected offset draw replay writes zero",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "post-cutoff offset version cannot suppress genuine earlier version",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "same instant with different timestamp precision is inclusive",
+      "actual": [
+        "cash:p:USD:contribution@v2"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v2"
+      ],
+      "pass": true
+    },
+    {
+      "name": "unknown same-claim version clock cannot imply earlier version was current",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "unrelated unknown clock cannot hold known claim",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff cannot select a claim",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "pre-prediction exposure must not create a terminal outcome",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "previously written draw using impossible exposure is held, not deleted",
+      "actual": [
+        0,
+        1
+      ],
+      "expected": [
+        0,
+        1
+      ],
+      "pass": true
+    },
+    {
+      "name": "impossible exposed draw does not feed calibration",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "invalid exposure cannot seed historical correction",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "equivalent made/exposed instant remains eligible",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "lexically later but chronologically early exposure held",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "genuinely later exposure before sealed cutoff still produces",
+      "actual": [
+        [
+          "cash:p:USD:contribution@v1",
+          100
+        ]
+      ],
+      "expected": [
+        [
+          "cash:p:USD:contribution@v1",
+          100
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "unreadable exposure clock remains held",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "eligible old cash draw readmits once with genuine ordered exposure",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "raw exposure conflict, clock forward order, holds native producer",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw exposure conflict, clock reverse order, holds native producer",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw exposure conflict holds historical admission and raw outcome retained",
+      "actual": [
+        0,
+        1
+      ],
+      "expected": [
+        0,
+        1
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-clock differing at-risk scope cannot create draw",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "contradictory clock cannot be re-established by third duplicate",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "invalid competing exposure clock cannot seed a correction",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "direct ledger adapter cannot bypass raw exposure conflict",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "direct ledger admission with conflict is held",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "identical exposure replay has one witness and one draw",
+      "actual": [
+        1,
+        [
+          "cash:p:USD:contribution@v1"
+        ]
+      ],
+      "expected": [
+        1,
+        [
+          "cash:p:USD:contribution@v1"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "equivalent offset evidence is the same witnessed instant",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "unrelated conflicting exposure does not suppress matching valid scope",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "later valid exposure alone still creates one eligible draw",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "raw claim conflict first blocks producer without v1 fallback",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw claim conflict reverse blocks producer without v1 fallback",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw claim conflict third duplicate blocks producer without v1 fallback",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw claim conflict assumption blocks producer without v1 fallback",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw claim conflict clock blocks producer without v1 fallback",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw claim conflict ID alias blocks producer without v1 fallback",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "raw claim conflict cross-claim ID blocks producer without v1 fallback",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "competing raw claim witnesses retained without erasing historical outcome",
+      "actual": [
+        3,
+        1
+      ],
+      "expected": [
+        3,
+        1
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-version conflict holds historical admission",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "same-version conflict cannot seed repair",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "direct ledger adapter cannot select same-version conflict",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "direct build rejects conflicting generic version instead of double-counting",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "duplicate generic version counts one observation",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "identical/equivalent-clock claim retry produces one valid current draw",
+      "actual": [
+        "cash:p:USD:contribution@v2"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v2"
+      ],
+      "pass": true
+    },
+    {
+      "name": "genuine unrelated claim conflict cannot suppress v2",
+      "actual": [
+        "cash:p:USD:contribution@v2"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v2"
+      ],
+      "pass": true
+    },
+    {
+      "name": "both future competing versions do not erase historical v1",
+      "actual": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v1"
+      ],
+      "pass": true
+    },
+    {
+      "name": "genuine later version supersedes conflicted v2",
+      "actual": [
+        "cash:p:USD:contribution@v3"
+      ],
+      "expected": [
+        "cash:p:USD:contribution@v3"
+      ],
+      "pass": true
+    },
+    {
+      "name": "conflicted predecessor cannot authorize correction of later valid version",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "manual outcome writer accepts exact duplicate witness",
+      "actual": "cash:p:USD:contribution@v2",
+      "expected": "cash:p:USD:contribution@v2",
+      "pass": true
+    },
+    {
+      "name": "manual outcome writer cannot bind to contested prediction",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 0 retains both distinct witnesses",
+      "actual": 3,
+      "expected": 3,
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 0 cannot calibrate",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 0 cannot start second recovery",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 1 retains both distinct witnesses",
+      "actual": 3,
+      "expected": 3,
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 1 cannot calibrate",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 1 cannot start second recovery",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 2 retains both distinct witnesses",
+      "actual": 3,
+      "expected": 3,
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 2 cannot calibrate",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "persisted same-key correction conflict 2 cannot start second recovery",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "persisted correction conflict cause holds actual admission",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "persisted correction conflict clock holds actual admission",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "persisted correction conflict boolean holds actual admission",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "valid exact ordinary source independently wins contested correction",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution"
+      ],
+      "pass": true
+    },
+    {
+      "name": "identical persisted correction retry retains one correct source",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+      ],
+      "pass": true
+    },
+    {
+      "name": "equivalent instant correction retained independent of event order",
+      "actual": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+      ],
+      "expected": [
+        "cash_outcomes:row-1-REALIZED_CONTRIBUTION#contribution#corrected"
+      ],
+      "pass": true
+    },
+    {
+      "name": "direct generic join identical retry once",
+      "actual": [
+        "generic:source-A"
+      ],
+      "expected": [
+        "generic:source-A"
+      ],
+      "pass": true
+    },
+    {
+      "name": "direct generic join conflict holds only the contested evidence",
+      "actual": [
+        "generic:source-B"
+      ],
+      "expected": [
+        "generic:source-B"
+      ],
+      "pass": true
+    },
+    {
+      "name": "direct generic reverse conflict holds only the contested evidence",
+      "actual": [
+        "generic:source-B"
+      ],
+      "expected": [
+        "generic:source-B"
+      ],
+      "pass": true
+    },
+    {
+      "name": "native raw generic conflicting witness retained",
+      "actual": 3,
+      "expected": 3,
+      "pass": true
+    },
+    {
+      "name": "native persisted generic conflict excluded from admitted learning rows",
+      "actual": [
+        "generic:source-B"
+      ],
+      "expected": [
+        "generic:source-B"
+      ],
+      "pass": true
+    },
+    {
+      "name": "raw generic competition cannot contribute false observation count",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "duplicate writer refused with held generic competition",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    }
+  ]
+}

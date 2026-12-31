@@ -123,6 +123,8 @@ export async function cashPosition(input: {
    * wearing a label that says it was checked.
    */
   currency?: string;
+  /** Only the treasury repository’s own provisional row in an admission basis read. */
+  excludedProvisionalCommitmentId?: string;
 }): Promise<CashPosition> {
   // All ledger-derived money in this position uses one receipt cutoff.
   const asOf = new Date().toISOString();
@@ -159,7 +161,7 @@ export async function cashPosition(input: {
   // that shrank before it was paid: no longer owed, and never a cost.
   const unpaidCommitments = Math.max(0, unpaid - paidOff);
 
-  const held = input.opportunityId ? 0 : await heldCentsForProject(input.projectId, input.currency ?? 'USD');
+  const held = input.opportunityId ? 0 : await heldCentsForProject(input.projectId, input.currency ?? 'USD', input.excludedProvisionalCommitmentId);
   const reserves = Math.max(0, reserved - released);
 
   // Received and owed back to a buyer: in the account until it is refunded,

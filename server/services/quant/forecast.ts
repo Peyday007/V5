@@ -691,6 +691,30 @@ export interface CorrectionComparison {
   verdict: 'NO_NEW_OBSERVATIONS' | 'TOO_FEW' | 'IMPROVED' | 'NOT_IMPROVED';
 }
 
+/** Assign a usable observation to its correction cohort by actual clock time.
+ * A delayed result of the old forecast was unknown at the correction and
+ * cannot measure the corrected forecast. Leave it out of BOTH cohorts; it
+ * remains an outcome for ordinary calibration. A known exposure must also
+ * fall within the forecast-to-observation interval.
+ * Null cutoff means the initial, unpartitioned calibration sample.
+ */
+export function correctionObservationSide(
+  entry: LedgerEntry,
+  comparableKey: string,
+  correctedAt: string | null,
+): 'BEFORE' | 'AFTER' | null {
+  if (entry.prediction.comparableKey !== comparableKey || !entry.outcome || impliedProbability(entry.prediction) === null) return null;
+  const made = Date.parse(entry.prediction.madeAt);
+  const seen = Date.parse(entry.outcome.observedAt);
+  const exposed = entry.exposure ? Date.parse(entry.exposure.exposedAt) : made;
+  if (![made, seen, exposed].every(Number.isFinite) || made > exposed || exposed > seen) return null;
+  if (correctedAt === null) return 'BEFORE';
+  const cutoff = Date.parse(correctedAt);
+  if (!Number.isFinite(cutoff)) return null;
+  if (seen < cutoff) return 'BEFORE';
+  return made >= cutoff ? 'AFTER' : null;
+}
+
 /** Compares the next production observations with the ones that exposed the cause. */
 export function compareAfterCorrection(
   entries: readonly LedgerEntry[],
@@ -698,13 +722,12 @@ export function compareAfterCorrection(
   correctedAt: string,
   minSample = MIN_CALIBRATION_SAMPLE,
 ): CorrectionComparison {
-  const own = entries.filter((e) => e.prediction.comparableKey === comparableKey && e.outcome && impliedProbability(e.prediction) !== null);
   const gapOf = (list: LedgerEntry[]): number | null =>
     list.length < minSample
       ? null
       : list.filter((e) => e.outcome!.occurred).length / list.length - list.reduce((s, e) => s + (impliedProbability(e.prediction) as number), 0) / list.length;
-  const beforeSet = own.filter((e) => e.outcome!.observedAt < correctedAt);
-  const afterSet = own.filter((e) => e.outcome!.observedAt >= correctedAt);
+  const beforeSet = entries.filter((e) => correctionObservationSide(e, comparableKey, correctedAt) === 'BEFORE');
+  const afterSet = entries.filter((e) => correctionObservationSide(e, comparableKey, correctedAt) === 'AFTER');
   if (afterSet.length === 0) return { before: gapOf(beforeSet), after: null, nBefore: beforeSet.length, nAfter: 0, verdict: 'NO_NEW_OBSERVATIONS' };
   const before = gapOf(beforeSet);
   const after = gapOf(afterSet);

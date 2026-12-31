@@ -33,7 +33,7 @@ export async function publishedGoalOpeningScope(goalId: string): Promise<{ lates
  * count the reservation itself. This read detects a changed publication or
  * live goal identity or opening evidence which changed without a transition, or an intervening contract/revision/check/review/
  * invalidation without reconstructing a plan or authorizing any action. */
-export async function spendPublicationIdentity(opportunityId: string): Promise<string> {
+export async function spendPublicationIdentity(opportunityId: string, excludedProvisionalCommitmentId?: string): Promise<string> {
   const scoped = [];
   for (const goalId of await publishedOpeningGoalIds(opportunityId)) {
     const goal = await getWorkstream(goalId);
@@ -48,11 +48,13 @@ export async function spendPublicationIdentity(opportunityId: string): Promise<s
       if (typeof basis.quantProjectId !== 'string' || typeof basis.quantEvidence !== 'string' || !basis.quantEvidence ||
           basis.quantProjectId !== (goal.target?.projectId ?? goal.projectId)) throw new Error('unreadable forecast evidence scope');
     }
-    const { publishedPlanEvidenceIdentity } = await import('./sessionPlanning.ts');
-    const evidence = await publishedPlanEvidenceIdentity(openingIdsOfPublication(latest), basis?.quantProjectId);
+    const { publishedPlanEvidenceIdentity, publishedPlanFinancialIdentity } = await import('./sessionPlanning.ts');
+    const ids = openingIdsOfPublication(latest);
+    const evidence = await publishedPlanEvidenceIdentity(ids, basis?.quantProjectId);
+    const financial = await publishedPlanFinancialIdentity(goalId, ids, excludedProvisionalCommitmentId);
     scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
       goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
-      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence]);
+      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence, financial]);
   }
   return JSON.stringify(scoped);
 }
