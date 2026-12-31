@@ -1,0 +1,29 @@
+# G3-03cq — native planning FINAL / explicit withdrawal atomic append proposal
+
+Observed during the 2026-12-31 22:14–22:18 UTC invocation. Local isolated source proposal only; existing G3 owner decides remote CAS, existing release owner and independent reviewer decide protected integration.
+
+## Causal reproduction and source identity
+
+- G3 starting V5 head 8bf09e1124e333ad24916eacf01465d6c18e1e7d. G3 same-contract withdrawal first correction in sibling G3-03cq slice produced frozen sessionPlanning preimage 0061791af86ebf51ac0025be3852cb5ea927d227 (native preappend withdrawal reader). Register exact remote blob 613fac1cc57a99ef7e84ef467ad0a1d0e8003c4a verified against that head. All remaining executed input hashes in red/green JSON sources; before/after patch verified forward/reverse.
+- Post-last-eligibility-read race: controlled native workstream register writes explicit reasoned same-revision PLANNING_INVALIDATED on a detached actual SQLite adapter frame just before FINAL's native register INSERT. With corrected withdrawal read but no shared transaction, the native competing writer commits first, then FINAL still inserts, returns published=true, calls continuation/PLAN binding once; subsequent planningState reports stale rev-1. Both conditional and synthetic qualifying paths independently reproduce. Unrelated revision, foreign goal and stable cases remain valid. Neither fixture constitutes actual reviewer acceptance nor commercial data.
+- Real register readback failure after an INSERT previously also left an apparent FINAL that current state treated as current despite caller throwing. This is a separate controlled SQL failure at the existing same append boundary.
+
+## Narrow proposed change
+
+Only register.ts and sessionPlanning.ts, no new table/producer. Reuse native Database.transaction and no-op UPDATE of existing workstreams.updated_at row to acquire transaction-held row lock. PLANNING_CONTRACT and PLANNING_INVALIDATED register appends each take this same per-workstream lock; FINAL takes it before the existing complete scoped revisionContractEpochProblem authority read and retains only until durable register append/readback. No long-running model, evaluator, provider, continuation or artifact-binding awaits under the lock. Unavailable lock/write verification fails closed. Keep separate contract-writer invalidation then contract commits (earlier already-proven crash semantics retained; no encompassing rollback of the two).
+- Exact corrected source postimages in identities.tsv. No-op update targets the existing updated_at column and id predicate already used in native register. Actual PG adapter returns rowCount and pins a client for transaction; same scoped row UPDATE is a plausible native PG lock, but no PG binary/server available in this task and true PG row-lock behavior (including same/different goal concurrent connections) is NOT tested. Native full tree/schema/trigger integration remains required.
+- For in-transaction late competing withdrawal, the independent detached writer is queued behind the earlier FINAL transaction; actual INSERT sequence FINAL then INVALIDATED, later reader reports stale, fresh checked rev2 succeeds. If withdrawal is already committed when authority is read, no FINAL, continuation or binding. The safe linearization claim is strictly the durable FINAL vs native contract/withdrawal append boundary, **not** postcommit continuation/binding/notification freshness, new revision/check/review/cash basis changes, effects, or independently qualified adaptation. Do not claim lock covers arbitrary direct SQL writers or old-version mixed deployment.
+
+## Reproduction
+
+Run in this directory after restoring exact pre/post source tree from input hashes; before/server/db/{adapters/sqlite.ts,adapters/transactions.ts,driver.ts} and before/server/repos/cashLock.ts are the actual existing source support copies from g3-03cp-finalize-epoch-owned. No live DB, provider, financial action, private data or protected branch.
+
+- sh run.sh before fence-replay.cjs (exit 1, 56/66)
+- sh run.sh after fence-replay.cjs (exit 0, 66/66)
+- Same 16 fixtures and 66 assertions. Target actual writer order red vs green; already committed prior withdrawal and contract append interruption preserve old generation and durable invalidation with zero final; lock unavailable and post-INSERT readback failure now produce zero FINAL and no downstream calls; fresh valid revision publishes once. Synthetic qualification controls retained; both unrelated and different-workstream withdrawals do not invalidate.
+- git apply --check and --reverse --check exact patch verified; Node type-strip transform and ESM syntax pass both changed files.
+- Native partial repository tsc invocation in copied g3-03cp-native-owned/app, exact two sources composed before/after, compiler --project tsconfig.g3.json: exit2/485 lines, 471 diagnostic headers normalizing positions before and after, zero additions/removals. Preexisting missing modules in both targeted paths remain. Not full build/typecheck. No native PG proof.
+
+## Next
+
+G3 owner can apply exact delta only after same-contract correction durable and head unchanged. G2 existing owner can compose the same register lock and FINAL guarded read/append after its own latest qualifying late review/basis gate; do not duplicate G2 writes. Protected release owner independently run native PG two-connection control: same-goal withdrawal commits before lock, old revision held; final lock held, same-goal withdrawal writer blocked until earlier final commits; different goal can write during lock; lock/transaction rollback and preexisting interrupted old contract preserve no revived authorization. Check all actual writer paths and postcommit effects independently. Actual multi-case market outcome/replan/improvement and independent qualification remain unproven.

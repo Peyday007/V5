@@ -309,6 +309,19 @@ export async function workstreamsForRef(kind: LinkKind, ref: string): Promise<st
   return rows.map((row) => row.workstream_id);
 }
 
+/** Serialize the last authority read and FINAL append with the same goal's
+ * contract/invalidation appends. The no-op row UPDATE holds the existing
+ * workstream row until this native transaction commits on both adapters.
+ * Never put model, provider, continuation or other external work in fn. */
+export async function serializePlanningAuthority<T>(workstreamId: string, fn: () => Promise<T>): Promise<T> {
+  const db = getDb();
+  return db.transaction(async () => {
+    const locked = await db.run('UPDATE workstreams SET updated_at = updated_at WHERE id = ?', [workstreamId]);
+    if (locked.changes !== 1) throw new Error('The planning workstream lock could not be acquired.');
+    return fn();
+  });
+}
+
 export async function recordWorkstreamEvent(input: {
   workstreamId: string;
   kind: string;
@@ -318,23 +331,31 @@ export async function recordWorkstreamEvent(input: {
   /** When the event happened, if the caller judged it at a moment of its own; defaults to now. */
   at?: string;
 }): Promise<WorkstreamEvent> {
-  const id = newId('wse');
-  await getDb().run(
-    `INSERT INTO workstream_events (id, workstream_id, kind, summary, detail, actor_ref, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      input.workstreamId,
-      input.kind,
-      input.summary,
-      toJson(input.detail ?? {}),
-      input.actorRef,
-      input.at ?? nowIso(),
-    ],
-  );
-  const row = await getDb().get<WorkstreamEventRow>(`SELECT * FROM workstream_events WHERE id = ?`, [id]);
-  if (!row) throw new Error('The event was written and could not be read back.');
-  return mapEvent(row);
+  const append = async (): Promise<WorkstreamEvent> => {
+    const id = newId('wse');
+    await getDb().run(
+      `INSERT INTO workstream_events (id, workstream_id, kind, summary, detail, actor_ref, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.workstreamId,
+        input.kind,
+        input.summary,
+        toJson(input.detail ?? {}),
+        input.actorRef,
+        input.at ?? nowIso(),
+      ],
+    );
+    const row = await getDb().get<WorkstreamEventRow>(`SELECT * FROM workstream_events WHERE id = ?`, [id]);
+    if (!row) throw new Error('The event was written and could not be read back.');
+    return mapEvent(row);
+  };
+  // Every native contract/withdrawal append uses the same short lock as
+  // finalization. Keep the existing separate-write invalidation-first crash
+  // behavior (do not put establishContract's two writes in one transaction).
+  return input.kind === 'PLANNING_CONTRACT' || input.kind === 'PLANNING_INVALIDATED'
+    ? serializePlanningAuthority(input.workstreamId, append)
+    : append();
 }
 
 /** A workstream's events of one kind recorded at or after `since`, newest first. */

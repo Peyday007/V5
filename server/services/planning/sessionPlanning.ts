@@ -21,7 +21,7 @@
  * contacts a buyer, resumes a goal or writes a verified fact.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { allWorkstreamEventsOfKind, getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
+import { allWorkstreamEventsOfKind, getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, serializePlanningAuthority, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
 import { PUBLISHED_PLAN_EVENT, weighedBy } from './contactAdmission.ts';
 import { goalFundingBasis } from '../goals/spending.ts';
@@ -2536,10 +2536,16 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   const authored = detail.producer === 'BRAIN' ? 'constructed by Brain' : `constructed by ${detail.producer === 'OWNER' ? 'the owner' : 'an assistant session'} and checked by Brain`;
   // Completion/referee/qualification reads can outlive the generation they evaluated. Recheck the captured
   // generation against the complete scoped contract chain after those awaits, for experiments and qualifying plans.
-  // This is a last pre-append read, not transactional serialization with a concurrent contract writer.
-  const lateEpochProblem = await revisionContractEpochProblem(input.goalId, rev, state.contract);
+  // The authority read and append share the existing workstream's row lock
+  // with native contract and withdrawal appends. Do not hold it through
+  // referee/model calls, continuation or artifact binding.
+  const lateEpochProblem = await serializePlanningAuthority(input.goalId, async () => {
+    const problem = await revisionContractEpochProblem(input.goalId, rev, state.contract);
+    if (problem) return problem;
+    await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
+    return null;
+  }).catch(() => 'the planning authority lock or durable publication could not be verified');
   if (lateEpochProblem) return { published: false as const, blockers: [`contract authority changed or could not be verified before publication: ${lateEpochProblem}`], intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };
-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
   /*
    * Publication is a point in the work, never its end (owner's brief, 2026-11-29): neither a published experiment nor a
    * qualifying plan completes the goal's search here. What is still useful is queued, and the result says what it is.

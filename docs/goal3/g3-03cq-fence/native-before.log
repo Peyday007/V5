@@ -1,0 +1,485 @@
+server/db/adapters/postgres.ts(33,22): error TS2305: Module '"./transactions.ts"' has no exported member 'promoteAfterCommit'.
+server/db/adapters/postgres.ts(33,53): error TS2305: Module '"./transactions.ts"' has no exported member 'runAfterCommit'.
+server/db/adapters/postgres.ts(522,26): error TS2339: Property 'afterCommit' does not exist on type 'TransactionContext'.
+server/db/adapters/postgres.ts(729,34): error TS7006: Parameter 'work' implicitly has an 'any' type.
+server/db/adapters/sqlite.ts(31,3): error TS2305: Module '"./transactions.ts"' has no exported member 'promoteAfterCommit'.
+server/db/adapters/sqlite.ts(32,3): error TS2305: Module '"./transactions.ts"' has no exported member 'runAfterCommit'.
+server/db/adapters/sqlite.ts(78,22): error TS2339: Property 'afterCommit' does not exist on type 'TransactionFrame'.
+server/db/adapters/sqlite.ts(116,53): error TS7006: Parameter 'work' implicitly has an 'any' type.
+server/domain/manufacturing.ts(102,7): error TS2739: Type 'Readonly<{ PRODUCT_CATEGORY: { table: "CATEGORY"; kind: "PRODUCT_CATEGORY"; }; ADJACENT_CATEGORY: { table: "CATEGORY"; kind: "ADJACENT_CATEGORY"; }; CAPABILITY_REQUIRED: { table: "CAPABILITY"; relation: "REQUIRES"; }; ... 5 more ...; BOUGHT_IN_COMPONENT: { ...; }; }>' is missing the following properties from type 'Readonly<Record<"CAPITAL_REQUIREMENT" | "PRODUCT_CATEGORY" | "ADJACENT_CATEGORY" | "CAPABILITY_REQUIRED" | "CAPABILITY_TAUGHT" | "DEMAND_EVIDENCE" | "DISTRIBUTION_CHANNEL" | "INCUMBENT_WEAKNESS" | "ENTRY_BARRIER" | "BOUGHT_IN_COMPONENT" | "ACQUISITION_CANDIDATE", FindingTarget>>': CAPITAL_REQUIREMENT, ACQUISITION_CANDIDATE
+server/domain/manufacturing.ts(219,14): error TS2739: Type 'Readonly<{ PRODUCT_CATEGORY: string; ADJACENT_CATEGORY: string; CAPABILITY_REQUIRED: string; CAPABILITY_TAUGHT: string; DEMAND_EVIDENCE: string; DISTRIBUTION_CHANNEL: "the source establishes how product in this category actually reaches whoever pays for it"; INCUMBENT_WEAKNESS: string; ENTRY_BARRIER: string; BOUGHT_...' is missing the following properties from type 'Readonly<Record<"CAPITAL_REQUIREMENT" | "PRODUCT_CATEGORY" | "ADJACENT_CATEGORY" | "CAPABILITY_REQUIRED" | "CAPABILITY_TAUGHT" | "DEMAND_EVIDENCE" | "DISTRIBUTION_CHANNEL" | "INCUMBENT_WEAKNESS" | "ENTRY_BARRIER" | "BOUGHT_IN_COMPONENT" | "ACQUISITION_CANDIDATE", string>>': CAPITAL_REQUIREMENT, ACQUISITION_CANDIDATE
+server/domain/types.ts(1,33): error TS2307: Cannot find module './binPurpose.ts' or its corresponding type declarations.
+server/domain/types.ts(5712,24): error TS2307: Cannot find module './engineering.ts' or its corresponding type declarations.
+server/mcp/ownerNoticeTools.ts(11,10): error TS2305: Module '"../services/stateEngine.ts"' has no exported member 'withProjectExistence'.
+server/mcp/ownerNoticeTools.ts(121,73): error TS2307: Cannot find module '../services/operator/operationsReport.ts' or its corresponding type declarations.
+server/mcp/planningTools.ts(459,9): error TS2353: Object literal may only specify known properties, and 'checkId' does not exist in type '{ goalId: string; revisionId: string; reviewer: PlanExecutor; verdict: "PASS" | "UNAVAILABLE" | "REVISE"; reasons: string; findings: string[]; conditions?: ReviewCondition[] | undefined; resolution?: string | ... 1 more ... | undefined; }'.
+server/mcp/planningTools.ts(549,81): error TS2307: Cannot find module '../services/planning/planningMeter.ts' or its corresponding type declarations.
+server/mcp/planningTools.ts(585,45): error TS2307: Cannot find module '../services/research/researchOperation.ts' or its corresponding type declarations.
+server/mcp/tools.ts(36,10): error TS2305: Module '"../services/stateEngine.ts"' has no exported member 'withProjectExistence'.
+server/mcp/tools.ts(54,35): error TS2307: Cannot find module './engineeringTools.ts' or its corresponding type declarations.
+server/mcp/tools.ts(55,32): error TS2307: Cannot find module './deadlineTools.ts' or its corresponding type declarations.
+server/mcp/tools.ts(56,32): error TS2307: Cannot find module './operatorTools.ts' or its corresponding type declarations.
+server/mcp/tools.ts(59,35): error TS2307: Cannot find module './coordinatorTools.ts' or its corresponding type declarations.
+server/mcp/tools.ts(60,30): error TS2307: Cannot find module './intentTools.ts' or its corresponding type declarations.
+server/mcp/tools.ts(61,33): error TS2307: Cannot find module './sourceTools.ts' or its corresponding type declarations.
+server/mcp/tools.ts(112,3): error TS2353: Object literal may only specify known properties, and 'plane' does not exist in type 'McpTool'.
+server/mcp/tools.ts(221,18): error TS7006: Parameter 'item' implicitly has an 'any' type.
+server/repos/bins.ts(29,46): error TS2307: Cannot find module '../domain/systemCommercialScope.ts' or its corresponding type declarations.
+server/repos/bins.ts(33,52): error TS2305: Module '"../domain/sessionRef.ts"' has no exported member 'sessionSpellings'.
+server/repos/bins.ts(34,38): error TS2307: Cannot find module '../domain/binLease.ts' or its corresponding type declarations.
+server/repos/bins.ts(35,115): error TS2307: Cannot find module '../domain/binPurpose.ts' or its corresponding type declarations.
+server/repos/bins.ts(36,93): error TS2307: Cannot find module '../services/goals/goalWork.ts' or its corresponding type declarations.
+server/repos/bins.ts(40,41): error TS2307: Cannot find module '../services/fleet/connectorBinding.ts' or its corresponding type declarations.
+server/repos/bins.ts(41,48): error TS2307: Cannot find module '../services/fleet/connectorHealth.ts' or its corresponding type declarations.
+server/repos/bins.ts(2561,52): error TS2307: Cannot find module '../services/infra/incidents.ts' or its corresponding type declarations.
+server/repos/bins.ts(3621,9): error TS2307: Cannot find module '../services/infra/incidents.ts' or its corresponding type declarations.
+server/repos/capacityConnections.ts(30,3): error TS2741: Property 'workerId' is missing in type '{ id: string; userId: string; connectorName: string; routineName: string; secretName: string; triggerRef: string | null; accountId: string | null; routineId: string | null; state: CapacityConnectionState; ... 10 more ...; updatedAt: string; }' but required in type 'CapacityConnection'.
+server/repos/cashLedger.ts(125,31): error TS18048: 'zone' is possibly 'undefined'.
+server/repos/cashLedger.ts(125,64): error TS18048: 'zone' is possibly 'undefined'.
+server/repos/cashLedger.ts(547,20): error TS2532: Object is possibly 'undefined'.
+server/repos/cashLedger.ts(630,20): error TS2532: Object is possibly 'undefined'.
+server/repos/cashPortfolio.ts(249,17): error TS2307: Cannot find module '../services/intent/gate.ts' or its corresponding type declarations.
+server/repos/fleet.ts(79,3): error TS2739: Type '{ id: string; accountId: string; routineRef: string; name: string; routineVersion: string | null; baseUrl: string | null; tokenSecretName: string; tokenDigest: string | null; workerId: string | null; ... 12 more ...; updatedAt: string; }' is missing the following properties from type 'FleetRoutine': noShowsForgivenAt, stateChangedAt, connectorId
+server/repos/invitations.ts(27,3): error TS2739: Type '{ id: string; workerId: string; tokenPrefix: string; createdByUserId: string; createdAt: string; expiresAt: string; redeemedAt: string | null; revokedAt: string | null; note: string | null; }' is missing the following properties from type 'WorkerInvitation': kind, intendedUserId, connectorId
+server/repos/manufacturing.ts(49,3): error TS2739: Type '{ id: string; projectId: string; objective: string; state: "PAUSED" | "ACTIVE" | "ARCHIVED"; ownerUserId: string; createdByUserId: string; createdAt: string; updatedAt: string; }' is missing the following properties from type 'ManufacturingProgram': blueprintPath, blueprintSha256
+server/repos/oauth.ts(79,3): error TS2741: Property 'attachConnectorId' is missing in type '{ id: string; clientId: string; workerId: string; approvedByUserId: string; redirectUri: string; codeChallenge: string; codeChallengeMethod: string; resource: string | null; scope: string; createdAt: string; expiresAt: string; redeemedAt: string | null; }' but required in type 'OAuthAuthorizationCode'.
+server/repos/oauth.ts(96,3): error TS2739: Type '{ id: string; kind: "ACCESS" | "REFRESH"; clientId: string; workerId: string; scope: string; resource: string | null; createdAt: string; expiresAt: string; lastUsedAt: string | null; revokedAt: string | null; parentTokenId: string | null; }' is missing the following properties from type 'OAuthToken': grantId, revokedReason, firstUsedAt
+server/repos/register.ts(32,45): error TS2307: Cannot find module '../domain/executionWindow.ts' or its corresponding type declarations.
+server/repos/research.ts(13,38): error TS2307: Cannot find module '../domain/monetization.ts' or its corresponding type declarations.
+server/repos/research.ts(17,31): error TS2307: Cannot find module '../domain/dealflow.ts' or its corresponding type declarations.
+server/repos/research.ts(18,55): error TS2307: Cannot find module '../domain/puzzle.ts' or its corresponding type declarations.
+server/repos/research.ts(23,46): error TS2307: Cannot find module '../domain/systemCommercialScope.ts' or its corresponding type declarations.
+server/repos/research.ts(215,5): error TS2322: Type 'string | null' is not assignable to type '"RESALE" | "BROKERAGE" | "LICENSING" | "PURCHASE_ORDER_FINANCE" | "RECEIVABLES_FINANCE" | "CONSIGNMENT" | "RENTAL" | "REVENUE_SHARE" | "JOINT_VENTURE" | "WHITE_LABEL" | "MARKETPLACE" | ... 36 more ... | null'.
+  Type 'string' is not assignable to type '"RESALE" | "BROKERAGE" | "LICENSING" | "PURCHASE_ORDER_FINANCE" | "RECEIVABLES_FINANCE" | "CONSIGNMENT" | "RENTAL" | "REVENUE_SHARE" | "JOINT_VENTURE" | "WHITE_LABEL" | "MARKETPLACE" | ... 36 more ... | null'.
+server/repos/research.ts(246,5): error TS2322: Type 'string | null' is not assignable to type '"BUYER_NEED" | "SUPPLIER_CAPABILITY" | "DECISION_MAKER" | "COMPLIANCE_REQUIREMENT" | "REQUIREMENT_ABSENCE" | "COST_COMPONENT" | "COMMERCIAL_PRECEDENT" | null'.
+  Type 'string' is not assignable to type '"BUYER_NEED" | "SUPPLIER_CAPABILITY" | "DECISION_MAKER" | "COMPLIANCE_REQUIREMENT" | "REQUIREMENT_ABSENCE" | "COST_COMPONENT" | "COMMERCIAL_PRECEDENT" | null'.
+server/repos/research.ts(253,5): error TS2322: Type 'string | null' is not assignable to type '"FORMAT_EVIDENCE" | "DEMAND_SIGNAL" | "CHANNEL" | "PRODUCTION_ROUTE" | "PRICE_POINT" | "PRODUCTION_COST" | "RIGHTS_CONSTRAINT" | null'.
+  Type 'string' is not assignable to type '"FORMAT_EVIDENCE" | "DEMAND_SIGNAL" | "CHANNEL" | "PRODUCTION_ROUTE" | "PRICE_POINT" | "PRODUCTION_COST" | "RIGHTS_CONSTRAINT" | null'.
+server/repos/research.ts(256,5): error TS2322: Type 'string | null' is not assignable to type '"SERVICE" | "DIGITAL_DOWNLOAD" | "INTERACTIVE" | "RECURRING_FEED" | "LICENSE" | "PRINT_BOOK" | "CARD_OR_BOXED" | null'.
+  Type 'string' is not assignable to type '"SERVICE" | "DIGITAL_DOWNLOAD" | "INTERACTIVE" | "RECURRING_FEED" | "LICENSE" | "PRINT_BOOK" | "CARD_OR_BOXED" | null'.
+server/repos/research.ts(333,59): error TS2307: Cannot find module '../services/industry/standingDispatch.ts' or its corresponding type declarations.
+server/repos/research.ts(685,29): error TS2307: Cannot find module '../services/intent/gate.ts' or its corresponding type declarations.
+server/repos/research.ts(844,11): error TS2339: Property 'classifyBlock' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/research/gate")'.
+server/repos/research.ts(844,26): error TS2339: Property 'blockHostFor' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/research/gate")'.
+server/repos/research.ts(844,40): error TS2339: Property 'BLOCK_CAUSES' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/research/gate")'.
+server/repos/research.ts(1830,11): error TS2339: Property 'hostOf' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/research/gate")'.
+server/repos/research.ts(2710,11): error TS2339: Property 'blockCauseOf' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/research/gate")'.
+server/repos/russellConversations.ts(40,3): error TS2741: Property 'purpose' is missing in type '{ id: string; ownerUserId: string; projectId: string | null; title: string; visibility: RussellVisibility; attachmentConfidence: number | null; attachmentSource: AttachmentSource; ... 6 more ...; updatedAt: string; }' but required in type 'RussellConversation'.
+server/services/cash/answers.ts(64,36): error TS2307: Cannot find module '../goals/ownerLabour.ts' or its corresponding type declarations.
+server/services/cash/answers.ts(68,35): error TS2307: Cannot find module '../russell/roundMissions.ts' or its corresponding type declarations.
+server/services/cash/answers.ts(69,59): error TS2305: Module '"../../repos/cashPortfolio.ts"' has no exported member 'rawProjectionEditIds'.
+server/services/cash/answers.ts(76,3): error TS2305: Module '"../../repos/cashCardFacts.ts"' has no exported member 'ownedRecommendationProjection'.
+server/services/cash/answers.ts(77,3): error TS2724: '"../../repos/cashCardFacts.ts"' has no exported member named 'withdrawOwnedRecommendationProjection'. Did you mean 'withdrawRecommendationsResting'?
+server/services/cash/answers.ts(78,8): error TS2305: Module '"../../repos/cashCardFacts.ts"' has no exported member 'OwnedRecommendationProjection'.
+server/services/cash/answers.ts(82,3): error TS2305: Module '"../../repos/cashCardFacts.ts"' has no exported member 'replaceEvidenceFactIfStill'.
+server/services/cash/answers.ts(90,33): error TS2305: Module '"./conditions.ts"' has no exported member 'ordinaryEconomicField'.
+server/services/cash/answers.ts(90,56): error TS2305: Module '"./conditions.ts"' has no exported member 'ordinaryEconomicQuestionField'.
+server/services/cash/answers.ts(98,38): error TS2307: Cannot find module '../failureMemory/cycles.ts' or its corresponding type declarations.
+server/services/cash/answers.ts(328,63): error TS7006: Parameter 'id' implicitly has an 'any' type.
+server/services/cash/answers.ts(332,8): error TS7006: Parameter 'claim' implicitly has an 'any' type.
+server/services/cash/answers.ts(404,44): error TS2307: Cannot find module '../failureMemory/cycles.ts' or its corresponding type declarations.
+server/services/cash/answers.ts(484,53): error TS2307: Cannot find module '../failureMemory/cycles.ts' or its corresponding type declarations.
+server/services/cash/answers.ts(792,57): error TS2353: Object literal may only specify known properties, and 'needId' does not exist in type '{ projectId: string; opportunityId: string; field: string; value: string; claimId: string; }'.
+server/services/cash/answers.ts(914,73): error TS2353: Object literal may only specify known properties, and 'projectId' does not exist in type '{ opportunityId: string; claimId: string; }'.
+server/services/cash/answers.ts(926,55): error TS2353: Object literal may only specify known properties, and 'needId' does not exist in type '{ projectId: string; opportunityId: string; field: string; value: string; claimId: string; }'.
+server/services/cash/answers.ts(1018,59): error TS2353: Object literal may only specify known properties, and 'needId' does not exist in type '{ projectId: string; opportunityId: string; field: string; value: string; claimId: string; }'.
+server/services/cash/answers.ts(1136,59): error TS7006: Parameter 'id' implicitly has an 'any' type.
+server/services/cash/answers.ts(1137,49): error TS7006: Parameter 'claim' implicitly has an 'any' type.
+server/services/cash/capabilities.ts(61,37): error TS2307: Cannot find module './providers/payments.ts' or its corresponding type declarations.
+server/services/cash/capabilities.ts(63,57): error TS2307: Cannot find module './deliverables/spec.ts' or its corresponding type declarations.
+server/services/cash/capabilities.ts(64,37): error TS2307: Cannot find module './deliverables/capabilities.ts' or its corresponding type declarations.
+server/services/cash/capabilities.ts(226,26): error TS7006: Parameter 'kind' implicitly has an 'any' type.
+server/services/cash/construct.ts(44,21): error TS2305: Module '"../../repos/industry.ts"' has no exported member 'listOtherProjectsLiveNodes'.
+server/services/cash/construct.ts(51,10): error TS2305: Module '"../../domain/jurisdiction.ts"' has no exported member 'namesOnlyAPlace'.
+server/services/cash/construct.ts(56,78): error TS2307: Cannot find module '../quant/mechanism.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(57,88): error TS2307: Cannot find module '../quant/leverage.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(61,91): error TS2307: Cannot find module '../quant/leverEvidence.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(65,44): error TS2307: Cannot find module './deliverables/realization.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(70,88): error TS2307: Cannot find module './paymentTiming.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(92,8): error TS2307: Cannot find module './properties.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(93,68): error TS2307: Cannot find module './exclusions.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(94,107): error TS2307: Cannot find module '../industry/eventGraph.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(105,8): error TS2307: Cannot find module './intermediationPositions.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(107,60): error TS2307: Cannot find module './properties.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(770,49): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1284,59): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1285,36): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1288,105): error TS2339: Property 'projectId' does not exist on type '{}'.
+server/services/cash/construct.ts(1292,6): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1296,19): error TS2322: Type 'Map<unknown, unknown>' is not assignable to type 'Map<string, IndustryNode>'.
+  Type 'unknown' is not assignable to type 'string'.
+server/services/cash/construct.ts(1376,147): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1391,81): error TS7006: Parameter 'd' implicitly has an 'any' type.
+server/services/cash/construct.ts(1478,98): error TS2307: Cannot find module '../../repos/monetization.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(1494,11): error TS7022: 'page' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+server/services/cash/construct.ts(1509,11): error TS7022: 'last' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+server/services/cash/construct.ts(1526,49): error TS2307: Cannot find module './arrangementLibrary.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(1527,62): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1551,81): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1552,29): error TS2322: Type 'unknown[]' is not assignable to type 'string[]'.
+  Type 'unknown' is not assignable to type 'string'.
+server/services/cash/construct.ts(1569,57): error TS2307: Cannot find module '../../repos/monetization.ts' or its corresponding type declarations.
+server/services/cash/construct.ts(1813,64): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(1960,60): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/cash/construct.ts(2170,49): error TS7006: Parameter 'v' implicitly has an 'any' type.
+server/services/cash/construct.ts(2201,94): error TS2739: Type '{}' is missing the following properties from type 'Pick<Part, "context" | "material" | "observations">': context, material, observations
+server/services/cash/construct.ts(2243,39): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/construct.ts(2391,93): error TS18046: 'one' is of type 'unknown'.
+server/services/cash/construct.ts(2465,52): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/cash/construct.ts(2816,58): error TS7006: Parameter 'n' implicitly has an 'any' type.
+server/services/cash/construct.ts(2856,59): error TS7006: Parameter 'part' implicitly has an 'any' type.
+server/services/cash/construct.ts(2866,41): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/cash/construct.ts(2867,39): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/cash/construct.ts(2887,14): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/cash/construct.ts(2888,11): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/cash/construct.ts(3059,32): error TS7006: Parameter 'gap' implicitly has an 'any' type.
+server/services/cash/construct.ts(3065,97): error TS7006: Parameter 'field' implicitly has an 'any' type.
+server/services/cash/construct.ts(3528,29): error TS2532: Object is possibly 'undefined'.
+server/services/cash/engineCard.ts(55,26): error TS2307: Cannot find module './closing.ts' or its corresponding type declarations.
+server/services/cash/goalScenario.ts(31,81): error TS2307: Cannot find module './exclusions.ts' or its corresponding type declarations.
+server/services/cash/goalScenario.ts(35,97): error TS2307: Cannot find module './duplicates.ts' or its corresponding type declarations.
+server/services/cash/goalScenario.ts(41,10): error TS2305: Module '"./tier.ts"' has no exported member 'isTestFirstPlay'.
+server/services/cash/goalScenario.ts(44,10): error TS2305: Module '"./shared.ts"' has no exported member 'frontierTiers'.
+server/services/cash/goalScenario.ts(48,28): error TS2307: Cannot find module './properties.ts' or its corresponding type declarations.
+server/services/cash/goalScenario.ts(49,55): error TS2307: Cannot find module './paymentTiming.ts' or its corresponding type declarations.
+server/services/cash/goalScenario.ts(62,35): error TS2307: Cannot find module './unmodelledVerdict.ts' or its corresponding type declarations.
+server/services/cash/goalScenario.ts(3574,46): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/goalScenario.ts(3576,67): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/goalScenario.ts(3600,30): error TS7006: Parameter 'a' implicitly has an 'any' type.
+server/services/cash/goalScenario.ts(3600,33): error TS7006: Parameter 'b' implicitly has an 'any' type.
+server/services/cash/goalScenario.ts(3802,52): error TS2307: Cannot find module '../goals/portfolioNeeds.ts' or its corresponding type declarations.
+server/services/cash/invoicing.ts(49,37): error TS2307: Cannot find module './providers/payments.ts' or its corresponding type declarations.
+server/services/cash/invoicing.ts(50,25): error TS2307: Cannot find module './providers/config.ts' or its corresponding type declarations.
+server/services/cash/invoicing.ts(51,48): error TS2307: Cannot find module './providers/stripe.ts' or its corresponding type declarations.
+server/services/cash/journey/learning.ts(174,5): error TS2322: Type 'boolean | undefined' is not assignable to type 'boolean'.
+  Type 'undefined' is not assignable to type 'boolean'.
+server/services/cash/journey/position.ts(32,56): error TS2307: Cannot find module './fulfillment.ts' or its corresponding type declarations.
+server/services/cash/needs.ts(490,47): error TS2307: Cannot find module './reconsider.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(50,38): error TS2307: Cannot find module './providers/instantlySync.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(51,43): error TS2307: Cannot find module '../goals/policy.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(52,59): error TS2307: Cannot find module './jobPipeline.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(53,60): error TS2307: Cannot find module './factoryHandoff.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(54,56): error TS2307: Cannot find module './journey/tick.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(70,48): error TS2307: Cannot find module '../../repos/cashReconsideration.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(71,59): error TS2307: Cannot find module '../feeds/watch.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(78,8): error TS2307: Cannot find module './reconsider.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(79,78): error TS2307: Cannot find module './standing.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(97,39): error TS2307: Cannot find module '../sources/acquisition.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(98,76): error TS2307: Cannot find module './regulatedPositions.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(99,63): error TS2307: Cannot find module './exclusions.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(111,40): error TS2307: Cannot find module './monetization/enumerate.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(112,33): error TS2307: Cannot find module './monetization/movement.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(113,31): error TS2307: Cannot find module './monetization/ledger.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(114,53): error TS2307: Cannot find module './monetization/commissionPass.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(115,72): error TS2307: Cannot find module './reclassify.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(138,57): error TS2307: Cannot find module './decisions.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(139,96): error TS2307: Cannot find module './worthResearching.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(140,35): error TS2307: Cannot find module './infoValue.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(141,40): error TS2307: Cannot find module './screenMetrics.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(721,5): error TS2353: Object literal may only specify known properties, and 'policy' does not exist in type '{ opportunity: CashOpportunity; card: EngineCard; readiness: CardReadiness; }'.
+server/services/cash/operate.ts(808,7): error TS2353: Object literal may only specify known properties, and 'policy' does not exist in type '{ opportunity: CashOpportunity; card: EngineCard; readiness: CardReadiness; }'.
+server/services/cash/operate.ts(1051,107): error TS2353: Object literal may only specify known properties, and 'policy' does not exist in type '{ opportunity: CashOpportunity; card: EngineCard; readiness: CardReadiness; }'.
+server/services/cash/operate.ts(1204,75): error TS2307: Cannot find module './deliverables/exceptions.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(1376,11): error TS2339: Property 'executionForecastNeedCurrent' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/needs")'.
+server/services/cash/operate.ts(1377,95): error TS2339: Property 'getTime' does not exist on type 'string'.
+server/services/cash/operate.ts(1460,17): error TS2339: Property 'executionForecastNeedBinding' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/needs")'.
+server/services/cash/operate.ts(1556,49): error TS2307: Cannot find module '../research/researchOperation.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(1677,71): error TS2307: Cannot find module '../research/researchOperation.ts' or its corresponding type declarations.
+server/services/cash/operate.ts(2606,18): error TS2322: Type 'unknown' is not assignable to type 'DerivedCondition[]'.
+server/services/cash/operate.ts(2723,43): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/operate.ts(2724,45): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/operate.ts(2801,38): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/opportunities.ts(26,43): error TS2307: Cannot find module '../goals/policy.ts' or its corresponding type declarations.
+server/services/cash/opportunities.ts(45,8): error TS2307: Cannot find module '../../repos/cashReconsideration.ts' or its corresponding type declarations.
+server/services/cash/opportunities.ts(462,5): error TS2353: Object literal may only specify known properties, and 'policy' does not exist in type '{ opportunity: CashOpportunity; card: EngineCard; readiness: CardReadiness; }'.
+server/services/cash/opportunities.ts(1284,35): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/cash/outreach.ts(24,25): error TS2307: Cannot find module './providers/config.ts' or its corresponding type declarations.
+server/services/cash/providers/instantly.ts(48,89): error TS2307: Cannot find module './config.ts' or its corresponding type declarations.
+server/services/cash/providers/instantly.ts(49,70): error TS2307: Cannot find module './http.ts' or its corresponding type declarations.
+server/services/cash/providers/instantly.ts(50,38): error TS2307: Cannot find module './resend.ts' or its corresponding type declarations.
+server/services/cash/providers/instantly.ts(74,38): error TS7006: Parameter 'url' implicitly has an 'any' type.
+server/services/cash/providers/instantly.ts(74,43): error TS7006: Parameter 'init' implicitly has an 'any' type.
+server/services/cash/providers/instantly.ts(383,22): error TS2322: Type 'string | undefined' is not assignable to type 'string'.
+  Type 'undefined' is not assignable to type 'string'.
+server/services/cash/validation.ts(40,10): error TS2305: Module '"./conditions.ts"' has no exported member 'ordinaryEconomicField'.
+server/services/cash/validation.ts(41,77): error TS2307: Cannot find module '../cheap/lane.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(42,26): error TS2307: Cannot find module './closing.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(50,8): error TS2307: Cannot find module './worthResearching.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(74,3): error TS2305: Module '"../../repos/cashCardFacts.ts"' has no exported member 'ownedRecommendationProjection'.
+server/services/cash/validation.ts(75,3): error TS2724: '"../../repos/cashCardFacts.ts"' has no exported member named 'withdrawOwnedRecommendationProjection'. Did you mean 'withdrawRecommendationsResting'?
+server/services/cash/validation.ts(76,8): error TS2305: Module '"../../repos/cashCardFacts.ts"' has no exported member 'OwnedRecommendationProjection'.
+server/services/cash/validation.ts(93,10): error TS2305: Module '"../russell/launch.ts"' has no exported member 'researchMissionSlotsFull'.
+server/services/cash/validation.ts(97,96): error TS2307: Cannot find module './diveStage.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(98,32): error TS2307: Cannot find module './diveStage.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(99,120): error TS2307: Cannot find module './researchRoom.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(100,40): error TS2307: Cannot find module './intermediationBuckets.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(101,38): error TS2307: Cannot find module './familyPriority.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(102,91): error TS2307: Cannot find module './positionEvidence.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(103,60): error TS2307: Cannot find module '../../repos/cashReconsideration.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(524,26): error TS2307: Cannot find module './closing.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(1379,37): error TS2307: Cannot find module './monetization/commissionPass.ts' or its corresponding type declarations.
+server/services/cash/validation.ts(2206,12): error TS7006: Parameter 'condition' implicitly has an 'any' type.
+server/services/cash/validation.ts(2619,26): error TS2353: Object literal may only specify known properties, and 'requireWrite' does not exist in type '{ projectId: string; opportunityId: string; field: string; value: string; claimId: string; }'.
+server/services/cash/validation.ts(2751,105): error TS2353: Object literal may only specify known properties, and 'expected' does not exist in type '{ opportunityId: string; field: string; claimId: string; }'.
+server/services/cash/validation.ts(2759,88): error TS2353: Object literal may only specify known properties, and 'projectId' does not exist in type '{ opportunityId: string; claimId: string; }'.
+server/services/effects/engine.ts(57,31): error TS2307: Cannot find module './failureDetail.ts' or its corresponding type declarations.
+server/services/effects/engine.ts(58,33): error TS2307: Cannot find module './postCommit.ts' or its corresponding type declarations.
+server/services/effects/engine.ts(293,27): error TS7006: Parameter 'key' implicitly has an 'any' type.
+server/services/effects/engine.ts(293,32): error TS7006: Parameter 'error' implicitly has an 'any' type.
+server/services/effects/posture.ts(58,106): error TS2307: Cannot find module './continuity.ts' or its corresponding type declarations.
+server/services/effects/posture.ts(493,37): error TS7006: Parameter 'd' implicitly has an 'any' type.
+server/services/effects/posture.ts(499,40): error TS7006: Parameter 'x' implicitly has an 'any' type.
+server/services/effects/posture.ts(506,38): error TS7006: Parameter 'd' implicitly has an 'any' type.
+server/services/effects/posture.ts(506,99): error TS7006: Parameter 'd' implicitly has an 'any' type.
+server/services/goals/committee.ts(60,27): error TS2307: Cannot find module '../quant/needs.ts' or its corresponding type declarations.
+server/services/goals/committeeSpecialists.ts(38,36): error TS2307: Cannot find module '../../domain/operator.ts' or its corresponding type declarations.
+server/services/goals/committeeSpecialists.ts(39,36): error TS2307: Cannot find module '../cheap/modelBench.ts' or its corresponding type declarations.
+server/services/goals/committeeSpecialists.ts(40,34): error TS2307: Cannot find module '../operator/decisions.ts' or its corresponding type declarations.
+server/services/goals/committeeSpecialists.ts(42,36): error TS2307: Cannot find module './portfolioNeeds.ts' or its corresponding type declarations.
+server/services/goals/committeeSpecialists.ts(232,38): error TS2307: Cannot find module '../operator/run.ts' or its corresponding type declarations.
+server/services/goals/pathways.ts(71,58): error TS2307: Cannot find module './researchYield.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(1,44): error TS2307: Cannot find module '../planning/planningMeter.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(39,33): error TS2307: Cannot find module '../knowledge/apply.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(86,42): error TS2307: Cannot find module '../cash/duplicates.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(91,37): error TS2307: Cannot find module '../quant/allocation.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(92,35): error TS2307: Cannot find module './allocationReading.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(94,10): error TS2305: Module '"../cash/discovery.ts"' has no exported member 'constructedShare'.
+server/services/goals/plan.ts(94,28): error TS2305: Module '"../cash/discovery.ts"' has no exported member 'executionFrame'.
+server/services/goals/plan.ts(94,44): error TS2305: Module '"../cash/discovery.ts"' has no exported member 'MAX_LIVE_GOAL_ROUNDS'.
+server/services/goals/plan.ts(94,66): error TS2305: Module '"../cash/discovery.ts"' has no exported member 'openConstructedRound'.
+server/services/goals/plan.ts(94,88): error TS2724: '"../cash/discovery.ts"' has no exported member named 'openGoalDiscovery'. Did you mean 'openDiscovery'?
+server/services/goals/plan.ts(94,107): error TS2305: Module '"../cash/discovery.ts"' has no exported member 'roundsStillResearching'.
+server/services/goals/plan.ts(94,131): error TS2305: Module '"../cash/discovery.ts"' has no exported member 'staleUnlaunchedRounds'.
+server/services/goals/plan.ts(96,191): error TS2307: Cannot find module './arrangementSteps.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(97,112): error TS2307: Cannot find module '../cash/arrangementLibrary.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(98,37): error TS2307: Cannot find module '../../repos/monetization.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(99,51): error TS2307: Cannot find module '../cash/exclusions.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(103,48): error TS2307: Cannot find module './materiality.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(105,35): error TS2307: Cannot find module '../cash/researchRoom.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(106,35): error TS2307: Cannot find module './pathResearch.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(107,53): error TS2307: Cannot find module './researchAllocation.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(109,34): error TS2307: Cannot find module '../../repos/scenario.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(110,37): error TS2307: Cannot find module '../scenario/service.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(111,48): error TS2307: Cannot find module '../scenario/isolate.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(112,34): error TS2307: Cannot find module '../scenario/engine.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(116,85): error TS2307: Cannot find module '../../domain/goalPolicy.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(118,98): error TS2307: Cannot find module './portfolioNeeds.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(119,103): error TS2307: Cannot find module './researchYield.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(126,49): error TS2307: Cannot find module './reasoning/invent.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(127,111): error TS2307: Cannot find module './reasoning/directions.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(128,65): error TS2307: Cannot find module './reasoning/learning.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(129,36): error TS2307: Cannot find module '../puzzle/formats/index.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(130,53): error TS2307: Cannot find module './timelines.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(131,29): error TS2307: Cannot find module './stepTitle.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(132,157): error TS2307: Cannot find module '../../domain/planIntegrity.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(133,66): error TS2307: Cannot find module './planIntegrityInput.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(136,34): error TS2307: Cannot find module './routeProposal.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(137,143): error TS2307: Cannot find module './stepExecutor.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(138,161): error TS2307: Cannot find module './objective.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(140,53): error TS2307: Cannot find module './resolution.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(141,37): error TS2307: Cannot find module '../../domain/executionWindow.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(2811,82): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/goals/plan.ts(2811,126): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/goals/plan.ts(3151,53): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/goals/plan.ts(4562,7): error TS2322: Type '{ design?: any; invent?: ((brief: any) => any) | undefined; library: any; stancePrior: any; }' is not assignable to type 'Pick<ExploreContext, "maxMs" | "library" | "stancePrior" | "invent" | "design"> & { sweepMs?: number | undefined; maxVariations?: number | undefined; }'.
+  Property 'maxMs' is missing in type '{ design?: any; invent?: ((brief: any) => any) | undefined; library: any; stancePrior: any; }' but required in type 'Pick<ExploreContext, "maxMs" | "library" | "stancePrior" | "invent" | "design">'.
+server/services/goals/plan.ts(4562,61): error TS7006: Parameter 'brief' implicitly has an 'any' type.
+server/services/goals/plan.ts(5810,67): error TS7006: Parameter 'b' implicitly has an 'any' type.
+server/services/goals/plan.ts(7386,17): error TS7006: Parameter 'a' implicitly has an 'any' type.
+server/services/goals/plan.ts(7701,58): error TS2307: Cannot find module '../cash/properties.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(7897,67): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/goals/plan.ts(8193,44): error TS2307: Cannot find module '../failureMemory/guard.ts' or its corresponding type declarations.
+server/services/goals/plan.ts(8199,53): error TS2307: Cannot find module '../planning/planningMeter.ts' or its corresponding type declarations.
+server/services/goals/planReady.ts(22,30): error TS2307: Cannot find module './stepExecutor.ts' or its corresponding type declarations.
+server/services/goals/planReady.ts(202,58): error TS2339: Property 'checkId' does not exist on type '{ revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis | undefined; }'.
+server/services/goals/planReady.ts(204,65): error TS2339: Property 'checkId' does not exist on type 'PlanReview'.
+server/services/goals/planReady.ts(204,83): error TS2339: Property 'checkId' does not exist on type '{ revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis | undefined; }'.
+server/services/goals/planReady.ts(206,47): error TS2339: Property 'checkedAt' does not exist on type '{ revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis | undefined; }'.
+server/services/goals/planReady.ts(208,11): error TS2339: Property 'checkId' does not exist on type '{ conditions: ReviewCondition[]; revisionId: string; revisionDigest: string; author: PlanExecutor; reviewer: PlanExecutor; verdict: "PASS" | "UNAVAILABLE" | "REVISE"; reasons: string; findings: string[]; resolution: string | null; at: string; }'.
+server/services/goals/planReady.ts(208,29): error TS2339: Property 'checkId' does not exist on type '{ revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis | undefined; }'.
+server/services/goals/planReady.ts(222,20): error TS2339: Property 'checkId' does not exist on type '{ revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis | undefined; }'.
+server/services/goals/planReady.ts(238,138): error TS2339: Property 'checkId' does not exist on type '{ revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis | undefined; }'.
+server/services/goals/planSet.ts(448,51): error TS7006: Parameter 'f' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(37,73): error TS2307: Cannot find module './allocationReading.ts' or its corresponding type declarations.
+server/services/goals/portfolio.ts(47,69): error TS2307: Cannot find module '../cash/paymentTiming.ts' or its corresponding type declarations.
+server/services/goals/portfolio.ts(48,45): error TS2307: Cannot find module './materiality.ts' or its corresponding type declarations.
+server/services/goals/portfolio.ts(77,8): error TS2307: Cannot find module '../quant/graph.ts' or its corresponding type declarations.
+server/services/goals/portfolio.ts(78,44): error TS2307: Cannot find module '../quant/decompose.ts' or its corresponding type declarations.
+server/services/goals/portfolio.ts(2367,93): error TS7031: Binding element 'p' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2578,68): error TS7006: Parameter 'd' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2602,111): error TS7031: Binding element 'collected' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2602,122): error TS7031: Binding element 'held' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2602,128): error TS7031: Binding element 'out' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2726,42): error TS7006: Parameter 'out' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2727,50): error TS7006: Parameter 'sum' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2727,55): error TS7006: Parameter 'out' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2736,108): error TS7031: Binding element 'p' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2785,64): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2785,107): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2805,16): error TS2322: Type 'unknown[]' is not assignable to type 'string[]'.
+  Type 'unknown' is not assignable to type 'string'.
+server/services/goals/portfolio.ts(2813,36): error TS7006: Parameter 'stage' implicitly has an 'any' type.
+server/services/goals/portfolio.ts(2861,75): error TS7006: Parameter 'out' implicitly has an 'any' type.
+server/services/goals/reasoning/evaluatorPool.ts(45,54): error TS2307: Cannot find module './variables.ts' or its corresponding type declarations.
+server/services/goals/reconstruction.ts(42,80): error TS2307: Cannot find module './fulfilment.ts' or its corresponding type declarations.
+server/services/goals/reconstruction.ts(43,59): error TS2307: Cannot find module '../cash/paymentTiming.ts' or its corresponding type declarations.
+server/services/goals/reconstruction.ts(45,175): error TS2307: Cannot find module './acquisitionLevers.ts' or its corresponding type declarations.
+server/services/goals/reconstruction.ts(49,197): error TS2307: Cannot find module './reasoning/directions.ts' or its corresponding type declarations.
+server/services/goals/reconstruction.ts(50,52): error TS2307: Cannot find module './reasoning/variables.ts' or its corresponding type declarations.
+server/services/goals/reconstruction.ts(669,18): error TS7006: Parameter 'state' implicitly has an 'any' type.
+server/services/goals/reconstruction.ts(669,25): error TS7006: Parameter 'screen' implicitly has an 'any' type.
+server/services/goals/reconstruction.ts(774,38): error TS7006: Parameter 'l' implicitly has an 'any' type.
+server/services/goals/reconstruction.ts(983,20): error TS7006: Parameter 'target' implicitly has an 'any' type.
+server/services/goals/reconstruction.ts(1049,38): error TS7006: Parameter 'l' implicitly has an 'any' type.
+server/services/goals/reconstruction.ts(1093,38): error TS7006: Parameter 'l' implicitly has an 'any' type.
+server/services/goals/target.ts(27,31): error TS2307: Cannot find module '../industry/construction/intent.ts' or its corresponding type declarations.
+server/services/goals/target.ts(28,28): error TS2307: Cannot find module '../../domain/executionWindow.ts' or its corresponding type declarations.
+server/services/industry/claimFactContext.ts(5,41): error TS2307: Cannot find module '../../repos/monetization.ts' or its corresponding type declarations.
+server/services/industry/claimFactContext.ts(8,37): error TS2307: Cannot find module '../goals/goalWork.ts' or its corresponding type declarations.
+server/services/industry/claimFactContext.ts(11,40): error TS2307: Cannot find module '../cash/arrangementLibrary.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(56,59): error TS2307: Cannot find module '../russell/roundMissions.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(59,41): error TS2307: Cannot find module '../../repos/monetization.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(60,65): error TS2307: Cannot find module '../cash/arrangementLibrary.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(67,34): error TS2307: Cannot find module './shareCountFacts.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(95,34): error TS2307: Cannot find module './nonPriceFacts.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(96,40): error TS2307: Cannot find module '../../domain/commercialKnowledge.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(103,3): error TS2305: Module '"./questions.ts"' has no exported member 'contextLine'.
+server/services/industry/expand.ts(109,3): error TS2305: Module '"./questions.ts"' has no exported member 'transferQuestion'.
+server/services/industry/expand.ts(110,3): error TS2305: Module '"./questions.ts"' has no exported member 'transferTitle'.
+server/services/industry/expand.ts(112,40): error TS2307: Cannot find module './construction/origins.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(113,61): error TS2307: Cannot find module './construction/roles.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(180,24): error TS2345: Argument of type 'string' is not assignable to parameter of type 'never'.
+server/services/industry/expand.ts(214,74): error TS2307: Cannot find module './construction/service.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(239,33): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/industry/expand.ts(240,46): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/industry/expand.ts(354,11): error TS2322: Type 'string | null' is not assignable to type 'string'.
+  Type 'null' is not assignable to type 'string'.
+server/services/industry/expand.ts(449,93): error TS2554: Expected 2 arguments, but got 3.
+server/services/industry/expand.ts(449,97): error TS2339: Property 'retriesBootstrap' does not exist on type 'Ask'.
+server/services/industry/expand.ts(459,54): error TS2322: Type 'string | null' is not assignable to type 'string'.
+  Type 'null' is not assignable to type 'string'.
+server/services/industry/expand.ts(473,9): error TS2322: Type 'string | null' is not assignable to type 'string'.
+  Type 'null' is not assignable to type 'string'.
+server/services/industry/expand.ts(485,60): error TS2307: Cannot find module './transfer.ts' or its corresponding type declarations.
+server/services/industry/expand.ts(499,36): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/industry/expand.ts(515,7): error TS2322: Type 'string | null' is not assignable to type 'string'.
+  Type 'null' is not assignable to type 'string'.
+server/services/industry/expand.ts(519,17): error TS2339: Property 'gaps' does not exist on type 'Ask'.
+server/services/industry/expand.ts(650,28): error TS7006: Parameter 'offset' implicitly has an 'any' type.
+server/services/industry/expand.ts(650,36): error TS7006: Parameter 'size' implicitly has an 'any' type.
+server/services/industry/expand.ts(1155,9): error TS2367: This comparison appears to be unintentional because the types '"POSITIVE"' and '"RATE"' have no overlap.
+server/services/planning/revisionForecast.ts(5,41): error TS2305: Module '"../../domain/sessionPlanning.ts"' has no exported member 'executionOutcomeScope'.
+server/services/planning/revisionForecast.ts(5,64): error TS2305: Module '"../../domain/sessionPlanning.ts"' has no exported member 'matchesExecutionOutcomeScope'.
+server/services/planning/revisionForecast.ts(5,99): error TS2305: Module '"../../domain/sessionPlanning.ts"' has no exported member 'ExecutionOutcomeScope'.
+server/services/planning/revisionForecast.ts(338,11): error TS2339: Property 'ordinaryEconomicField' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/conditions")'.
+server/services/planning/revisionForecast.ts(360,67): error TS2353: Object literal may only specify known properties, and 'requestKey' does not exist in type '{ projectId: string; states?: ("WITHDRAWN" | "OPEN" | "RESOLVED")[] | undefined; }'.
+server/services/planning/revisionForecast.ts(375,13): error TS2339: Property 'raiseExecutionForecastNeed' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/needs")'.
+server/services/planning/revisionModel.ts(3,30): error TS2305: Module '"../../domain/sessionPlanning.ts"' has no exported member 'executionOutcomeScope'.
+server/services/planning/revisionModel.ts(3,58): error TS2305: Module '"../../domain/sessionPlanning.ts"' has no exported member 'ExecutionOutcomeScope'.
+server/services/planning/revisionModel.ts(460,320): error TS2694: Namespace '"/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/needs"' has no exported member 'ExecutionForecastBinding'.
+server/services/planning/revisionModel.ts(572,52): error TS2339: Property 'executionForecastEvidenceAuthority' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/needs")'.
+server/services/planning/revisionModel.ts(949,11): error TS2339: Property 'ordinaryEconomicField' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/conditions")'.
+server/services/planning/revisionModel.ts(1147,11): error TS2339: Property 'ordinaryEconomicField' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/conditions")'.
+server/services/planning/sessionPlanning.ts(137,93): error TS7006: Parameter 'v' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(148,44): error TS2307: Cannot find module '../failureMemory/guard.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(225,26): error TS2307: Cannot find module '../intent/gate.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(255,43): error TS2307: Cannot find module '../cash/exclusions.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(256,50): error TS2307: Cannot find module '../industry/construction/intent.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(265,42): error TS2307: Cannot find module '../industry/construction/intent.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(290,65): error TS2307: Cannot find module '../industry/construction/intent.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(291,41): error TS2307: Cannot find module '../cash/exclusions.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(310,39): error TS2307: Cannot find module '../cash/exclusions.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(614,93): error TS2307: Cannot find module '../goals/routeProposal.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(627,24): error TS2307: Cannot find module '../goals/routeProposal.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(632,65): error TS2307: Cannot find module '../goals/routeProposal.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(637,37): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(657,59): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(904,65): error TS2307: Cannot find module '../goals/pathResearch.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(906,48): error TS2307: Cannot find module '../goals/pathResearch.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(926,41): error TS2307: Cannot find module '../../domain/planningCycle.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1072,48): error TS2307: Cannot find module '../failureMemory/guard.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1086,86): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(1118,44): error TS2307: Cannot find module '../goals/arrangementSteps.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1119,52): error TS2307: Cannot find module '../goals/stepExecutor.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1141,66): error TS2307: Cannot find module '../goals/stepExecutor.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1152,79): error TS7006: Parameter 'c' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(1259,51): error TS2307: Cannot find module '../failureMemory/cycles.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1309,70): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(1518,5): error TS2353: Object literal may only specify known properties, and 'cycle' does not exist in type '{ fragment: ResearchFragment; verifications: ClaimVerification[]; sufficiency: "SUFFICIENT" | "INSUFFICIENT"; missingLanes: string[]; unresolvedGaps: string[]; }'.
+server/services/planning/sessionPlanning.ts(1532,49): error TS2307: Cannot find module '../failureMemory/cycles.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1581,61): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(1773,70): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(1808,65): error TS2307: Cannot find module '../intent/planning.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1813,120): error TS7006: Parameter 'v' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(1822,44): error TS2307: Cannot find module '../failureMemory/guard.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(1947,61): error TS2307: Cannot find module '../intent/planning.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2095,61): error TS2307: Cannot find module '../intent/planning.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2104,70): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(2274,73): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(2484,23): error TS2307: Cannot find module '../failureMemory/cycles.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2489,48): error TS2307: Cannot find module '../intent/planning.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2497,50): error TS7006: Parameter 'x' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(2526,39): error TS2307: Cannot find module '../intent/planning.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2728,254): error TS7006: Parameter 'i' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(2777,68): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/planning/sessionPlanning.ts(2784,44): error TS2307: Cannot find module '../failureMemory/guard.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2916,55): error TS2307: Cannot find module '../goals/pathResearch.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2984,44): error TS2307: Cannot find module '../failureMemory/guard.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2990,44): error TS2307: Cannot find module '../failureMemory/guard.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(2996,31): error TS2307: Cannot find module '../failureMemory/cycles.ts' or its corresponding type declarations.
+server/services/planning/sessionPlanning.ts(3103,103): error TS7006: Parameter 'h' implicitly has an 'any' type.
+server/services/quant/fallbackPreparation.ts(41,94): error TS2307: Cannot find module './fallbackPriority.ts' or its corresponding type declarations.
+server/services/quant/fallbackPreparation.ts(42,121): error TS2307: Cannot find module './fallbackPlanReading.ts' or its corresponding type declarations.
+server/services/quant/fallbackPreparation.ts(44,45): error TS2307: Cannot find module './fallbacks.ts' or its corresponding type declarations.
+server/services/quant/fallbackPreparation.ts(45,41): error TS2307: Cannot find module './graph.ts' or its corresponding type declarations.
+server/services/quant/fallbackPreparation.ts(111,51): error TS7006: Parameter 'one' implicitly has an 'any' type.
+server/services/quant/fallbackPreparation.ts(168,20): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/quant/fallbackPreparation.ts(171,49): error TS2307: Cannot find module './fallbackSwitch.ts' or its corresponding type declarations.
+server/services/quant/fallbackPreparation.ts(184,56): error TS2307: Cannot find module './fallbackPlanReading.ts' or its corresponding type declarations.
+server/services/quant/fallbackPreparation.ts(188,38): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/quant/fallbackPreparation.ts(202,171): error TS7006: Parameter 'r' implicitly has an 'any' type.
+server/services/quant/fallbackPreparation.ts(203,32): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/quant/knowledge.ts(30,43): error TS2307: Cannot find module './fallbackPlanReading.ts' or its corresponding type declarations.
+server/services/quant/knowledge.ts(31,65): error TS2307: Cannot find module './fallbackApply.ts' or its corresponding type declarations.
+server/services/quant/knowledge.ts(45,43): error TS2307: Cannot find module './fallbackIndependence.ts' or its corresponding type declarations.
+server/services/quant/knowledge.ts(46,55): error TS2307: Cannot find module './fallbackWatch.ts' or its corresponding type declarations.
+server/services/quant/knowledge.ts(52,120): error TS2307: Cannot find module '../../repos/improvement.ts' or its corresponding type declarations.
+server/services/quant/mathToolkit.ts(36,37): error TS2307: Cannot find module './graph.ts' or its corresponding type declarations.
+server/services/quant/portfolio.ts(33,81): error TS2307: Cannot find module './challenge.ts' or its corresponding type declarations.
+server/services/quant/portfolio.ts(34,35): error TS2307: Cannot find module './modelChallenge.ts' or its corresponding type declarations.
+server/services/quant/portfolio.ts(1346,44): error TS7006: Parameter 'p' implicitly has an 'any' type.
+server/services/quant/portfolio.ts(1349,42): error TS7006: Parameter 'f' implicitly has an 'any' type.
+server/services/quant/portfolio.ts(1351,44): error TS7006: Parameter 'e' implicitly has an 'any' type.
+server/services/quant/portfolio.ts(1371,45): error TS7006: Parameter 'f' implicitly has an 'any' type.
+server/services/quant/portfolio.ts(1397,38): error TS7006: Parameter 's' implicitly has an 'any' type.
+server/services/quant/portfolio.ts(1399,111): error TS7006: Parameter 's' implicitly has an 'any' type.
+server/services/research/approvalEnvelope.ts(1977,54): error TS2307: Cannot find module '../goals/goalWork.ts' or its corresponding type declarations.
+server/services/research/approvalEnvelope.ts(1978,13): error TS2339: Property 'liveStandingGrant' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/lifecycle")'.
+server/services/research/orchestrator.ts(44,46): error TS2307: Cannot find module '../../domain/systemCommercialScope.ts' or its corresponding type declarations.
+server/services/research/orchestrator.ts(77,10): error TS2305: Module '"./gate.ts"' has no exported member 'classifyBlock'.
+server/services/research/orchestrator.ts(77,41): error TS2305: Module '"./gate.ts"' has no exported member 'isUnresolvedRetrievalReason'.
+server/services/research/orchestrator.ts(77,70): error TS2305: Module '"./gate.ts"' has no exported member 'unresolvedRetrievalReason'.
+server/services/research/orchestrator.ts(79,29): error TS2307: Cannot find module './guidance.ts' or its corresponding type declarations.
+server/services/research/orchestrator.ts(80,10): error TS2305: Module '"./submission.ts"' has no exported member 'AcceptanceHeldError'.
+server/services/research/orchestrator.ts(475,5): error TS2353: Object literal may only specify known properties, and 'guidance' does not exist in type '{ project: Project; layer: Layer; title: string; assignment: string; passages: { title: string; text: string; }[]; existingDocuments: string[]; }'.
+server/services/research/orchestrator.ts(761,9): error TS2353: Object literal may only specify known properties, and 'guidance' does not exist in type '{ project: Project; layer: Layer; fragments: ResearchFragment[]; dependencyClaims: { fragmentKey: string; claim: ResearchClaim; }[]; rationale: string; repairs?: Map<...> | undefined; }'.
+server/services/research/orchestrator.ts(769,9): error TS2353: Object literal may only specify known properties, and 'guidance' does not exist in type '{ project: Project; layer: Layer; fragment: ResearchFragment; dependencyClaims: { fragmentKey: string; claim: ResearchClaim; }[]; repair?: RepairContext | ... 1 more ... | undefined; }'.
+server/services/research/orchestrator.ts(854,13): error TS18046: 'error' is of type 'unknown'.
+server/services/research/orchestrator.ts(854,46): error TS18046: 'error' is of type 'unknown'.
+server/services/research/orchestrator.ts(855,51): error TS18046: 'error' is of type 'unknown'.
+server/services/research/orchestrator.ts(855,67): error TS18046: 'error' is of type 'unknown'.
+server/services/research/repair.ts(23,15): error TS2305: Module '"./gate.ts"' has no exported member 'BlockCause'.
+server/services/russell/compiler.ts(79,59): error TS2305: Module '"../cash/lifecycle.ts"' has no exported member 'liveStandingGrant'.
+server/services/russell/compiler.ts(80,10): error TS2305: Module '"./compilerProfiles.ts"' has no exported member 'ROUTE_FULFILLER_LANE'.
+server/services/russell/compiler.ts(80,32): error TS2305: Module '"./compilerProfiles.ts"' has no exported member 'goalMechanismProfile'.
+server/services/russell/compiler.ts(80,54): error TS2305: Module '"./compilerProfiles.ts"' has no exported member 'goalPriceProfile'.
+server/services/russell/compiler.ts(80,84): error TS2305: Module '"./compilerProfiles.ts"' has no exported member 'validationScreenProfile'.
+server/services/russell/compiler.ts(81,64): error TS2307: Cannot find module '../goals/goalWork.ts' or its corresponding type declarations.
+server/services/russell/compiler.ts(92,39): error TS2307: Cannot find module '../cash/diveStage.ts' or its corresponding type declarations.
+server/services/russell/compiler.ts(94,39): error TS2307: Cannot find module '../../repos/dealflow.ts' or its corresponding type declarations.
+server/services/russell/compiler.ts(95,41): error TS2307: Cannot find module '../../repos/puzzle.ts' or its corresponding type declarations.
+server/services/russell/compiler.ts(98,93): error TS2307: Cannot find module '../industry/systemCommercialAuthority.ts' or its corresponding type declarations.
+server/services/russell/compiler.ts(99,84): error TS2307: Cannot find module '../industry/standingDispatch.ts' or its corresponding type declarations.
+server/services/russell/compiler.ts(100,40): error TS2307: Cannot find module '../../repos/monetization.ts' or its corresponding type declarations.
+server/services/russell/compiler.ts(331,13): error TS2339: Property 'mayRunStandingIndustry' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/industry/kernel")'.
+server/services/russell/compiler.ts(708,15): error TS2339: Property 'GOAL_BUCKET_PREFIX' does not exist on type 'typeof import("/workspace/scratch/a7b973be068c/g3-03cq-fence-owned/native/server/services/cash/discovery")'.
