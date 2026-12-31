@@ -1,0 +1,172 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_ACCEPTANCE_CONTRADICTION_CORRECTION",
+  "head": "91a0fd23b28fe52e6213a8daa5135b4fb05b4f90",
+  "sources": {
+    "learning": "a70c6312aedcc3c4e0b0a31f366128834f71004b",
+    "domain": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "actions": "1f29b76ec63ee8e193de04a2361e778e08a8047c"
+  },
+  "actualMarketEvidence": false,
+  "passed": 29,
+  "failed": 0,
+  "total": 29,
+  "cases": [
+    {
+      "name": "late reply correction preserves old receipt",
+      "pass": true
+    },
+    {
+      "name": "historic old channel unresolved, not a fabricated current answer",
+      "pass": true
+    },
+    {
+      "name": "new mutable channel receives no unproved reply count",
+      "pass": true
+    },
+    {
+      "name": "same receipt replay and lesson idempotent",
+      "pass": true
+    },
+    {
+      "name": "reading hold preserves immutable historic rows",
+      "pass": true
+    },
+    {
+      "name": "same-scope late response corrects old silence: one action/sample",
+      "pass": true
+    },
+    {
+      "name": "card edit alone cannot rewrite immutable contact scope",
+      "pass": true
+    },
+    {
+      "name": "same-scope conflicting response/delivery failure holds answer",
+      "pass": true
+    },
+    {
+      "name": "same time opposite IDs do not break attribution tie",
+      "pass": true
+    },
+    {
+      "name": "valid unrelated contact survives in held group",
+      "pass": true
+    },
+    {
+      "name": "foreign action and outcome cannot poison scope",
+      "pass": true
+    },
+    {
+      "name": "same-scope historical price ratio and contact preserved",
+      "pass": true
+    },
+    {
+      "name": "held contact cannot supply scoped offered-price statistic",
+      "pass": true
+    },
+    {
+      "name": "different contact IDs in one opening may have distinct scopes",
+      "pass": true
+    },
+    {
+      "name": "status-only agreement cannot create acceptance or elapsed-time learning",
+      "pass": true
+    },
+    {
+      "name": "legacy status-only acceptance row is retained but cannot count or price a purchase",
+      "pass": true
+    },
+    {
+      "name": "counter mismatch held but genuine written agreement retained",
+      "pass": true
+    },
+    {
+      "name": "release does not retrospectively deny genuine acceptance",
+      "pass": true
+    },
+    {
+      "name": "unlinked agreement after two distinct offers cannot select arbitrary price or first contact timing",
+      "pass": true
+    },
+    {
+      "name": "agreement and offer different currencies cannot produce price ratio",
+      "pass": true
+    },
+    {
+      "name": "linked acceptance before follow-up reuses exact earlier offered price",
+      "pass": true
+    },
+    {
+      "name": "later contact cannot explain earlier accepted terms and duration is not clamped to zero",
+      "pass": true
+    },
+    {
+      "name": "explicit acceptance amount disagreement cannot create learned agreement",
+      "pass": true
+    },
+    {
+      "name": "legacy contradictory accepted-price history held without deletion",
+      "pass": true
+    },
+    {
+      "name": "explicit accepted currency mismatch cannot count or price agreement",
+      "pass": true
+    },
+    {
+      "name": "later observation cannot establish earlier agreement acceptance",
+      "pass": true
+    },
+    {
+      "name": "valid delayed receipt matches independent observed chronology and terms",
+      "pass": true
+    },
+    {
+      "name": "valid delayed receipt remains idempotent",
+      "pass": true
+    },
+    {
+      "name": "malformed linked observation chronology cannot certify a historical agreement",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "case": "late source and changed channel",
+      "written": 1,
+      "lessons": [
+        {
+          "mechanism": "service",
+          "channel": "email",
+          "contacts": 0,
+          "answered": 0,
+          "contactScopeHeld": true,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        },
+        {
+          "mechanism": "service",
+          "channel": "direct",
+          "contacts": 0,
+          "answered": 0,
+          "contactScopeHeld": true,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "head": "91a0fd23b28fe52e6213a8daa5135b4fb05b4f90",
+  "sourceBlob": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+  "actualMarketEvidence": false,
+  "kind": "CONTROLLED_NATIVE_ACTION_HOLD_DIAGNOSTIC",
+  "total": 7,
+  "passed": 7,
+  "cases": [
+    {
+      "name": "valid linked terms",
+      "expectedHold": false,
+      "result": null,
+      "pass": true
+    },
+    {
+      "name": "wrong accepted amount",
+      "expectedHold": true,
+      "result": "The agreement’s amount or currency disagrees with its written acceptance evidence.",
+      "pass": true
+    },
+    {
+      "name": "wrong accepted currency",
+      "expectedHold": true,
+      "result": "The agreement’s amount or currency disagrees with its written acceptance evidence.",
+      "pass": true
+    },
+    {
+      "name": "later occurrence",
+      "expectedHold": true,
+      "result": "The agreement’s linked evidence has no valid acceptance chronology.",
+      "pass": true
+    },
+    {
+      "name": "bad chronology",
+      "expectedHold": true,
+      "result": "The agreement’s linked evidence has no valid acceptance chronology.",
+      "pass": true
+    },
+    {
+      "name": "valid unspecified accepted terms",
+      "expectedHold": false,
+      "result": null,
+      "pass": true
+    },
+    {
+      "name": "counter mismatch still blocked",
+      "expectedHold": true,
+      "result": "The agreement’s amount or currency disagrees with its counter-offer evidence.",
+      "pass": true
+    }
+  ]
+}

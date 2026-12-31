@@ -6463,6 +6463,17 @@ function targetMetEvidence(target: TargetReading): Record<string, unknown> {
   };
 }
 
+/** Revalidate current target-met proof at each current-reading boundary; legacy
+ * or unavailable evidence is not sufficient to certify the current balance. */
+async function currentTargetMetEvidence(goalId: string, evidence: unknown, now: Date = new Date()): Promise<boolean> {
+  if (!evidence) return false;
+  try {
+    const goal = await getWorkstream(goalId);
+    const target = goal ? await readTarget(goal, now) : null;
+    return !!target?.achieved && canonicalJson(targetMetEvidence(target)) === canonicalJson(evidence);
+  } catch { return false; }
+}
+
 /** Current reading, not an immutable historical approval. A held measured proof
  * may have been revoked by a receipt on a different project since this row, or
  * a target-met conclusion may have been reversed by a scoped ledger receipt.
@@ -6477,12 +6488,7 @@ export async function latestReading(goalId: string): Promise<ReadingRow | null> 
   if (acceptance?.status === 'ACCEPTED' && acceptance.probability?.basis === 'TARGET_MET') {
     // A legacy row never bound its target identity. Even if the current balance
     // reaches some target, it cannot attest that the old conclusion is current.
-    if (!forecast?.targetMetEvidence) return null;
-    try {
-      const goal = await getWorkstream(goalId);
-      const target = goal ? await readTarget(goal) : null;
-      if (!target?.achieved || canonicalJson(targetMetEvidence(target)) !== canonicalJson(forecast.targetMetEvidence)) return null;
-    } catch { return null; }
+    if (!await currentTargetMetEvidence(goalId, forecast?.targetMetEvidence)) return null;
   }
   return !acceptance || await currentMeasuredAcceptance(acceptance) ? row : null;
 }
@@ -7018,15 +7024,19 @@ const lastReadings = new Map<string, PlanReading>();
 /** The reading the goal tick last took for a goal, in this process, or null. */
 export function heldReading(goalId: string): PlanReading | null {
   const reading = lastReadings.get(goalId);
-  // A synchronous diagnostic cannot verify cross-goal receipt freshness.
-  return reading?.acceptance?.probability?.basis === 'MEASURED_RECORD' ? null : reading ?? null;
+  // A synchronous diagnostic cannot verify a closed outcome cohort or the
+  // current signed ledger. Require the async boundary for both proof types.
+  const basis = reading?.acceptance?.probability?.basis;
+  return basis === 'MEASURED_RECORD' || basis === 'TARGET_MET' ? null : reading ?? null;
 }
 
-/** The async held-reading boundary checks the cohort before exposing acceptance. */
+/** The async held-reading boundary checks current proof before exposing acceptance. */
 export async function currentHeldReading(goalId: string, now: Date = new Date()): Promise<PlanReading | null> {
   const reading = lastReadings.get(goalId);
   if (!reading) return null;
-  const current = await currentMeasuredAcceptance(reading.acceptance, now);
+  const current = reading.acceptance.probability?.basis === 'TARGET_MET'
+    ? await currentTargetMetEvidence(goalId, targetMetEvidence(reading.target), now)
+    : await currentMeasuredAcceptance(reading.acceptance, now);
   if (lastReadings.get(goalId) !== reading) return null; // newer read won while I/O was pending
   if (current) return reading;
   lastReadings.delete(goalId);
@@ -8091,10 +8101,12 @@ export async function advanceGoalPlans(
         // search continues — a missed goal stops (C-10); an achieved one with its window open keeps working (S-0199).
         lastReadings.delete(id);
       }
-      // Cross-goal receipts may invalidate the measured probability independently
-      // of this goal's unchanged local target. Recheck only held measured proofs,
-      // before route/read-cap/top-up decisions, and preserve the refresh floor.
-      if (lastReadings.get(id)?.acceptance.probability?.basis === 'MEASURED_RECORD') await currentHeldReading(id, now);
+      // Cross-goal receipts may invalidate a measured probability, and a
+      // target-met conclusion may reverse without an outcome insert (including
+      // a closed window). Recheck held proofs before route/read-cap/top-up
+      // decisions, preserving the refresh floor.
+      const heldBasis = lastReadings.get(id)?.acceptance.probability?.basis;
+      if (heldBasis === 'MEASURED_RECORD' || heldBasis === 'TARGET_MET') await currentHeldReading(id, now);
       // A paused goal keeps its outcome on the record and spends nothing: no
       // re-read, no search round, no construction (an operator PAUSE must stop
       // the planning and discovery spend, not only the queue's priority).

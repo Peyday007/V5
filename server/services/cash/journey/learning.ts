@@ -216,9 +216,20 @@ export async function recordOutcomes(opportunity: CashOpportunity, currency: str
  * Apply the existing source-integrity hold, not payment/work permissions or
  * current agreement state; a recorded status label is not accepted terms. */
 function evidencedAgreement(agreement: CashAgreement, scope: { projectId: string; opportunityId: string }, observations: readonly CashObservation[]): boolean {
-  return agreement.projectId === scope.projectId && agreement.opportunityId === scope.opportunityId &&
-    Number.isSafeInteger(agreement.amountCents) && agreement.amountCents >= 0 &&
-    Boolean(agreement.evidenceRef?.trim()) && !agreementActionHold(agreement, observations);
+  const agreed = Date.parse(agreement.createdAt);
+  if (agreement.projectId !== scope.projectId || agreement.opportunityId !== scope.opportunityId ||
+      !Number.isSafeInteger(agreement.amountCents) || agreement.amountCents < 0 ||
+      !Number.isFinite(agreed) || !agreement.evidenceRef?.trim() || agreementActionHold(agreement, observations)) return false;
+  if (!agreement.observationId) return true; // independent written terms
+  const linked = observations.find(row => row.id === agreement.observationId);
+  // Explicit accepted terms are evidence too, not only counter-offers. A
+  // later or malformed occurrence cannot establish what was accepted earlier.
+  // Read occurrence time, not the receipt's ingestion time: delayed genuine
+  // receipts may correct history without inventing the earlier acceptance.
+  if (!linked || !Number.isFinite(Date.parse(linked.observedAt)) || Date.parse(linked.observedAt) > agreed) return false;
+  if (linked.amountCents !== null && linked.amountCents !== agreement.amountCents) return false;
+  if (linked.currency !== null && linked.currency !== agreement.currency) return false;
+  return true;
 }
 
 type LearningContact = { id: string; createdAt: string };

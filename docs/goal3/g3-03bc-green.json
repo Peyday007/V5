@@ -1,0 +1,489 @@
+{
+  "sourceBlobs": {
+    "plan": "b11f28cc1cf635a0eb766add1c0c589b88fa48dd",
+    "planSet": "c6c50896fb29ce7c7c320ccfa6c5bc707b844593",
+    "target": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca",
+    "cashLedger": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107",
+    "model": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc",
+    "operator": "9cee281b0c1e060fff1850ae1bb2911613dba7c7",
+    "parentPlan": "bb2e5499807cc412e35bbac4dd7b7452fc29ba62",
+    "priorTargetPlan": "336f447ad2005a18c86a7e628a2b0aea3c67a956"
+  },
+  "classification": "controlled exact source-slice native ledger/plan composer/reading persistence and operator forecast consumer (SQLite), no actual market or external effect",
+  "passed": 52,
+  "total": 52,
+  "rows": [
+    {
+      "name": "same economics legacy forecast acquires signed reconciliation",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": {
+        "projectObserved": 100,
+        "planObserved": 100,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": 100,
+        "planObserved": 100,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 90000,
+      "actualRemaining": 90000,
+      "pass": true
+    },
+    {
+      "name": "identical current snapshot suppresses duplicate publication",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": 100,
+        "planObserved": 100,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": 100,
+        "planObserved": 100,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 90000,
+      "actualRemaining": 90000,
+      "pass": true
+    },
+    {
+      "name": "late-known cost changes signed target from +100 to +50 with stable verdict/model",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 95000,
+      "actualRemaining": 95000,
+      "pass": true
+    },
+    {
+      "name": "replay of same adverse receipt is stable",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 95000,
+      "actualRemaining": 95000,
+      "pass": true
+    },
+    {
+      "name": "further cost reverses target to -30 with unchanged positive opening clamp",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 100,
+        "adjustment": -130,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": -30,
+        "planObserved": 100,
+        "adjustment": -130,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 103000,
+      "actualRemaining": 103000,
+      "pass": true
+    },
+    {
+      "name": "offsetting receipts alter plan-view comparison, not signed project net",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 103000,
+      "actualRemaining": 103000,
+      "pass": true
+    },
+    {
+      "name": "same net and plan-view repeat suppresses duplicate",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 103000,
+      "actualRemaining": 103000,
+      "pass": true
+    },
+    {
+      "name": "foreign project and currency receipts do not alter digest or forecast",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 103000,
+      "actualRemaining": 103000,
+      "pass": true
+    },
+    {
+      "name": "modelled median-only churn remains suppressed",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "expectedRemaining": 103000,
+      "actualRemaining": 103000,
+      "pass": true
+    },
+    {
+      "name": "plan-set absent on a held reading must not carry earlier comparison",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103000,
+      "actualRemaining": 103000,
+      "pass": true
+    },
+    {
+      "name": "target-only reading still publishes exact new remaining when no plan set exists",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "ordinary verdict change still persists",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "identical target-only conclusion does not churn",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "existing acceptance upgrade forces append even on same digest",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "existing allocation upgrade forces append even on same digest",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "same acknowledged allocation and observed receipt do not duplicate",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "one-cent adverse change remains exact on target-only held reading",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103101,
+      "actualRemaining": 103101,
+      "pass": true
+    },
+    {
+      "name": "original history row preserved byte-for-byte",
+      "pass": true
+    },
+    {
+      "name": "old target-met row lacks bound target identity",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "native fresh target-met row on unchanged exact target",
+      "expectedVisible": true,
+      "actualVisible": true,
+      "pass": true
+    },
+    {
+      "name": "identical bound target-met reading does not churn",
+      "pass": true
+    },
+    {
+      "name": "foreign project and currency cannot invalidate target met",
+      "expectedVisible": true,
+      "actualVisible": true,
+      "pass": true
+    },
+    {
+      "name": "goal lookup failure withholds current target-met",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "ledger failure withholds current target-met",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "changed metric with same numeric collected amount is not same proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "changed yet satisfied target amount is not same proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "changed ledger window with same amount is not same proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "changed project with same signed balance cannot reuse proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "changed currency cannot reuse proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "monthly attribution change cannot reuse one-time receipt proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "deleted financial target cannot reuse proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "missing goal cannot reuse proof",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "actual signed above-target balance change invalidates stale report",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "recomposed target still met by current signed balance is visible",
+      "expectedVisible": true,
+      "actualVisible": true,
+      "pass": true
+    },
+    {
+      "name": "actual refund reverses target below threshold and hides stale approval",
+      "expectedVisible": false,
+      "actualVisible": false,
+      "pass": true
+    },
+    {
+      "name": "actual replay signed target now 8000 cents and not achieved",
+      "pass": true
+    },
+    {
+      "name": "revised candidate verdict visible with no ordinary target lookup",
+      "pass": true
+    },
+    {
+      "name": "historical TARGET_MET row remains byte-for-byte unchanged",
+      "pass": true
+    },
+    {
+      "name": "synchronous target-met cache has no current ledger verification",
+      "pass": true
+    },
+    {
+      "name": "unchanged target-met cache exposes current verified signed ledger",
+      "expected": true,
+      "actual": true,
+      "heldAfter": true,
+      "inputAfter": true,
+      "pass": true
+    },
+    {
+      "name": "unrelated project refund does not hold target-met cache",
+      "expected": true,
+      "actual": true,
+      "heldAfter": true,
+      "inputAfter": true,
+      "pass": true
+    },
+    {
+      "name": "lookup failure evicts cached target met rather than certifying it",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "ledger failure evicts cached target met rather than certifying it",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "same balance and still achieved but changed target cannot use cached conclusion",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "changed target window with identical amounts evicts stale target",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "changed metric with identical amounts evicts stale target",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "changed recurring attribution cannot use one-time paid target cache",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "still above target but signed amount changed: evict cached report",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "actual scoped refund flips target attainment: evict stale cache and input basis",
+      "expected": false,
+      "actual": false,
+      "heldAfter": false,
+      "inputAfter": false,
+      "pass": true
+    },
+    {
+      "name": "native ledger correction reports 9000/10000, not target met",
+      "pass": true
+    },
+    {
+      "name": "ordinary candidate cache remains available without extra target query",
+      "pass": true
+    },
+    {
+      "name": "existing synchronous measured proof remains withheld",
+      "pass": true
+    }
+  ]
+}

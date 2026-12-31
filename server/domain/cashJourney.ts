@@ -192,6 +192,21 @@ export function agreementActionHold(agreement: CashAgreement, observations: read
   if (linked.kind === 'BUYER_COUNTERED' && (linked.amountCents !== agreement.amountCents || linked.currency !== agreement.currency)) {
     return 'The agreement’s amount or currency disagrees with its counter-offer evidence.';
   }
+  // An acceptance may also explicitly state terms. Those figures cannot be
+  // replaced by the opening's modeled or recorded agreement amount.
+  if (linked.kind === 'BUYER_ACCEPTED' &&
+      ((linked.amountCents !== null && linked.amountCents !== agreement.amountCents) ||
+       (linked.currency !== null && linked.currency !== agreement.currency))) {
+    return 'The agreement’s amount or currency disagrees with its written acceptance evidence.';
+  }
+  // Bind the source occurrence, not when the receipt was ingested. A delayed
+  // arrival of an earlier genuine acceptance is allowed; an acceptance that
+  // occurred later, or whose chronology is missing, cannot authorize new work.
+  const observed = Date.parse(linked.observedAt);
+  const agreed = Date.parse(agreement.createdAt);
+  if (!Number.isFinite(observed) || !Number.isFinite(agreed) || observed > agreed) {
+    return 'The agreement’s linked evidence has no valid acceptance chronology.';
+  }
   return null;
 }
 
