@@ -1,0 +1,62 @@
+--- a/server/services/planning/contactAdmission.ts
++++ b/server/services/planning/contactAdmission.ts
+@@ -31,7 +31,7 @@
+ /** An immutable publication fence for a provisional commitment. The full
+  * admission still runs before insertion: its financial basis would otherwise
+  * count the reservation itself. This read detects a changed publication or
+- * live goal identity or an intervening contract/revision/check/review/
++ * live goal identity or opening evidence which changed without a transition, or an intervening contract/revision/check/review/
+  * invalidation without reconstructing a plan or authorizing any action. */
+ export async function spendPublicationIdentity(opportunityId: string): Promise<string> {
+   const scoped = [];
+@@ -39,9 +39,20 @@
+     const goal = await getWorkstream(goalId);
+     const publications = await allWorkstreamEventsOfKind(goalId, PUBLISHED_PLAN_EVENT);
+     if (!goal || !publications.length) throw new Error('unreadable publication identity');
++    // The plan's opening evidence (including its claim provenance/validity)
++    // may change without creating any planning transition. Reuse the planner's
++    // own batched evidence reader; never count our provisional hold as drift.
++    const latest = publications[0]!.detail;
++    const basis = latest['basis'] as { quantProjectId?: string; quantEvidence?: string } | undefined;
++    if (basis?.quantProjectId || basis?.quantEvidence) {
++      if (typeof basis.quantProjectId !== 'string' || typeof basis.quantEvidence !== 'string' || !basis.quantEvidence ||
++          basis.quantProjectId !== (goal.target?.projectId ?? goal.projectId)) throw new Error('unreadable forecast evidence scope');
++    }
++    const { publishedPlanEvidenceIdentity } = await import('./sessionPlanning.ts');
++    const evidence = await publishedPlanEvidenceIdentity(openingIdsOfPublication(latest), basis?.quantProjectId);
+     scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
+       goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
+-      publications.map((event) => event.id), await planningAdmissionEventIds(goalId)]);
++      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence]);
+   }
+   return JSON.stringify(scoped);
+ }
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -834,6 +834,26 @@
+   return 'card-v3:' + sha256(canonicalJson({ card: record.card, agreements, facts, openingSource: openingClaimId ? { id: openingClaimId, source: sources.get(openingClaimId) } : null }));
+ }
+ 
++/** Read the same material opening basis used by planBasis, without financial
++ * balances or the provisional commitment itself. A discretionary admission
++ * can compare this identity on either side of its own hold/audit write. */
++export async function publishedPlanEvidenceIdentity(opportunityIds: readonly string[], quantProjectId?: string): Promise<string> {
++  const ids = [...new Set(opportunityIds)].sort();
++  const records = await openingRecords(ids, true);
++  const openings = ids.map((id) => {
++    const key = records.get(id)?.basisKey;
++    if (!key || !key.startsWith('card-v3:')) throw new Error('unreadable or inadmissible opening basis');
++    return [id, key];
++  });
++  let quantEvidence: string | undefined;
++  if (quantProjectId) {
++    const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');
++    quantEvidence = await revisionEvidenceFingerprint(quantProjectId);
++    if (typeof quantEvidence !== 'string' || !quantEvidence) throw new Error('unreadable forecast evidence basis');
++  }
++  return sha256(canonicalJson({ openings, quantProjectId, quantEvidence }));
++}
++
+ /** An opening's readiness stage read off its engine card (F-05): never SUPPORTED while a core link rests on an estimate. */
+ function readinessOfCard(opening: CashOpportunity, facts: CashCardFact[]): OpeningReadiness {
+   return engineCardReadiness(cashEngineCard({ opportunity: opening, facts }), opening.currency);

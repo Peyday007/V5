@@ -1,0 +1,24 @@
+--- a/server/services/effects/external.ts
++++ b/server/services/effects/external.ts
+@@ -346,7 +346,8 @@
+     }
+     // A very slow dependency read must not send, or rewrite an attempt a
+     // recoverer can now own. Leave its conservative SENT marker for recovery.
+-    if (operationNow() >= armedUntil) throw new OperationInProgress(operation);
++    const remainingLeaseMs = Date.parse(armedUntil) - Date.parse(operationNow());
++    if (!Number.isFinite(remainingLeaseMs) || remainingLeaseMs <= 0) throw new OperationInProgress(operation);
+     if (held !== null) {
+       // We know this attempt never invoked the provider. Retain the closed
+       // intent (not a provider failure), so neither the circuit nor recovery
+@@ -357,6 +358,11 @@
+       });
+       return await withholdNewSend(held, 'NOT_AUTHORIZED');
+     }
++    // The final read may consume most of the lease. A positive authorization
++    // is not permission to start a provider wait that can run past recovery.
++    // Keep the conservative SENT marker; the normal recoverer asks, never
++    // assumes an outcome or resumes blindly. No await before invocation.
++    if (remainingLeaseMs <= sendTimeoutMs) throw new OperationInProgress(operation);
+   }
+ 
+   let outcome: SendOutcome;

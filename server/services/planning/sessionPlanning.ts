@@ -834,6 +834,26 @@ function openingBasisKey(record: OpeningRecord, factRows: readonly CashCardFact[
   return 'card-v3:' + sha256(canonicalJson({ card: record.card, agreements, facts, openingSource: openingClaimId ? { id: openingClaimId, source: sources.get(openingClaimId) } : null }));
 }
 
+/** Read the same material opening basis used by planBasis, without financial
+ * balances or the provisional commitment itself. A discretionary admission
+ * can compare this identity on either side of its own hold/audit write. */
+export async function publishedPlanEvidenceIdentity(opportunityIds: readonly string[], quantProjectId?: string): Promise<string> {
+  const ids = [...new Set(opportunityIds)].sort();
+  const records = await openingRecords(ids, true);
+  const openings = ids.map((id) => {
+    const key = records.get(id)?.basisKey;
+    if (!key || !key.startsWith('card-v3:')) throw new Error('unreadable or inadmissible opening basis');
+    return [id, key];
+  });
+  let quantEvidence: string | undefined;
+  if (quantProjectId) {
+    const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');
+    quantEvidence = await revisionEvidenceFingerprint(quantProjectId);
+    if (typeof quantEvidence !== 'string' || !quantEvidence) throw new Error('unreadable forecast evidence basis');
+  }
+  return sha256(canonicalJson({ openings, quantProjectId, quantEvidence }));
+}
+
 /** An opening's readiness stage read off its engine card (F-05): never SUPPORTED while a core link rests on an estimate. */
 function readinessOfCard(opening: CashOpportunity, facts: CashCardFact[]): OpeningReadiness {
   return engineCardReadiness(cashEngineCard({ opportunity: opening, facts }), opening.currency);

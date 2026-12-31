@@ -31,7 +31,7 @@ export async function publishedGoalOpeningScope(goalId: string): Promise<{ lates
 /** An immutable publication fence for a provisional commitment. The full
  * admission still runs before insertion: its financial basis would otherwise
  * count the reservation itself. This read detects a changed publication or
- * live goal identity or an intervening contract/revision/check/review/
+ * live goal identity or opening evidence which changed without a transition, or an intervening contract/revision/check/review/
  * invalidation without reconstructing a plan or authorizing any action. */
 export async function spendPublicationIdentity(opportunityId: string): Promise<string> {
   const scoped = [];
@@ -39,9 +39,20 @@ export async function spendPublicationIdentity(opportunityId: string): Promise<s
     const goal = await getWorkstream(goalId);
     const publications = await allWorkstreamEventsOfKind(goalId, PUBLISHED_PLAN_EVENT);
     if (!goal || !publications.length) throw new Error('unreadable publication identity');
+    // The plan's opening evidence (including its claim provenance/validity)
+    // may change without creating any planning transition. Reuse the planner's
+    // own batched evidence reader; never count our provisional hold as drift.
+    const latest = publications[0]!.detail;
+    const basis = latest['basis'] as { quantProjectId?: string; quantEvidence?: string } | undefined;
+    if (basis?.quantProjectId || basis?.quantEvidence) {
+      if (typeof basis.quantProjectId !== 'string' || typeof basis.quantEvidence !== 'string' || !basis.quantEvidence ||
+          basis.quantProjectId !== (goal.target?.projectId ?? goal.projectId)) throw new Error('unreadable forecast evidence scope');
+    }
+    const { publishedPlanEvidenceIdentity } = await import('./sessionPlanning.ts');
+    const evidence = await publishedPlanEvidenceIdentity(openingIdsOfPublication(latest), basis?.quantProjectId);
     scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
       goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
-      publications.map((event) => event.id), await planningAdmissionEventIds(goalId)]);
+      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence]);
   }
   return JSON.stringify(scoped);
 }
