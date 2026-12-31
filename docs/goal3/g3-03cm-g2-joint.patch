@@ -1,0 +1,79 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -1567,6 +1567,22 @@
+   return null;
+ }
+ 
++/** The published revision's intent is negative permission only. Unknown,
++ * missing or superseded governing intent cannot authorize a new action. */
++function admissionIntentIdentity(published: import('../../domain/instructionFidelity.ts').IntentHeader | null, now: import('../../domain/instructionFidelity.ts').IntentHeader | null): string | null {
++  if (!published || !now || !now.intentId || !now.digest || intentDrift(published, now)) return null;
++  return JSON.stringify([now.intentId, now.digest]);
++}
++
++/** Fresh read for the provisional-spend fence, outside planning continuation. */
++export async function publishedPlanIntentIdentity(goalId: string, revisionId: string): Promise<string> {
++  const now = await (await fidelity()).intentHeaders().then(h => h.governing);
++  const published = await revisionIntentStamp(goalId, revisionId);
++  const identity = admissionIntentIdentity(published, now);
++  if (identity === null) throw new Error('unreadable or superseded governing plan intent');
++  return identity;
++}
++
+ /** The intent header a revision was stamped with when it was submitted (null: produced before the referee, or unbound). */
+ export async function revisionIntentStamp(goalId: string, revisionId: string): Promise<import('../../domain/instructionFidelity.ts').IntentHeader | null> {
+   const e = (await events(goalId, PLANNING_EVENTS.revision)).find((x) => (x.detail['revision'] as PlanRevision).revisionId === revisionId);
+@@ -2192,6 +2208,7 @@
+   // reported as current, so no session knew to re-plan).
+   const finalCheck = final ? checks.filter((c) => c.revisionId === final.revisionId && c.digest === final.digest).pop() : null;
+   const publishedBasisRead: { digest?: string } = {};
++  let publishedIntentIdentity: string | null = null;
+   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
+   if (final) {
+     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
+@@ -2206,6 +2223,7 @@
+     // transitions that need it hold on their own.
+     const governingNow = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+     const publishedUnder = await revisionIntentStamp(goalId, final.revisionId);
++    publishedIntentIdentity = admissionIntentIdentity(publishedUnder, governingNow);
+     const drift = intentDrift(publishedUnder, governingNow);
+     if (drift) changed.push(drift);
+     // Do not perpetuate a historical qualification that used only matching opening IDs.
+@@ -2270,6 +2288,7 @@
+     reviews,
+     // A final built on a superseded revision, an old contract or a basis that has since changed is history, not the plan.
+     final: current_ ? final : null,
++    publishedIntentIdentity: current_ ? publishedIntentIdentity : null,
+     /*
+      * Whether the published plan meets the owner's financial goal (§95's 90% on a defensible probability, judged on the
+      * exact revision when it was published). False for any experiment, any stale plan and any plan published before the
+--- a/server/services/planning/contactAdmission.ts
++++ b/server/services/planning/contactAdmission.ts
+@@ -48,13 +48,16 @@
+       if (typeof basis.quantProjectId !== 'string' || typeof basis.quantEvidence !== 'string' || !basis.quantEvidence ||
+           basis.quantProjectId !== (goal.target?.projectId ?? goal.projectId)) throw new Error('unreadable forecast evidence scope');
+     }
+-    const { publishedPlanEvidenceIdentity, publishedPlanFinancialIdentity } = await import('./sessionPlanning.ts');
++    const { publishedPlanEvidenceIdentity, publishedPlanFinancialIdentity, publishedPlanIntentIdentity } = await import('./sessionPlanning.ts');
+     const ids = openingIdsOfPublication(latest);
+     const evidence = await publishedPlanEvidenceIdentity(ids, basis?.quantProjectId);
+     const financial = await publishedPlanFinancialIdentity(goalId, ids, excludedProvisionalCommitmentId);
++    const revisionId = latest['revisionId'];
++    if (typeof revisionId !== 'string' || !revisionId) throw new Error('unreadable publication revision');
++    const intent = await publishedPlanIntentIdentity(goalId, revisionId);
+     scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
+       goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
+-      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence, financial]);
++      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence, financial, intent]);
+   }
+   return JSON.stringify(scoped);
+ }
+@@ -90,7 +93,7 @@
+       // planner; the existing continuation owns reconstruction.
+       const { planningState } = await import('./sessionPlanning.ts');
+       const state = await planningState(goalId, { resumePending: false });
+-      if (!state.final?.basis || !state.currentCheck?.basis || state.currentCheck.brain?.completed !== true || state.currentCheck.brain.error !== null ||
++      if (!state.publishedIntentIdentity || !state.final?.basis || !state.currentCheck?.basis || state.currentCheck.brain?.completed !== true || state.currentCheck.brain.error !== null ||
+           ['EVALUATION_PENDING', 'EVALUATION_FAILED'].includes(state.currentCheck.brain.financial?.status ?? '') ||
+           state.currentCheck.digest !== state.final.digest ||
+           state.currentCheck.contractDigest !== state.final.contractDigest || state.currentCheck.problems.length ||

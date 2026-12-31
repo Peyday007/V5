@@ -1,0 +1,130 @@
+--- a/server/services/quant/ledger.ts
++++ b/server/services/quant/ledger.ts
+@@ -29,7 +29,7 @@
+ import { getCashMode } from '../../repos/cashMode.ts';
+ import type { CashOutcome } from '../../domain/cashJourney.ts';
+ import { asReason, type OutcomeReason } from '../../domain/cashOutcomeReasons.ts';
+-import { outcomeKey, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
++import { forecastInstant, outcomeKey, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
+ 
+ export const LEDGER_EVENTS = {
+   PREDICTION: 'FORECAST_PREDICTION',
+@@ -99,8 +99,8 @@
+   for (const e of rows) {
+     if (typeof e.predictionId !== 'string' || ambiguous.has(e.predictionId)) continue;
+     const held = exposures.get(e.predictionId);
+-    const at = typeof e.exposedAt === 'string' ? Date.parse(e.exposedAt) : NaN;
+-    if (!Number.isFinite(at) || (held && (Date.parse(held.exposedAt) !== at || held.atRiskCents !== e.atRiskCents))) {
++    const at = forecastInstant(e.exposedAt);
++    if (at === null || (held && (forecastInstant(held.exposedAt) !== at || held.atRiskCents !== e.atRiskCents))) {
+       exposures.delete(e.predictionId);
+       ambiguous.add(e.predictionId);
+     } else if (!held) exposures.set(e.predictionId, e);
+@@ -525,8 +525,8 @@
+   if (isVersionedEconomicOutcome(row)) {
+     try { at = JSON.parse(row.basis).asOf; } catch { return null; }
+   }
+-  return typeof at === 'string' && Number.isFinite(Date.parse(at)) &&
+-      Number.isFinite(Date.parse(row.createdAt)) && Date.parse(at) <= Date.parse(row.createdAt) ? at : null;
++  const atKey = forecastInstant(at), appendKey = forecastInstant(row.createdAt);
++  return atKey !== null && appendKey !== null && atKey <= appendKey ? at : null;
+ }
+ 
+ /**
+@@ -556,27 +556,33 @@
+     // Do not learn from a forecast exposed in that gap. A backwards root clock
+     // contradicts the claimed cutoff; hold instead of inventing a chronology.
+     const rootKnownThrough = root ? terminalKnowledgeCutoff(root.row) : null;
+-    if (root && (!rootKnownThrough || Date.parse(rootKnownThrough) >
+-        Math.min(Date.parse(root.cost.createdAt), Date.parse(root.refund.createdAt)))) continue;
++    if (root) {
++      const cutoffKey = rootKnownThrough === null ? null : forecastInstant(rootKnownThrough);
++      const costKey = forecastInstant(root.cost.createdAt), refundKey = forecastInstant(root.refund.createdAt);
++      if (cutoffKey === null || costKey === null || refundKey === null || cutoffKey > costKey || cutoffKey > refundKey) continue;
++    }
+     const legacy = group.filter(row => !isVersionedEconomicOutcome(row));
+     const ends = legacy.filter(row => row.kind === 'REALIZED_CONTRIBUTION');
+-    if (ends.some(row => !Number.isFinite(Date.parse(row.createdAt)) || !Number.isSafeInteger(row.valueCents) || !row.currency)) continue;
+-    ends.sort((a,b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
++    if (ends.some(row => forecastInstant(row.createdAt) === null || !Number.isSafeInteger(row.valueCents) || !row.currency)) continue;
++    ends.sort((a,b) => {
++      const aAt = forecastInstant(a.createdAt)!, bAt = forecastInstant(b.createdAt)!;
++      return aAt < bAt ? -1 : aAt > bAt ? 1 : a.id.localeCompare(b.id);
++    });
+     const first = ends[0];
+     let row: CashOutcome;
+     let cost: CashOutcome | undefined;
+     let refundId: string | null = null;
+     // Preserve an earlier legacy end through migration. A reconstruction cannot
+     // resolve historical same-clock competition or create a second draw.
+-    if (first && (!root || Date.parse(first.createdAt) <= Date.parse(rootKnownThrough!))) {
+-      const ties = ends.filter(one => Date.parse(one.createdAt) === Date.parse(first.createdAt));
++    if (first && (!root || forecastInstant(first.createdAt)! <= forecastInstant(rootKnownThrough!)!)) {
++      const ties = ends.filter(one => forecastInstant(one.createdAt) === forecastInstant(first.createdAt));
+       if (new Set(ties.map(one => JSON.stringify([one.valueCents, one.currency, one.mechanism, one.channel, suffix(one)]))).size !== 1 ||
+           new Set(group.map(one => one.currency)).size !== 1) continue;
+-      if (root && Date.parse(first.createdAt) === Date.parse(rootKnownThrough!) &&
++      if (root && forecastInstant(first.createdAt) === forecastInstant(rootKnownThrough!) &&
+           (first.valueCents !== root.row.valueCents || first.mechanism !== root.row.mechanism || first.channel !== root.row.channel)) continue;
+       row = first;
+       const costs = legacy.filter(one => one.kind === 'ACTUAL_COST' && one.currency === row.currency &&
+-        suffix(one) === suffix(row) && Date.parse(one.createdAt) <= Date.parse(row.createdAt));
++        suffix(one) === suffix(row) && forecastInstant(one.createdAt) !== null && forecastInstant(one.createdAt)! <= forecastInstant(row.createdAt)!);
+       if (costs.length && costs.every(one => Number.isSafeInteger(one.valueCents) && (one.valueCents ?? -1) >= 0 && one.valueCents === costs[0]!.valueCents)) {
+         cost = [...costs].sort((a,b) => a.id.localeCompare(b.id))[0];
+       }
+@@ -584,7 +590,7 @@
+       // A legacy terminal row in the read/append gap is not earlier history.
+       // Conflicting first receipts during that same reading cannot establish
+       // which result was initially measured.
+-      if (first && Date.parse(first.createdAt) <= Date.parse(root.row.createdAt) &&
++      if (first && forecastInstant(first.createdAt)! <= forecastInstant(root.row.createdAt)! &&
+           (first.valueCents !== root.row.valueCents || first.mechanism !== root.row.mechanism || first.channel !== root.row.channel)) continue;
+       row = root.row;
+       cost = root.cost;
+@@ -642,7 +648,7 @@
+   if (deal && !knownThrough) return {};
+   const rows = measured.filter(row => row.opportunityId === opportunityId && (!deal ||
+     (row.projectId === deal.projectId && (row.currency === deal.currency || (row.kind === 'FAILURE_REASON' && row.currency === null)) &&
+-      (row.id === deal.terminalRefundId || Date.parse(row.createdAt) <= Date.parse(knownThrough!)) &&
++      (row.id === deal.terminalRefundId || (forecastInstant(row.createdAt) !== null && forecastInstant(row.createdAt)! <= forecastInstant(knownThrough!)!)) &&
+       (!isVersionedEconomicOutcome(row) || row.id === deal.terminalRefundId) &&
+       (row.kind !== 'REFUNDED' || deal.terminalRefundId === row.id ||
+         (!deal.terminalRefundId && row.requestKey.split(':').at(-1) === deal.terminalRow.requestKey.split(':').at(-1))))));
+@@ -716,20 +722,20 @@
+       if (realized === null || evidence === null) continue;
+       const knownThrough = terminalKnowledgeCutoff(deal.terminalRow);
+       if (!knownThrough) continue;
+-      const cutoff = Date.parse(knownThrough);
++      const cutoff = forecastInstant(knownThrough);
+       const version = versionAt(ledger.predictions, `cash:${projectId}:${deal.currency}:${figure}`, knownThrough);
+       if (!version) continue;
+-      const made = Date.parse(version.madeAt);
++      const made = forecastInstant(version.madeAt);
+       const exposed = exposures.get(version.id)?.exposedAt;
+-      const exposedClock = typeof exposed === 'string' ? Date.parse(exposed) : NaN;
++      const exposedClock = typeof exposed === 'string' ? forecastInstant(exposed) : null;
+       // Exposure cannot support a forecast that did not yet exist. Certify the
+       // whole ordered interval before admitting a new or historical draw.
+-      if (!Number.isFinite(cutoff) || !Number.isFinite(made) ||
+-          !Number.isFinite(exposedClock) || made > exposedClock || exposedClock > cutoff) continue;
++      if (cutoff === null || made === null ||
++          exposedClock === null || made > exposedClock || exposedClock > cutoff) continue;
+       const range = claimedRange(version);
+       if (!range) continue;
+       const horizonEnd = version.horizonDays === null ? null : Date.parse(version.madeAt) + version.horizonDays * 86_400_000;
+-      const lateByDays = horizonEnd === null || !Number.isFinite(horizonEnd) ? 0 : Math.floor((cutoff - horizonEnd) / 86_400_000);
++      const lateByDays = horizonEnd === null || !Number.isFinite(horizonEnd) ? 0 : Math.floor((Date.parse(knownThrough) - horizonEnd) / 86_400_000);
+       const signals: OutcomeSignals = { ...dealSignals(deal.opportunityId, scoped, deal), ...(lateByDays > 0 ? { lateByDays } : {}) };
+       result.push({ prediction: version, tag: `${evidence}#${figure}`, realized, occurred: realized >= range.low && realized <= range.high, signals, endedAt: deal.endedAt, terminalIds, figure });
+     }
+@@ -743,7 +749,8 @@
+ }
+ 
+ function matchesCashDraw(row: OutcomeRow, draw: CashDraw): boolean {
+-  return row.predictionId === draw.prediction.id && Date.parse(row.observedAt) === Date.parse(draw.endedAt) &&
++  const at = forecastInstant(row.observedAt);
++  return row.predictionId === draw.prediction.id && at !== null && at === forecastInstant(draw.endedAt) &&
+     row.realized === draw.realized && row.occurred === draw.occurred &&
+     (Array.isArray(row.observedCauses) || row.observedCauses === undefined) &&
+     JSON.stringify([...(row.observedCauses ?? [])].sort()) === JSON.stringify(observedCausesOf(draw.prediction, draw.signals).sort());

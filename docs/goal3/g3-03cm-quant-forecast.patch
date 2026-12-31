@@ -1,0 +1,87 @@
+--- a/server/services/quant/forecast.ts
++++ b/server/services/quant/forecast.ts
+@@ -136,13 +136,28 @@
+   return (rows - 1) / (rows + 1);
+ }
+ 
++/** Exact UTC order for explicit clock instants or legacy ISO calendar dates.
++ * Match the existing authority clock convention: fixed-width whole seconds,
++ * then every supplied fractional digit, trimming only trailing zero padding.
++ * Reject calendar normalization and local-time guesses before comparing.
++ */
++export function forecastInstant(value: string): string | null {
++  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
++  const day = Date.parse(value.slice(0, 10));
++  const time = Date.parse(value);
++  if (!Number.isFinite(day) || !Number.isFinite(time) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10)) return null;
++  const seconds = Math.floor(time / 1000) + 100_000_000_000;
++  const fraction = (value.match(/\.(\d+)/)?.[1] ?? '').replace(/0+$/, '');
++  return String(seconds).padStart(12, '0') + '.' + fraction;
++}
++
+ /** Immutable prediction evidence: equal retry payloads and the same actual
+  * clock instant are one witness. Competing ids for the same claim version,
+  * or one id with competing fields, are not interchangeable evidence.
+  */
+ export function samePrediction(a: PredictionRow, b: PredictionRow): boolean {
+-  const clock = typeof a.madeAt === 'string' ? Date.parse(a.madeAt) : NaN;
+-  return Number.isFinite(clock) && typeof b.madeAt === 'string' && clock === Date.parse(b.madeAt) &&
++  const clock = forecastInstant(a.madeAt);
++  return clock !== null && clock === forecastInstant(b.madeAt) &&
+     a.id === b.id && a.claimId === b.claimId && a.version === b.version &&
+     a.outcome === b.outcome && a.horizonDays === b.horizonDays && a.population === b.population &&
+     a.probability === b.probability && a.comparableKey === b.comparableKey &&
+@@ -177,13 +192,13 @@
+  * Compare instants rather than timestamp spellings (legacy offset/precision). An
+  * unreadable clock on this claim cannot establish which version was current. */
+ export function versionAt(predictions: readonly PredictionRow[], claimId: string, at: string): PredictionRow | null {
+-  const cutoff = typeof at === 'string' ? Date.parse(at) : NaN;
+-  if (!Number.isFinite(cutoff)) return null;
++  const cutoff = forecastInstant(at);
++  if (cutoff === null) return null;
+   let found: PredictionRow | null = null;
+   for (const p of predictions) {
+     if (p.claimId !== claimId) continue;
+-    const made = typeof p.madeAt === 'string' ? Date.parse(p.madeAt) : NaN;
+-    if (!Number.isFinite(made)) return null;
++    const made = forecastInstant(p.madeAt);
++    if (made === null) return null;
+     if (made > cutoff) continue;
+     if (!found || p.version > found.version) found = p;
+   }
+@@ -206,13 +221,13 @@
+  * A competing amount, boolean, cause or clock for the same receipt is not.
+  */
+ export function sameOutcome(a: OutcomeRow, b: OutcomeRow): boolean {
+-  const at = typeof a.observedAt === 'string' ? Date.parse(a.observedAt) : NaN;
++  const at = forecastInstant(a.observedAt);
+   const causes = (row: OutcomeRow) => row.observedCauses === undefined ? [] :
+     Array.isArray(row.observedCauses) && row.observedCauses.every(cause => (MISS_CAUSES as readonly string[]).includes(cause))
+       ? [...row.observedCauses].sort() : null;
+   const ac = causes(a);
+   const bc = causes(b);
+-  return Number.isFinite(at) && typeof b.observedAt === 'string' && at === Date.parse(b.observedAt) &&
++  return at !== null && at === forecastInstant(b.observedAt) &&
+     a.predictionId === b.predictionId && (a.evidence ?? '') === (b.evidence ?? '') &&
+     typeof a.occurred === 'boolean' && a.occurred === b.occurred &&
+     (a.realized === undefined || Number.isFinite(a.realized)) && a.realized === b.realized &&
+@@ -704,13 +719,13 @@
+   correctedAt: string | null,
+ ): 'BEFORE' | 'AFTER' | null {
+   if (entry.prediction.comparableKey !== comparableKey || !entry.outcome || impliedProbability(entry.prediction) === null) return null;
+-  const made = Date.parse(entry.prediction.madeAt);
+-  const seen = Date.parse(entry.outcome.observedAt);
+-  const exposed = entry.exposure ? Date.parse(entry.exposure.exposedAt) : made;
+-  if (![made, seen, exposed].every(Number.isFinite) || made > exposed || exposed > seen) return null;
++  const made = forecastInstant(entry.prediction.madeAt);
++  const seen = forecastInstant(entry.outcome.observedAt);
++  const exposed = entry.exposure ? forecastInstant(entry.exposure.exposedAt) : made;
++  if (made === null || seen === null || exposed === null || made > exposed || exposed > seen) return null;
+   if (correctedAt === null) return 'BEFORE';
+-  const cutoff = Date.parse(correctedAt);
+-  if (!Number.isFinite(cutoff)) return null;
++  const cutoff = forecastInstant(correctedAt);
++  if (cutoff === null) return null;
+   if (seen < cutoff) return 'BEFORE';
+   return made >= cutoff ? 'AFTER' : null;
+ }

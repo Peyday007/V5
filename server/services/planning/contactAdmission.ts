@@ -48,13 +48,16 @@ export async function spendPublicationIdentity(opportunityId: string, excludedPr
       if (typeof basis.quantProjectId !== 'string' || typeof basis.quantEvidence !== 'string' || !basis.quantEvidence ||
           basis.quantProjectId !== (goal.target?.projectId ?? goal.projectId)) throw new Error('unreadable forecast evidence scope');
     }
-    const { publishedPlanEvidenceIdentity, publishedPlanFinancialIdentity } = await import('./sessionPlanning.ts');
+    const { publishedPlanEvidenceIdentity, publishedPlanFinancialIdentity, publishedPlanIntentIdentity } = await import('./sessionPlanning.ts');
     const ids = openingIdsOfPublication(latest);
     const evidence = await publishedPlanEvidenceIdentity(ids, basis?.quantProjectId);
     const financial = await publishedPlanFinancialIdentity(goalId, ids, excludedProvisionalCommitmentId);
+    const revisionId = latest['revisionId'];
+    if (typeof revisionId !== 'string' || !revisionId) throw new Error('unreadable publication revision');
+    const intent = await publishedPlanIntentIdentity(goalId, revisionId);
     scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
       goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
-      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence, financial]);
+      publications.map((event) => event.id), await planningAdmissionEventIds(goalId), evidence, financial, intent]);
   }
   return JSON.stringify(scoped);
 }
@@ -90,7 +93,7 @@ async function publishedPlanNewActionHold(input: { projectId: string; opportunit
       // planner; the existing continuation owns reconstruction.
       const { planningState } = await import('./sessionPlanning.ts');
       const state = await planningState(goalId, { resumePending: false });
-      if (!state.final?.basis || !state.currentCheck?.basis || state.currentCheck.brain?.completed !== true || state.currentCheck.brain.error !== null ||
+      if (!state.publishedIntentIdentity || !state.final?.basis || !state.currentCheck?.basis || state.currentCheck.brain?.completed !== true || state.currentCheck.brain.error !== null ||
           ['EVALUATION_PENDING', 'EVALUATION_FAILED'].includes(state.currentCheck.brain.financial?.status ?? '') ||
           state.currentCheck.digest !== state.final.digest ||
           state.currentCheck.contractDigest !== state.final.contractDigest || state.currentCheck.problems.length ||

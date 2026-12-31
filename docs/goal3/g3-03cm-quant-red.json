@@ -1,0 +1,340 @@
+{
+  "mode": "before",
+  "passed": 16,
+  "total": 33,
+  "cases": [
+    {
+      "name": "sub-ms previous forecast must not enter corrected cohort",
+      "actual": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "sub-ms observation before correction retained in baseline",
+      "actual": [
+        0,
+        20,
+        "TOO_FEW"
+      ],
+      "expected": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "pass": false
+    },
+    {
+      "name": "sub-ms exposure after observation rejected",
+      "actual": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "sub-ms later candidate not eligible for earlier sealed read",
+      "actual": "cash:p:USD:contribution@v3",
+      "expected": "cash:p:USD:contribution@v2",
+      "pass": false
+    },
+    {
+      "name": "sub-ms conflicting prediction receipts held",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "sub-ms equal offset prediction retry",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "sub-ms conflicting outcome receipts held",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "sub-ms equal offset outcome retry",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "sub-ms first subsequent correction round",
+      "expected": "2026-12-29T10:00:01.0000002Z",
+      "pass": false
+    },
+    {
+      "name": "sub-ms judgeable timestamp sorted by actual clock",
+      "actual": "2026-12-29T10:00:01.0000001Z",
+      "expected": "2026-12-29T05:00:01.000000300-05:00",
+      "pass": false
+    },
+    {
+      "name": "malformed cutoff held 2026-02-30T10:00:01Z",
+      "actual": [
+        0,
+        40,
+        "TOO_FEW"
+      ],
+      "expected": [
+        0,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "malformed prediction witness held 2026-02-30T10:00:01Z",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "malformed outcome witness held 2026-02-30T10:00:01Z",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "malformed exposure held 2026-02-30T10:00:01Z",
+      "actual": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": true
+    },
+    {
+      "name": "malformed cutoff held 2026-12-29T10:00:01",
+      "actual": [
+        40,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        0,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "malformed prediction witness held 2026-12-29T10:00:01",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "malformed outcome witness held 2026-12-29T10:00:01",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "malformed exposure held 2026-12-29T10:00:01",
+      "actual": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": true
+    },
+    {
+      "name": "malformed cutoff held 2026-12-29T24:00:00Z",
+      "actual": [
+        40,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        0,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": false
+    },
+    {
+      "name": "malformed prediction witness held 2026-12-29T24:00:00Z",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "malformed outcome witness held 2026-12-29T24:00:00Z",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "malformed exposure held 2026-12-29T24:00:00Z",
+      "actual": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": true
+    },
+    {
+      "name": "old delayed receipts do not prove correction improvement",
+      "actual": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": true
+    },
+    {
+      "name": "actual corrected sample remains improved with delayed prior cohort",
+      "actual": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "pass": true
+    },
+    {
+      "name": "late stale cohort cannot dilute actual failed correction",
+      "actual": [
+        20,
+        20,
+        "NOT_IMPROVED"
+      ],
+      "expected": [
+        20,
+        20,
+        "NOT_IMPROVED"
+      ],
+      "pass": true
+    },
+    {
+      "name": "corrected candidate issued after observation cannot count",
+      "actual": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": true
+    },
+    {
+      "name": "known exposure after observation cannot count",
+      "actual": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        20,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": true
+    },
+    {
+      "name": "actual equivalent offset anchor is identical",
+      "actual": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "pass": true
+    },
+    {
+      "name": "new forecast but no qualifying outcomes stays pending",
+      "actual": "2026-12-29T10:00:01Z",
+      "expected": "2026-12-29T10:00:01Z",
+      "pass": true
+    },
+    {
+      "name": "stale delayed receipts not judgeable as post-correction",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "competing revision cannot be correction anchor",
+      "actual": "2026-12-29T10:00:03Z",
+      "expected": "2026-12-29T10:00:03Z",
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff does not fabricate improvement",
+      "actual": [
+        0,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "expected": [
+        0,
+        0,
+        "NO_NEW_OBSERVATIONS"
+      ],
+      "pass": true
+    },
+    {
+      "name": "20 corrected observations still qualify when input shuffled",
+      "actual": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "expected": [
+        20,
+        20,
+        "IMPROVED"
+      ],
+      "pass": true
+    }
+  ]
+}

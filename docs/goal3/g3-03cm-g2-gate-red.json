@@ -1,0 +1,281 @@
+{
+  "classification": "controlled exact native planningState and publication contact/spend gate, dependency doubles, no external action",
+  "sources": [
+    {
+      "path": "g3-03cm-g2-owned/before/server/services/planning/sessionPlanning.ts",
+      "blob": "2226d53f260989cbb9a88d2bc953a69566f0f444"
+    },
+    {
+      "path": "g3-03cm-g2-owned/before/server/services/planning/contactAdmission.ts",
+      "blob": "c9343965010622cee1ce0f16c0bbc9dbfb010b4a"
+    }
+  ],
+  "passed": 40,
+  "total": 44,
+  "results": [
+    {
+      "name": "conditional completed final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "conditional completed contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "conditional completed spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "evaluation failed final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "evaluation failed contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "evaluation failed spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "incomplete final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "incomplete contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "incomplete spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "completed error final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "completed error contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "completed error spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "missing completion final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "missing completion contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "missing completion spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "pending final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "pending contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "pending spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "starter final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "starter contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "starter spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "accepted final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "accepted contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "accepted spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "facts changed final retained",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "facts changed contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "facts changed spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "independent opening final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "independent opening contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "independent opening spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "dependency read failure final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "dependency read failure contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "dependency read failure spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "governing unreadable retains historical display final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "governing unreadable retains historical display contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "governing unreadable retains historical display spend hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "governing absent retains historical display final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "governing absent retains historical display contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "governing absent retains historical display spend hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "missing stamp held",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "different owner objective held",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same material owner intent duplicate-version final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same material owner intent duplicate-version contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "same material owner intent duplicate-version spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    }
+  ]
+}

@@ -1567,6 +1567,22 @@ export function intentDrift(published: { intentId: string; version: number; dige
   return null;
 }
 
+/** The published revision's intent is negative permission only. Unknown,
+ * missing or superseded governing intent cannot authorize a new action. */
+function admissionIntentIdentity(published: import('../../domain/instructionFidelity.ts').IntentHeader | null, now: import('../../domain/instructionFidelity.ts').IntentHeader | null): string | null {
+  if (!published || !now || !now.intentId || !now.digest || intentDrift(published, now)) return null;
+  return JSON.stringify([now.intentId, now.digest]);
+}
+
+/** Fresh read for the provisional-spend fence, outside planning continuation. */
+export async function publishedPlanIntentIdentity(goalId: string, revisionId: string): Promise<string> {
+  const now = await (await fidelity()).intentHeaders().then(h => h.governing);
+  const published = await revisionIntentStamp(goalId, revisionId);
+  const identity = admissionIntentIdentity(published, now);
+  if (identity === null) throw new Error('unreadable or superseded governing plan intent');
+  return identity;
+}
+
 /** The intent header a revision was stamped with when it was submitted (null: produced before the referee, or unbound). */
 export async function revisionIntentStamp(goalId: string, revisionId: string): Promise<import('../../domain/instructionFidelity.ts').IntentHeader | null> {
   const e = (await events(goalId, PLANNING_EVENTS.revision)).find((x) => (x.detail['revision'] as PlanRevision).revisionId === revisionId);
@@ -2161,6 +2177,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
   // reported as current, so no session knew to re-plan).
   const finalCheck = final ? checks.filter((c) => c.revisionId === final.revisionId && c.digest === final.digest).pop() : null;
   const publishedBasisRead: { digest?: string } = {};
+  let publishedIntentIdentity: string | null = null;
   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
   if (final) {
     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
@@ -2175,6 +2192,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
     // transitions that need it hold on their own.
     const governingNow = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
     const publishedUnder = await revisionIntentStamp(goalId, final.revisionId);
+    publishedIntentIdentity = admissionIntentIdentity(publishedUnder, governingNow);
     const drift = intentDrift(publishedUnder, governingNow);
     if (drift) changed.push(drift);
     // Do not perpetuate a historical qualification that used only matching opening IDs.
@@ -2200,6 +2218,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
     reviews,
     // A final built on a superseded revision, an old contract or a basis that has since changed is history, not the plan.
     final: current_ ? final : null,
+    publishedIntentIdentity: current_ ? publishedIntentIdentity : null,
     /*
      * Whether the published plan meets the owner's financial goal (§95's 90% on a defensible probability, judged on the
      * exact revision when it was published). False for any experiment, any stale plan and any plan published before the

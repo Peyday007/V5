@@ -1,0 +1,69 @@
+--- a/server/services/quant/knowledge.ts
++++ b/server/services/quant/knowledge.ts
+@@ -45,7 +45,7 @@
+ import { assessProjectIndependence } from './fallbackIndependence.ts';
+ import { watchForecastPath, type FallbackWatch } from './fallbackWatch.ts';
+ import { assessModelLearning, type ModelLearningReading } from './learning.ts';
+-import { compareAfterCorrection, correctionObservationSide, MIN_CALIBRATION_SAMPLE, unambiguousPredictions } from './forecast.ts';
++import { compareAfterCorrection, correctionObservationSide, forecastInstant, MIN_CALIBRATION_SAMPLE, unambiguousPredictions } from './forecast.ts';
+ import type { Correction, CorrectionComparison, ExposureRow, OutcomeRow, PredictionRow } from './forecast.ts';
+ import { getDb } from '../../db/database.ts';
+ import { listWorkstreamEvents, recordWorkstreamEvent } from '../../repos/register.ts';
+@@ -398,9 +398,9 @@
+ function judgeableAt(ledger: ModelLearningReading['ledger'], comparableKey: string, from: string): string | null {
+   const times = ledger
+     .filter((e) => correctionObservationSide(e, comparableKey, from || null) === (from ? 'AFTER' : 'BEFORE'))
+-    .map((e) => e.outcome!.observedAt)
+-    .sort((a, b) => Date.parse(a) - Date.parse(b));
+-  return times[MIN_CALIBRATION_SAMPLE - 1] ?? null;
++    .map((e) => ({ observedAt: e.outcome!.observedAt, instant: forecastInstant(e.outcome!.observedAt)! }))
++    .sort((a, b) => a.instant < b.instant ? -1 : a.instant > b.instant ? 1 : 0);
++  return times[MIN_CALIBRATION_SAMPLE - 1]?.observedAt ?? null;
+ }
+ 
+ /**
+@@ -425,21 +425,29 @@
+       const misses = reading.diagnoses
+         .filter((d) => d.kind === 'SYSTEMATIC' && d.claimId === claimId && d.causes.includes(correction.cause))
+         .map((d) => entry.get(keyOf(d.predictionId, d.observedAt, d.evidence)))
+-        .filter((e): e is NonNullable<typeof e> => !!e?.outcome)
+-        .sort((a, b) => Date.parse(a.outcome!.observedAt) - Date.parse(b.outcome!.observedAt));
++        .filter((e): e is NonNullable<typeof e> => !!e?.outcome && correctionObservationSide(e, e.prediction.comparableKey, null) === 'BEFORE')
++        .sort((a, b) => {
++          const aAt = forecastInstant(a.outcome!.observedAt)!, bAt = forecastInstant(b.outcome!.observedAt)!;
++          return aAt < bAt ? -1 : aAt > bAt ? 1 : 0;
++        });
+       const firstMiss = misses[0];
+       if (!firstMiss) continue;
+-      const versions = [...unambiguousPredictions(predictions).values()].filter((p) => p.claimId === claimId).sort((a, b) => Date.parse(a.madeAt) - Date.parse(b.madeAt));
++      const versions = [...unambiguousPredictions(predictions).values()].filter((p) => p.claimId === claimId)
++        .map(p => ({ prediction: p, instant: forecastInstant(p.madeAt)! }))
++        .sort((a, b) => a.instant < b.instant ? -1 : a.instant > b.instant ? 1 : 0);
+       const exposed = judgeableAt(reading.ledger, firstMiss.prediction.comparableKey, '');
+-      const from = Math.max(exposed ? Date.parse(exposed) : -Infinity, Date.parse(firstMiss.outcome!.observedAt));
+-      let revision = versions.find((p) => Date.parse(p.madeAt) > from);
++      const firstAt = forecastInstant(firstMiss.outcome!.observedAt)!;
++      const exposedAt = exposed === null ? null : forecastInstant(exposed);
++      const from = exposedAt !== null && exposedAt > firstAt ? exposedAt : firstAt;
++      let revision = versions.find((p) => p.instant > from)?.prediction;
+       if (!revision) continue;
+       const failed: CorrectionVerdict[] = [];
+       for (let guard = 0; guard < 50; guard++) {
+         const comparison = compareAfterCorrection(reading.ledger, revision.comparableKey, revision.madeAt);
+         if (comparison.verdict !== 'NOT_IMPROVED') break;
+         const judged = judgeableAt(reading.ledger, revision.comparableKey, revision.madeAt);
+-        const next = judged ? versions.find((p) => Date.parse(p.madeAt) > Date.parse(judged)) : undefined;
++        const judgedAt = judged === null ? null : forecastInstant(judged);
++        const next = judgedAt === null ? undefined : versions.find((p) => p.instant > judgedAt)?.prediction;
+         if (!next) break;
+         failed.push({ comparableKey: revision.comparableKey, correctedAt: revision.madeAt, comparison });
+         revision = next;
+@@ -447,7 +455,7 @@
+       // One comparison per bucket: the latest round on it is the one being judged, and every failed round is kept.
+       const held = out.get(revision.comparableKey);
+       out.set(revision.comparableKey, {
+-        correctedAt: held && Date.parse(held.correctedAt) > Date.parse(revision.madeAt) ? held.correctedAt : revision.madeAt,
++        correctedAt: held && forecastInstant(held.correctedAt)! > forecastInstant(revision.madeAt)! ? held.correctedAt : revision.madeAt,
+         failed: [...(held?.failed ?? []), ...failed],
+       });
+     }

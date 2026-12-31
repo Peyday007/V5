@@ -12,7 +12,7 @@ import {
   recordOutcome,
 } from '../server/services/quant/ledger.ts';
 import type { CashOutcome } from '../server/domain/cashJourney.ts';
-import { MIN_CALIBRATION_SAMPLE, buildLedger, compareAfterCorrection, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
+import { MIN_CALIBRATION_SAMPLE, buildLedger, compareAfterCorrection, samePrediction, sameOutcome, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
 import { assessModelLearning } from '../server/services/quant/learning.ts';
 import { correctionRounds } from '../server/services/quant/knowledge.ts';
 
@@ -504,6 +504,51 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     const base = reading(baseline,ambiguous);
     expect(correctionRounds(base,ambiguous).get(key)?.correctedAt).toBe(after);
   });
+
+  it('preserves exact forecast, exposure, terminal and correction clock order below a millisecond', async () => {
+    const l = ledger();
+    const [old, revised] = l.predictions;
+    const cutoff = '2026-12-29T10:00:00Z';
+    const afterCutoff = '2026-12-29T10:00:00.000001Z';
+    const appended = '2026-12-29T10:00:02Z';
+    old!.madeAt = l.exposures[0]!.exposedAt = '2026-12-29T09:00:00Z';
+    revised!.madeAt = l.exposures[1]!.exposedAt = afterCutoff;
+    const rows = revisedTerminalRows().slice(0,3).map(row => ({ ...row, createdAt: appended }));
+    // Controlled 03ae sealed first receipt is known through cutoff, not the
+    // sub-ms later forecast; it must still resolve under the earlier version.
+    const [receipt] = await recordCashOutcomes('p', rows, l.deps as never);
+    expect(receipt).toMatchObject({ predictionId: old!.id, observedAt: appended, realized: 100 });
+    expect(versionAt(l.predictions, old!.claimId, cutoff)?.id).toBe(old!.id);
+    expect(admissibleCashLedger({...l, outcomes:[{ ...receipt!, observedAt:'2026-12-29T10:00:02.000001Z' }]},rows,['p']).outcomes).toEqual([]);
+    expect(admissibleCashLedger({...l, exposures:[{...l.exposures[0]!,exposedAt:afterCutoff},l.exposures[1]!], outcomes:[receipt!]},rows,['p']).outcomes).toEqual([]);
+    expect(admissibleCashLedger({...l, exposures:[...l.exposures,{...l.exposures[0]!,exposedAt:'2026-12-29T09:00:00.000001Z'}],outcomes:[receipt!]},rows,['p']).outcomes).toEqual([]);
+    const naive = rows.map(row => ({...row,basis:JSON.stringify({...JSON.parse(row.basis),asOf:'2026-12-29T10:00:00'})}));
+    expect(realizedDealsFrom(naive)).toEqual([]);
+
+    const cut = '2026-12-29T10:00:01.0000002Z';
+    const prior = '2026-12-29T10:00:01.0000001Z';
+    const later = '2026-12-29T10:00:01.0000003Z';
+    revised!.madeAt = l.exposures[1]!.exposedAt = prior;
+    const sample = (p: PredictionRow, observedAt: string, occurred: boolean, prefix: string, n=20): OutcomeRow[] =>
+      Array.from({length:n}, (_,i)=>({predictionId:p.id,observedAt,occurred,evidence:'controlled:'+prefix+i}));
+    const baseline=sample(old!,prior,false,'old');
+    const previous=sample(revised!,later,true,'late');
+    const read = (outcomes: OutcomeRow[], predictions=l.predictions, exposures=l.exposures) =>
+      compareAfterCorrection(buildLedger(predictions,exposures,outcomes),old!.comparableKey,cut);
+    expect(read([...baseline,...previous])).toMatchObject({nBefore:20,nAfter:0,verdict:'NO_NEW_OBSERVATIONS'});
+    revised!.madeAt = l.exposures[1]!.exposedAt = cut;
+    const trueNew=sample(revised!,later,true,'new',12).concat(sample(revised!,later,false,'new-miss',8));
+    expect(read([...baseline,...trueNew])).toMatchObject({nBefore:20,nAfter:20,verdict:'IMPROVED'});
+    expect(read([...baseline,...trueNew],l.predictions,[l.exposures[0]!,{...l.exposures[1]!,exposedAt:'2026-12-29T10:00:01.0000004Z'}])).toMatchObject({nAfter:0});
+    expect(samePrediction(revised!,{...revised!,madeAt:'2026-12-29T05:00:01.000000200-05:00'})).toBe(true);
+    expect(samePrediction(revised!,{...revised!,madeAt:later})).toBe(false);
+    expect(sameOutcome(trueNew[0]!,{...trueNew[0]!,observedAt:cut})).toBe(false);
+    for (const clock of ['2026-02-30T10:00:01Z','2026-12-29T10:00:01','2026-12-29T24:00:00Z']) {
+      expect(compareAfterCorrection(buildLedger(l.predictions,l.exposures,[...baseline,...trueNew]),old!.comparableKey,clock)).toMatchObject({nBefore:0,nAfter:0,verdict:'NO_NEW_OBSERVATIONS'});
+      expect(samePrediction({...revised!,madeAt:clock},{...revised!,madeAt:clock})).toBe(false);
+    }
+  });
+
 
 });
 
