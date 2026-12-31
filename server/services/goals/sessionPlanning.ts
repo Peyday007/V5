@@ -2124,7 +2124,17 @@ export async function planningState(goalId: string, options: { resumePending?: b
   const current = revs[revs.length - 1] ?? null;
   const currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
   const final = finals[finals.length - 1] ?? null;
-  if (options.resumePending !== false && current && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
+  // The current check can become stale before a plan is published. Keep the historical check and reviews,
+  // but neither a pending forecast nor a completed independent PASS should stop replanning on a changed basis.
+  const staleCheckBecause: string[] = [];
+  if (current && currentCheck && (!final || final.revisionId !== current.revisionId || final.digest !== current.digest)) {
+    if (currentCheck.digest !== current.digest || !contract || currentCheck.contractDigest !== contract.digest || current.contractDigest !== contract.digest) {
+      staleCheckBecause.push('the check does not bind this exact revision and current contract');
+    }
+    if (!currentCheck.basis) staleCheckBecause.push('the check predates evidence snapshots; resubmit for a current check');
+    else staleCheckBecause.push(...await basisChanges(goalId, currentCheck.basis, current, !!currentCheck.brain?.financial?.revisionForecast));
+  }
+  if (options.resumePending !== false && !staleCheckBecause.length && current && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
     // On a process restart the in-memory task is gone; the next state/context read resumes
     // the same saved revision instead of generating another revision or asking the owner.
     void completeRevisionCheck({ revision: current, contract, problems: currentCheck.problems, trace: currentCheck.trace ?? cashTrace(current, contract.terms), brainRun: currentCheck.brain, basis: currentCheck.basis }).catch(() => undefined);
@@ -2162,6 +2172,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
     revisions: revs,
     current,
     currentCheck,
+    staleCheckBecause,
     reviews,
     // A final built on a superseded revision, an old contract or a basis that has since changed is history, not the plan.
     final: current_ ? final : null,
@@ -2387,6 +2398,7 @@ export async function sessionReviewFor(goalId: string): Promise<{ review: PlanRe
   const state = await planningState(goalId).catch(() => null);
   if (!state?.current) return { review: null, planDigest: null };
   const rev = state.final?.plan ?? state.current;
+  if (state.staleCheckBecause.length) return { review: null, planDigest: rev.digest };
   const active = activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author);
   // Release 03: a refused PASS is not an independent review of the plan (`refusedPasses`).
   const refused = await refusedPasses(goalId);
@@ -2702,12 +2714,13 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
   // to stop on; the defects it was refused for become the continuation's repair work.
   const refusedOnCurrent = current ? await refusedPassDefects(goalId, current.revisionId) : null;
   const refusedKeys = await refusedPasses(goalId);
-  const reviewed = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict === 'PASS' && principalOf(r.reviewer.id) !== authorPrincipal && !refusedKeys.has(`${r.revisionId}|${r.at}`));
+  const staleCheck = current && state.staleCheckBecause.length ? { revisionId: current.revisionId, because: state.staleCheckBecause } : null;
+  const reviewed = !staleCheck && !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict === 'PASS' && principalOf(r.reviewer.id) !== authorPrincipal && !refusedKeys.has(`${r.revisionId}|${r.at}`));
   const judged = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict !== 'UNAVAILABLE' && principalOf(r.reviewer.id) !== authorPrincipal);
-  const reviewPending = !judged && !!current && open.some((i) => i.workType === PLAN_REVIEW_WORK && !i.payload['stop'] && i.payload['revisionId'] === current.revisionId);
+  const reviewPending = !staleCheck && !judged && !!current && open.some((i) => i.workType === PLAN_REVIEW_WORK && !i.payload['stop'] && i.payload['revisionId'] === current.revisionId);
   // A review dispatch the referee held is not silently dropped (release 03, independent audit finding 4): an outage is
   // retried by `continuePlanning`; a refusal is a structural defect of the revision that the continuation repairs.
-  const reviewHold = current && !judged && !reviewPending && !items.some((i) => i.correlation === reviewCorrelation(current.revisionId)) ? await reviewHoldOf(goalId, current.revisionId) : null;
+  const reviewHold = current && !staleCheck && !judged && !reviewPending && !items.some((i) => i.correlation === reviewCorrelation(current.revisionId)) ? await reviewHoldOf(goalId, current.revisionId) : null;
   const stalePublished = state.staleFinal && current && state.staleFinal.revisionId === current.revisionId ? state.staleFinal : null;
   // Release 05 (independent evaluation): a revision the instruction gate refused at submission, or could not judge, is
   // never a finding to act on — not a NO_PLAN stop, not an owner-authority request. It is a structural defect the
@@ -2717,6 +2730,7 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
   const stopPoint = state.final
     ? state.satisfiesGoal ? 'a published plan that meets the goal' : `a published ${state.final.plan.stance} revision that does not satisfy the goal (an experiment)`
     : stalePublished ? 'a published plan that has gone stale'
+      : staleCheck ? 'a checked revision that has gone stale before publication'
       : instructionHeld ? 'a revision with a known structural defect'
       : current?.stance === 'NO_PLAN' ? 'a NO_PLAN finding'
         : reviewed ? 'a completed independent review'
@@ -2753,10 +2767,10 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
     if (i.workType === PLAN_VERIFY_WORK) pending.push({ itemId: i.id, workType: i.workType, subject: String(i.payload['needId'] ?? ''), stop: false });
     else if (i.workType === PLAN_REVIEW_WORK && i.payload['stop'] === true) pending.push({ itemId: i.id, workType: i.workType, subject: `${String(i.payload['stopKey'])}:${Number(i.payload['round'] ?? 0)}`, stop: true });
     // A review that has landed (any independent verdict on the revision) no longer waits, whatever its item's state.
-    else if (i.workType === PLAN_REVIEW_WORK && current && i.payload['revisionId'] === current.revisionId && !judged) pending.push({ itemId: i.id, workType: i.workType, subject: current.revisionId, stop: false });
+    else if (i.workType === PLAN_REVIEW_WORK && current && !staleCheck && i.payload['revisionId'] === current.revisionId && !judged) pending.push({ itemId: i.id, workType: i.workType, subject: current.revisionId, stop: false });
   }
   let authority: ContinuationFacts['authority'] = null;
-  if (current && !instructionHeld && (current.ownerAction || current.noPlan?.basis === 'MISSING_AUTHORITY')) {
+  if (current && !staleCheck && !instructionHeld && (current.ownerAction || current.noPlan?.basis === 'MISSING_AUTHORITY')) {
     const kind = current.ownerAction?.kind ?? 'UNNAMED';
     const action = AUTHORITY_ACTION[kind] ?? null;
     const gap = current.ownerAction?.gap ?? current.noPlan?.decisiveGap ?? 'the authority the finding names';
@@ -2789,7 +2803,7 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
     questions,
     pending,
     authority,
-    stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause } : null,
+    stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause } : staleCheck,
     attempts: attemptsOf(records, items),
     stopReviews,
     reviewHeldOutage: !!reviewHold?.outage,

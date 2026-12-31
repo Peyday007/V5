@@ -261,15 +261,30 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
     mechanism: opportunity.mechanism,
     channel: opportunity.reachableChannel,
   };
+  // Scope an append to the same immutable contact, not the mutable card.
+  // Existing conflicts remain held by the reader; a new correction must not
+  // manufacture a third attribution or rewrite a previous receipt.
+  type Scope = Pick<CashOutcome, 'mechanism' | 'channel'>;
+  const contactScopeRows = await outcomesFor({ projectId: opportunity.projectId, opportunityId: opportunity.id });
+  const contactScope = (contact: LearningContact): Scope | null => {
+    const history = contactScopeRows.filter(row => row.projectId === base.projectId &&
+      row.opportunityId === base.opportunityId && (row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE') &&
+      row.requestKey.split(':').at(-1) === contact.id);
+    const scopes = new Set(history.map(row => JSON.stringify([row.mechanism,row.channel])));
+    return scopes.size > 1 ? null : history.length ? history[0]! : base;
+  };
   let created = 0;
   const write = async (
     kind: OutcomeKind,
     suffix: string,
     value: { cents?: number | null; ms?: number | null; text?: string | null },
     basis: string,
+    scope: Scope = base,
   ): Promise<void> => {
     const fresh = await insertOutcome({
       ...base,
+      mechanism: scope.mechanism,
+      channel: scope.channel,
       kind,
       valueCents: value.cents ?? null,
       valueMs: value.ms ?? null,
@@ -287,11 +302,13 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
   // inferred response from contact age. Consumers reconcile against the
   // underlying observations, so stale historical results are never authoritative.
   for (const contact of contacts) {
+    const scope = contactScope(contact);
+    if (!scope) continue; // Raw observations remain available; attribution is held.
     const reading = contactResult(contact, contacts, position.observations);
     if (reading) {
       const digest = createHash('sha256').update(JSON.stringify([reading.kind, reading.evidence])).digest('hex');
       await write('CONTACT_RESULT', `reconciled-v1:${digest}:${contact.id}`, { text: reading.kind },
-        `action ${contact.id}; observations ${reading.evidence.join(', ')}; scoped contact signal, not conversion`);
+        `action ${contact.id}; observations ${reading.evidence.join(', ')}; scoped contact signal, not conversion`, scope);
     }
     // What was offered is the price in the words that reached the buyer, not
     // the card's price today. It is learned only when the card still composes
@@ -305,7 +322,7 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
       const message = composeBuyerMessage(opportunity);
       const now = message.ok ? offerVersion(`${message.to}\n${message.subject}\n${message.text}`) : null;
       if (now && sent.length > 0 && sent.every((one) => one === now)) {
-        await write('OFFERED_PRICE', contact.id, { cents: opportunity.priceCents }, `action ${contact.id}; offer ${now}`);
+        await write('OFFERED_PRICE', contact.id, { cents: opportunity.priceCents }, `action ${contact.id}; offer ${now}`, scope);
       }
     }
   }
@@ -314,14 +331,16 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
     // An already-released genuine acceptance remains a historical observation;
     // a held source or wrong currency does not become acceptance by repetition.
     if (agreement.currency === currency && evidencedAgreement(agreement, base, position.observations)) {
-      await write('ACCEPTED_PRICE', agreement.id, { cents: agreement.amountCents }, `agreement ${agreement.id}`);
       const identified = agreementLearningContact(agreement, contacts, position.observations);
-      if (identified) {
+      const scope = identified ? contactScope(identified) : base;
+      if (scope) await write('ACCEPTED_PRICE', agreement.id, { cents: agreement.amountCents }, `agreement ${agreement.id}`, scope);
+      if (identified && scope) {
         await write(
           'TIME_TO_AGREEMENT',
           agreement.id,
           { ms: ms(identified.createdAt, agreement.createdAt) },
           `action ${identified.id} → agreement ${agreement.id}`,
+          scope,
         );
       }
     }
@@ -548,7 +567,16 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       const key = `outcome:${opportunityId}:ACCEPTED_PRICE:${agreement.id}`;
       const row = rows.find(row => row.projectId === projectId && row.opportunityId === opportunityId &&
         row.kind === 'ACCEPTED_PRICE' && row.requestKey === key && row.basis === `agreement ${agreement.id}`);
-      if (row && row.currency === agreement.currency && row.valueCents === agreement.amountCents) acceptedKeys.set(key, agreement);
+      if (!row || row.currency !== agreement.currency || row.valueCents !== agreement.amountCents) continue;
+      const history = observedContacts.get(opportunityId);
+      const contact = history && agreementLearningContact(agreement, history.contacts, history.observations);
+      if (contact) {
+        const scopes = contactScopes.get(JSON.stringify([opportunityId, contact.id]));
+        // A legacy agreement row could have been stamped after a card edit.
+        // Keep its raw fact, but do not count it in a contradicted scope.
+        if (scopes?.size && (scopes.size !== 1 || !scopes.has(JSON.stringify([row.mechanism,row.channel])))) continue;
+      }
+      acceptedKeys.set(key, agreement);
     }
   }
   const out: CashLesson[] = [];
@@ -674,11 +702,16 @@ export function deprioritization(input: {
     if (row.mechanism !== input.mechanism || row.channel !== input.channel) continue;
     const reason = asReason(row.valueText);
     if (!reason) continue;
-    // A deal fails once per opportunity for a given reason.
-    counts.set(reason, (counts.get(reason) ?? new Set()).add(row.opportunityId));
-    if (input.methodChangedAt && reasonClass(reason) === 'METHOD' && row.createdAt < input.methodChangedAt) {
-      counts.get(reason)!.delete(row.opportunityId);
+    // Filter a historical method row before adding the opportunity. Removing
+    // it afterwards is order-dependent when a current failure also exists.
+    // createdAt is recording chronology, not proof of occurrence chronology.
+    if (input.methodChangedAt != null && reasonClass(reason) === 'METHOD') {
+      const recorded = Date.parse(row.createdAt);
+      const changed = Date.parse(input.methodChangedAt);
+      if (!Number.isFinite(recorded) || !Number.isFinite(changed) || recorded < changed) continue;
     }
+    // A deal fails once per opportunity for a given eligible reason.
+    counts.set(reason, (counts.get(reason) ?? new Set()).add(row.opportunityId));
   }
   const reasons: Deprioritization['reasons'] = [];
   const methodFailures: Deprioritization['methodFailures'] = [];
@@ -691,6 +724,7 @@ export function deprioritization(input: {
     if (repeats >= LESSON_MIN_SAMPLE && reasonBinds(reason, input.goal)) reasons.push({ reason, repeats });
   }
   reasons.sort((a, b) => b.repeats - a.repeats || a.reason.localeCompare(b.reason));
+  methodFailures.sort((a, b) => b.repeats - a.repeats || a.reason.localeCompare(b.reason));
   const demotion = reasons.reduce((n, r) => n + r.repeats, 0);
   return {
     demotion,

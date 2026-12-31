@@ -1,0 +1,259 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_TERMINAL_LESSON_FRESHNESS",
+  "sourceHead": "0e8a8d5a",
+  "sources": {
+    "learning": "56c8f91aaea77d8522b4fde788ece92b0491a6ca",
+    "domain": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "ledger": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107",
+    "migration": "7e96d73812697c259e638d7df7dbc97a2f2e628b",
+    "position": "1d4a4620bd928b06de752658f0506c885f55c9aa",
+    "money": "3cdd475f910fe78acb21a67237448c0bab02b83f"
+  },
+  "sourcePaths": {
+    "learning": "server/services/cash/journey/learning.ts",
+    "domain": "server/domain/cashJourney.ts",
+    "journey": "server/repos/cashJourney.ts",
+    "ledger": "server/repos/cashLedger.ts",
+    "migration": "server/db/migrations/109_cash_post_sale.sql",
+    "position": "server/services/cash/journey/position.ts",
+    "money": "server/services/cash/money.ts"
+  },
+  "actualMarketEvidence": false,
+  "passed": 28,
+  "failed": 0,
+  "total": 28,
+  "timeline": [
+    {
+      "now": "2026-12-29T10:00:00.000Z",
+      "written": 4,
+      "actual": 100,
+      "lesson": 100,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:1:407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c",
+          "value_cents": 100,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":1,\"previousDigest\":null,\"digest\":\"407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c\",\"asOf\":\"2026-12-29T10:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":0,\"contributionCents\":100,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":0,\"owedBackCents\":0,\"contributionCents\":100},\"paymentState\":\"SETTLED\",\"receiptPending\":true,\"delivered\":true,\"ledgerDigest\":\"95728463758f40f14b1ff01924989d4e91f7ba800312689d76a4d811000587ec\",\"attributionDigest\":\"0cdb4ce4c125e6ffcf795579ca235c3df92c7742257155dec233214db43312c8\"}}"
+        }
+      ]
+    },
+    {
+      "now": "2026-12-29T11:00:00.000Z",
+      "written": 3,
+      "actual": 80,
+      "lesson": 80,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:1:407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c",
+          "value_cents": 100,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":1,\"previousDigest\":null,\"digest\":\"407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c\",\"asOf\":\"2026-12-29T10:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":0,\"contributionCents\":100,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":0,\"owedBackCents\":0,\"contributionCents\":100},\"paymentState\":\"SETTLED\",\"receiptPending\":true,\"delivered\":true,\"ledgerDigest\":\"95728463758f40f14b1ff01924989d4e91f7ba800312689d76a4d811000587ec\",\"attributionDigest\":\"0cdb4ce4c125e6ffcf795579ca235c3df92c7742257155dec233214db43312c8\"}}"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:2:65ab5f9c47a7d4f482779f0fcc1993f2c50cb085bca97490c629422dc295dc9c",
+          "value_cents": 80,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":2,\"previousDigest\":\"407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c\",\"digest\":\"65ab5f9c47a7d4f482779f0fcc1993f2c50cb085bca97490c629422dc295dc9c\",\"asOf\":\"2026-12-29T11:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":20,\"contributionCents\":80,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":20,\"owedBackCents\":0,\"contributionCents\":80},\"paymentState\":\"SETTLED\",\"receiptPending\":true,\"delivered\":true,\"ledgerDigest\":\"5dad05ba71e3b665a5d6100f1e44f1de229f91c1bae0870b4105dc7f2766dd10\",\"attributionDigest\":\"0cdb4ce4c125e6ffcf795579ca235c3df92c7742257155dec233214db43312c8\"}}"
+        }
+      ]
+    },
+    {
+      "now": "2026-12-29T12:00:00.000Z",
+      "written": 3,
+      "actual": 50,
+      "lesson": 50,
+      "history": [
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:1:407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c",
+          "value_cents": 100,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":1,\"previousDigest\":null,\"digest\":\"407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c\",\"asOf\":\"2026-12-29T10:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":0,\"contributionCents\":100,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":0,\"owedBackCents\":0,\"contributionCents\":100},\"paymentState\":\"SETTLED\",\"receiptPending\":true,\"delivered\":true,\"ledgerDigest\":\"95728463758f40f14b1ff01924989d4e91f7ba800312689d76a4d811000587ec\",\"attributionDigest\":\"0cdb4ce4c125e6ffcf795579ca235c3df92c7742257155dec233214db43312c8\"}}"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:2:65ab5f9c47a7d4f482779f0fcc1993f2c50cb085bca97490c629422dc295dc9c",
+          "value_cents": 80,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":2,\"previousDigest\":\"407200cbec477d829e0a87f47dd6985680ca361aa480afb481883dd45af6087c\",\"digest\":\"65ab5f9c47a7d4f482779f0fcc1993f2c50cb085bca97490c629422dc295dc9c\",\"asOf\":\"2026-12-29T11:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":20,\"contributionCents\":80,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":20,\"owedBackCents\":0,\"contributionCents\":80},\"paymentState\":\"SETTLED\",\"receiptPending\":true,\"delivered\":true,\"ledgerDigest\":\"5dad05ba71e3b665a5d6100f1e44f1de229f91c1bae0870b4105dc7f2766dd10\",\"attributionDigest\":\"0cdb4ce4c125e6ffcf795579ca235c3df92c7742257155dec233214db43312c8\"}}"
+        },
+        {
+          "request_key": "outcome:o:REALIZED_CONTRIBUTION:economics-v2:USD:3:3b400c9f5d6b0bd25687606565c55cb5c6ea50f193e392dadc353715ed21861f",
+          "value_cents": 50,
+          "basis": "{\"version\":\"economics-v2\",\"revision\":3,\"previousDigest\":\"65ab5f9c47a7d4f482779f0fcc1993f2c50cb085bca97490c629422dc295dc9c\",\"digest\":\"3b400c9f5d6b0bd25687606565c55cb5c6ea50f193e392dadc353715ed21861f\",\"asOf\":\"2026-12-29T12:00:00.000Z\",\"snapshot\":{\"projectId\":\"p\",\"opportunityId\":\"o\",\"currency\":\"USD\",\"mechanism\":\"CONTROLLED\",\"channel\":\"CONTROLLED\",\"ending\":\"COLLECTED\",\"currentCardMechanism\":\"CONTROLLED\",\"currentCardChannel\":\"CONTROLLED\",\"costCents\":0,\"refundsCents\":50,\"contributionCents\":50,\"pnl\":{\"currency\":\"USD\",\"customerPaymentsCents\":100,\"settledCashCents\":100,\"incrementalCostsCents\":0,\"unpaidCommitmentsCents\":0,\"refundsCents\":50,\"owedBackCents\":0,\"contributionCents\":50},\"paymentState\":\"SETTLED\",\"receiptPending\":false,\"delivered\":true,\"ledgerDigest\":\"37263d7c41a1f452f127baf521446fbf9b1c0c0289ab682372743f3a8897235d\",\"attributionDigest\":\"0cdb4ce4c125e6ffcf795579ca235c3df92c7742257155dec233214db43312c8\"}}"
+        }
+      ]
+    },
+    {
+      "kind": "release",
+      "rawBefore": {
+        "CUSTOMER_PAYMENT": 100,
+        "SETTLEMENT": 100,
+        "REFUND": 50
+      },
+      "rawAfter": {
+        "CUSTOMER_PAYMENT": 100,
+        "SETTLEMENT": 100,
+        "REFUND": 50,
+        "PIPELINE_RELEASED": 100
+      },
+      "owedBack": 50,
+      "actual": 0,
+      "priorRead": [
+        {
+          "mechanism": "CONTROLLED",
+          "channel": "CONTROLLED",
+          "contacts": 0,
+          "answered": 0,
+          "agreements": 1,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": true,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        }
+      ],
+      "corrected": [
+        {
+          "mechanism": "CONTROLLED",
+          "channel": "CONTROLLED",
+          "contacts": 0,
+          "answered": 0,
+          "agreements": 1,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 1,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": "USD",
+          "failures": [
+            {
+              "reason": "released",
+              "count": 1
+            }
+          ],
+          "anecdote": true
+        }
+      ],
+      "history": [
+        100,
+        80,
+        50,
+        0
+      ],
+      "positionReads": 18,
+      "stablePositionReadCount": 1
+    }
+  ],
+  "cases": [
+    {
+      "name": "admitted economics 10",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 10",
+      "pass": true
+    },
+    {
+      "name": "append-only history 10",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 10",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 10",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 10",
+      "pass": true
+    },
+    {
+      "name": "admitted economics 11",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 11",
+      "pass": true
+    },
+    {
+      "name": "append-only history 11",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 11",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 11",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 11",
+      "pass": true
+    },
+    {
+      "name": "admitted economics 12",
+      "pass": true
+    },
+    {
+      "name": "learning follows admission 12",
+      "pass": true
+    },
+    {
+      "name": "append-only history 12",
+      "pass": true
+    },
+    {
+      "name": "previous facts unchanged 12",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay inserts no outcome 12",
+      "pass": true
+    },
+    {
+      "name": "same-snapshot replay preserves ledger facts and keys 12",
+      "pass": true
+    },
+    {
+      "name": "stable 50 cents current before reversal",
+      "pass": true
+    },
+    {
+      "name": "release changes owed-back contribution despite unchanged raw channels",
+      "pass": true
+    },
+    {
+      "name": "stale contribution held immediately before writer",
+      "pass": true
+    },
+    {
+      "name": "reader does not write economic revision",
+      "pass": true
+    },
+    {
+      "name": "repeated read stays held and does not write",
+      "pass": true
+    },
+    {
+      "name": "ordinary writer appends complete corrected revision",
+      "pass": true
+    },
+    {
+      "name": "position read error fails closed without writer",
+      "pass": true
+    },
+    {
+      "name": "mismatched project fails closed",
+      "pass": true
+    },
+    {
+      "name": "changed delivery is held pending exact revised snapshot",
+      "pass": true
+    },
+    {
+      "name": "stable exact position remains readable without revision",
+      "pass": true
+    }
+  ]
+}

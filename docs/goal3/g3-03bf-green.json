@@ -1,0 +1,71 @@
+{
+  "classification": "controlled diagnostics; recorded timestamps, not observed market chronology",
+  "passed": 16,
+  "total": 16,
+  "result": [
+    {
+      "name": "current then historical same opportunity retains current",
+      "pass": true
+    },
+    {
+      "name": "historical then current same opportunity retains current",
+      "pass": true
+    },
+    {
+      "name": "duplicates and historical rows do not subtract distinct current opportunities",
+      "pass": true
+    },
+    {
+      "name": "recorded instant equal cutoff counts",
+      "pass": true
+    },
+    {
+      "name": "timezone-offset earlier instant excluded",
+      "pass": true
+    },
+    {
+      "name": "timezone-offset later instant included",
+      "pass": true
+    },
+    {
+      "name": "malformed recorded instant does not count as current",
+      "pass": true
+    },
+    {
+      "name": "malformed cutoff cannot establish a current method result",
+      "pass": true
+    },
+    {
+      "name": "without cutoff historical unique method result remains diagnostic",
+      "pass": true
+    },
+    {
+      "name": "current method reasons sorted independent of arrival order",
+      "pass": true
+    },
+    {
+      "name": "two distinct methods cannot demote an opportunity",
+      "pass": true
+    },
+    {
+      "name": "opportunity reasons are retained across method change and deduplicated",
+      "pass": true
+    },
+    {
+      "name": "capital reason stops binding without capital limit",
+      "pass": true
+    },
+    {
+      "name": "late receipt binds only timed cash deadline",
+      "pass": true
+    },
+    {
+      "name": "small opportunity sample does not demote",
+      "pass": true
+    },
+    {
+      "name": "other mechanism, channel or kind does not count",
+      "pass": true
+    }
+  ]
+}

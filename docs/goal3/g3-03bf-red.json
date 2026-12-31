@@ -1,0 +1,77 @@
+{
+  "classification": "controlled diagnostics; recorded timestamps, not observed market chronology",
+  "passed": 10,
+  "total": 16,
+  "result": [
+    {
+      "name": "current then historical same opportunity retains current",
+      "pass": false,
+      "detail": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ []\n- [\n-   {\n-     reason: 'SOURCE_UNREADABLE',\n-     repeats: 1\n-   }\n- ]\n"
+    },
+    {
+      "name": "historical then current same opportunity retains current",
+      "pass": true
+    },
+    {
+      "name": "duplicates and historical rows do not subtract distinct current opportunities",
+      "pass": false,
+      "detail": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    {\n      reason: 'SOURCE_UNREADABLE',\n+     repeats: 1\n-     repeats: 2\n    }\n  ]\n"
+    },
+    {
+      "name": "recorded instant equal cutoff counts",
+      "pass": true
+    },
+    {
+      "name": "timezone-offset earlier instant excluded",
+      "pass": false,
+      "detail": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ [\n+   {\n+     reason: 'SOURCE_UNREADABLE',\n+     repeats: 1\n+   }\n+ ]\n- []\n"
+    },
+    {
+      "name": "timezone-offset later instant included",
+      "pass": false,
+      "detail": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ []\n- [\n-   {\n-     reason: 'SOURCE_UNREADABLE',\n-     repeats: 1\n-   }\n- ]\n"
+    },
+    {
+      "name": "malformed recorded instant does not count as current",
+      "pass": false,
+      "detail": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ [\n+   {\n+     reason: 'SOURCE_UNREADABLE',\n+     repeats: 1\n+   }\n+ ]\n- []\n"
+    },
+    {
+      "name": "malformed cutoff cannot establish a current method result",
+      "pass": true
+    },
+    {
+      "name": "without cutoff historical unique method result remains diagnostic",
+      "pass": true
+    },
+    {
+      "name": "current method reasons sorted independent of arrival order",
+      "pass": false,
+      "detail": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    {\n+     reason: 'SOURCE_UNREADABLE',\n-     reason: 'SEARCH_ANGLE_NOISE',\n      repeats: 1\n    },\n    {\n+     reason: 'SEARCH_ANGLE_NOISE',\n-     reason: 'SOURCE_UNREADABLE',\n      repeats: 1\n    }\n  ]\n"
+    },
+    {
+      "name": "two distinct methods cannot demote an opportunity",
+      "pass": true
+    },
+    {
+      "name": "opportunity reasons are retained across method change and deduplicated",
+      "pass": true
+    },
+    {
+      "name": "capital reason stops binding without capital limit",
+      "pass": true
+    },
+    {
+      "name": "late receipt binds only timed cash deadline",
+      "pass": true
+    },
+    {
+      "name": "small opportunity sample does not demote",
+      "pass": true
+    },
+    {
+      "name": "other mechanism, channel or kind does not count",
+      "pass": true
+    }
+  ]
+}
