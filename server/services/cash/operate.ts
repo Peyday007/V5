@@ -2030,6 +2030,10 @@ export async function advanceWithinAuthority(projectId: string): Promise<Authori
         stateAtSend: opportunity.state,
         subjectRef: prepared.value.subjectRef,
         via: continuing.value.via,
+        // Same immutable contact receipt as the manual prepare/send path.
+        // The learning reader must never reconstruct these from a later card.
+        contactOffer: prepared.value.contactOffer ?? null,
+        contactScope: { mechanism: opportunity.mechanism, channel: opportunity.reachableChannel },
       });
     } catch (error) {
       // A late error is not evidence nobody was contacted (invariant 26): the receipt says unknown.

@@ -192,6 +192,29 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     expect(late[0]!.observedCauses).toContain('TIMING');
   });
 
+  it('judges the first sealed reading only against a forecast exposed before the read/append gap', async () => {
+    const appended = '2026-12-29T10:00:02.000Z';
+    const between = '2026-12-29T10:00:01.000Z';
+    const rows = revisedTerminalRows().slice(0, 3).map(row => ({ ...row, createdAt: appended }));
+    const l = ledger();
+    l.predictions[1] = { ...l.predictions[1]!, madeAt: between };
+    l.exposures[1] = { ...l.exposures[1]!, exposedAt: between };
+    const result = await recordCashOutcomes('p', rows, l.deps as never);
+    expect(result.map(row => [row.predictionId, row.realized, row.observedAt])).toEqual([[l.predictions[0]!.id, 100, appended]]);
+    const prior = { ...result[0]!, predictionId: l.predictions[1]!.id };
+    expect(admissibleCashLedger({ ...l, outcomes: [prior] }, rows, ['p']).outcomes).toEqual([]);
+    l.outcomes.push(prior);
+    const corrected = await recordCashOutcomes('p', rows, l.deps as never);
+    expect(corrected).toHaveLength(1);
+    expect(corrected[0]).toMatchObject({ predictionId: l.predictions[0]!.id, evidence: result[0]!.evidence + '#corrected' });
+    l.outcomes.push(...corrected);
+    expect(admissibleCashLedger(l, rows, ['p']).outcomes).toEqual(corrected);
+    expect(await recordCashOutcomes('p', rows, l.deps as never)).toEqual([]);
+    const onlyLate = { ...l, predictions: [l.predictions[1]!], exposures: [l.exposures[1]!], outcomes: [] };
+    expect(await recordCashOutcomes('p', rows, { ...l.deps, read: async () => onlyLate } as never)).toEqual([]);
+    expect(realizedDealsFrom(rows.map(row => ({ ...row, createdAt: '2026-12-29T09:59:59.999Z' })))).toEqual([]);
+  });
+
   it('never attributes a later or foreign refund to the first end, or records a corrected prior draw twice', async () => {
     const rows = revisedTerminalRows();
     const l = ledger();

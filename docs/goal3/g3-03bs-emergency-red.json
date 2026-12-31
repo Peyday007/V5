@@ -1,0 +1,192 @@
+{
+  "classification": "CONTROLLED exact native sendCommercialEffect/runExternalEffect/stop reader and writer/repo SQLite; operation persistence and provider are controlled doubles; no actual provider",
+  "sources": [
+    {
+      "path": "effects.ts",
+      "blob": "88401f9e5235578f8836a412023008ae6cf615dd"
+    },
+    {
+      "path": "external.ts",
+      "blob": "28220959dcc0f91092c392f16adbf4993834415f"
+    },
+    {
+      "path": "authority.ts",
+      "blob": "47559a2e8e719aa150ce4f5174d0a51220ca2fa5"
+    },
+    {
+      "path": "cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    }
+  ],
+  "passed": 10,
+  "total": 22,
+  "checks": [
+    {
+      "name": "actual stop row active with standing grant",
+      "pass": true
+    },
+    {
+      "name": "stop after original authorization: zero new provider calls",
+      "pass": false,
+      "actual": 1,
+      "expected": 0
+    },
+    {
+      "name": "initial stop: no contact intent",
+      "pass": false,
+      "actual": 1,
+      "expected": 0
+    },
+    {
+      "name": "initial stop: no attempt",
+      "pass": false,
+      "actual": [
+        {
+          "phase": "CONFIRMED",
+          "outcome": "CONFIRMED"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "name": "initial stop is releasable, not provider rejection",
+      "pass": false,
+      "actual": [
+        null,
+        null
+      ],
+      "expected": [
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "stop after markAttemptSent persisted: zero provider invocations",
+      "pass": false,
+      "actual": 1,
+      "expected": 0
+    },
+    {
+      "name": "late stop retains one original contact intent",
+      "pass": true
+    },
+    {
+      "name": "late stop closed as unsent intent, not uncertain provider send",
+      "pass": false,
+      "actual": [
+        {
+          "phase": "CONFIRMED",
+          "outcome": "CONFIRMED"
+        }
+      ],
+      "expected": [
+        {
+          "phase": "INTENT",
+          "outcome": "FAILED"
+        }
+      ]
+    },
+    {
+      "name": "late stop is recoverable",
+      "pass": false,
+      "actual": [
+        null,
+        null
+      ],
+      "expected": [
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "stop with prior possibly-sent operation: reconcile not resend",
+      "pass": false,
+      "actual": [
+        1,
+        0,
+        "CONFIRMED"
+      ],
+      "expected": [
+        0,
+        1,
+        "RECONCILED"
+      ]
+    },
+    {
+      "name": "prior send record retained",
+      "pass": false,
+      "actual": [
+        {
+          "phase": "SENT",
+          "outcome": null
+        },
+        {
+          "phase": "CONFIRMED",
+          "outcome": "CONFIRMED"
+        }
+      ],
+      "expected": [
+        {
+          "phase": "SENT",
+          "outcome": null
+        }
+      ]
+    },
+    {
+      "name": "native same-clock stop/resume ties are stopped",
+      "pass": true
+    },
+    {
+      "name": "same-clock tie prevents contact",
+      "pass": false,
+      "actual": 1,
+      "expected": 0
+    },
+    {
+      "name": "later authorized resume positive control",
+      "pass": true
+    },
+    {
+      "name": "other-project stop not borrowed",
+      "pass": true
+    },
+    {
+      "name": "stop reader unavailable fail closed",
+      "pass": false,
+      "actual": [
+        1,
+        null
+      ],
+      "expected": [
+        0,
+        "NOT_AUTHORIZED"
+      ]
+    },
+    {
+      "name": "unavailable stop reader creates no contact intent",
+      "pass": false,
+      "actual": 1,
+      "expected": 0
+    },
+    {
+      "name": "confirmed replay stays readable during stop, no new IO",
+      "pass": true
+    },
+    {
+      "name": "uncertain attempt reconcile during stop without new IO",
+      "pass": true
+    },
+    {
+      "name": "existing late grant replacement stays held",
+      "pass": true
+    },
+    {
+      "name": "existing late plan invalidation stays held",
+      "pass": true
+    },
+    {
+      "name": "no stop positive control",
+      "pass": true
+    }
+  ]
+}

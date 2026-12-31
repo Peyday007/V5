@@ -648,6 +648,11 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
     const live = await liveAuthority(input.projectId);
     if (!live || live.id !== input.authorityId || !live.allowedActions.includes('CONTACT_BUYER') ||
         live.prohibitions.includes('CONTACT_BUYER')) return 'The checked commercial grant no longer authorizes this contact.';
+    // A standing grant can remain live across a newly recorded owner stop.
+    // Use the existing stop reader at both new-send gates, including the
+    // last check before provider IO; a replay/reconciliation never sends.
+    const { emergencyStopOn } = await import('./authority.ts');
+    if (await emergencyStopOn(input.projectId)) return 'Emergency stop is on; no new buyer contact is authorized.';
     return null;
   };
   // Contacts write intent only when the initial dependency gate permits a new

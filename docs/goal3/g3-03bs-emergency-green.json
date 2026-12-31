@@ -1,0 +1,113 @@
+{
+  "classification": "CONTROLLED exact native sendCommercialEffect/runExternalEffect/stop reader and writer/repo SQLite; operation persistence and provider are controlled doubles; no actual provider",
+  "sources": [
+    {
+      "path": "g3bs-root-owned/effects.ts",
+      "blob": "68e34a62a509da00b7ee5752c1fdde0546da9463"
+    },
+    {
+      "path": "g3br-action-readonly/external.ts",
+      "blob": "28220959dcc0f91092c392f16adbf4993834415f"
+    },
+    {
+      "path": "g3br-action-readonly/authority.ts",
+      "blob": "47559a2e8e719aa150ce4f5174d0a51220ca2fa5"
+    },
+    {
+      "path": "g3br-action-readonly/cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    }
+  ],
+  "passed": 22,
+  "total": 22,
+  "checks": [
+    {
+      "name": "actual stop row active with standing grant",
+      "pass": true
+    },
+    {
+      "name": "stop after original authorization: zero new provider calls",
+      "pass": true
+    },
+    {
+      "name": "initial stop: no contact intent",
+      "pass": true
+    },
+    {
+      "name": "initial stop: no attempt",
+      "pass": true
+    },
+    {
+      "name": "initial stop is releasable, not provider rejection",
+      "pass": true
+    },
+    {
+      "name": "stop after markAttemptSent persisted: zero provider invocations",
+      "pass": true
+    },
+    {
+      "name": "late stop retains one original contact intent",
+      "pass": true
+    },
+    {
+      "name": "late stop closed as unsent intent, not uncertain provider send",
+      "pass": true
+    },
+    {
+      "name": "late stop is recoverable",
+      "pass": true
+    },
+    {
+      "name": "stop with prior possibly-sent operation: reconcile not resend",
+      "pass": true
+    },
+    {
+      "name": "prior send record retained",
+      "pass": true
+    },
+    {
+      "name": "native same-clock stop/resume ties are stopped",
+      "pass": true
+    },
+    {
+      "name": "same-clock tie prevents contact",
+      "pass": true
+    },
+    {
+      "name": "later authorized resume positive control",
+      "pass": true
+    },
+    {
+      "name": "other-project stop not borrowed",
+      "pass": true
+    },
+    {
+      "name": "stop reader unavailable fail closed",
+      "pass": true
+    },
+    {
+      "name": "unavailable stop reader creates no contact intent",
+      "pass": true
+    },
+    {
+      "name": "confirmed replay stays readable during stop, no new IO",
+      "pass": true
+    },
+    {
+      "name": "uncertain attempt reconcile during stop without new IO",
+      "pass": true
+    },
+    {
+      "name": "existing late grant replacement stays held",
+      "pass": true
+    },
+    {
+      "name": "existing late plan invalidation stays held",
+      "pass": true
+    },
+    {
+      "name": "no stop positive control",
+      "pass": true
+    }
+  ]
+}

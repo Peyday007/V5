@@ -489,7 +489,7 @@ export interface RealizedDeal {
   terminalRow: CashOutcome;
   terminalRefundId: string | null;
   currency: string;
-  /** When the deal's end was measured: the REALIZED_CONTRIBUTION row's own time. */
+  /** Append clock retained as the immutable realized row's observation time. */
   endedAt: string;
   /** Payments − refunds − costs − owed (`money.ts contributionFrom`), the realized counterpart of the contribution claim. */
   contributionCents: number;
@@ -497,6 +497,16 @@ export interface RealizedDeal {
   revenueCents: number | null;
   /** The row each figure was read from. */
   evidence: { contribution: string; revenue: string | null };
+}
+
+/** Sealed read clock, different from the immutable row append clock. */
+function terminalKnowledgeCutoff(row: CashOutcome): string | null {
+  let at = row.createdAt;
+  if (isVersionedEconomicOutcome(row)) {
+    try { at = JSON.parse(row.basis).asOf; } catch { return null; }
+  }
+  return typeof at === 'string' && Number.isFinite(Date.parse(at)) &&
+      Number.isFinite(Date.parse(row.createdAt)) && Date.parse(at) <= Date.parse(row.createdAt) ? at : null;
 }
 
 /**
@@ -522,6 +532,12 @@ export function realizedDealsFrom(rows: readonly CashOutcome[]): RealizedDeal[] 
   for (const group of groups.values()) {
     const root = firstVersionedEconomicReading(group);
     if (root === null) continue;
+    // The economic triplet may be appended after its scoped position/ledger read.
+    // Do not learn from a forecast exposed in that gap. A backwards root clock
+    // contradicts the claimed cutoff; hold instead of inventing a chronology.
+    const rootKnownThrough = root ? terminalKnowledgeCutoff(root.row) : null;
+    if (root && (!rootKnownThrough || Date.parse(rootKnownThrough) >
+        Math.min(Date.parse(root.cost.createdAt), Date.parse(root.refund.createdAt)))) continue;
     const legacy = group.filter(row => !isVersionedEconomicOutcome(row));
     const ends = legacy.filter(row => row.kind === 'REALIZED_CONTRIBUTION');
     if (ends.some(row => !Number.isFinite(Date.parse(row.createdAt)) || !Number.isSafeInteger(row.valueCents) || !row.currency)) continue;
@@ -532,11 +548,11 @@ export function realizedDealsFrom(rows: readonly CashOutcome[]): RealizedDeal[] 
     let refundId: string | null = null;
     // Preserve an earlier legacy end through migration. A reconstruction cannot
     // resolve historical same-clock competition or create a second draw.
-    if (first && (!root || Date.parse(first.createdAt) <= Date.parse(root.row.createdAt))) {
+    if (first && (!root || Date.parse(first.createdAt) <= Date.parse(rootKnownThrough!))) {
       const ties = ends.filter(one => Date.parse(one.createdAt) === Date.parse(first.createdAt));
       if (new Set(ties.map(one => JSON.stringify([one.valueCents, one.currency, one.mechanism, one.channel, suffix(one)]))).size !== 1 ||
           new Set(group.map(one => one.currency)).size !== 1) continue;
-      if (root && Date.parse(first.createdAt) === Date.parse(root.row.createdAt) &&
+      if (root && Date.parse(first.createdAt) === Date.parse(rootKnownThrough!) &&
           (first.valueCents !== root.row.valueCents || first.mechanism !== root.row.mechanism || first.channel !== root.row.channel)) continue;
       row = first;
       const costs = legacy.filter(one => one.kind === 'ACTUAL_COST' && one.currency === row.currency &&
@@ -545,6 +561,11 @@ export function realizedDealsFrom(rows: readonly CashOutcome[]): RealizedDeal[] 
         cost = [...costs].sort((a,b) => a.id.localeCompare(b.id))[0];
       }
     } else if (root) {
+      // A legacy terminal row in the read/append gap is not earlier history.
+      // Conflicting first receipts during that same reading cannot establish
+      // which result was initially measured.
+      if (first && Date.parse(first.createdAt) <= Date.parse(root.row.createdAt) &&
+          (first.valueCents !== root.row.valueCents || first.mechanism !== root.row.mechanism || first.channel !== root.row.channel)) continue;
       row = root.row;
       cost = root.cost;
       refundId = root.refund.id;
@@ -597,9 +618,11 @@ export const REASON_SIGNAL: Readonly<Partial<Record<OutcomeReason, Exclude<keyof
  * missing): prose and blanks are not measurements.
  */
 export function dealSignals(opportunityId: string, measured: readonly CashOutcome[], deal?: RealizedDeal): OutcomeSignals {
+  const knownThrough = deal ? terminalKnowledgeCutoff(deal.terminalRow) : null;
+  if (deal && !knownThrough) return {};
   const rows = measured.filter(row => row.opportunityId === opportunityId && (!deal ||
     (row.projectId === deal.projectId && (row.currency === deal.currency || (row.kind === 'FAILURE_REASON' && row.currency === null)) &&
-      (row.id === deal.terminalRefundId || Date.parse(row.createdAt) <= Date.parse(deal.endedAt)) &&
+      (row.id === deal.terminalRefundId || Date.parse(row.createdAt) <= Date.parse(knownThrough!)) &&
       (!isVersionedEconomicOutcome(row) || row.id === deal.terminalRefundId) &&
       (row.kind !== 'REFUNDED' || deal.terminalRefundId === row.id ||
         (!deal.terminalRefundId && row.requestKey.split(':').at(-1) === deal.terminalRow.requestKey.split(':').at(-1))))));
@@ -671,14 +694,17 @@ function cashDraws(
       const realized = figure === 'revenue' ? deal.revenueCents : deal.contributionCents;
       const evidence = figure === 'revenue' ? deal.evidence.revenue : deal.evidence.contribution;
       if (realized === null || evidence === null) continue;
-      const version = versionAt(ledger.predictions, `cash:${projectId}:${deal.currency}:${figure}`, deal.endedAt);
-      if (!version) continue;
+      const knownThrough = terminalKnowledgeCutoff(deal.terminalRow);
+      if (!knownThrough) continue;
+      const cutoff = Date.parse(knownThrough);
+      const version = versionAt(ledger.predictions, `cash:${projectId}:${deal.currency}:${figure}`, knownThrough);
+      if (!version || !Number.isFinite(cutoff) || !(Date.parse(version.madeAt) <= cutoff)) continue;
       const exposed = exposedAt.get(version.id);
-      if (!exposed || exposed > deal.endedAt) continue;
+      if (!exposed || !(Date.parse(exposed) <= cutoff)) continue;
       const range = claimedRange(version);
       if (!range) continue;
       const horizonEnd = version.horizonDays === null ? null : Date.parse(version.madeAt) + version.horizonDays * 86_400_000;
-      const lateByDays = horizonEnd === null || !Number.isFinite(horizonEnd) ? 0 : Math.floor((Date.parse(deal.endedAt) - horizonEnd) / 86_400_000);
+      const lateByDays = horizonEnd === null || !Number.isFinite(horizonEnd) ? 0 : Math.floor((cutoff - horizonEnd) / 86_400_000);
       const signals: OutcomeSignals = { ...dealSignals(deal.opportunityId, scoped, deal), ...(lateByDays > 0 ? { lateByDays } : {}) };
       result.push({ prediction: version, tag: `${evidence}#${figure}`, realized, occurred: realized >= range.low && realized <= range.high, signals, endedAt: deal.endedAt, terminalIds, figure });
     }

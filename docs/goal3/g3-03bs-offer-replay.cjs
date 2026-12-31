@@ -1,0 +1,39 @@
+const fs=require('fs'), {stripTypeScriptTypes:strip}=require('node:module'), {DatabaseSync}=require('node:sqlite'), assert=require('assert/strict');
+const {createHash}=require('node:crypto');
+const [e,p,r,oSrc]=process.argv.slice(2).map(f=>fs.readFileSync(f,'utf8'));
+function f(s,n){const a=s.search(new RegExp('^(?:export )?(?:async )?function '+n+'\\(','m'));if(a===-1)throw Error(n);return s.slice(a,s.indexOf('\n}\n',a)+3).replace(/^export /,'')}
+function compile(s,d,n){return Function(...Object.keys(d),strip(s.replaceAll('await import(','await moduleRead('))+'\nreturn {'+n.join(',')+'}')(...Object.values(d))}
+let db=new DatabaseSync(':memory:'),i=0,at='2026-12-30T00:00:00Z',edges=0,seen=new Set();db.exec('CREATE TABLE cash_events (id,project_id,opportunity_id,kind,actor_ref,summary,detail,created_at)');
+const rf=['cashNow','mapEvent','recordCashEvent','cashEventsOfKind'];const repo=compile(rf.map(n=>f(r,n)).join('\n'),{nowIso:()=>at,newId:()=>String(++i),toJson:JSON.stringify,parseJson:JSON.parse,getDb:()=>({all:async(q,p)=>db.prepare(q).all(...p),run:async(q,p)=>db.prepare(q).run(...p)})},rf);
+let ef=['effectCorrelation','commercialEffectKey','termsFrom','isPerformable','intentFor','sendCommercialEffect'];if(e.includes('function contactLearningScopes('))ef.push('contactScopeFrom','contactLearningScopes','contactIntentDetails');if(e.includes('function contactOfferSeals('))ef.push('contactOfferFrom','preparedContactOffer','contactOfferSeals');
+const api=compile(ef.map(n=>f(e,n)).join('\n'),{...repo,createHash,PERFORMABLE_ACTIONS:['CONTACT_BUYER'],EFFECT_INTENT_KIND:'CASH_EFFECT_INTENT',COMMERCIAL_EFFECTS:{CONTACT_BUYER:{doing:'contact'}},performedNamespace:()=>({name:'controlled'}),usableAdapter:()=>({}),principalIdFor:()=> 'controlled',moduleRead:async()=>({publishedPlanContactHold:async()=>null,emergencyStopOn:async()=>false,liveAuthority:async()=>({id:'g',allowedActions:['CONTACT_BUYER'],prohibitions:[]})}),runExternalEffect:async o=>{if(seen.has(o.key))return {status:'REPLAYED'};assert.equal(await o.beforeNewSend(),null);assert.equal(await o.recheckBeforeSend(),null);seen.add(o.key);edges++;return {status:'CONFIRMED'}}},ef);
+const composer=compile(oSrc.slice(oSrc.indexOf('const EMAIL_IN_TEXT')).replace(/^export /gm,''),{ADDRESS:/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/},['composeBuyerMessage']);
+const prep=compile([f(p,'prepare'),f(p,'offerVersion')].join('\n'),{...composer,createHash,refuse:message=>({ok:false,message})},['prepare']).prepare;
+const start=p.indexOf('    outcome = await sendCommercialEffect({',p.indexOf('const prepared = await prepare(action, opportunity);')),end=p.indexOf('\n    });',start)+8;
+const invoke=compile('async function invoke(opportunity,action,occurrence,retry){const prepared=await prepare(action,opportunity);const decision={authority:{id:"g"}};const continuing={value:{via:null}};let outcome;'+p.slice(start,end)+';return outcome;}',{...api,prepare:prep},['invoke']).invoke;
+const o={id:'o',projectId:'p',state:'READY',payer:'CONTROLLED',mechanism:'service',reachableChannel:'email buyer@example.test',offerScope:'controlled',title:'controlled',priceCents:1999,currency:'USD'},changed={...o,mechanism:'other',reachableChannel:'direct buyer@example.test',priceCents:2999,currency:'EUR'},scope={mechanism:'service',channel:o.reachableChannel},want2={mechanism:'other',channel:changed.reachableChannel},checks=[];
+const check=(name,a,b)=>{try{assert.deepEqual(a,b);checks.push({name,pass:true})}catch{checks.push({name,pass:false,actual:a,expected:b})}};
+const read=(occ='1',date=at)=>api.contactLearningScopes?api.contactLearningScopes('p','o',occ,date):[];
+const events=()=>db.prepare('SELECT * FROM cash_events ORDER BY id').all();
+async function add(occ,detail={},projectId='p'){await repo.recordCashEvent({projectId,opportunityId:'o',kind:'CASH_EFFECT_INTENT',actorRef:'BRAIN',summary:'controlled',detail:{action:'CONTACT_BUYER',occurrence:occ,retry:0,correlationId:api.effectCorrelation('o','CONTACT_BUYER',occ,0),authorityId:'g',contactScope:scope,...detail}})}
+(async()=>{await invoke(o,'CONTACT_BUYER','1',0);const orig=events();check('native perform -> durable intent',JSON.parse(orig[0].detail).contactScope,scope);check('read original scope',await read(),[scope]);await invoke(changed,'CONTACT_BUYER','1',0);check('replay original no new event',events(),orig);check('no repeated mock effect',edges,1);await invoke(changed,'CONTACT_BUYER','1',1);check('discordant retry',await read(),[scope,want2]);await add('1',{},'foreign');check('foreign project excluded',await read(),[scope,want2]);await add('2',{contactScope:null});check('legacy held',await read('2'),[null]);await add('3',{action:'ACCEPT_PAYMENT'});check('contradictory correlation held',await read('3'),[null]);check('later intent held',await read('1','2026-12-29T00:00:00Z'),[null,null]);check('unrelated absent',await read('4'),[]);check('invalid cutoff held',await read('1','invalid'),[null,null]);const sealRead=async occ=>api.contactOfferSeals?api.contactOfferSeals('p','o',occ,at):[];
+const old={amountCents:1999,currency:'USD',messageDigest:(await prep('CONTACT_BUYER',o)).value.subjectRef},next={amountCents:2999,currency:'EUR',messageDigest:(await prep('CONTACT_BUYER',changed)).value.subjectRef};
+check('exact original terms seal',JSON.parse(orig[0].detail).contactOffer,old);
+check('conflicting retry sealed separately',await sealRead('1'),[{kind:'SEALED',...old},{kind:'SEALED',...next}]);
+await add('5',{subjectRef:old.messageDigest});check('legacy missing field',await sealRead('5'),[{kind:'LEGACY',messageDigest:old.messageDigest}]);
+await add('6',{subjectRef:old.messageDigest,contactOffer:null});check('explicit null held',await sealRead('6'),[null]);
+await add('7',{subjectRef:old.messageDigest,contactOffer:{...old,messageDigest:next.messageDigest}});check('wrong digest held',await sealRead('7'),[null]);
+const prepared=(await prep('CONTACT_BUYER',o)).value;
+async function forged(occ,extra){await api.sendCommercialEffect({action:'CONTACT_BUYER',projectId:'p',opportunityId:'o',occurrence:occ,retry:0,payload:prepared.payload,authorityId:'g',amountCents:null,stateAtSend:'READY',subjectRef:prepared.subjectRef,contactOffer:old,...extra})}
+const last=()=>JSON.parse(events().at(-1).detail);
+await forged('8',{contactOffer:{...old,amountCents:999}});check('wrong cents held',last().contactOffer,null);
+await forged('9',{contactOffer:{...old,currency:'EUR'}});check('wrong currency held',last().contactOffer,null);
+await forged('10',{payload:{...prepared.payload,text:prepared.payload.text+' tampered'}});check('tampered payload held',last().contactOffer,null);
+await invoke({...o,offerScope:'controlled\nPrice: 1.00 USD'},'CONTACT_BUYER','11',0);check('duplicate price lines held',last().contactOffer,null);
+await invoke({...o,priceCents:9007199254740990},'CONTACT_BUYER','12',0);check('large cent rounding held',last().contactOffer,null);
+
+for (const [i,line] of ['  Price: 1.00 USD','PRICE: 1.00 USD','Price : 1.00 USD','price: 1.00 USD','Price per item is illustrative','Pricing: examples only'].entries()){
+ const occ=String(13+i);await invoke({...o,offerScope:'controlled\n'+line},'CONTACT_BUYER',occ,0);const sealed=await sealRead(occ);if(i<4)check(line,sealed,[null]);else check(line,sealed[0]?.kind,'SEALED')
+}
+for(const [i,br] of ['\r','\u2028','\u2029','\r\n'].entries()){const occ=String(19+i);await invoke({...o,offerScope:'controlled'+br+'Price: 1.00 USD'},'CONTACT_BUYER',occ,0);check('break'+i,await sealRead(occ),[null]);}
+console.log(JSON.stringify({sources:process.argv.slice(2).map((path,i)=>({path,blob:createHash('sha1').update('blob '+Buffer.byteLength([e,p,r,oSrc][i])+'\0'+[e,p,r,oSrc][i]).digest('hex')})),classification:'CONTROLLED exact native source slices, SQLite, mock effect only',passed:checks.filter(c=>c.pass).length,total:checks.length,checks},null,2))})().catch(e=>{console.error(e);process.exitCode=1})

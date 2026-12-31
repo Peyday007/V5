@@ -1,0 +1,48 @@
+const fs=require('fs'), {stripTypeScriptTypes:strip}=require('node:module'), {DatabaseSync}=require('node:sqlite'), assert=require('assert/strict'),{createHash}=require('node:crypto');
+const files=process.argv.slice(2); const [effects,external,authority,mode]=files.map(f=>fs.readFileSync(f,'utf8'));
+function sourceFn(s,n){const a=s.search(new RegExp('^(?:export )?(?:async )?function '+n+'\\(','m'));if(a===-1)throw Error(n);return s.slice(a,s.indexOf('\n}\n',a)+3).replace(/^export /,'')}
+function compile(s,d,n){return Function(...Object.keys(d),strip(s.replaceAll('await import(','await moduleRead('))+'\nreturn {'+n.join(',')+'}')(...Object.values(d))}
+function compileFuncs(s,d,n){return compile(n.map(x=>sourceFn(s,x)).join('\n'),d,n)}
+const checks=[]; function check(name,a,b){try{assert.deepEqual(a,b);checks.push({name,pass:true})}catch{checks.push({name,pass:false,actual:a,expected:b})}}
+async function scenario(options){
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE cash_events (id,project_id,opportunity_id,kind,actor_ref,summary,detail,created_at)');let at='2026-12-31T00:00:00Z',id=0,provider=0,reconcile=0,grant='g',planHold=null,stopReads=0,failClass=null,failTerminal=null;
+ const attempts=[],op={id:'controlled-op',recoverAfter:'2026-12-31T00:30:00Z',correlationId:'mock'},rf=['cashNow','mapEvent','recordCashEvent','cashEventsOfKind','cashEventsOfKindInProject'];
+ const repo=compileFuncs(mode,{nowIso:()=>at,newId:()=>String(++id),toJson:JSON.stringify,parseJson:JSON.parse,getDb:()=>({all:async(q,p)=>{if(options.readUnavailable&&q.includes('WHERE project_id = ? AND kind = ?')&&p[1]==='AUTHORITY_EMERGENCY_STOP')throw Error('controlled read failure');return db.prepare(q).all(...p)},run:async(q,p)=>db.prepare(q).run(...p)})},rf);
+ const auth=compileFuncs(authority,{...repo,EMERGENCY_STOP_KIND:'AUTHORITY_EMERGENCY_STOP',EMERGENCY_RESUME_KIND:'AUTHORITY_EMERGENCY_RESUME'},['setEmergencyStop','emergencyStopOn']);
+ const stop=async(on=true,projectId='p')=>auth.setEmergencyStop({projectId,on,actorUserId:'CONTROLLED_OWNER',reason:'controlled'});
+ if(options.before)await stop(); if(options.foreign)await stop(true,'foreign'); if(options.resumeTie){await stop();await stop(false)} if(options.resumed){await stop();at='2026-12-31T00:00:01Z';await stop(false)}
+ if(options.priorPossible)attempts.push({id:'prior',phase:'SENT',endedAt:null,outcome:null});
+ const adapter={validate:x=>x,fingerprintInputs:x=>x,send:async()=>{provider++;return {kind:'CONFIRMED',receiptRef:'controlled-receipt'}}};
+ const reserveOutcome=options.replay?'REPLAY':options.uncertain?'UNCERTAIN':'RESERVED';
+ const ex=compileFuncs(external,{
+  assertValidKey:()=>{},scopeHash:()=> 'scope',BRAIN_BOUNDARY:'fixture',fingerprintKey:()=> 'key',fingerprintRequest:()=> 'request',FINGERPRINT_VERSION:1,nextLease:()=>op.recoverAfter,
+  reserveOperation:async()=>({outcome:reserveOutcome,operation:op}),resumeUncertain:async()=>{reconcile++;return {status:'RECONCILED',operation:op,receiptRef:'prior-receipt'}},
+  openCircuit:async()=>null,latestSentAttempt:async()=>attempts.filter(x=>x.phase==='SENT').at(-1)||null,
+  askAboutUnknown:async()=>{reconcile++;return {status:'RECONCILED',operation:op,receiptRef:'prior-receipt'}},
+  failOperation:async(i,x)=>{failClass=x.category;failTerminal=x.terminal;},getOperation:async()=>op,
+  beginAttemptOn:async()=>1,armRecovery:async()=>true,deriveProviderKey:()=> 'provider-key',
+  openAttempt:async()=>{const a={id:'a',phase:'INTENT',endedAt:null,outcome:null};attempts.push(a);return a},
+  markAttemptSent:async()=>{attempts.at(-1).phase='SENT';at='2026-12-31T00:00:02Z';if(options.late)await stop();if(options.lateGrant)grant='g2';if(options.latePlan)planHold='current plan held';},
+  operationNow:()=>at,closeAttempt:async(id,x)=>{const a=attempts.find(x=>x.id===id);Object.assign(a,x,{endedAt:at})},boundedSend:async f=>f(),sendTimeoutMs:1,SEND_TIMED_OUT:Symbol(),recordConfirmed:async()=>{Object.assign(attempts.at(-1),{phase:'CONFIRMED',outcome:'CONFIRMED',endedAt:at})}
+ },['runExternalEffect']);
+ const api=compileFuncs(effects,{...repo,createHash,PERFORMABLE_ACTIONS:['CONTACT_BUYER'],EFFECT_INTENT_KIND:'CASH_EFFECT_INTENT',COMMERCIAL_EFFECTS:{CONTACT_BUYER:{doing:'contact'}},performedNamespace:()=>({name:'controlled',version:1,principalScope:'PROJECT'}),usableAdapter:()=>adapter,principalIdFor:()=> 'controlled',moduleRead:async p=> p.includes('contactAdmission')?{publishedPlanContactHold:async()=>planHold}:p.includes('cashAuthority')?{liveAuthority:async()=>({id:grant,allowedActions:['CONTACT_BUYER'],prohibitions:[]})}:{emergencyStopOn:async p=>{stopReads++;return auth.emergencyStopOn(p)}},runExternalEffect:ex.runExternalEffect},['effectCorrelation','commercialEffectKey','termsFrom','isPerformable','intentFor','contactScopeFrom','contactOfferFrom','preparedContactOffer','sendCommercialEffect']);
+ const result=await api.sendCommercialEffect({action:'CONTACT_BUYER',projectId:'p',opportunityId:'o',occurrence:'one',retry:0,payload:{channel:'email'},authorityId:'g',amountCents:null,stateAtSend:'READY',contactScope:{mechanism:'service',channel:'email'}});
+ const intentCount=db.prepare("SELECT count(*) AS n FROM cash_events WHERE kind='CASH_EFFECT_INTENT'").get().n;
+ const stopState=options.readUnavailable?'unavailable':await auth.emergencyStopOn('p');
+ return {status:result.status,provider,reconcile,intentCount,attempts:attempts.map(x=>({phase:x.phase,outcome:x.outcome})),failClass,failTerminal,stopState,stopReads};
+}
+(async()=>{
+ let r=await scenario({before:true});check('actual stop row active with standing grant',r.stopState,true);check('stop after original authorization: zero new provider calls',r.provider,0);check('initial stop: no contact intent',r.intentCount,0);check('initial stop: no attempt',r.attempts,[]);check('initial stop is releasable, not provider rejection',[r.failClass,r.failTerminal],['NOT_AUTHORIZED',false]);
+ r=await scenario({late:true});check('stop after markAttemptSent persisted: zero provider invocations',r.provider,0);check('late stop retains one original contact intent',r.intentCount,1);check('late stop closed as unsent intent, not uncertain provider send',r.attempts,[{phase:'INTENT',outcome:'FAILED'}]);check('late stop is recoverable',[r.failClass,r.failTerminal],['NOT_AUTHORIZED',false]);
+ r=await scenario({before:true,priorPossible:true});check('stop with prior possibly-sent operation: reconcile not resend',[r.provider,r.reconcile,r.status],[0,1,'RECONCILED']);check('prior send record retained',r.attempts,[{phase:'SENT',outcome:null}]);
+ r=await scenario({resumeTie:true});check('native same-clock stop/resume ties are stopped',r.stopState,true);check('same-clock tie prevents contact',r.provider,0);
+ r=await scenario({resumed:true});check('later authorized resume positive control',[r.provider,r.status,r.stopState],[1,'CONFIRMED',false]);
+ r=await scenario({foreign:true});check('other-project stop not borrowed',[r.provider,r.status,r.stopState],[1,'CONFIRMED',false]);
+ r=await scenario({readUnavailable:true});check('stop reader unavailable fail closed',[r.provider,r.failClass],[0,'NOT_AUTHORIZED']);check('unavailable stop reader creates no contact intent',r.intentCount,0);
+ r=await scenario({before:true,replay:true});check('confirmed replay stays readable during stop, no new IO',[r.status,r.provider,r.intentCount,r.stopReads],['REPLAYED',0,0,0]);
+ r=await scenario({before:true,uncertain:true});check('uncertain attempt reconcile during stop without new IO',[r.status,r.provider,r.reconcile,r.intentCount,r.stopReads],['RECONCILED',0,1,0,0]);
+ r=await scenario({lateGrant:true});check('existing late grant replacement stays held',[r.provider,r.failClass],[0,'NOT_AUTHORIZED']);
+ r=await scenario({latePlan:true});check('existing late plan invalidation stays held',[r.provider,r.failClass],[0,'NOT_AUTHORIZED']);
+ r=await scenario({});check('no stop positive control',[r.provider,r.status,r.intentCount],[1,'CONFIRMED',1]);
+ const out={classification:'CONTROLLED exact native sendCommercialEffect/runExternalEffect/stop reader and writer/repo SQLite; operation persistence and provider are controlled doubles; no actual provider',sources:files.map((path,i)=>{const s=[effects,external,authority,mode][i];return {path,blob:createHash('sha1').update('blob '+Buffer.byteLength(s)+'\0'+s).digest('hex')}}),passed:checks.filter(c=>c.pass).length,total:checks.length,checks};console.log(JSON.stringify(out,null,2));if(out.passed!==out.total)process.exitCode=1;
+})().catch(e=>{console.error(e);process.exitCode=1})

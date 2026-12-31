@@ -1,0 +1,153 @@
+{
+  "sources": [
+    {
+      "path": "g3bs-root-owned/effects.ts",
+      "blob": "68e34a62a509da00b7ee5752c1fdde0546da9463"
+    },
+    {
+      "path": "g3bq-writer-owned/perform.ts",
+      "blob": "3f509d200018a092bed70a3e0ea13eba482994e6"
+    },
+    {
+      "path": "g3az-observation-readonly/cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    },
+    {
+      "path": "g3bm-offer-owned/outreach.ts.before.ts",
+      "blob": "9baf70da6ddb31833ee8a45975aa39aa93eacdec"
+    },
+    {
+      "path": "g3br-action-readonly/operate.green.ts",
+      "blob": "c1cef09588b5e8c5382b11899d5b4ec9649cc7af"
+    }
+  ],
+  "classification": "CONTROLLED exact native prepare + autonomous advanceWithinAuthority sender block + intent reader/writer + repo SQLite; mock provider",
+  "passed": 31,
+  "total": 31,
+  "checks": [
+    {
+      "name": "native automatic send -> durable intent",
+      "pass": true
+    },
+    {
+      "name": "read original scope",
+      "pass": true
+    },
+    {
+      "name": "replay original no new event",
+      "pass": true
+    },
+    {
+      "name": "no repeated mock effect",
+      "pass": true
+    },
+    {
+      "name": "discordant retry",
+      "pass": true
+    },
+    {
+      "name": "foreign project excluded",
+      "pass": true
+    },
+    {
+      "name": "legacy held",
+      "pass": true
+    },
+    {
+      "name": "contradictory correlation held",
+      "pass": true
+    },
+    {
+      "name": "later intent held",
+      "pass": true
+    },
+    {
+      "name": "unrelated absent",
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff held",
+      "pass": true
+    },
+    {
+      "name": "exact original terms seal",
+      "pass": true
+    },
+    {
+      "name": "conflicting retry sealed separately",
+      "pass": true
+    },
+    {
+      "name": "legacy missing field",
+      "pass": true
+    },
+    {
+      "name": "explicit null held",
+      "pass": true
+    },
+    {
+      "name": "wrong digest held",
+      "pass": true
+    },
+    {
+      "name": "wrong cents held",
+      "pass": true
+    },
+    {
+      "name": "wrong currency held",
+      "pass": true
+    },
+    {
+      "name": "tampered payload held",
+      "pass": true
+    },
+    {
+      "name": "duplicate price lines held",
+      "pass": true
+    },
+    {
+      "name": "large cent rounding held",
+      "pass": true
+    },
+    {
+      "name": "  Price: 1.00 USD",
+      "pass": true
+    },
+    {
+      "name": "PRICE: 1.00 USD",
+      "pass": true
+    },
+    {
+      "name": "Price : 1.00 USD",
+      "pass": true
+    },
+    {
+      "name": "price: 1.00 USD",
+      "pass": true
+    },
+    {
+      "name": "Price per item is illustrative",
+      "pass": true
+    },
+    {
+      "name": "Pricing: examples only",
+      "pass": true
+    },
+    {
+      "name": "break0",
+      "pass": true
+    },
+    {
+      "name": "break1",
+      "pass": true
+    },
+    {
+      "name": "break2",
+      "pass": true
+    },
+    {
+      "name": "break3",
+      "pass": true
+    }
+  ]
+}
