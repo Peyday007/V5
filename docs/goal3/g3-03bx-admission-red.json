@@ -1,0 +1,215 @@
+{
+  "classification": "controlled exact native planningState and publication contact/spend gate, dependency doubles, no external action",
+  "sources": [
+    {
+      "path": "g3bl-paths-readonly/sessionPlanning.ts",
+      "blob": "308754f19b28a63316d1ecbf06473c49d565e8f8"
+    },
+    {
+      "path": "g3bv-admission-owned/contactAdmission.before.ts",
+      "blob": "3594cda086d326591f0f351452142b4210f1ba6c"
+    }
+  ],
+  "passed": 25,
+  "total": 33,
+  "results": [
+    {
+      "name": "conditional completed final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "conditional completed contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "conditional completed spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "evaluation failed final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "evaluation failed contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "evaluation failed spend hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "incomplete final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "incomplete contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "incomplete spend hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "completed error final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "completed error contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "completed error spend hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "missing completion final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "missing completion contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "missing completion spend hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "pending final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "pending contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "pending spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "starter final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "starter contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "starter spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "accepted final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "accepted contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "accepted spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "facts changed final retained",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "facts changed contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "facts changed spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "independent opening final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "independent opening contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "independent opening spend hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "dependency read failure final retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "dependency read failure contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "dependency read failure spend hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    }
+  ]
+}

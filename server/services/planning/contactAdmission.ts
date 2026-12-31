@@ -59,7 +59,8 @@ async function publishedPlanNewActionHold(input: { projectId: string; opportunit
       // planner; the existing continuation owns reconstruction.
       const { planningState } = await import('./sessionPlanning.ts');
       const state = await planningState(goalId, { resumePending: false });
-      if (!state.final?.basis || !state.currentCheck?.basis || state.currentCheck.brain?.financial?.status === 'EVALUATION_PENDING' ||
+      if (!state.final?.basis || !state.currentCheck?.basis || state.currentCheck.brain?.completed !== true || state.currentCheck.brain.error !== null ||
+          ['EVALUATION_PENDING', 'EVALUATION_FAILED'].includes(state.currentCheck.brain.financial?.status ?? '') ||
           state.currentCheck.digest !== state.final.digest ||
           state.currentCheck.contractDigest !== state.final.contractDigest || state.currentCheck.problems.length ||
           !weighedBy(state.final.plan).includes(input.opportunityId)) {
