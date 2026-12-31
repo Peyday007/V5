@@ -438,7 +438,7 @@ function preparedContactOffer(input: CommercialEffectRequest): ContactOfferSeal 
   if (digest !== seal.messageDigest) return null;
   // Do not trust rounded large numbers or ambiguous price declarations.
   const exact = Math.floor(seal.amountCents / 100) + '.' + String(seal.amountCents % 100).padStart(2, '0');
-  const prices = text.split('\n').filter(line => line.startsWith('Price:'));
+  const prices = text.split(/[\r\n\u2028\u2029]/u).filter(line => /^\s*price\s*:/i.test(line));
   return prices.length === 1 && prices[0] === 'Price: ' + exact + ' ' + seal.currency ? seal : null;
 }
 export async function contactOfferSeals(

@@ -1,0 +1,226 @@
+{
+  "sources": [
+    {
+      "path": "g3br-root-owned/before.ts",
+      "blob": "88401f9e5235578f8836a412023008ae6cf615dd"
+    },
+    {
+      "path": "g3bq-writer-owned/perform.ts",
+      "blob": "3f509d200018a092bed70a3e0ea13eba482994e6"
+    },
+    {
+      "path": "g3az-observation-readonly/cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    },
+    {
+      "path": "g3bm-offer-owned/outreach.ts.before.ts",
+      "blob": "9baf70da6ddb31833ee8a45975aa39aa93eacdec"
+    }
+  ],
+  "classification": "CONTROLLED exact native source slices, SQLite, mock effect only",
+  "passed": 24,
+  "total": 31,
+  "checks": [
+    {
+      "name": "native perform -> durable intent",
+      "pass": true
+    },
+    {
+      "name": "read original scope",
+      "pass": true
+    },
+    {
+      "name": "replay original no new event",
+      "pass": true
+    },
+    {
+      "name": "no repeated mock effect",
+      "pass": true
+    },
+    {
+      "name": "discordant retry",
+      "pass": true
+    },
+    {
+      "name": "foreign project excluded",
+      "pass": true
+    },
+    {
+      "name": "legacy held",
+      "pass": true
+    },
+    {
+      "name": "contradictory correlation held",
+      "pass": true
+    },
+    {
+      "name": "later intent held",
+      "pass": true
+    },
+    {
+      "name": "unrelated absent",
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff held",
+      "pass": true
+    },
+    {
+      "name": "exact original terms seal",
+      "pass": true
+    },
+    {
+      "name": "conflicting retry sealed separately",
+      "pass": true
+    },
+    {
+      "name": "legacy missing field",
+      "pass": true
+    },
+    {
+      "name": "explicit null held",
+      "pass": true
+    },
+    {
+      "name": "wrong digest held",
+      "pass": true
+    },
+    {
+      "name": "wrong cents held",
+      "pass": true
+    },
+    {
+      "name": "wrong currency held",
+      "pass": true
+    },
+    {
+      "name": "tampered payload held",
+      "pass": true
+    },
+    {
+      "name": "duplicate price lines held",
+      "pass": true
+    },
+    {
+      "name": "large cent rounding held",
+      "pass": true
+    },
+    {
+      "name": "  Price: 1.00 USD",
+      "pass": false,
+      "actual": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-20eaf4cb8c0e17af"
+        }
+      ],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "PRICE: 1.00 USD",
+      "pass": false,
+      "actual": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-91e6cb770e8d535a"
+        }
+      ],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "Price : 1.00 USD",
+      "pass": false,
+      "actual": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-6411438df468ab13"
+        }
+      ],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "price: 1.00 USD",
+      "pass": false,
+      "actual": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-4517c7f57685f169"
+        }
+      ],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "Price per item is illustrative",
+      "pass": true
+    },
+    {
+      "name": "Pricing: examples only",
+      "pass": true
+    },
+    {
+      "name": "break0",
+      "pass": false,
+      "actual": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-a7a89629d11efd95"
+        }
+      ],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "break1",
+      "pass": false,
+      "actual": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-beedf77394afe2a0"
+        }
+      ],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "break2",
+      "pass": false,
+      "actual": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-018acbeae34fa116"
+        }
+      ],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "break3",
+      "pass": true
+    }
+  ]
+}
