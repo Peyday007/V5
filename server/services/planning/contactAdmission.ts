@@ -28,6 +28,23 @@ export async function publishedGoalOpeningScope(goalId: string): Promise<{ lates
   return { latest: publications[0] ? openingIdsOfPublication(publications[0].detail) : [], historical: [...new Set(publications.flatMap(event=>openingIdsOfPublication(event.detail)))].sort() };
 }
 
+/** An immutable publication fence for a provisional commitment. The full
+ * admission still runs before insertion: its financial basis would otherwise
+ * count the reservation itself. This read detects a changed publication or
+ * live goal identity without reconstructing a plan or authorizing any action. */
+export async function spendPublicationIdentity(opportunityId: string): Promise<string> {
+  const scoped = [];
+  for (const goalId of await publishedOpeningGoalIds(opportunityId)) {
+    const goal = await getWorkstream(goalId);
+    const publications = await allWorkstreamEventsOfKind(goalId, PUBLISHED_PLAN_EVENT);
+    if (!goal || !publications.length) throw new Error('unreadable publication identity');
+    scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
+      goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
+      publications.map((event) => event.id)]);
+  }
+  return JSON.stringify(scoped);
+}
+
 /**
  * Negative permission only: new buyer contacts that depend on a published
  * revision must still belong to a current, checked publication. Scan exact

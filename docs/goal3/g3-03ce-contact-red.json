@@ -1,0 +1,569 @@
+{
+  "classification": "CONTROLLED exact native prepare/outreach/sendCommercialEffect/runExternalEffect/stop reader and writer/opportunity SELECT and SQLite; controlled opportunity row mapper, operation persistence, provider and ADDRESS validator doubles; no actual provider",
+  "sources": [
+    {
+      "path": "effects.before.ts",
+      "blob": "68e34a62a509da00b7ee5752c1fdde0546da9463"
+    },
+    {
+      "path": "external.ts",
+      "blob": "28220959dcc0f91092c392f16adbf4993834415f"
+    },
+    {
+      "path": "authority.ts",
+      "blob": "b82ead6a7fd10e8f0c8007ac8b252e78a5fd588e"
+    },
+    {
+      "path": "cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "perform.before.ts",
+      "blob": "3f509d200018a092bed70a3e0ea13eba482994e6"
+    },
+    {
+      "path": "outreach.ts",
+      "blob": "9baf70da6ddb31833ee8a45975aa39aa93eacdec"
+    },
+    {
+      "path": "cashPortfolio.ts",
+      "blob": "519dfeec5c1da9f6778db6c9b689258dbf6b0a01"
+    }
+  ],
+  "passed": 33,
+  "total": 51,
+  "checks": [
+    {
+      "name": "actual stop row active with standing grant",
+      "pass": true
+    },
+    {
+      "name": "stop after original authorization: zero new provider calls",
+      "pass": true
+    },
+    {
+      "name": "initial stop: no contact intent",
+      "pass": true
+    },
+    {
+      "name": "initial stop: no attempt",
+      "pass": true
+    },
+    {
+      "name": "initial stop is releasable, not provider rejection",
+      "pass": true
+    },
+    {
+      "name": "stop after markAttemptSent persisted: zero provider invocations",
+      "pass": true
+    },
+    {
+      "name": "late stop retains one original contact intent",
+      "pass": true
+    },
+    {
+      "name": "late stop closed as unsent intent, not uncertain provider send",
+      "pass": true
+    },
+    {
+      "name": "late stop is recoverable",
+      "pass": true
+    },
+    {
+      "name": "stop with prior possibly-sent operation: reconcile not resend",
+      "pass": true
+    },
+    {
+      "name": "prior send record retained",
+      "pass": true
+    },
+    {
+      "name": "native same-clock stop/resume ties are stopped",
+      "pass": true
+    },
+    {
+      "name": "same-clock tie prevents contact",
+      "pass": true
+    },
+    {
+      "name": "later authorized resume positive control",
+      "pass": true
+    },
+    {
+      "name": "other-project stop not borrowed",
+      "pass": true
+    },
+    {
+      "name": "stop reader unavailable fail closed",
+      "pass": true
+    },
+    {
+      "name": "unavailable stop reader creates no contact intent",
+      "pass": true
+    },
+    {
+      "name": "confirmed replay stays readable during stop, no new IO",
+      "pass": true
+    },
+    {
+      "name": "uncertain attempt reconcile during stop without new IO",
+      "pass": true
+    },
+    {
+      "name": "existing late grant replacement stays held",
+      "pass": true
+    },
+    {
+      "name": "existing late plan invalidation stays held",
+      "pass": true
+    },
+    {
+      "name": "no stop positive control",
+      "pass": true
+    },
+    {
+      "name": "split-read race reached exact boundary",
+      "pass": true
+    },
+    {
+      "name": "concurrent delayed resume cannot erase newer stop",
+      "pass": true
+    },
+    {
+      "name": "earlier offset resume does not lift stop",
+      "pass": true
+    },
+    {
+      "name": "later offset resume lifts stop",
+      "pass": true
+    },
+    {
+      "name": "equal instant offset still stopped",
+      "pass": true
+    },
+    {
+      "name": "unreadable resume never clears stop",
+      "pass": true
+    },
+    {
+      "name": "one snapshot query per admission/read, no extra scan",
+      "pass": true
+    },
+    {
+      "name": "late state change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late recipient/channel change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late payer change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late scope change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late price change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late currency change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late changed exposure change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late loss change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late identity/project change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late mechanism change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late duplicate change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "late delivery change: never invoke adapter and recoverable unsent attempt",
+      "pass": false,
+      "actual": [
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ],
+        null,
+        null
+      ],
+      "expected": [
+        0,
+        [
+          {
+            "phase": "INTENT",
+            "outcome": "FAILED"
+          }
+        ],
+        "NOT_AUTHORIZED",
+        false
+      ]
+    },
+    {
+      "name": "native prepare before late profitable exposure revision: hold before intent",
+      "pass": false,
+      "actual": [
+        1,
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ]
+      ],
+      "expected": [
+        0,
+        0,
+        []
+      ]
+    },
+    {
+      "name": "native prepare before price revision: hold before intent",
+      "pass": false,
+      "actual": [
+        1,
+        1,
+        [
+          {
+            "phase": "CONFIRMED",
+            "outcome": "CONFIRMED"
+          }
+        ]
+      ],
+      "expected": [
+        0,
+        0,
+        []
+      ]
+    },
+    {
+      "name": "missing card after prepare is unsent",
+      "pass": false,
+      "actual": [
+        1,
+        null
+      ],
+      "expected": [
+        0,
+        "NOT_AUTHORIZED"
+      ]
+    },
+    {
+      "name": "card read unavailable holds before sending",
+      "pass": false,
+      "actual": [
+        1,
+        1,
+        null
+      ],
+      "expected": [
+        0,
+        0,
+        "NOT_AUTHORIZED"
+      ]
+    },
+    {
+      "name": "unchanged content and updatedAt-only bookkeeping is admissible",
+      "pass": true
+    },
+    {
+      "name": "legacy exact message baseline remains admissible",
+      "pass": true
+    },
+    {
+      "name": "legacy first-read bound against late exposure change",
+      "pass": false,
+      "actual": [
+        1,
+        null
+      ],
+      "expected": [
+        0,
+        "NOT_AUTHORIZED"
+      ]
+    },
+    {
+      "name": "legacy stale message held before first intent",
+      "pass": false,
+      "actual": [
+        1,
+        1
+      ],
+      "expected": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "unreadable card does not suppress confirmed replay",
+      "pass": true
+    },
+    {
+      "name": "unreadable card does not prevent uncertain reconciliation",
+      "pass": true
+    }
+  ]
+}

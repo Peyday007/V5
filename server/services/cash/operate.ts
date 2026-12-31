@@ -2063,6 +2063,7 @@ export async function advanceWithinAuthority(projectId: string): Promise<Authori
         // Same immutable contact receipt as the manual prepare/send path.
         // The learning reader must never reconstruct these from a later card.
         contactOffer: prepared.value.contactOffer ?? null,
+        contactCardDigest: prepared.value.contactCardDigest,
         contactScope: { mechanism: opportunity.mechanism, channel: opportunity.reachableChannel },
       });
     } catch (error) {

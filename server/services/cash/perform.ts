@@ -73,6 +73,7 @@ import {
 import {
   COMMERCIAL_EFFECTS,
   commercialOperationsFor,
+  contactCardDigest,
   adapterForNamespace,
   commercialOperationsInProject,
   intentFor,
@@ -858,6 +859,7 @@ interface Prepared {
   /** The journey row this send is for: the agreement an invoice bills. */
   subjectRef: string | null;
   contactOffer?: ContactOfferSeal | null;
+  contactCardDigest?: string;
   /** The terms of a payment taken with no agreement on record (`EffectIntent.terms`). */
   terms?: PaymentTerms | null;
 }
@@ -905,6 +907,7 @@ export async function prepare(
         },
         amountCents: null,
         subjectRef: version,
+        contactCardDigest: contactCardDigest(opportunity),
         contactOffer: typeof opportunity.priceCents === 'number' && Number.isSafeInteger(opportunity.priceCents) &&
           opportunity.priceCents > 0 && /^[A-Z]{3}$/.test(opportunity.currency)
           ? { amountCents: opportunity.priceCents, currency: opportunity.currency, messageDigest: version }
@@ -1508,6 +1511,7 @@ export async function performCommercialAction(input: {
       via: continuing.value.via,
       terms: prepared.value.terms ?? null,
       contactOffer: prepared.value.contactOffer ?? null,
+      contactCardDigest: prepared.value.contactCardDigest,
       // Seal the scope at preparation/send time, not when a delayed provider
       // response or outcome pass later re-reads a changed card.
       contactScope: action === 'CONTACT_BUYER'

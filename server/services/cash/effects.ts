@@ -59,7 +59,7 @@ import { findExternalOperation, runExternalEffect, type ExternalOutcome } from '
 import type { OperationNamespace } from '../effects/engine.ts';
 import { operationsByCorrelation } from '../../repos/idempotency.ts';
 import { cashEventsOfKind, cashEventsOfKindInProject, recordCashEvent } from '../../repos/cashMode.ts';
-import type { IdempotencyOperation } from '../../domain/types.ts';
+import type { CashOpportunity, IdempotencyOperation } from '../../domain/types.ts';
 
 /** The commercial actions Brain can be connected to perform itself. */
 export const PERFORMABLE_ACTIONS = ['CONTACT_BUYER', 'QUOTE_AND_INVOICE', 'ACCEPT_PAYMENT'] as const;
@@ -541,6 +541,17 @@ export async function intentFor(
   return null;
 }
 
+/**
+ * Bind the checked native card before preparing the message. The reader
+ * ignores a bookkeeping-only update clock, not changed commercial values.
+ * This is an in-memory gate, never part of the provider request or intent.
+ */
+export function contactCardDigest(opportunity: CashOpportunity): string {
+  const fields = Object.entries(opportunity).filter(([key]) => key !== 'updatedAt')
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return createHash('sha256').update(JSON.stringify(fields), 'utf8').digest('hex');
+}
+
 export interface CommercialEffectRequest {
   action: PerformableAction;
   projectId: string;
@@ -574,6 +585,8 @@ export interface CommercialEffectRequest {
   /** Scope from the same checked card as the prepared contact payload. */
   contactScope?: { mechanism: string | null; channel: string | null } | null;
   contactOffer?: ContactOfferSeal | null;
+  /** Card used by native prepare; never passed to the adapter. */
+  contactCardDigest?: string;
 }
 
 /**
@@ -638,9 +651,38 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
   // This one contact dependency gate is read both before opening a new
   // durable attempt and again after attempt bookkeeping, before provider IO.
   // Keep the original grant identity; the second read writes no new intent.
+  // Legacy caller has no original card digest. Its explicit message must
+  // equal today's card before it may send; bind that first read for the same
+  // final-gate check. Confirmed replay and reconciliation bypass both gates.
+  let checkedCardDigest = input.contactCardDigest;
   const currentContactHold = async (): Promise<string | null> => {
     const earlier = await intentFor(input.opportunityId, correlationId);
     if (earlier && earlier.authorityId !== input.authorityId) return 'The earlier contact intent belongs to a different grant; reconcile it before a new send.';
+    const { getOpportunity } = await import('../../repos/cashPortfolio.ts');
+    const current = await getOpportunity(input.opportunityId);
+    if (!current || current.id !== input.opportunityId || current.projectId !== input.projectId ||
+        current.state !== input.stateAtSend ||
+        !['READY', 'EXECUTING', 'DELIVERING'].includes(current.state) || current.duplicateOfId) {
+      return 'The checked contact card no longer permits this action.';
+    }
+    const digest = contactCardDigest(current);
+    if (checkedCardDigest !== undefined && checkedCardDigest !== digest) {
+      return 'The checked contact card changed; prepare and authorize the current card again.';
+    }
+    const { composeBuyerMessage } = await import('./outreach.ts');
+    const message = composeBuyerMessage(current);
+    if (!message.ok || current.reachableChannel !== input.payload.channel ||
+        (current.payer ?? 'the payer') !== input.payload.payer ||
+        message.to !== input.payload.to || message.subject !== input.payload.subject || message.text !== input.payload.text ||
+        (input.contactScope && (input.contactScope.mechanism !== current.mechanism ||
+          input.contactScope.channel !== current.reachableChannel))) {
+      return 'The current buyer, channel, scope or offer no longer matches the prepared message.';
+    }
+    if (current.priceCents !== null && current.peakFundingCents !== null &&
+        current.priceCents < current.peakFundingCents) {
+      return 'The current price does not cover the current capital exposure.';
+    }
+    checkedCardDigest = digest;
     const { publishedPlanContactHold } = await import('../planning/contactAdmission.ts');
     const hold = await publishedPlanContactHold(input);
     if (hold) return hold;

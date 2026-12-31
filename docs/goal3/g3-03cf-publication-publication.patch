@@ -1,0 +1,72 @@
+--- a/server/services/cash/opportunities.ts
++++ b/server/services/cash/opportunities.ts
+@@ -77,7 +77,7 @@
+ import { discoveryAllowed } from './lifecycle.ts';
+ import { cashPosition, checkMoneyEntry } from './money.ts';
+ import { goalSpendingRefusal, goalCommitmentRefusal } from '../goals/spending.ts';
+-import { publishedPlanSpendHold } from '../planning/contactAdmission.ts';
++import { publishedPlanSpendHold, spendPublicationIdentity } from '../planning/contactAdmission.ts';
+ import { toJson } from '../../repos/util.ts';
+ import { createHash } from 'node:crypto';
+ import {
+@@ -1374,6 +1374,9 @@
+    * original attempt is what made the account short — §20's rule that a retry
+    * is not a second effect.
+    */
++  // Only the new-admission hook establishes this snapshot. Existing replay
++  // keys must never read a current publication or be reauthorized as new.
++  let publicationIdentity: string | null = null;
+   const outcome = await commitCents({
+     authorityId: decision.authority.id,
+     projectId: input.projectId,
+@@ -1421,6 +1424,12 @@
+         if (!current.ok || current.authority?.id !== decision.authority!.id) {
+           return 'The original commercial grant is no longer current for this commitment; make a new authorized decision.';
+         }
++        // Check immutable publication membership/identity, not the mutable
++        // financial basis, which already includes this provisional hold.
++        if (input.opportunityId && (publicationIdentity === null ||
++            await spendPublicationIdentity(input.opportunityId) !== publicationIdentity)) {
++          return 'The linked published plan or live goal changed before the commitment was admitted; recheck it.';
++        }
+         // A stop can have arrived while the preceding authority judgment was
+         // reading its grant and obligations. Check it last, without a write.
+         if (await emergencyStopOn(input.projectId)) {
+@@ -1434,6 +1443,11 @@
+     ...(input.opportunityId ? { goalAdmissionBefore: async () => {
+       const scoped = await getOpportunity(input.opportunityId!);
+       if (!scoped || scoped.projectId !== input.projectId) return 'The linked opening could not be rechecked for this commitment.';
++      try {
++        publicationIdentity = await spendPublicationIdentity(scoped.id);
++      } catch {
++        return 'The linked published plan identity could not be read for this commitment.';
++      }
+       const held = await publishedPlanSpendHold({ projectId: input.projectId, opportunityId: scoped.id });
+       if (held) return held;
+       // The plan is negative permission only. Re-read the original grant
+--- a/server/services/planning/contactAdmission.ts
++++ b/server/services/planning/contactAdmission.ts
+@@ -28,6 +28,23 @@
+   return { latest: publications[0] ? openingIdsOfPublication(publications[0].detail) : [], historical: [...new Set(publications.flatMap(event=>openingIdsOfPublication(event.detail)))].sort() };
+ }
+ 
++/** An immutable publication fence for a provisional commitment. The full
++ * admission still runs before insertion: its financial basis would otherwise
++ * count the reservation itself. This read detects a changed publication or
++ * live goal identity without reconstructing a plan or authorizing any action. */
++export async function spendPublicationIdentity(opportunityId: string): Promise<string> {
++  const scoped = [];
++  for (const goalId of await publishedOpeningGoalIds(opportunityId)) {
++    const goal = await getWorkstream(goalId);
++    const publications = await allWorkstreamEventsOfKind(goalId, PUBLISHED_PLAN_EVENT);
++    if (!goal || !publications.length) throw new Error('unreadable publication identity');
++    scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
++      goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
++      publications.map((event) => event.id)]);
++  }
++  return JSON.stringify(scoped);
++}
++
+ /**
+  * Negative permission only: new buyer contacts that depend on a published
+  * revision must still belong to a current, checked publication. Scan exact
