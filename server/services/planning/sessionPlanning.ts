@@ -2167,7 +2167,7 @@ async function revisionContractEpochProblem(goalId: string, revision: PlanRevisi
     const detail = recorded[0]!.detail;
     const saved = detail['revision'] as PlanRevision;
     if (saved.digest !== revision.digest || saved.contractDigest !== revision.contractDigest) return unreadable;
-    // Read the generation chain after the revision binding, so finalization's last eligibility read is authority.
+    // Read the generation chain after the revision binding; the durable explicit withdrawal is checked below.
     const history = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.contract);
     const epochs = new Map<number, { contract: GoalContract; previous?: unknown; introduced: boolean }>();
     for (const { detail } of history) {
@@ -2197,10 +2197,22 @@ async function revisionContractEpochProblem(goalId: string, revision: PlanRevisi
     if (Object.prototype.hasOwnProperty.call(detail, 'contractVersion')) {
       const version = detail['contractVersion'];
       if (typeof version !== 'number' || !Number.isSafeInteger(version) || epochs.get(version)?.contract.digest !== revision.contractDigest) return unreadable;
-      return version === current.version ? null : 'the revision was built on a superseded contract generation; resubmit it';
-    }
-    if ([...epochs.values()].filter((entry) => entry.contract.digest === revision.contractDigest).length !== 1) {
+      if (version !== current.version) return 'the revision was built on a superseded contract generation; resubmit it';
+    } else if ([...epochs.values()].filter((entry) => entry.contract.digest === revision.contractDigest).length !== 1) {
       return 'the legacy revision does not bind the restored contract generation; resubmit it';
+    }
+    // Explicit withdrawal is irreversible for this revision even in the same contract generation and
+    // before its first publication. Use the complete scoped history at both initial and late eligibility checks.
+    const unreadableWithdrawal = 'the revision invalidation history is malformed or unreadable; re-establish current authority';
+    try {
+      const invalidations = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated);
+      for (const { detail } of invalidations) {
+        const ids = detail['revisions'];
+        if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id.trim())) return unreadableWithdrawal;
+        if (ids.includes(revision.revisionId)) return 'the revision was explicitly invalidated; submit a fresh checked revision';
+      }
+    } catch {
+      return unreadableWithdrawal;
     }
     return null;
   } catch {
@@ -2240,11 +2252,15 @@ export async function planningState(goalId: string, options: { resumePending?: b
   if (final) {
     if (current?.revisionId === final.revisionId && contractEpochProblem) changed.push(contractEpochProblem);
     // A restored contract digest must not revive a revision explicitly invalidated in between.
-    const invalidations = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated);
-    if (invalidations.some(({ detail }) => {
-      const ids = detail['revisions'];
-      return !Array.isArray(ids) || ids.includes(final.revisionId);
-    })) changed.push('the published revision was invalidated or its invalidation history is unreadable');
+    try {
+      const invalidations = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated);
+      if (invalidations.some(({ detail }) => {
+        const ids = detail['revisions'];
+        return !Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id.trim()) || ids.includes(final.revisionId);
+      })) changed.push('the published revision was invalidated or its invalidation history is unreadable');
+    } catch {
+      changed.push('the published revision was invalidated or its invalidation history is unreadable');
+    }
     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
       const live = await withExecutors(final.plan.steps, final.plan.strategy.opportunityIds, await fulfilmentOf(final.plan.strategy.opportunityIds), final.plan.execution);
       if (fingerprint(live.map((s) => s.executor)) !== fingerprint(final.plan.steps.map((s) => s.executor))) changed.push('execution capability changed since publication');

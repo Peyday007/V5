@@ -1,0 +1,1337 @@
+{
+  "classification": "CONTROLLED exact current native finalizePlan and actual native SQLite workstream register; durable same-generation scoped invalidation before first finalize, during audit, after earlier publication, 501 distractors, replacement, unrelated/foreign and malformed/unreadable histories. Financial/review/fidelity and side effect boundaries controlled; no actual market evidence or PG serialization proof.",
+  "sources": [
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/services/cash/opportunities.ts",
+      "blob": "71ee79a9ee97702645d49a56f9dc05f666bb26ba"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/services/cash/authority.ts",
+      "blob": "8d3818cb5cff2c7824857974f138e1119d8a833d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/repos/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/services/planning/contactAdmission.ts",
+      "blob": "a800769b4ece9463911855afb8e363fecba396d9"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/repos/register.ts",
+      "blob": "613fac1cc57a99ef7e84ef467ad0a1d0e8003c4a"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/services/planning/sessionPlanning.ts",
+      "blob": "66b8b63cad8b181c1a52817d3fc713d6bbe99c99"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/services/scenario/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cq-withdrawal-owned/before/server/domain/sessionPlanning.ts",
+      "blob": "92499a7628431631198168eb50b347d222e38131"
+    }
+  ],
+  "passed": 32,
+  "total": 66,
+  "checks": [
+    {
+      "name": "conditional {} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"audit\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"audit\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"audit\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"repeat\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"repeat\":true} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        2,
+        2,
+        2,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"repeat\":true} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        "rev-1"
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} fresh checked same-generation rev-2 publishes only once",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        2,
+        2,
+        2,
+        "rev-2"
+      ],
+      "expected": [
+        true,
+        false,
+        1,
+        1,
+        1,
+        "rev-2"
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"foreign\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"foreign\"} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unrelated\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unrelated\"} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unrelated\",\"repeat\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unrelated\",\"repeat\":true} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-object\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-object\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-object\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-array\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-array\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        "rev-1",
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-array\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        null
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        "Error: controlled unreadable withdrawal history"
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        null
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\",\"repeat\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\",\"repeat\":true} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        null,
+        "Error: controlled unreadable withdrawal history",
+        1,
+        1,
+        1,
+        null,
+        "Error: controlled unreadable withdrawal history"
+      ],
+      "expected": [
+        false,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\",\"repeat\":true} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        null
+      ],
+      "expected": [
+        true,
+        "rev-1"
+      ]
+    },
+    {
+      "name": "qualifying {} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"audit\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"audit\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"audit\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"repeat\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"repeat\":true} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        2,
+        2,
+        2,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"repeat\":true} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        "rev-1"
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true} fresh checked same-generation rev-2 publishes only once",
+      "pass": false,
+      "actual": [
+        true,
+        true,
+        2,
+        2,
+        2,
+        "rev-2"
+      ],
+      "expected": [
+        true,
+        true,
+        1,
+        1,
+        1,
+        "rev-2"
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"foreign\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"foreign\"} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unrelated\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unrelated\"} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unrelated\",\"repeat\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unrelated\",\"repeat\":true} scoped publishing and side effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-object\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-object\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-object\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        "rev-1"
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-array\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-array\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        "rev-1",
+        null
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-array\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        null
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\"} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\"} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        true,
+        null,
+        1,
+        1,
+        1,
+        null,
+        "Error: controlled unreadable withdrawal history"
+      ],
+      "expected": [
+        false,
+        null,
+        0,
+        0,
+        0,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\"} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        null
+      ],
+      "expected": [
+        true,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\",\"repeat\":true} exact stable contract generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\",\"repeat\":true} scoped publishing and side effects",
+      "pass": false,
+      "actual": [
+        null,
+        "Error: controlled unreadable withdrawal history",
+        1,
+        1,
+        1,
+        null,
+        "Error: controlled unreadable withdrawal history"
+      ],
+      "expected": [
+        false,
+        null,
+        1,
+        1,
+        1,
+        null,
+        null
+      ]
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\",\"repeat\":true} withdrawal history held",
+      "pass": false,
+      "actual": [
+        false,
+        null
+      ],
+      "expected": [
+        true,
+        "rev-1"
+      ]
+    }
+  ],
+  "details": [
+    {
+      "name": "conditional {}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": false,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"audit\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"repeat\":true}",
+      "prior": true,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 2,
+        "continueCalls": 2,
+        "finalBinds": 2,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": {
+        "published": true,
+        "qualifies": false,
+        "rows": 2,
+        "continueCalls": 2,
+        "finalBinds": 2,
+        "final": "rev-2"
+      }
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"foreign\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unrelated\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unrelated\",\"repeat\":true}",
+      "prior": true,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 2,
+        "continueCalls": 2,
+        "finalBinds": 2,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-object\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"malformed-array\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": false,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": "Error: controlled unreadable withdrawal history"
+      },
+      "replacement": null
+    },
+    {
+      "name": "conditional {\"withdrawal\":\"unreadable\",\"repeat\":true}",
+      "prior": true,
+      "initialEpoch": null,
+      "initialException": "Error: controlled unreadable withdrawal history",
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": null,
+        "qualifies": null,
+        "exception": "Error: controlled unreadable withdrawal history",
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": "Error: controlled unreadable withdrawal history"
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": false,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"audit\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"repeat\":true}",
+      "prior": true,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 2,
+        "continueCalls": 2,
+        "finalBinds": 2,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"exact\",\"distractors\":true,\"replacement\":true}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": {
+        "published": true,
+        "qualifies": true,
+        "rows": 2,
+        "continueCalls": 2,
+        "finalBinds": 2,
+        "final": "rev-2"
+      }
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"foreign\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unrelated\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unrelated\",\"repeat\":true}",
+      "prior": true,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 2,
+        "continueCalls": 2,
+        "finalBinds": 2,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-object\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": "rev-1",
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"malformed-array\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": "rev-1",
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": null
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\"}",
+      "prior": null,
+      "initialEpoch": null,
+      "initialException": null,
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": true,
+        "qualifies": true,
+        "exception": null,
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": "Error: controlled unreadable withdrawal history"
+      },
+      "replacement": null
+    },
+    {
+      "name": "qualifying {\"withdrawal\":\"unreadable\",\"repeat\":true}",
+      "prior": true,
+      "initialEpoch": null,
+      "initialException": "Error: controlled unreadable withdrawal history",
+      "initialGeneration": 1,
+      "generation": 1,
+      "unchangedDigest": true,
+      "withdrawn": true,
+      "beforeReplacement": {
+        "published": null,
+        "qualifies": null,
+        "exception": "Error: controlled unreadable withdrawal history",
+        "rows": 1,
+        "continueCalls": 1,
+        "finalBinds": 1,
+        "final": null,
+        "staleFinal": null,
+        "epochProblem": null,
+        "stateException": "Error: controlled unreadable withdrawal history"
+      },
+      "replacement": null
+    }
+  ]
+}
