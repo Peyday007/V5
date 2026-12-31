@@ -1,0 +1,382 @@
+[
+  {
+    "phase": "before",
+    "sourceSha256": {
+      "plan": "5ec5f97c05a71a09ff405150239ad3f360325517d64e798c04b3816ff0ea552d",
+      "ledger": "e534847b0e6077425e0b5c7932a9d2def55312725e9fc1da9673d63270fc73f8",
+      "target": "a0bf526995f8beed11db3ac8ee564354d970fcbf4c1e1a25da6c8c8b61ede8b8"
+    },
+    "passed": 9,
+    "total": 19,
+    "checks": [
+      {
+        "name": "native target scoped admitted cents",
+        "actual": 31000,
+        "expected": 31000,
+        "pass": true
+      },
+      {
+        "name": "unseen late refund does not reduce observed",
+        "actual": {
+          "observed": 70,
+          "executed": true
+        },
+        "expected": {
+          "observed": 100,
+          "executed": true
+        },
+        "pass": false
+      },
+      {
+        "name": "unseen late payment cannot mark observed or executed",
+        "actual": {
+          "observed": 800,
+          "executed": true
+        },
+        "expected": null,
+        "pass": false
+      },
+      {
+        "name": "future occurrence cannot mark observed or executed",
+        "actual": {
+          "observed": 0,
+          "executed": true
+        },
+        "expected": null,
+        "pass": false
+      },
+      {
+        "name": "legacy positive offset normalization includes within scope",
+        "actual": null,
+        "expected": {
+          "observed": 200,
+          "executed": true
+        },
+        "pass": false
+      },
+      {
+        "name": "legacy offset normalization excludes before target",
+        "actual": {
+          "observed": 400,
+          "executed": true
+        },
+        "expected": null,
+        "pass": false
+      },
+      {
+        "name": "foreign project/currency ignored; project-only not opening",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "non-cash pipeline agreed remains executed, zero collections",
+        "actual": {
+          "observed": 0,
+          "executed": true
+        },
+        "expected": {
+          "observed": 0,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "settled cash admitted only",
+        "actual": {
+          "observed": 60,
+          "executed": true
+        },
+        "expected": {
+          "observed": 90,
+          "executed": true
+        },
+        "pass": false
+      },
+      {
+        "name": "contribution excludes known costs, not late refunds",
+        "actual": {
+          "observed": 55,
+          "executed": true
+        },
+        "expected": {
+          "observed": 85,
+          "executed": true
+        },
+        "pass": false
+      },
+      {
+        "name": "native monthly target withholds positive unclassified",
+        "actual": 0,
+        "expected": 0,
+        "pass": true
+      },
+      {
+        "name": "monthly unclassified money withheld while actual sale evidence remains",
+        "actual": {
+          "observed": 70,
+          "executed": true
+        },
+        "expected": {
+          "observed": 0,
+          "executed": true
+        },
+        "pass": false
+      },
+      {
+        "name": "late payment admitted on later read",
+        "actual": {
+          "observed": 800,
+          "executed": true
+        },
+        "expected": {
+          "observed": 800,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "late refund admitted on later read",
+        "actual": {
+          "observed": 70,
+          "executed": true
+        },
+        "expected": {
+          "observed": 70,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "future occurrence admitted on later read",
+        "actual": {
+          "observed": 0,
+          "executed": true
+        },
+        "expected": {
+          "observed": 0,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "known unresolved timestamp fails closed",
+        "actual": false,
+        "expected": true,
+        "pass": false
+      },
+      {
+        "name": "known unresolved amount fails closed",
+        "actual": false,
+        "expected": true,
+        "pass": false
+      },
+      {
+        "name": "zero-positive cost-only opening is retained",
+        "actual": {
+          "observed": 0,
+          "executed": false
+        },
+        "expected": {
+          "observed": 0,
+          "executed": false
+        },
+        "pass": true
+      },
+      {
+        "name": "at most two scope queries despite many opening rows",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      }
+    ],
+    "diagnostic": "controlled fixture; not a live market outcome"
+  },
+  {
+    "phase": "after",
+    "sourceSha256": {
+      "plan": "5f3097da0d97069549d04ed594ae29a526c841c723774566d1cde16f9d524303",
+      "ledger": "517b1db1b30441c6049037ccce889e20deaf745f4a6e06a684bf2d419aff96a9",
+      "target": "a0bf526995f8beed11db3ac8ee564354d970fcbf4c1e1a25da6c8c8b61ede8b8"
+    },
+    "passed": 19,
+    "total": 19,
+    "checks": [
+      {
+        "name": "native target scoped admitted cents",
+        "actual": 31000,
+        "expected": 31000,
+        "pass": true
+      },
+      {
+        "name": "unseen late refund does not reduce observed",
+        "actual": {
+          "observed": 100,
+          "executed": true
+        },
+        "expected": {
+          "observed": 100,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "unseen late payment cannot mark observed or executed",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "future occurrence cannot mark observed or executed",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "legacy positive offset normalization includes within scope",
+        "actual": {
+          "observed": 200,
+          "executed": true
+        },
+        "expected": {
+          "observed": 200,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "legacy offset normalization excludes before target",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "foreign project/currency ignored; project-only not opening",
+        "actual": null,
+        "expected": null,
+        "pass": true
+      },
+      {
+        "name": "non-cash pipeline agreed remains executed, zero collections",
+        "actual": {
+          "observed": 0,
+          "executed": true
+        },
+        "expected": {
+          "observed": 0,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "settled cash admitted only",
+        "actual": {
+          "observed": 90,
+          "executed": true
+        },
+        "expected": {
+          "observed": 90,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "contribution excludes known costs, not late refunds",
+        "actual": {
+          "observed": 85,
+          "executed": true
+        },
+        "expected": {
+          "observed": 85,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "native monthly target withholds positive unclassified",
+        "actual": 0,
+        "expected": 0,
+        "pass": true
+      },
+      {
+        "name": "monthly unclassified money withheld while actual sale evidence remains",
+        "actual": {
+          "observed": 0,
+          "executed": true
+        },
+        "expected": {
+          "observed": 0,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "late payment admitted on later read",
+        "actual": {
+          "observed": 800,
+          "executed": true
+        },
+        "expected": {
+          "observed": 800,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "late refund admitted on later read",
+        "actual": {
+          "observed": 70,
+          "executed": true
+        },
+        "expected": {
+          "observed": 70,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "future occurrence admitted on later read",
+        "actual": {
+          "observed": 0,
+          "executed": true
+        },
+        "expected": {
+          "observed": 0,
+          "executed": true
+        },
+        "pass": true
+      },
+      {
+        "name": "known unresolved timestamp fails closed",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "known unresolved amount fails closed",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      },
+      {
+        "name": "zero-positive cost-only opening is retained",
+        "actual": {
+          "observed": 0,
+          "executed": false
+        },
+        "expected": {
+          "observed": 0,
+          "executed": false
+        },
+        "pass": true
+      },
+      {
+        "name": "at most two scope queries despite many opening rows",
+        "actual": true,
+        "expected": true,
+        "pass": true
+      }
+    ],
+    "diagnostic": "controlled fixture; not a live market outcome"
+  }
+]
