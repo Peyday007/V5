@@ -1,0 +1,427 @@
+{
+  "case": "controlled source-slice fixture, no actual market claim or effects",
+  "checks": [
+    {
+      "name": "context only, before observation",
+      "actual": {
+        "contacts": 1,
+        "answered": 0,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 0,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "ordinary admissible delayed reply creates row",
+      "actual": "Recorded.",
+      "expected": "Recorded.",
+      "pass": true
+    },
+    {
+      "name": "observation is delayed by occurrence vs record time",
+      "actual": "2026-12-30T07:13:02.000Z",
+      "expected": "2026-12-30T07:13:02.000Z",
+      "pass": true
+    },
+    {
+      "name": "native writer appends cash event only",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "all 13 planning fingerprint slots unchanged",
+      "actual": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "held remains held on refresh",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "below floor bounded",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "at floor no plan reread",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "late reply updates diagnostic before outcome writer",
+      "actual": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "no qualified model context change (contacts/floor unchanged)",
+      "actual": [
+        false,
+        false
+      ],
+      "expected": [
+        false,
+        false
+      ],
+      "pass": true
+    },
+    {
+      "name": "native idempotent replay",
+      "actual": "This observation was already recorded.",
+      "expected": "This observation was already recorded.",
+      "pass": true
+    },
+    {
+      "name": "duplicate leaves diagnostic",
+      "actual": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "duplicate leaves event count",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "foreign project opportunity excluded",
+      "actual": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "foreign project fingerprint unchanged",
+      "actual": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "mismatched project corruption fixture excluded",
+      "actual": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "mutable actual-status label not adjudicated as reply or contradiction",
+      "actual": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "ordinary writer refuses inferred silence",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "silence refusal does not change diagnostic",
+      "actual": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 1,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "conflicting receipt removes the answer count without counting silence",
+      "actual": {
+        "contacts": 1,
+        "answered": 0,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 1,
+        "answered": 0,
+        "anecdote": true,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "conflict no conversion authority",
+      "actual": {},
+      "expected": {},
+      "pass": true
+    },
+    {
+      "name": "fingerprint remains unchanged",
+      "actual": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "outcome rows unchanged",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "actual below-floor model fallback not qualified",
+      "actual": [
+        "UNKNOWN",
+        "UNKNOWN",
+        0.02,
+        0.5,
+        0.002,
+        0.15
+      ],
+      "expected": [
+        "UNKNOWN",
+        "UNKNOWN",
+        0.02,
+        0.5,
+        0.002,
+        0.15
+      ],
+      "pass": true
+    },
+    {
+      "name": "actual contact floor reached, no conversion or agreement",
+      "actual": [
+        3,
+        0,
+        false,
+        0,
+        {}
+      ],
+      "expected": [
+        3,
+        0,
+        false,
+        0,
+        {}
+      ],
+      "pass": true
+    },
+    {
+      "name": "actual floor model adds context only",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "actual floor model numeric/provenance unchanged",
+      "actual": {
+        "value": null,
+        "low": 0.02,
+        "high": 0.5,
+        "provenance": "UNKNOWN",
+        "source": null,
+        "note": "no buyer conversion rate has been established for this offer; swept from 2% to 50% of buyers agreeing"
+      },
+      "expected": {
+        "value": null,
+        "low": 0.02,
+        "high": 0.5,
+        "provenance": "UNKNOWN",
+        "source": null,
+        "note": "no buyer conversion rate has been established for this offer; swept from 2% to 50% of buyers agreeing"
+      },
+      "pass": true
+    },
+    {
+      "name": "reply on third-contact floor updates diagnostic only",
+      "actual": {
+        "contacts": 3,
+        "answered": 1,
+        "anecdote": false,
+        "agreements": 0,
+        "rank": {}
+      },
+      "expected": {
+        "contacts": 3,
+        "answered": 1,
+        "anecdote": false,
+        "agreements": 0,
+        "rank": {}
+      },
+      "pass": true
+    },
+    {
+      "name": "actual model at reached floor unchanged after delayed reply",
+      "actual": {
+        "close": {
+          "value": null,
+          "low": 0.02,
+          "high": 0.5,
+          "provenance": "UNKNOWN",
+          "source": null,
+          "note": "no buyer conversion rate has been established for this offer; swept from 2% to 50% of buyers agreeing; mechanism/channel history is context only until the exact offer, unique eligible buyers, outcomes and observation window are reconciled"
+        },
+        "respond": {
+          "value": null,
+          "low": 0.002,
+          "high": 0.15,
+          "provenance": "UNKNOWN",
+          "source": null,
+          "note": "nobody has established how many prospects of this kind reply; swept from 0.2% to 15%"
+        }
+      },
+      "expected": {
+        "close": {
+          "value": null,
+          "low": 0.02,
+          "high": 0.5,
+          "provenance": "UNKNOWN",
+          "source": null,
+          "note": "no buyer conversion rate has been established for this offer; swept from 2% to 50% of buyers agreeing; mechanism/channel history is context only until the exact offer, unique eligible buyers, outcomes and observation window are reconciled"
+        },
+        "respond": {
+          "value": null,
+          "low": 0.002,
+          "high": 0.15,
+          "provenance": "UNKNOWN",
+          "source": null,
+          "note": "nobody has established how many prospects of this kind reply; swept from 0.2% to 15%"
+        }
+      },
+      "pass": true
+    },
+    {
+      "name": "exact plan lesson gate and contextual output only",
+      "actual": 2,
+      "expected": 2,
+      "pass": true
+    }
+  ],
+  "passed": 30,
+  "total": 30,
+  "queries": 78,
+  "hashes": {
+    "plan": {
+      "sha256": "cb1ac991087441c6ee163ea4ea4b1f4d09a8ba4dcaef9c20e99249faebe6b598",
+      "gitBlob": "af1e9fcb137645c2978d945e7f3384ddff6f6d7e"
+    },
+    "model": {
+      "sha256": "333a225cacc3117df98678f0bd5a3454b1913bede7dc483080e0569b8cca5003",
+      "gitBlob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    "scenario": {
+      "sha256": "f7eb697f299ba3eae37b7d23d37ee3684b507e2c471409ae2b7c6358f9396e82",
+      "gitBlob": "0c5837a63e5a807f9b3b85c62d6d952de8f460b1"
+    },
+    "repo": {
+      "sha256": "df8e96f9e7a374527cdb7a35c5ce5da148404b917999b814937b4e0324dc2753",
+      "gitBlob": "da25caf3c28411138619257bfedc644d1203893e"
+    },
+    "learning": {
+      "sha256": "1cc0618a7ed4b634867435952dba87256cace3ff01c16c6492a6b2b19e1d728e",
+      "gitBlob": "6aa0efc4adc1bbd0e1aa7d4d258f558e861a6b7c"
+    },
+    "domain": {
+      "sha256": "975d1a428d7d94c19dc83bfd3892966af203f249617521688b360653add3067d",
+      "gitBlob": "0dd222ab63572757b72420726f29677675e3c3b7"
+    },
+    "deal": {
+      "sha256": "0d6e8963a8525af4435b08b76c78143c7afbf6458cee4056ed68bc6b37ca110a",
+      "gitBlob": "a81983292596ccd938a6cb430ebac8a8fae549d9"
+    },
+    "mode": {
+      "sha256": "0c698f983ff25ce263ac440e8890942c98619803ef6ce216d86b7eb2bf7d7c86",
+      "gitBlob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    },
+    "actions": {
+      "sha256": "c2259b1b6ef6cd726a38b70d0c0c46181e2bebf0c4fb79863d69796a4b3739f4",
+      "gitBlob": "1f29b76ec63ee8e193de04a2361e778e08a8047c"
+    },
+    "tick": {
+      "sha256": "e847521ac0529e6da9252cc96b57a2450ac961a2fb6de508c23a2081a0ce41c2",
+      "gitBlob": "ccd024691bf0a06c9b76caf985e5ac7f68e861dd"
+    },
+    "knowledge": {
+      "sha256": "2cae3f54840997af8715a9902c64aa7657322927a7451031089b3cbab2916c82",
+      "gitBlob": "2dd729ea1b0ab20e0945c551e87361a641e40282"
+    }
+  },
+  "inputEvidence": [
+    "  const lesson = lessons.find((one) => one.mechanism === opportunity.mechanism && one.channel === opportunity.reachableChannel && one.contacts >= LESSON_MIN_SAMPLE);",
+    "    if (lesson) close = { ...close, note: `${close.note}; mechanism/channel history is context only until the exact offer, unique eligible buyers, outcomes and observation window are reconciled` };"
+  ],
+  "runtime": "v24.24.0"
+}

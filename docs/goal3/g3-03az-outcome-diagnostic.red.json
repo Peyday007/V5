@@ -1,0 +1,222 @@
+{
+  "type": "CONTROLLED_NATIVE_SQLITE_OUTCOME_ONLY_ARRIVAL",
+  "sourceHead": "88832545b5dc3512d964fa9938f9974c5fa5379f",
+  "actualMarketEvidence": false,
+  "sourceBlobs": {
+    "learning": "6aa0efc4adc1bbd0e1aa7d4d258f558e861a6b7c",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "migration": "7e96d73812697c259e638d7df7dbc97a2f2e628b",
+    "scenario": "0c5837a63e5a807f9b3b85c62d6d952de8f460b1",
+    "model": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc",
+    "plan": "af1e9fcb137645c2978d945e7f3384ddff6f6d7e"
+  },
+  "before": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+  "after": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+  "fresh": [
+    {
+      "mechanism": "CONTROLLED",
+      "channel": "CONTROLLED",
+      "contacts": 3,
+      "answered": 0,
+      "agreements": 0,
+      "medianTimeToAgreementMs": null,
+      "medianAcceptedOverOfferedBp": null,
+      "completed": 0,
+      "realizedContributionCents": 0,
+      "economicReadingHeld": false,
+      "currency": null,
+      "failures": [],
+      "anecdote": false
+    }
+  ],
+  "passed": 17,
+  "total": 20,
+  "checks": [
+    {
+      "name": "before no previously written observations",
+      "actual": [],
+      "expected": [],
+      "pass": true
+    },
+    {
+      "name": "ordinary exporter inserts three independently keyed offered prices",
+      "actual": 3,
+      "expected": 3,
+      "pass": true
+    },
+    {
+      "name": "true lesson change vs pre-existing contact ledger",
+      "actual": [
+        {
+          "contacts": 3,
+          "answered": 0,
+          "anecdote": false
+        }
+      ],
+      "expected": [
+        {
+          "contacts": 3,
+          "answered": 0,
+          "anecdote": false
+        }
+      ],
+      "pass": true
+    },
+    {
+      "name": "opportunity and target timestamps unchanged",
+      "actual": [
+        {
+          "project_id": "p",
+          "updated_at": "initial",
+          "created_at": "initial"
+        },
+        {
+          "project_id": null,
+          "updated_at": "g",
+          "created_at": "initial"
+        }
+      ],
+      "expected": [
+        {
+          "project_id": "p",
+          "updated_at": "initial",
+          "created_at": "initial"
+        },
+        {
+          "project_id": null,
+          "updated_at": "g",
+          "created_at": "initial"
+        }
+      ],
+      "pass": true
+    },
+    {
+      "name": "model context reaches exact mechanism/channel diagnostic only",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "no numerical conversion promotion",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "fingerprint changes independently of all prior signal slots",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "arrival remains pending if writer completed inside plan read",
+      "actual": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "due at evidence floor",
+      "actual": null,
+      "expected": "EVIDENCE",
+      "pass": false
+    },
+    {
+      "name": "before floor bounded",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "held NOT_SUPPORTED does not suppress fresh arrival",
+      "actual": null,
+      "expected": "REFRESH",
+      "pass": false
+    },
+    {
+      "name": "ordinary duplicate inserts nothing",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "duplicate leaves fingerprint unchanged",
+      "actual": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "foreign ordinary producer writes own project",
+      "actual": 3,
+      "expected": 3,
+      "pass": true
+    },
+    {
+      "name": "foreign outcome unchanged local fingerprint",
+      "actual": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "foreign outcome unchanged local lessons",
+      "actual": [
+        {
+          "mechanism": "CONTROLLED",
+          "channel": "CONTROLLED",
+          "contacts": 3,
+          "answered": 0,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": false
+        }
+      ],
+      "expected": [
+        {
+          "mechanism": "CONTROLLED",
+          "channel": "CONTROLLED",
+          "contacts": 3,
+          "answered": 0,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": false
+        }
+      ],
+      "pass": true
+    },
+    {
+      "name": "after consumed no duplicate wake",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "after consumed held refresh suppressed",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "plan ordinary timestamp writes consumed",
+      "actual": "1|own-write|initial|0||0|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|own-write|initial|0||0|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "repeated plan lesson reads never append outcomes",
+      "actual": 6,
+      "expected": 6,
+      "pass": true
+    }
+  ]
+}

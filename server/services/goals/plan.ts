@@ -42,7 +42,7 @@ import { newId } from '../../repos/util.ts';
 import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, supersedeLink, workstreamEventsOfKind } from '../../repos/register.ts';
 import { goalRoutePrefix, isRouteOpening, ROUTE_RANK_FIELD, routeRankOf } from '../../domain/routeOrigin.ts';
 import { liveOpeningsWithRecordPrefix, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
-import { cardFact } from '../../repos/cashCardFacts.ts';
+import { cardFact, cardFactsForProject } from '../../repos/cashCardFacts.ts';
 import { readCapabilities } from '../cash/capabilities.ts';
 import { recordPathwayAsk } from '../cash/answers.ts';
 // A plan is a reading: it asks whether an action is granted and performs none, so
@@ -7041,7 +7041,7 @@ const lastFailedAt = new Map<string, number>();
  * plus the existing scoped admitted restructuring answer read.
  */
 export async function planInputsFingerprint(projectId: string, goalId: string): Promise<string> {
-  const row = await getDb().get<{ o: number | string; ou: string | null; oc: string | null; v: number | string; vu: string | null; m: number | string; g: string | null; f: number | string; fc: string | null; k: number | string; ku: string | null; corrections: number | string }>(
+  const row = await getDb().get<{ o: number | string; ou: string | null; oc: string | null; v: number | string; vu: string | null; m: number | string; g: string | null; f: number | string; fc: string | null; corrections: number | string }>(
     `SELECT (SELECT COUNT(*) FROM cash_opportunities WHERE project_id = ?) AS o,
             (SELECT MAX(updated_at) FROM cash_opportunities WHERE project_id = ?) AS ou,
             (SELECT MAX(created_at) FROM cash_opportunities WHERE project_id = ?) AS oc,
@@ -7051,11 +7051,14 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
             (SELECT updated_at FROM workstreams WHERE id = ?) AS g,
             (SELECT COUNT(*) FROM construction_facts WHERE source_claim_id IS NOT NULL AND (project_id = ? OR workstream_id = ?)) AS f,
             (SELECT MAX(created_at) FROM construction_facts WHERE source_claim_id IS NOT NULL AND (project_id = ? OR workstream_id = ?)) AS fc,
-            (SELECT COUNT(*) FROM cash_card_facts WHERE project_id = ?) AS k,
-            (SELECT MAX(updated_at) FROM cash_card_facts WHERE project_id = ?) AS ku,
             (SELECT COUNT(*) FROM workstream_events WHERE workstream_id = ? AND kind = 'FORECAST_CORRECTION') AS corrections`,
-    [projectId, projectId, projectId, projectId, projectId, projectId, goalId, projectId, goalId, projectId, goalId, projectId, projectId, goalId],
+    [projectId, projectId, projectId, projectId, projectId, projectId, goalId, projectId, goalId, projectId, goalId, goalId],
   );
+  // Fresh current card contents, not an aggregate maximum timestamp: an
+  // in-place correction can leave both the count and max unchanged. Bypass
+  // the read-scope memo so a reversal during composition remains pending.
+  const cards = await cardFactsForProject(projectId);
+  const cardKey = sha256(canonicalJson(cards.map(card => canonicalJson(card)).sort()));
   // Accepted scoped restructuring claims can move the portfolio without
   // changing any opening, card, construction fact or money row. Reuse the
   // actual admitted projection; withdrawals and corrections count too.
@@ -7063,7 +7066,7 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
   const funding = [...new Set([...restructuring].flatMap(([openingId, answers]) =>
     answers.map(a => canonicalJson([openingId, a.mechanism, a.claimId, a.sourceUrl, a.basis, a.share ?? null, a.termDays ?? null]))))].sort();
   const fundingKey = sha256(canonicalJson(funding));
-  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, row?.k, row?.ku, fundingKey, row?.corrections].map((one) => String(one ?? '')).join('|');
+  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, cards.length, cardKey, fundingKey, row?.corrections].map((one) => String(one ?? '')).join('|');
 }
 
 /**
@@ -7081,7 +7084,8 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
  * NOT_SUPPORTED, was never read at all): production's runpod-report on
  * 04b754ce traced 5 accepted goal claims with "no plan evaluation since".
  */
-// Money receipts (5), admitted restructuring (11) and durable correction notes (12) can arrive during a read.
+// Money receipts (5), current card content (9/10), admitted restructuring (11)
+// and durable correction notes (12) can arrive during a read.
 const ARRIVAL_PARTS = new Set([0, 2, 5, 7, 8, 9, 10, 11, 12]);
 
 /**
