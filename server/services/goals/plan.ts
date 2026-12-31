@@ -97,7 +97,7 @@ import { arrangementVerdicts } from '../../repos/monetization.ts';
 import { exclusionSentence, goalExclusions } from '../cash/exclusions.ts';
 import { OPENING_SENTENCE } from '../cash/construct.ts';
 import { listRounds } from '../../repos/cashDiscovery.ts';
-import { listMoneyEntries, openingTotalsByKind } from '../../repos/cashLedger.ts';
+import { openingTotalsByKind } from '../../repos/cashLedger.ts';
 import { exemptSales, recordMateriality } from './materiality.ts';
 import { inReadScope, scopedRead, withReadScope } from '../../repos/readScope.ts';
 import { cashSpareSurfaces } from '../cash/researchRoom.ts';
@@ -615,14 +615,22 @@ export interface GoalPlanSet extends PlanSet {
    */
   unattributedObserved: number;
   observedReconciliation?: NonNullable<PlanSet['observedReconciliation']>;
+  /**
+   * Stable signed observations by represented opening, rather than changing
+   * model alternatives. Null means the scoped ledger was unavailable.
+   * Historical execution and collection do not grant current permission.
+   */
+  openingObservations?: { opportunityId: string; observedCents: number; executed: boolean; collected: boolean }[] | null;
 }
 
 /** What one opening's own ledger rows show since the goal's target was set: observed money and whether a sale was executed. */
 export interface OpeningLedger {
-  /** The goal's own metric over this opening's rows, major units, never below zero. Observed, not modelled. */
+  /** The signed goal metric over this opening's rows, major units. Observed, not modelled; adverse cash is not zero. */
   observed: number;
   /** A buyer agreed, paid or settled on a row naming this opening: the attempt was carried out, not only researched. */
   executed: boolean;
+  /** Positive payment or settlement known in scope; historical arrival, not the signed current balance. Absent in legacy hand-built readings; native reader always supplies it. */
+  collected?: boolean;
 }
 
 /** Ledger kinds that show a sale was carried out on an opening, whatever the goal's metric counts. */
@@ -639,8 +647,9 @@ export function openingLedgerFrom(metric: TargetReading['metric'], rows: readonl
   const out = new Map<string, OpeningLedger>();
   for (const [id, t] of totals) {
     out.set(id, {
-      observed: Math.max(0, achievedFrom(metric, t)) / 100,
+      observed: achievedFrom(metric, t) / 100,
       executed: EXECUTED_KINDS.some((k) => (t[k] ?? 0) > 0),
+      collected: (t.CUSTOMER_PAYMENT ?? 0) > 0 || (t.SETTLEMENT ?? 0) > 0,
     });
   }
   return out;
@@ -650,7 +659,7 @@ export function openingLedgerFrom(metric: TargetReading['metric'], rows: readonl
  * Each opening's own ledger since the target was set, using the target's
  * canonical admitted decision boundary and one paged scope scan (one query
  * per opening is what got #758 reverted). Share admission rules, but retain
- * the existing nonnegative per-opening view; project net exposure is separate.
+ * signed per-opening metric, historical execution and historical collection separately.
  */
 export async function readOpeningLedger(target: Pick<TargetReading, 'projectId' | 'currency' | 'since' | 'metric' | 'recurringAttribution'>, now: Date = new Date()): Promise<Map<string, OpeningLedger>> {
   const rows = await openingTotalsByKind({
@@ -662,7 +671,10 @@ export async function readOpeningLedger(target: Pick<TargetReading, 'projectId' 
     const executions = openingLedgerFrom(target.metric, rows);
     const attributed = openingLedgerFrom(target.metric, rows.map(row =>
       row.kind === 'CUSTOMER_PAYMENT' || row.kind === 'SETTLEMENT' ? { ...row, cents: 0 } : row));
-    for (const [id, reading] of attributed) reading.executed = executions.get(id)?.executed ?? false;
+    for (const [id, reading] of attributed) {
+      reading.executed = executions.get(id)?.executed ?? false;
+      reading.collected = executions.get(id)?.collected ?? false;
+    }
     return attributed;
   }
   return openingLedgerFrom(target.metric, rows);
@@ -3022,12 +3034,13 @@ export function composeGoalReadings(input: {
   // Observed money and executed sales come from the opening's own ledger rows, never from its model (GOAL-23 clause 5).
   const fromPathways = (input.pathways?.pathways ?? []).map((p) => {
     const own = input.ledger?.get(p.opportunityId) ?? null;
-    return candidateFromPathway(p, {
+    const candidate = candidateFromPathway(p, {
       enforceableCommitments: committedTo([p.opportunityId]),
       observedCollections: own?.observed ?? 0,
-      // A sale a buyer agreed, paid or settled was carried out, so it was authorized; otherwise the pathway's own permissions decide.
-      ...(own?.executed ? { attempts: { researched: true, authorized: true, executed: true } } : {}),
     });
+    // A ledger event records execution, not the authority under which it occurred
+    // or whether that authority is still valid. Keep the pathway's own permission decision.
+    return own?.executed ? { ...candidate, attempts: { ...candidate.attempts, executed: true } } : candidate;
   });
   const byId = new Map(fromPathways.map((c) => [c.id, c]));
   const variants = input.reconstruction ? [input.reconstruction.baseline, input.reconstruction.best, ...input.reconstruction.rounds.flatMap((r) => r.tried)] : [];
@@ -3073,14 +3086,35 @@ export function composeGoalReadings(input: {
           : `the leading plan's own ${change.kind === 'CHANNEL_FAILED' ? 'channel' : 'supplier'} “${change.kind === 'CHANNEL_FAILED' ? change.channel : change.supplier}” is its single point of failure`,
       }
     : null;
-  const adjustment = Math.round((held - set.collections.observed) * 100) / 100;
+  // Candidate groups collapse alternative models, not append-only ledger events.
+  // The same opening may occur in several modeled strategies, while several
+  // distinct openings folded into one plan may each hold real receipts. Count
+  // each represented opening once for the set, with signed costs and refunds.
+  const ownObserved = (ids: readonly string[]): number =>
+    [...new Set(ids)].reduce((sum, id) => sum + Math.round((input.ledger?.get(id)?.observed ?? 0) * 100), 0) / 100;
+  const candidateIds = new Map(candidates.map((candidate) => [candidate.id, candidate.opportunityIds]));
+  const plans = set.plans.map((plan) => ({
+    ...plan,
+    observedCollections: ownObserved(plan.members.flatMap((id) => candidateIds.get(id) ?? [])),
+  }));
+  const representedIds = [...new Set(fromPathways.flatMap((candidate) => candidate.opportunityIds))].sort();
+  const actualObserved = ownObserved(representedIds);
+  const openingObservations = input.ledger == null ? null : representedIds.flatMap((opportunityId) => {
+    const own = input.ledger?.get(opportunityId);
+    if (!own) return [];
+    const observedCents = Math.round(own.observed * 100);
+    return observedCents !== 0 || own.executed || own.collected
+      ? [{ opportunityId, observedCents, executed: own.executed, collected: own.collected === true }]
+      : [];
+  });
+  const adjustment = Math.round((held - actualObserved) * 100) / 100;
   const unattributedObserved = Math.max(0, adjustment);
-  const observedReconciliation = { projectObserved: held, planObserved: set.collections.observed, adjustment, basis: 'signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt' };
+  const observedReconciliation = { projectObserved: held, planObserved: actualObserved, adjustment, basis: 'signed project metric minus represented opening totals; may include costs, refunds, omitted openings, unassigned entries and metric netting, not a measured unassigned receipt' };
   // One reading, one modelled figure: the plan the acceptance adopted, when it has a median (P5).
   const adopted = input.acceptance?.candidate ?? null;
   const collections =
-    adopted && adopted.settledP50 !== null ? { ...set.collections, modelledP50: adopted.settledP50, modelledOf: adopted.label.slice(0, 200) } : set.collections;
-  return { timelines, objective: objectiveReading, planSet: { ...set, collections, rebuild, unattributedObserved, observedReconciliation } };
+    adopted && adopted.settledP50 !== null ? { ...set.collections, observed: actualObserved, modelledP50: adopted.settledP50, modelledOf: adopted.label.slice(0, 200) } : { ...set.collections, observed: actualObserved };
+  return { timelines, objective: objectiveReading, planSet: { ...set, plans, collections, rebuild, unattributedObserved, observedReconciliation, openingObservations } };
 }
 
 /** Compact readings stored on a persisted reading's forecast, so the production record shows them (GOAL-13-6, GOAL-18-4, GOAL-23). */
@@ -3150,8 +3184,9 @@ export function readingsSummary(reading: Pick<PlanReading, 'timelines' | 'object
           collections: s.collections,
           unattributedObserved: s.unattributedObserved,
           observedReconciliation: s.observedReconciliation,
+          openingObservations: s.openingObservations,
           confidence: s.confidence,
-          plans: s.plans.slice(0, 12).map((p) => ({ id: p.id, source: p.source, signature: p.signature, acceptance: p.acceptance, gaps: p.gaps.map((g) => g.field) })),
+          plans: s.plans.slice(0, 12).map((p) => ({ id: p.id, source: p.source, signature: p.signature, acceptance: p.acceptance, gaps: p.gaps.map((g) => g.field), observedCollections: p.observedCollections, attempts: p.attempts })),
           rebuild: s.rebuild ? { change: s.rebuild.change, why: s.rebuild.why, removed: s.rebuild.removed.length, reconstructed: s.rebuild.reconstructed.length, surviving: s.rebuild.surviving.length } : null,
         }
       : null,
@@ -3356,11 +3391,16 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   trace('scenario run');
   const capabilities = new Map((await readCapabilities([...new Set(model.considered.flatMap((one) => one.opportunity.requiredCapabilities)), 'SEND_A_MESSAGE'])).map((one) => [one.id, one.state]));
   const modelledIds = new Set(model.included.map((one) => one.opportunity.id));
-  const collected = new Set(
-    (await listMoneyEntries({ projectId: target.projectId, limit: 2000 }))
-      .filter((entry) => entry.opportunityId && (entry.kind === 'CUSTOMER_PAYMENT' || entry.kind === 'SETTLEMENT'))
-      .map((entry) => entry.opportunityId!),
-  );
+  // Stage and plan reporting share the goal's one grouped ledger read. A
+  // capped project-wide history can both miss a scoped receipt and mistake
+  // a different currency, older goal window, or zero amount for collected cash.
+  let ledger: Map<string, OpeningLedger> | null = null;
+  try {
+    ledger = await readOpeningLedger(target, now);
+  } catch (error) {
+    degraded.push(`opening ledger: ${errorText(error)} (the plan set reads no observed collections or executed sales)`);
+  }
+  const collected = new Set([...(ledger ?? [])].filter(([, own]) => own.collected).map(([id]) => id));
   // A net target is read net everywhere the plan compares progress with it (`countsNet`).
   const net = countsNet(target.metric);
   const checksOf = new Map(model.considered.map((one) => [one.opportunity.id, linkChecks(one, dealsForGoal(one, target.remainingCents / 100, net), target, capabilities, now)]));
@@ -3870,16 +3910,10 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
         });
   const pool = poolConclusion(bestReach, target, considered.filter((one) => !isArrangementId(one.opportunityId)).length);
   // The held plan over its supported legs alone, when some are supported and some are not: the figure the reading may
-  // present as the plan's. Started before the ledger read so the evaluator's threads and the database wait overlap.
+  // present as the plan's. The collection ledger snapshot is already read once above.
   const supportedRead = supportedDistribution(model, acceptance, pathways, degraded);
-  // Observed until it is awaited below, so a rejection during the ledger read is not an unhandled one.
+  // Preserve the evaluator's existing rejection handling.
   supportedRead.catch(() => undefined);
-  let ledger: Map<string, OpeningLedger> | null = null;
-  try {
-    ledger = await readOpeningLedger(target, now);
-  } catch (error) {
-    degraded.push(`opening ledger: ${errorText(error)} (the plan set reads no observed collections or executed sales)`);
-  }
   const supported = await supportedRead;
   const readings = composeGoalReadings({ objective, target, portfolio: model.portfolio, pathways, arrangements, reconstruction, acceptance, ledger, arrangementModels: models, supported });
   const continuation = continuationOf({
@@ -6623,6 +6657,10 @@ export function readingDigest(reading: PlanReading): string {
       planObservedCents: Math.round(reading.planSet.observedReconciliation.planObserved * 100),
       adjustmentCents: Math.round(reading.planSet.observedReconciliation.adjustment * 100),
     } } : {}),
+    // Equal signed aggregate cash can conceal a materially different opening
+    // outcome (for example, one buyer pays while another opening incurs cost).
+    // Use exact stable opening IDs, not transient reconstruction winners.
+    ...(reading.planSet?.openingObservations !== undefined ? { openingObservations: reading.planSet.openingObservations } : {}),
     sales: reading.sales.map((one) => one.opportunityId),
     acceptance: {
       status: reading.acceptance.status,

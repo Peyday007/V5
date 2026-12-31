@@ -1,0 +1,64 @@
+--- a/server/services/goals/plan.ts
++++ b/server/services/goals/plan.ts
+@@ -615,6 +615,12 @@
+    */
+   unattributedObserved: number;
+   observedReconciliation?: NonNullable<PlanSet['observedReconciliation']>;
++  /**
++   * Stable signed observations by represented opening, rather than changing
++   * model alternatives. Null means the scoped ledger was unavailable.
++   * Historical execution and collection do not grant current permission.
++   */
++  openingObservations?: { opportunityId: string; observedCents: number; executed: boolean; collected: boolean }[] | null;
+ }
+ 
+ /** What one opening's own ledger rows show since the goal's target was set: observed money and whether a sale was executed. */
+@@ -3091,7 +3097,16 @@
+     ...plan,
+     observedCollections: ownObserved(plan.members.flatMap((id) => candidateIds.get(id) ?? [])),
+   }));
+-  const actualObserved = ownObserved(fromPathways.flatMap((candidate) => candidate.opportunityIds));
++  const representedIds = [...new Set(fromPathways.flatMap((candidate) => candidate.opportunityIds))].sort();
++  const actualObserved = ownObserved(representedIds);
++  const openingObservations = input.ledger == null ? null : representedIds.flatMap((opportunityId) => {
++    const own = input.ledger?.get(opportunityId);
++    if (!own) return [];
++    const observedCents = Math.round(own.observed * 100);
++    return observedCents !== 0 || own.executed || own.collected
++      ? [{ opportunityId, observedCents, executed: own.executed, collected: own.collected === true }]
++      : [];
++  });
+   const adjustment = Math.round((held - actualObserved) * 100) / 100;
+   const unattributedObserved = Math.max(0, adjustment);
+   const observedReconciliation = { projectObserved: held, planObserved: actualObserved, adjustment, basis: 'signed project metric minus represented opening totals; may include costs, refunds, omitted openings, unassigned entries and metric netting, not a measured unassigned receipt' };
+@@ -3099,7 +3114,7 @@
+   const adopted = input.acceptance?.candidate ?? null;
+   const collections =
+     adopted && adopted.settledP50 !== null ? { ...set.collections, observed: actualObserved, modelledP50: adopted.settledP50, modelledOf: adopted.label.slice(0, 200) } : { ...set.collections, observed: actualObserved };
+-  return { timelines, objective: objectiveReading, planSet: { ...set, plans, collections, rebuild, unattributedObserved, observedReconciliation } };
++  return { timelines, objective: objectiveReading, planSet: { ...set, plans, collections, rebuild, unattributedObserved, observedReconciliation, openingObservations } };
+ }
+ 
+ /** Compact readings stored on a persisted reading's forecast, so the production record shows them (GOAL-13-6, GOAL-18-4, GOAL-23). */
+@@ -3169,8 +3184,9 @@
+           collections: s.collections,
+           unattributedObserved: s.unattributedObserved,
+           observedReconciliation: s.observedReconciliation,
++          openingObservations: s.openingObservations,
+           confidence: s.confidence,
+-          plans: s.plans.slice(0, 12).map((p) => ({ id: p.id, source: p.source, signature: p.signature, acceptance: p.acceptance, gaps: p.gaps.map((g) => g.field) })),
++          plans: s.plans.slice(0, 12).map((p) => ({ id: p.id, source: p.source, signature: p.signature, acceptance: p.acceptance, gaps: p.gaps.map((g) => g.field), observedCollections: p.observedCollections, attempts: p.attempts })),
+           rebuild: s.rebuild ? { change: s.rebuild.change, why: s.rebuild.why, removed: s.rebuild.removed.length, reconstructed: s.rebuild.reconstructed.length, surviving: s.rebuild.surviving.length } : null,
+         }
+       : null,
+@@ -6641,6 +6657,10 @@
+       planObservedCents: Math.round(reading.planSet.observedReconciliation.planObserved * 100),
+       adjustmentCents: Math.round(reading.planSet.observedReconciliation.adjustment * 100),
+     } } : {}),
++    // Equal signed aggregate cash can conceal a materially different opening
++    // outcome (for example, one buyer pays while another opening incurs cost).
++    // Use exact stable opening IDs, not transient reconstruction winners.
++    ...(reading.planSet?.openingObservations !== undefined ? { openingObservations: reading.planSet.openingObservations } : {}),
+     sales: reading.sales.map((one) => one.opportunityId),
+     acceptance: {
+       status: reading.acceptance.status,

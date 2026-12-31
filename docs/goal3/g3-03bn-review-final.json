@@ -1,0 +1,303 @@
+{
+  "classification": "controlled native SQLite exact source-slice decision-snapshot, independently composed fixture controls; not live market/approval",
+  "blobs": {
+    "plan": "368a15abe6c317bf76a0d4603e237a4183aaa7c6",
+    "target": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca",
+    "planSet": "c6c50896fb29ce7c7c320ccfa6c5bc707b844593",
+    "cashLedger": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+  },
+  "passed": 13,
+  "total": 13,
+  "results": [
+    {
+      "label": "late-known refund cannot alter historical positive balance",
+      "actual": {
+        "target": 100,
+        "observed": 100,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 100,
+        "folded": 100,
+        "exec": true,
+        "collected": true,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 100,
+        "observed": 100,
+        "adjustment": 0,
+        "planA": 100,
+        "collected": true,
+        "exec": true
+      },
+      "passed": true
+    },
+    {
+      "label": "future occurrence already known not admitted as actual cash",
+      "actual": {
+        "target": 0,
+        "observed": 0,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 0,
+        "folded": 0,
+        "exec": false,
+        "collected": false,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 0,
+        "observed": 0,
+        "collected": false,
+        "exec": false
+      },
+      "passed": true
+    },
+    {
+      "label": "legacy timezone offset exactly at boundary included, later local clock excluded",
+      "actual": {
+        "target": 90,
+        "observed": 90,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 90,
+        "folded": 90,
+        "exec": true,
+        "collected": true,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 90,
+        "observed": 90,
+        "planA": 90,
+        "collected": true
+      },
+      "passed": true
+    },
+    {
+      "label": "monthly unclassified inflow excluded while actual collection and adverse cost retained",
+      "actual": {
+        "target": -20,
+        "observed": -20,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": -20,
+        "folded": -20,
+        "exec": true,
+        "collected": true,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 10000
+      },
+      "expect": {
+        "target": -20,
+        "observed": -20,
+        "adjustment": 0,
+        "planA": -20,
+        "collected": true,
+        "exec": true,
+        "unclassified": 10000
+      },
+      "passed": true
+    },
+    {
+      "label": "pipeline booked only is historical execution, not collection, nor revised permission",
+      "actual": {
+        "target": 0,
+        "observed": 0,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 0,
+        "folded": 0,
+        "exec": true,
+        "collected": false,
+        "auth": false,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 0,
+        "observed": 0,
+        "collected": false,
+        "exec": true,
+        "auth": false
+      },
+      "passed": true
+    },
+    {
+      "label": "folded plans count distinct signed ledger events, not max member",
+      "actual": {
+        "target": 160,
+        "observed": 160,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 100,
+        "folded": 160,
+        "exec": true,
+        "collected": true,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 160,
+        "observed": 160,
+        "folded": 160,
+        "adjustment": 0
+      },
+      "passed": true
+    },
+    {
+      "label": "unrepresented adverse cost is signed residual, not unassigned receipts",
+      "actual": {
+        "target": 70,
+        "observed": 100,
+        "adjustment": -30,
+        "legacy": 0,
+        "planA": 100,
+        "folded": 100,
+        "exec": true,
+        "collected": true,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 70,
+        "observed": 100,
+        "adjustment": -30,
+        "legacy": 0
+      },
+      "passed": true
+    },
+    {
+      "label": "cross-opening liability netting reconciles instead of pretending equal scope",
+      "actual": {
+        "target": 0,
+        "observed": -50,
+        "adjustment": 50,
+        "legacy": 50,
+        "planA": -50,
+        "folded": -50,
+        "exec": false,
+        "collected": false,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 0,
+        "observed": -50,
+        "adjustment": 50,
+        "legacy": 50
+      },
+      "passed": true
+    },
+    {
+      "label": "overlapping and duplicate members in alternate modeled strategies do not multiply actual receipts",
+      "actual": {
+        "target": 160,
+        "observed": 160,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 100,
+        "folded": 160,
+        "exec": true,
+        "collected": true,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 160,
+        "observed": 160,
+        "adjustment": 0
+      },
+      "passed": true
+    },
+    {
+      "label": "negative balance from cash reversal preserves historical collection",
+      "actual": {
+        "target": -20,
+        "observed": -20,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": -20,
+        "folded": -20,
+        "exec": true,
+        "collected": true,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": -20,
+        "observed": -20,
+        "planA": -20,
+        "collected": true,
+        "exec": true
+      },
+      "passed": true
+    },
+    {
+      "label": "foreign currency, project and preceding period cannot supply alleged collection",
+      "actual": {
+        "target": 0,
+        "observed": 0,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 0,
+        "folded": 0,
+        "exec": false,
+        "collected": false,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 0,
+        "observed": 0,
+        "collected": false,
+        "exec": false
+      },
+      "passed": true
+    },
+    {
+      "label": "known malformed timestamp must hold the goal and per-opening result",
+      "error": "Error: A known ledger occurrence timestamp is unresolved; reconcile it before using this goal reading.",
+      "expect": {
+        "held": true
+      },
+      "passed": true
+    },
+    {
+      "label": "future-known malformed occurrence stays unadmitted at historical knowledge boundary",
+      "actual": {
+        "target": 0,
+        "observed": 0,
+        "adjustment": 0,
+        "legacy": 0,
+        "planA": 0,
+        "folded": 0,
+        "exec": false,
+        "collected": false,
+        "auth": true,
+        "rows": 2,
+        "unclassified": 0
+      },
+      "expect": {
+        "target": 0,
+        "observed": 0,
+        "collected": false,
+        "exec": false
+      },
+      "passed": true
+    }
+  ]
+}

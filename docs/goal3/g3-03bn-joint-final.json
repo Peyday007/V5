@@ -1,0 +1,567 @@
+{
+  "classification": "Controlled native source slices replay with actual G3 two-clock paged SQLite ledger, receipt rows explicitly controlled, no market observation/live action/reviewer acceptance. F_COLLECTED indicates historical positive cash arrival in scope, not permission or retained balance.",
+  "blobs": {
+    "plan": "368a15abe6c317bf76a0d4603e237a4183aaa7c6",
+    "target": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca",
+    "planSet": "c6c50896fb29ce7c7c320ccfa6c5bc707b844593",
+    "cashLedger": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+  },
+  "total": 46,
+  "passed": 46,
+  "results": [
+    {
+      "type": "collection-stage",
+      "label": "same-project wrong currency receipt",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "same currency before target scope",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "boundary instant is included",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 100,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "zero receipt cannot establish cash arrival",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "zero settlement cannot establish cash arrival",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "different project does not collect",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "booking not first cash",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "refund only not first cash",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": -50,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "cost only not first cash",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "paid receipt within target scope",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 150,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "settlement distinct from collected metric",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "paid receipt for settled metric: historical arrival but not counted",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "fully refunded after cash arrived: history true, current signed balance zero",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "refund exceeding receipt: historic arrival true, signed negative net",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": -50,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "old valid scoped receipt survives 2001 later nonpayment rows",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 100,
+      "queries": 5,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "monthly trailing since excludes older target cash",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "future occurrence held",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "late knowledge of earlier receipt held",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "offset instant before lower bound excluded",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "offset after apparent UTC window actually within",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 100,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "monthly unresolved retains historical collection, no positive progress",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "monthly unresolved retains signed adverse expense",
+      "expected": true,
+      "actual": true,
+      "stage": "F_COLLECTED",
+      "observed": -20,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "monthly unresolved prior bookings no collection",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 0,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "known malformed occurrence holds read not positive",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 1,
+      "pass": true
+    },
+    {
+      "type": "collection-stage",
+      "label": "unavailable ledger fails closed",
+      "expected": false,
+      "actual": false,
+      "stage": "A_THEORETICAL",
+      "observed": 0,
+      "queries": 1,
+      "degraded": 1,
+      "pass": true
+    },
+    {
+      "type": "scope-query",
+      "label": "same single paged project/currency scan on small scope for stage and reporting; no second or unscoped query",
+      "queries": 1,
+      "params": [
+        [
+          "p",
+          "USD"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "previous payment cannot create current permission",
+      "expected": {
+        "executed": true,
+        "authorized": false,
+        "observed": 100
+      },
+      "actual": {
+        "researched": true,
+        "authorized": false,
+        "executed": true,
+        "observed": 100
+      },
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "booking preserves execution record without active permission",
+      "expected": {
+        "executed": true,
+        "authorized": false,
+        "observed": 0
+      },
+      "actual": {
+        "researched": true,
+        "authorized": false,
+        "executed": true,
+        "observed": 0
+      },
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "prior paid receipt cannot make nonexecutable pathway executable",
+      "expected": {
+        "executed": true,
+        "authorized": false,
+        "observed": 100
+      },
+      "actual": {
+        "researched": true,
+        "authorized": false,
+        "executed": true,
+        "observed": 100
+      },
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "approved executable payment remains executed and authorized",
+      "expected": {
+        "executed": true,
+        "authorized": true,
+        "observed": 100
+      },
+      "actual": {
+        "researched": true,
+        "authorized": true,
+        "executed": true,
+        "observed": 100
+      },
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "no receipt but current pathway authorized",
+      "expected": {
+        "executed": false,
+        "authorized": true,
+        "observed": 0
+      },
+      "actual": {
+        "researched": true,
+        "authorized": true,
+        "executed": false,
+        "observed": 0
+      },
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "no receipt nor authority does not invent either",
+      "expected": {
+        "executed": false,
+        "authorized": false,
+        "observed": 0
+      },
+      "actual": {
+        "researched": true,
+        "authorized": false,
+        "executed": false,
+        "observed": 0
+      },
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "wrong currency receipt neither executes nor authorizes",
+      "expected": {
+        "executed": false,
+        "authorized": false,
+        "observed": 0
+      },
+      "actual": {
+        "researched": true,
+        "authorized": false,
+        "executed": false,
+        "observed": 0
+      },
+      "pass": true
+    },
+    {
+      "type": "authorization-report",
+      "label": "reversed receipt retains executed history but no current permission",
+      "expected": {
+        "executed": true,
+        "authorized": false,
+        "observed": 0
+      },
+      "actual": {
+        "researched": true,
+        "authorized": false,
+        "executed": true,
+        "observed": 0
+      },
+      "pass": true
+    },
+    {
+      "label": "own payment and cost on different openings",
+      "observed": 100,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": 100,
+      "observations": {
+        "a": 200,
+        "b": -100
+      },
+      "pass": true
+    },
+    {
+      "label": "negative adverse net only",
+      "observed": -70,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": -70,
+      "observations": {
+        "a": -70
+      },
+      "pass": true
+    },
+    {
+      "label": "refund reverses previously paid receipts",
+      "observed": -30,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": -30,
+      "observations": {
+        "a": 90,
+        "b": -120
+      },
+      "pass": true
+    },
+    {
+      "label": "same candidate shape does not hide two actual distinct own receipts",
+      "observed": 210,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": 210,
+      "observations": {
+        "a": 90,
+        "b": 120
+      },
+      "pass": true
+    },
+    {
+      "label": "unrepresented project cost preserved signed residual",
+      "observed": 100,
+      "legacyUnattributed": 0,
+      "signedAdjustment": -20,
+      "goal": 80,
+      "observations": {
+        "a": 100
+      },
+      "pass": true
+    },
+    {
+      "label": "unattributed signed cost / payment not silently credited",
+      "observed": 100,
+      "legacyUnattributed": 0,
+      "signedAdjustment": -25,
+      "goal": 75,
+      "observations": {
+        "a": 100
+      },
+      "pass": true
+    },
+    {
+      "label": "booked pipeline not first cash",
+      "observed": 0,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": 0,
+      "observations": {
+        "a": 0
+      },
+      "pass": true
+    },
+    {
+      "label": "paid not settled for settled-cash goal",
+      "observed": 120,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": 120,
+      "observations": {
+        "a": 120
+      },
+      "pass": true
+    },
+    {
+      "label": "foreign currency, project and preceding period excluded",
+      "observed": 100,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": 100,
+      "observations": {
+        "a": 100
+      },
+      "pass": true
+    },
+    {
+      "label": "overlapping modeled alternatives never multiply one receipt",
+      "observed": 170,
+      "legacyUnattributed": 0,
+      "signedAdjustment": 0,
+      "goal": 170,
+      "observations": {
+        "a": 100,
+        "b": 50,
+        "c": 20
+      },
+      "pass": true
+    },
+    {
+      "label": "missing own ledger does not invent attribution",
+      "observed": 0,
+      "legacyUnattributed": 0,
+      "signedAdjustment": -40,
+      "goal": -40,
+      "observations": {
+        "a": 0,
+        "b": 0
+      },
+      "pass": true
+    },
+    {
+      "label": "cross-opening commitment netting is signed reconciliation, not an unassigned payment",
+      "observed": -50,
+      "legacyUnattributed": 50,
+      "signedAdjustment": 50,
+      "goal": 0,
+      "observations": {
+        "a": -50,
+        "b": 0
+      },
+      "pass": true
+    }
+  ]
+}
