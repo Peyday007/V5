@@ -1,0 +1,30 @@
+--- a/server/repos/cashAuthority.ts
++++ b/server/repos/cashAuthority.ts
+@@ -41,12 +41,16 @@
+ }
+ 
+ /** Explicit instants or legacy ISO calendar dates (UTC midnight). */
+-function authorityInstant(value: string): number | null {
++function authorityInstant(value: string): string | null {
+   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
+   const day = Date.parse(value.slice(0, 10));
+   const time = Date.parse(value);
+   if (!Number.isFinite(day) || !Number.isFinite(time) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10)) return null;
+-  return time;
++  // UTC whole seconds sort first. Shift the four-digit year range above
++  // zero and retain all supplied decimal places, removing padding only.
++  const seconds = Math.floor(time / 1000) + 100_000_000_000;
++  const fraction = (value.match(/\.(\d+)/)?.[1] ?? '').replace(/0+$/, '');
++  return String(seconds).padStart(12, '0') + '.' + fraction;
+ }
+ 
+ export function cashAuthorityTimeState(authority: Pick<CashAuthority, 'startsAt' | 'expiresAt'>, at: string): 'LIVE' | 'NOT_STARTED' | 'EXPIRED' | 'UNREADABLE' {
+@@ -189,7 +193,7 @@
+     [projectId],
+   );
+   let newest: CashAuthority | null = null;
+-  let newestClock = -Infinity;
++  let newestClock = '';
+   for (const row of rows) {
+     const authority = mapAuthority(row);
+     const timeState = cashAuthorityTimeState(authority, now);

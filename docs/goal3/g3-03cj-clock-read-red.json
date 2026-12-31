@@ -1,0 +1,185 @@
+{
+  "classification": "CONTROLLED native liveAuthority SQL and pure judgeAction; no actual authority or effect",
+  "passed": 22,
+  "total": 30,
+  "checks": [
+    {
+      "name": "future start 1 us UTC",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "future start 999 us offset",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "valid expiry 1 us UTC",
+      "pass": false,
+      "actual": [
+        null,
+        false
+      ],
+      "expected": [
+        "g",
+        true
+      ]
+    },
+    {
+      "name": "valid expiry 999 us offset",
+      "pass": false,
+      "actual": [
+        null,
+        false
+      ],
+      "expected": [
+        "g",
+        true
+      ]
+    },
+    {
+      "name": "exact start padded fraction",
+      "pass": true
+    },
+    {
+      "name": "past start 1us UTC",
+      "pass": true
+    },
+    {
+      "name": "past start 1ms padded",
+      "pass": true
+    },
+    {
+      "name": "equivalent padded expiry",
+      "pass": true
+    },
+    {
+      "name": "canonical current",
+      "pass": true
+    },
+    {
+      "name": "expired offset later lexically",
+      "pass": true
+    },
+    {
+      "name": "future offset earlier lexically",
+      "pass": true
+    },
+    {
+      "name": "live offset starts later lexically",
+      "pass": true
+    },
+    {
+      "name": "live offset expiry earlier lexically",
+      "pass": true
+    },
+    {
+      "name": "equivalent expiry instant",
+      "pass": true
+    },
+    {
+      "name": "equivalent start instant",
+      "pass": true
+    },
+    {
+      "name": "invalid date normalized silently",
+      "pass": true
+    },
+    {
+      "name": "invalid expiry",
+      "pass": true
+    },
+    {
+      "name": "empty expiry",
+      "pass": true
+    },
+    {
+      "name": "naive local time",
+      "pass": true
+    },
+    {
+      "name": "date-only legacy start",
+      "pass": true
+    },
+    {
+      "name": "canonical expired",
+      "pass": true
+    },
+    {
+      "name": "second-normalized fractional future 1ns",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "exact arbitrary precision current",
+      "pass": true
+    },
+    {
+      "name": "positive arbitrary precision remaining expiry",
+      "pass": false,
+      "actual": [
+        null,
+        false
+      ],
+      "expected": [
+        "g",
+        true
+      ]
+    },
+    {
+      "name": "pre-epoch actual clock before fractional start",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "valid legacy midnight 24:00",
+      "pass": true
+    },
+    {
+      "name": "invalid 24-hour timestamp carries nonzero fractional second",
+      "pass": true
+    },
+    {
+      "name": "unreadable current clock",
+      "pass": true
+    },
+    {
+      "name": "newest actual creation clock selects current authority",
+      "pass": true
+    },
+    {
+      "name": "newest exact sub-ms creation instant selects a over z",
+      "pass": false,
+      "actual": "z",
+      "expected": "a"
+    }
+  ]
+}
