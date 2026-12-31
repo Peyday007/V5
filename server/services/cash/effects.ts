@@ -402,20 +402,13 @@ function termsFrom(value: unknown): PaymentTerms | null {
   return { deliverable: text(raw.deliverable), acceptanceCondition: text(raw.acceptanceCondition) };
 }
 
-/**
- * The offer digests (`offerVersion`) every send of one contact occurrence was
- * made with, read from the intents written before each send. Empty when the
- * contact was never sent by Brain — recorded by hand, or sent before intents
- * carried the message — and then what reached the buyer is not on any row.
- */
-export async function contactOfferVersions(opportunityId: string, occurrence: string): Promise<(string | null)[]> {
-  const out: (string | null)[] = [];
-  for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
-    const detail = event.detail as Record<string, unknown>;
-    if (detail.action !== 'CONTACT_BUYER' || String(detail.occurrence ?? '') !== occurrence) continue;
-    out.push(typeof detail.subjectRef === 'string' ? detail.subjectRef : null);
-  }
-  return out;
+/** Native offer versions and scope seals use the same attempt admission. */
+export async function contactOfferVersions(
+  projectId: string, opportunityId: string, occurrence: string, contactAt: string,
+): Promise<(string | null)[]> {
+  return (await contactIntentDetails(projectId, opportunityId, occurrence, contactAt)).map(detail =>
+    detail && typeof detail.subjectRef === 'string' && /^offer-[0-9a-f]{16}$/.test(detail.subjectRef)
+      ? detail.subjectRef : null);
 }
 
 /** The exact mechanism/channel pair used when a native contact was prepared. */
@@ -439,13 +432,13 @@ function contactScopeFrom(value: unknown): ContactLearningScope | null {
  * attempt. The lesson reader must hold disagreement rather than choose a scope
  * from today's editable card. The intent alone is not proof of a sent contact.
  */
-export async function contactLearningScopes(
+async function contactIntentDetails(
   projectId: string,
   opportunityId: string,
   occurrence: string,
   contactAt: string,
-): Promise<(ContactLearningScope | null)[]> {
-  const out: (ContactLearningScope | null)[] = [];
+): Promise<(Record<string, unknown> | null)[]> {
+  const out: (Record<string, unknown> | null)[] = [];
   const correlation = effectCorrelation(opportunityId, 'CONTACT_BUYER', occurrence);
   const contactTime = Date.parse(contactAt);
   for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
@@ -467,9 +460,16 @@ export async function contactLearningScopes(
       Number.isSafeInteger(retry) && retry >= 0 &&
       detail.correlationId === effectCorrelation(opportunityId, 'CONTACT_BUYER', occurrence, retry) &&
       Number.isFinite(contactTime) && Number.isFinite(intentTime) && intentTime <= contactTime;
-    out.push(native ? contactScopeFrom(detail.contactScope) : null);
+    out.push(native ? detail : null);
   }
   return out;
+}
+
+export async function contactLearningScopes(
+  projectId: string, opportunityId: string, occurrence: string, contactAt: string,
+): Promise<(ContactLearningScope | null)[]> {
+  return (await contactIntentDetails(projectId, opportunityId, occurrence, contactAt)).map(detail =>
+    detail ? contactScopeFrom(detail.contactScope) : null);
 }
 
 /** The first intent recorded for this correlation, or none. */

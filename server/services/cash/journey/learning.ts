@@ -236,6 +236,35 @@ type LearningContact = { id: string; createdAt: string; requestKey?: string | nu
 type LearningScope = Pick<CashOutcome, 'mechanism' | 'channel'>;
 const learningScopeKey = (scope: LearningScope) => JSON.stringify([scope.mechanism, scope.channel]);
 
+/** A native price claim requires the same confirmed action and exact send intents.
+ * Legacy/manual action keys cannot borrow a coincident native occurrence. */
+function nativeContactOccurrence(opportunityId: string, contact: LearningContact): string | null {
+  const occurrence = contact.requestKey?.split(':').at(-1) ?? '';
+  return occurrence && contact.requestKey === `action:${opportunityId}:CONTACT_BUYER:${occurrence}` &&
+    contact.performedBy === 'BRAIN' && contact.reference?.trim() &&
+    Number.isFinite(Date.parse(contact.createdAt)) ? occurrence : null;
+}
+
+async function nativeOfferMatches(
+  projectId: string, opportunityId: string, contact: LearningContact, digest: string,
+): Promise<boolean> {
+  const occurrence = nativeContactOccurrence(opportunityId, contact);
+  if (!occurrence || !/^offer-[0-9a-f]{16}$/.test(digest)) return false;
+  const sent = await contactOfferVersions(projectId, opportunityId, occurrence, contact.createdAt).catch(() => [null]);
+  return sent.length > 0 && sent.every(one => one === digest);
+}
+
+/** Old rows are immutable. Recheck claims specifically claiming the native
+ * offer-version proof; historical attributed observations with a different
+ * basis are retained as history, not promoted to native send proof. */
+async function offerClaimUsable(row: CashOutcome, contact: LearningContact): Promise<boolean> {
+  if (row.kind !== 'OFFERED_PRICE' || !/^action .*; offer(?: |$)/.test(row.basis ?? '')) return true;
+  const prefix = `action ${contact.id}; offer `;
+  if (!row.basis.startsWith(prefix) ||
+      row.requestKey !== `outcome:${row.opportunityId}:OFFERED_PRICE:${contact.id}`) return false;
+  return nativeOfferMatches(row.projectId, row.opportunityId, contact, row.basis.slice(prefix.length));
+}
+
 /** A historical scope reading is a recorded attribution, not proof of the
  * original send's scope. No historical reading, partial or conflicting
  * readings must not be filled with the mutable current card. */
@@ -329,8 +358,10 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
     const history = contactScopeRows.filter(row => row.projectId === base.projectId &&
       row.opportunityId === base.opportunityId && (row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE') &&
       row.requestKey.split(':').at(-1) === contact.id);
+    const trusted = [];
+    for (const row of history) if (await offerClaimUsable(row, contact)) trusted.push(row);
     scopesByContact.set(contact.id, await resolvedContactScope(base.projectId, base.opportunityId, contact,
-      new Set(history.map(learningScopeKey))));
+      new Set(trusted.map(learningScopeKey))));
   }
   const contactScope = (contact: LearningContact): LearningScope | null => scopesByContact.get(contact.id) ?? null;
   let created = 0;
@@ -376,12 +407,11 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
     // its intent), so the card's price provably is the one sent; a contact
     // sent before intents carried the message, or recorded by hand, or one
     // whose card has changed since, offered a price no row states.
-    if (opportunity.priceCents !== null) {
-      const occurrence = contact.requestKey?.split(':').at(-1) ?? '';
-      const sent = occurrence ? await contactOfferVersions(opportunity.id, occurrence) : [];
+    if (opportunity.priceCents !== null && Number.isSafeInteger(opportunity.priceCents) &&
+        opportunity.priceCents > 0 && opportunity.currency === currency && nativeContactOccurrence(opportunity.id, contact)) {
       const message = composeBuyerMessage(opportunity);
       const now = message.ok ? offerVersion(`${message.to}\n${message.subject}\n${message.text}`) : null;
-      if (now && sent.length > 0 && sent.every((one) => one === now)) {
+      if (now && await nativeOfferMatches(base.projectId, base.opportunityId, contact, now)) {
         await write('OFFERED_PRICE', contact.id, { cents: opportunity.priceCents }, `action ${contact.id}; offer ${now}`, scope);
       }
     }
@@ -603,10 +633,34 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       ? JSON.stringify([row.opportunityId, id]) : null;
   };
   const historicalContactScopes = new Map<string, Set<string>>();
+  const heldOffers = new Set<string>();
+  const unverifiedPrices = new Set<string>();
+  const cardByOpening = new Map<string, CashOpportunity | null>();
   for (const row of rows) {
     if (row.kind !== 'CONTACT_RESULT' && row.kind !== 'OFFERED_PRICE') continue;
     const identity = contactIdentity(row);
     if (!identity) continue;
+    const contact = observedContacts.get(row.opportunityId)?.contacts.find(one => one.id === row.requestKey.split(':').at(-1));
+    if (contact && !await offerClaimUsable(row, contact)) {
+      heldOffers.add(row.id);
+      continue;
+    }
+    // A matching digest proves which words were sent, not the separately
+    // persisted numeric claim. An old writer could stamp another currency.
+    // If the original offer text can still be exactly reproduced, check its
+    // amount/currency. Otherwise keep contact provenance and raw price row,
+    // but withhold the numeric ratio until an original terms seal is known.
+    if (row.kind === 'OFFERED_PRICE' && contact && /^action .*; offer(?: |$)/.test(row.basis)) {
+      if (!cardByOpening.has(row.opportunityId)) {
+        cardByOpening.set(row.opportunityId, await getOpportunity(row.opportunityId).catch(() => null));
+      }
+      const card = cardByOpening.get(row.opportunityId);
+      const message = card && card.projectId === projectId && card.id === row.opportunityId
+        ? composeBuyerMessage(card) : null;
+      const digest = message?.ok ? offerVersion(`${message.to}\n${message.subject}\n${message.text}`) : null;
+      if (!card || !digest || row.basis !== `action ${contact.id}; offer ${digest}` ||
+          card.currency !== row.currency || card.priceCents !== row.valueCents) unverifiedPrices.add(row.id);
+    }
     const scopes = historicalContactScopes.get(identity) ?? new Set<string>();
     scopes.add(learningScopeKey(row));
     historicalContactScopes.set(identity, scopes);
@@ -649,7 +703,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
   for (const [key, items] of groups) {
     const of = (kind: OutcomeKind) => items.filter((one) => one.kind === kind);
     const contactRows = of('CONTACT_RESULT').filter(scopedContactRow);
-    const offerRows = of('OFFERED_PRICE').filter(scopedContactRow);
+    const offerRows = of('OFFERED_PRICE').filter(row => !heldOffers.has(row.id) && scopedContactRow(row));
     const contactScopeHeld = [...of('CONTACT_RESULT'), ...of('OFFERED_PRICE')].some(row => {
       const identity = contactIdentity(row);
       return identity !== null && !scopedContactRow(row);
@@ -672,7 +726,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       const offers = offerRows.filter(offer => contactIdentity(offer) === identity);
       if (offers.length !== 1) continue;
       const offer = offers[0]!;
-      if (row.currency !== offer.currency || !Number.isSafeInteger(offer.valueCents) || offer.valueCents! <= 0) continue;
+      if (unverifiedPrices.has(offer.id) || row.currency !== offer.currency || !Number.isSafeInteger(offer.valueCents) || offer.valueCents! <= 0) continue;
       const amount = BigInt(agreement.amountCents);
       const base = BigInt(offer.valueCents!);
       const ratio = Number((amount * 10_000n + base / 2n) / base);
