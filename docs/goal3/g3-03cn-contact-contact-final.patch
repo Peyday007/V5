@@ -1,0 +1,304 @@
+--- a/server/services/cash/effects.ts
++++ b/server/services/cash/effects.ts
+@@ -519,13 +519,32 @@
+ export async function intentFor(
+   opportunityId: string,
+   correlationId: string,
++  contactProjectId?: string,
++  contactOccurrence?: string,
+ ): Promise<EffectIntent | null> {
++  // The scoped form is used for confirmed native contact attribution. Keep
++  // the original generic reader for noncontact effects and old callers.
++  const expected = contactProjectId === undefined ? null : parseCorrelation(correlationId);
++  if (contactProjectId !== undefined && (!expected || expected.action !== 'CONTACT_BUYER' || expected.opportunityId !== opportunityId || expected.occurrence !== contactOccurrence)) {
++    throw new Error('Unattributable contact intent.');
++  }
++  let found: EffectIntent | null = null;
++  let witness: string | null = null;
+   for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
++    if (contactProjectId !== undefined && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) continue;
++    if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) {
++      if (expected) throw new Error('Unattributable contact intent.');
++      continue;
++    }
+     const detail = event.detail as Record<string, unknown>;
+-    if (detail.correlationId !== correlationId) continue;
++    const fieldsMatch = expected && detail.action === expected.action && detail.occurrence === expected.occurrence && detail.retry === expected.retry;
++    if (detail.correlationId !== correlationId && !fieldsMatch) continue;
+     const action = String(detail.action ?? '');
++    if (expected && (event.actorRef !== 'BRAIN' || !fieldsMatch || detail.correlationId !== correlationId ||
++        typeof detail.authorityId !== 'string' || !detail.authorityId.trim() ||
++        typeof detail.stateAtSend !== 'string' || !detail.stateAtSend)) throw new Error('Unattributable contact intent.');
+     if (!isPerformable(action) || typeof detail.authorityId !== 'string') continue;
+-    return {
++    const next: EffectIntent = {
+       correlationId,
+       action,
+       occurrence: String(detail.occurrence ?? ''),
+@@ -537,8 +556,19 @@
+       terms: termsFrom(detail.terms),
+       at: event.createdAt,
+     };
++    if (!expected) return next;
++    const scope = contactScopeFrom(detail.contactScope);
++    const offer = contactOfferFrom(detail.contactOffer, detail.subjectRef);
++    if ((detail.contactScope != null && scope === null) || (detail.contactOffer != null && offer === null)) {
++      throw new Error('Unattributable contact intent.');
++    }
++    const { at: _receiptClock, ...bound } = next;
++    const key = JSON.stringify([bound, scope, offer]);
++    if (witness !== null && witness !== key) throw new Error('Conflicting contact intent.');
++    witness = key;
++    if (!found) found = next;
+   }
+-  return null;
++  return found;
+ }
+ 
+ /**
+@@ -616,37 +646,69 @@
+     input.occurrence,
+     input.retry ?? 0,
+   );
+-  // Written before the provider is called, once per correlation: the first
+-  // intent is the one the actual send happened under, and a later press that
+-  // only replays the same operation adds nothing to the history.
+-  const recordIntent = async () => {
+-    if (await intentFor(input.opportunityId, correlationId)) return;
++  const detail = {
++    correlationId,
++    action: input.action,
++    occurrence: input.occurrence,
++    retry: input.retry ?? 0,
++    authorityId: input.authorityId,
++    amountCents: input.amountCents,
++    stateAtSend: input.stateAtSend,
++    subjectRef: input.subjectRef ?? null,
++    via: input.via ?? null,
++    terms: input.terms ?? null,
++    ...(input.action === 'CONTACT_BUYER' ? {
++      // A supplied scope is admissible only for the channel actually in
++      // the payload; legacy calls without its checked card stay unknown.
++      contactScope: input.contactScope?.channel === input.payload.channel
++        ? contactScopeFrom(input.contactScope) : null,
++      contactOffer: preparedContactOffer(input),
++    } : {}),
++  };
++  // Match every local witness for THIS attempt. A foreign row cannot be
++  // the original contact intent, and a contradictory local row must not be
++  // hidden by an earlier compatible one. Unknown legacy fields stay unknown.
++  const contactIntentState = async (): Promise<'ABSENT' | 'MATCHED' | 'CONFLICT'> => {
++    let found = false;
++    for (const event of await cashEventsOfKind(input.opportunityId, EFFECT_INTENT_KIND)) {
++      if (event.projectId !== input.projectId || event.opportunityId !== input.opportunityId) continue;
++      if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) return 'CONFLICT';
++      const prior = event.detail as Record<string, unknown>;
++      const fieldsMatch = prior.action === detail.action && prior.occurrence === detail.occurrence && prior.retry === detail.retry;
++      if (prior.correlationId !== correlationId && !fieldsMatch) continue;
++      const scope = contactScopeFrom(prior.contactScope);
++      const offer = contactOfferFrom(prior.contactOffer, prior.subjectRef);
++      if (event.actorRef !== 'BRAIN' || prior.correlationId !== correlationId || !fieldsMatch ||
++          prior.authorityId !== detail.authorityId || prior.stateAtSend !== detail.stateAtSend ||
++          (prior.subjectRef ?? null) !== detail.subjectRef ||
++          (prior.amountCents ?? null) !== detail.amountCents || (prior.via ?? null) !== detail.via ||
++          (prior.contactScope != null && scope === null) || (prior.contactOffer != null && offer === null) ||
++          JSON.stringify(scope) !== JSON.stringify(detail.contactScope ?? null) ||
++          JSON.stringify(offer) !== JSON.stringify(detail.contactOffer ?? null)) return 'CONFLICT';
++      found = true;
++    }
++    return found ? 'MATCHED' : 'ABSENT';
++  };
++  const intentChanged = 'The original contact intent is missing or conflicts with the checked grant, scope or offer; reconcile it before a new send.';
++  let contactIntentRecorded = false;
++  // Written before the provider is called, once per correlation. Replays
++  // retain the original durable evidence and never create a second intent.
++  const recordIntent = async (): Promise<string | null> => {
++    if (input.action === 'CONTACT_BUYER') {
++      const state = await contactIntentState();
++      if (state === 'CONFLICT') return intentChanged;
++      if (state === 'MATCHED') { contactIntentRecorded = true; return null; }
++    } else if (await intentFor(input.opportunityId, correlationId)) return null;
+     await recordCashEvent({
+       projectId: input.projectId,
+       opportunityId: input.opportunityId,
+       kind: EFFECT_INTENT_KIND,
+       actorRef: 'BRAIN',
+       summary: `Brain is about to attempt ${effect.doing}.`,
+-      detail: {
+-        correlationId,
+-        action: input.action,
+-        occurrence: input.occurrence,
+-        retry: input.retry ?? 0,
+-        authorityId: input.authorityId,
+-        amountCents: input.amountCents,
+-        stateAtSend: input.stateAtSend,
+-        subjectRef: input.subjectRef ?? null,
+-        via: input.via ?? null,
+-        terms: input.terms ?? null,
+-        ...(input.action === 'CONTACT_BUYER' ? {
+-          // A supplied scope is admissible only for the channel actually in
+-          // the payload; legacy calls without its checked card stay unknown.
+-          contactScope: input.contactScope?.channel === input.payload.channel
+-            ? contactScopeFrom(input.contactScope) : null,
+-          contactOffer: preparedContactOffer(input),
+-        } : {}),
+-      },
++      detail,
+     });
++    if (input.action === 'CONTACT_BUYER') contactIntentRecorded = true;
++    return null;
+   };
+   // This one contact dependency gate is read both before opening a new
+   // durable attempt and again after attempt bookkeeping, before provider IO.
+@@ -656,8 +718,6 @@
+   // final-gate check. Confirmed replay and reconciliation bypass both gates.
+   let checkedCardDigest = input.contactCardDigest;
+   const currentContactHold = async (): Promise<string | null> => {
+-    const earlier = await intentFor(input.opportunityId, correlationId);
+-    if (earlier && earlier.authorityId !== input.authorityId) return 'The earlier contact intent belongs to a different grant; reconcile it before a new send.';
+     const { getOpportunity } = await import('../../repos/cashPortfolio.ts');
+     const current = await getOpportunity(input.opportunityId);
+     if (!current || current.id !== input.opportunityId || current.projectId !== input.projectId ||
+@@ -690,6 +750,8 @@
+     const live = await liveAuthority(input.projectId);
+     if (!live || live.id !== input.authorityId || !live.allowedActions.includes('CONTACT_BUYER') ||
+         live.prohibitions.includes('CONTACT_BUYER')) return 'The checked commercial grant no longer authorizes this contact.';
++    const intent = await contactIntentState();
++    if (intent === 'CONFLICT' || (contactIntentRecorded && intent !== 'MATCHED')) return intentChanged;
+     // A standing grant can remain live across a newly recorded owner stop.
+     // Use the existing stop reader at both new-send gates, including the
+     // last check before provider IO; a replay/reconciliation never sends.
+@@ -726,8 +788,7 @@
+       beforeNewSend: async () => {
+         const hold = await currentContactHold();
+         if (hold) return hold;
+-        await recordIntent();
+-        return null;
++        return await recordIntent();
+       },
+       recheckBeforeSend: currentContactHold,
+     } : {}),
+--- a/server/services/cash/perform.ts
++++ b/server/services/cash/perform.ts
+@@ -336,9 +336,20 @@
+       created: false,
+     };
+   }
+-  const intent = operation.correlationId
+-    ? await intentFor(opportunity.id, operation.correlationId)
+-    : null;
++  let intent: Awaited<ReturnType<typeof intentFor>> = null;
++  let conflictingIntent = false;
++  if (operation.correlationId) {
++    if (action === 'CONTACT_BUYER') {
++      // A confirmed provider fact is not authority to assign an ambiguous
++      // historical send to today's grant. Preserve its reference on a need.
++      try {
++        if (operation.projectId !== opportunity.projectId) throw new Error('Unattributable contact operation.');
++        intent = await intentFor(opportunity.id, operation.correlationId, opportunity.projectId, occurrence);
++      } catch {
++        conflictingIntent = true;
++      }
++    } else intent = await intentFor(opportunity.id, operation.correlationId);
++  }
+ 
+   /*
+    * The grant this was sent under. An operation from before intents were
+@@ -347,7 +358,7 @@
+    * rather than being written against an authority nobody can name.
+    */
+   let authorityId = intent?.authorityId ?? null;
+-  if (!authorityId) {
++  if (!authorityId && !conflictingIntent) {
+     const decision = await checkCommercialAuthority({ projectId: opportunity.projectId, action, ...actionContext({ principal: BRAIN }) });
+     authorityId = decision.ok && decision.authority ? decision.authority.id : null;
+   }
+@@ -452,20 +463,10 @@
+ 
+   const already = (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
+   if (!already) {
+-    let began: Outcome<CashOpportunity> | null = null;
+-    if (action === 'CONTACT_BUYER' && opportunity.state === 'READY') {
+-      began = await beginExecution({
+-        opportunityId: opportunity.id,
+-        actorRef: input.actorRef,
+-        firstAction: { action, performedBy: 'BRAIN', detail, reference: receiptRef, requestKey },
+-      });
+-      if (began.ok) created = true;
+-      else {
+-        unapplied =
+-          `It was ready when Brain reached the buyer, and beginning execution is refused now: ` +
+-          `${began.reason} The contact is recorded; the piece stays ready until that changes.`;
+-      }
+-    } else if (!IN_FLIGHT.has(opportunity.state)) {
++    // A confirmed external contact already happened. Persist that fact with
++    // the original grant first; beginning execution is a separate current
++    // authority/capacity decision and must not rewrite historical authority.
++    if (!(action === 'CONTACT_BUYER' && opportunity.state === 'READY') && !IN_FLIGHT.has(opportunity.state)) {
+       unapplied =
+         `It is ${opportunity.state.toLowerCase()} now${
+           intent && intent.stateAtSend !== opportunity.state
+@@ -473,7 +474,7 @@
+             : ''
+         }, so nothing about its state follows from this.`;
+     }
+-    if (!began?.ok) {
++    {
+       const written = await recordAction({
+         projectId: opportunity.projectId,
+         opportunityId: opportunity.id,
+@@ -505,6 +506,12 @@
+     }
+   }
+ 
++  if (action === 'CONTACT_BUYER' && opportunity.state === 'READY') {
++    const began = await beginExecution({ opportunityId: opportunity.id, actorRef: input.actorRef }, { requestKey, authorityId, receiptRef });
++    if (!began.ok) {
++      unapplied = `Brain reached the buyer, and beginning execution is refused now: ${began.reason} The contact is recorded; the piece stays ready until that changes.`;
++    }
++  }
+   if (unapplied) {
+     await raiseNeed({
+       projectId: opportunity.projectId,
+--- a/server/services/cash/opportunities.ts
++++ b/server/services/cash/opportunities.ts
+@@ -50,7 +50,7 @@
+   liveAuthority,
+   settleCommitment,
+ } from '../../repos/cashAuthority.ts';
+-import { countActions, recordAction } from '../../repos/cashActions.ts';
++import { actionsFor, countActions, recordAction } from '../../repos/cashActions.ts';
+ import { cardFact, cardFactsFor, mayReplace, recordCardFact } from '../../repos/cashCardFacts.ts';
+ import { getDb } from '../../db/database.ts';
+ import { serializeCash } from '../../repos/cashLock.ts';
+@@ -557,7 +557,7 @@
+     /** Server-built. See `actionKey` below: nothing the caller sent contributes. */
+     requestKey: string;
+   };
+-}): Promise<Outcome<CashOpportunity>> {
++}, continuation?: { requestKey: string; authorityId: string; receiptRef: string }): Promise<Outcome<CashOpportunity>> {
+   const opportunity = await getOpportunity(input.opportunityId);
+   if (!opportunity) return refuse('No opportunity with that id.');
+ 
+@@ -585,7 +585,7 @@
+   const decision = await checkCommercialAuthority({
+     projectId: opportunity.projectId,
+     action: performed,
+-    ...actionContext({ principal: input.actorRef, performedBy: input.firstAction?.performedBy ?? 'PERSON' }),
++    ...actionContext({ principal: input.actorRef, performedBy: input.firstAction?.performedBy ?? (continuation ? 'BRAIN' : 'PERSON') }),
+   });
+   if (!decision.ok || !decision.authority) {
+     return refuse(
+@@ -676,6 +676,12 @@
+             },
+           });
+         }
++      } else if (continuation) {
++        const witnessed = (await actionsFor(opportunity.id)).some((one) =>
++          one.projectId === opportunity.projectId && one.opportunityId === opportunity.id &&
++          one.requestKey === continuation.requestKey && one.authorityId === continuation.authorityId &&
++          one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' && one.reference === continuation.receiptRef);
++        if (!witnessed) throw new Refused('The confirmed contact action is not on the record for this continuation.');
+       } else if ((await countActions(opportunity.id)) === 0) {
+         throw new Refused(
+           'Nothing has happened on this yet, so it is not executing. Record the first action — ' +

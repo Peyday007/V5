@@ -1,0 +1,125 @@
+{
+  "classification": "CONTROLLED exact native recordConfirmedEffect and intent SQL, state transition and action write doubles, no actual receipt or provider",
+  "passed": 6,
+  "total": 6,
+  "checks": [
+    {
+      "name": "confirmed receipt uses local original grant, not foreign first",
+      "actual": [
+        "RECORDED",
+        [
+          "original"
+        ],
+        [
+          "SEND"
+        ]
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          "original"
+        ],
+        [
+          "SEND"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "conflicting native receipt authority remains visible on a need",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        1,
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        1,
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "non-native intent cannot establish original grant",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        1,
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        1,
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "confirmed action persisted under original grant before present execution transition",
+      "actual": [
+        "RECORDED",
+        [
+          "original"
+        ],
+        1,
+        [
+          "SEND"
+        ]
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          "original"
+        ],
+        1,
+        [
+          "SEND"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "prior actual action resumes transition without a duplicate",
+      "actual": [
+        "RECORDED",
+        [
+          "original"
+        ],
+        1
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          "original"
+        ],
+        1
+      ],
+      "pass": true
+    },
+    {
+      "name": "legacy absent intent stays explicit record-time attribution",
+      "actual": [
+        "RECORDED",
+        [
+          "current"
+        ],
+        [
+          "RECORD"
+        ]
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          "current"
+        ],
+        [
+          "RECORD"
+        ]
+      ],
+      "pass": true
+    }
+  ]
+}

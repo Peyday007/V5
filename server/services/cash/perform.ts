@@ -336,9 +336,20 @@ export async function recordConfirmedEffect(input: {
       created: false,
     };
   }
-  const intent = operation.correlationId
-    ? await intentFor(opportunity.id, operation.correlationId)
-    : null;
+  let intent: Awaited<ReturnType<typeof intentFor>> = null;
+  let conflictingIntent = false;
+  if (operation.correlationId) {
+    if (action === 'CONTACT_BUYER') {
+      // A confirmed provider fact is not authority to assign an ambiguous
+      // historical send to today's grant. Preserve its reference on a need.
+      try {
+        if (operation.projectId !== opportunity.projectId) throw new Error('Unattributable contact operation.');
+        intent = await intentFor(opportunity.id, operation.correlationId, opportunity.projectId, occurrence);
+      } catch {
+        conflictingIntent = true;
+      }
+    } else intent = await intentFor(opportunity.id, operation.correlationId);
+  }
 
   /*
    * The grant this was sent under. An operation from before intents were
@@ -347,7 +358,7 @@ export async function recordConfirmedEffect(input: {
    * rather than being written against an authority nobody can name.
    */
   let authorityId = intent?.authorityId ?? null;
-  if (!authorityId) {
+  if (!authorityId && !conflictingIntent) {
     const decision = await checkCommercialAuthority({ projectId: opportunity.projectId, action, ...actionContext({ principal: BRAIN }) });
     authorityId = decision.ok && decision.authority ? decision.authority.id : null;
   }
@@ -452,20 +463,10 @@ export async function recordConfirmedEffect(input: {
 
   const already = (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
   if (!already) {
-    let began: Outcome<CashOpportunity> | null = null;
-    if (action === 'CONTACT_BUYER' && opportunity.state === 'READY') {
-      began = await beginExecution({
-        opportunityId: opportunity.id,
-        actorRef: input.actorRef,
-        firstAction: { action, performedBy: 'BRAIN', detail, reference: receiptRef, requestKey },
-      });
-      if (began.ok) created = true;
-      else {
-        unapplied =
-          `It was ready when Brain reached the buyer, and beginning execution is refused now: ` +
-          `${began.reason} The contact is recorded; the piece stays ready until that changes.`;
-      }
-    } else if (!IN_FLIGHT.has(opportunity.state)) {
+    // A confirmed external contact already happened. Persist that fact with
+    // the original grant first; beginning execution is a separate current
+    // authority/capacity decision and must not rewrite historical authority.
+    if (!(action === 'CONTACT_BUYER' && opportunity.state === 'READY') && !IN_FLIGHT.has(opportunity.state)) {
       unapplied =
         `It is ${opportunity.state.toLowerCase()} now${
           intent && intent.stateAtSend !== opportunity.state
@@ -473,7 +474,7 @@ export async function recordConfirmedEffect(input: {
             : ''
         }, so nothing about its state follows from this.`;
     }
-    if (!began?.ok) {
+    {
       const written = await recordAction({
         projectId: opportunity.projectId,
         opportunityId: opportunity.id,
@@ -505,6 +506,12 @@ export async function recordConfirmedEffect(input: {
     }
   }
 
+  if (action === 'CONTACT_BUYER' && opportunity.state === 'READY') {
+    const began = await beginExecution({ opportunityId: opportunity.id, actorRef: input.actorRef }, { requestKey, authorityId, receiptRef });
+    if (!began.ok) {
+      unapplied = `Brain reached the buyer, and beginning execution is refused now: ${began.reason} The contact is recorded; the piece stays ready until that changes.`;
+    }
+  }
   if (unapplied) {
     await raiseNeed({
       projectId: opportunity.projectId,

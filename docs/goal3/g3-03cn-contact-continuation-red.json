@@ -1,0 +1,199 @@
+{
+  "classification": "Controlled actual beginExecution/actionContext extracted functions, state and repo doubles, no effect",
+  "passed": 2,
+  "total": 12,
+  "checks": [
+    {
+      "name": "bound original contact",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        true,
+        "API",
+        1,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "wrong authority",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "wrong receipt",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "wrong key",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "wrong project",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "wrong opening",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "wrong action",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "person not provider",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "missing original action",
+      "actual": [
+        false,
+        "INTERNAL",
+        0,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "current grant refuses",
+      "actual": [
+        false,
+        "INTERNAL",
+        0,
+        0
+      ],
+      "expected": [
+        false,
+        "API",
+        0,
+        0
+      ],
+      "pass": false
+    },
+    {
+      "name": "old person continuation",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "expected": [
+        true,
+        "INTERNAL",
+        1,
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "old person first action",
+      "actual": [
+        true,
+        "INTERNAL",
+        1,
+        1
+      ],
+      "expected": [
+        true,
+        "INTERNAL",
+        1,
+        1
+      ],
+      "pass": true
+    }
+  ]
+}

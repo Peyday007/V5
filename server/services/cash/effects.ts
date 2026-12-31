@@ -519,13 +519,32 @@ export async function contactLearningScopes(
 export async function intentFor(
   opportunityId: string,
   correlationId: string,
+  contactProjectId?: string,
+  contactOccurrence?: string,
 ): Promise<EffectIntent | null> {
+  // The scoped form is used for confirmed native contact attribution. Keep
+  // the original generic reader for noncontact effects and old callers.
+  const expected = contactProjectId === undefined ? null : parseCorrelation(correlationId);
+  if (contactProjectId !== undefined && (!expected || expected.action !== 'CONTACT_BUYER' || expected.opportunityId !== opportunityId || expected.occurrence !== contactOccurrence)) {
+    throw new Error('Unattributable contact intent.');
+  }
+  let found: EffectIntent | null = null;
+  let witness: string | null = null;
   for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
+    if (contactProjectId !== undefined && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) continue;
+    if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) {
+      if (expected) throw new Error('Unattributable contact intent.');
+      continue;
+    }
     const detail = event.detail as Record<string, unknown>;
-    if (detail.correlationId !== correlationId) continue;
+    const fieldsMatch = expected && detail.action === expected.action && detail.occurrence === expected.occurrence && detail.retry === expected.retry;
+    if (detail.correlationId !== correlationId && !fieldsMatch) continue;
     const action = String(detail.action ?? '');
+    if (expected && (event.actorRef !== 'BRAIN' || !fieldsMatch || detail.correlationId !== correlationId ||
+        typeof detail.authorityId !== 'string' || !detail.authorityId.trim() ||
+        typeof detail.stateAtSend !== 'string' || !detail.stateAtSend)) throw new Error('Unattributable contact intent.');
     if (!isPerformable(action) || typeof detail.authorityId !== 'string') continue;
-    return {
+    const next: EffectIntent = {
       correlationId,
       action,
       occurrence: String(detail.occurrence ?? ''),
@@ -537,8 +556,19 @@ export async function intentFor(
       terms: termsFrom(detail.terms),
       at: event.createdAt,
     };
+    if (!expected) return next;
+    const scope = contactScopeFrom(detail.contactScope);
+    const offer = contactOfferFrom(detail.contactOffer, detail.subjectRef);
+    if ((detail.contactScope != null && scope === null) || (detail.contactOffer != null && offer === null)) {
+      throw new Error('Unattributable contact intent.');
+    }
+    const { at: _receiptClock, ...bound } = next;
+    const key = JSON.stringify([bound, scope, offer]);
+    if (witness !== null && witness !== key) throw new Error('Conflicting contact intent.');
+    witness = key;
+    if (!found) found = next;
   }
-  return null;
+  return found;
 }
 
 /**
@@ -616,37 +646,69 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
     input.occurrence,
     input.retry ?? 0,
   );
-  // Written before the provider is called, once per correlation: the first
-  // intent is the one the actual send happened under, and a later press that
-  // only replays the same operation adds nothing to the history.
-  const recordIntent = async () => {
-    if (await intentFor(input.opportunityId, correlationId)) return;
+  const detail = {
+    correlationId,
+    action: input.action,
+    occurrence: input.occurrence,
+    retry: input.retry ?? 0,
+    authorityId: input.authorityId,
+    amountCents: input.amountCents,
+    stateAtSend: input.stateAtSend,
+    subjectRef: input.subjectRef ?? null,
+    via: input.via ?? null,
+    terms: input.terms ?? null,
+    ...(input.action === 'CONTACT_BUYER' ? {
+      // A supplied scope is admissible only for the channel actually in
+      // the payload; legacy calls without its checked card stay unknown.
+      contactScope: input.contactScope?.channel === input.payload.channel
+        ? contactScopeFrom(input.contactScope) : null,
+      contactOffer: preparedContactOffer(input),
+    } : {}),
+  };
+  // Match every local witness for THIS attempt. A foreign row cannot be
+  // the original contact intent, and a contradictory local row must not be
+  // hidden by an earlier compatible one. Unknown legacy fields stay unknown.
+  const contactIntentState = async (): Promise<'ABSENT' | 'MATCHED' | 'CONFLICT'> => {
+    let found = false;
+    for (const event of await cashEventsOfKind(input.opportunityId, EFFECT_INTENT_KIND)) {
+      if (event.projectId !== input.projectId || event.opportunityId !== input.opportunityId) continue;
+      if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) return 'CONFLICT';
+      const prior = event.detail as Record<string, unknown>;
+      const fieldsMatch = prior.action === detail.action && prior.occurrence === detail.occurrence && prior.retry === detail.retry;
+      if (prior.correlationId !== correlationId && !fieldsMatch) continue;
+      const scope = contactScopeFrom(prior.contactScope);
+      const offer = contactOfferFrom(prior.contactOffer, prior.subjectRef);
+      if (event.actorRef !== 'BRAIN' || prior.correlationId !== correlationId || !fieldsMatch ||
+          prior.authorityId !== detail.authorityId || prior.stateAtSend !== detail.stateAtSend ||
+          (prior.subjectRef ?? null) !== detail.subjectRef ||
+          (prior.amountCents ?? null) !== detail.amountCents || (prior.via ?? null) !== detail.via ||
+          (prior.contactScope != null && scope === null) || (prior.contactOffer != null && offer === null) ||
+          JSON.stringify(scope) !== JSON.stringify(detail.contactScope ?? null) ||
+          JSON.stringify(offer) !== JSON.stringify(detail.contactOffer ?? null)) return 'CONFLICT';
+      found = true;
+    }
+    return found ? 'MATCHED' : 'ABSENT';
+  };
+  const intentChanged = 'The original contact intent is missing or conflicts with the checked grant, scope or offer; reconcile it before a new send.';
+  let contactIntentRecorded = false;
+  // Written before the provider is called, once per correlation. Replays
+  // retain the original durable evidence and never create a second intent.
+  const recordIntent = async (): Promise<string | null> => {
+    if (input.action === 'CONTACT_BUYER') {
+      const state = await contactIntentState();
+      if (state === 'CONFLICT') return intentChanged;
+      if (state === 'MATCHED') { contactIntentRecorded = true; return null; }
+    } else if (await intentFor(input.opportunityId, correlationId)) return null;
     await recordCashEvent({
       projectId: input.projectId,
       opportunityId: input.opportunityId,
       kind: EFFECT_INTENT_KIND,
       actorRef: 'BRAIN',
       summary: `Brain is about to attempt ${effect.doing}.`,
-      detail: {
-        correlationId,
-        action: input.action,
-        occurrence: input.occurrence,
-        retry: input.retry ?? 0,
-        authorityId: input.authorityId,
-        amountCents: input.amountCents,
-        stateAtSend: input.stateAtSend,
-        subjectRef: input.subjectRef ?? null,
-        via: input.via ?? null,
-        terms: input.terms ?? null,
-        ...(input.action === 'CONTACT_BUYER' ? {
-          // A supplied scope is admissible only for the channel actually in
-          // the payload; legacy calls without its checked card stay unknown.
-          contactScope: input.contactScope?.channel === input.payload.channel
-            ? contactScopeFrom(input.contactScope) : null,
-          contactOffer: preparedContactOffer(input),
-        } : {}),
-      },
+      detail,
     });
+    if (input.action === 'CONTACT_BUYER') contactIntentRecorded = true;
+    return null;
   };
   // This one contact dependency gate is read both before opening a new
   // durable attempt and again after attempt bookkeeping, before provider IO.
@@ -656,8 +718,6 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
   // final-gate check. Confirmed replay and reconciliation bypass both gates.
   let checkedCardDigest = input.contactCardDigest;
   const currentContactHold = async (): Promise<string | null> => {
-    const earlier = await intentFor(input.opportunityId, correlationId);
-    if (earlier && earlier.authorityId !== input.authorityId) return 'The earlier contact intent belongs to a different grant; reconcile it before a new send.';
     const { getOpportunity } = await import('../../repos/cashPortfolio.ts');
     const current = await getOpportunity(input.opportunityId);
     if (!current || current.id !== input.opportunityId || current.projectId !== input.projectId ||
@@ -690,6 +750,8 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
     const live = await liveAuthority(input.projectId);
     if (!live || live.id !== input.authorityId || !live.allowedActions.includes('CONTACT_BUYER') ||
         live.prohibitions.includes('CONTACT_BUYER')) return 'The checked commercial grant no longer authorizes this contact.';
+    const intent = await contactIntentState();
+    if (intent === 'CONFLICT' || (contactIntentRecorded && intent !== 'MATCHED')) return intentChanged;
     // A standing grant can remain live across a newly recorded owner stop.
     // Use the existing stop reader at both new-send gates, including the
     // last check before provider IO; a replay/reconciliation never sends.
@@ -726,8 +788,7 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
       beforeNewSend: async () => {
         const hold = await currentContactHold();
         if (hold) return hold;
-        await recordIntent();
-        return null;
+        return await recordIntent();
       },
       recheckBeforeSend: currentContactHold,
     } : {}),

@@ -50,7 +50,7 @@ import {
   liveAuthority,
   settleCommitment,
 } from '../../repos/cashAuthority.ts';
-import { countActions, recordAction } from '../../repos/cashActions.ts';
+import { actionsFor, countActions, recordAction } from '../../repos/cashActions.ts';
 import { cardFact, cardFactsFor, mayReplace, recordCardFact } from '../../repos/cashCardFacts.ts';
 import { getDb } from '../../db/database.ts';
 import { serializeCash } from '../../repos/cashLock.ts';
@@ -557,7 +557,7 @@ export async function beginExecution(input: {
     /** Server-built. See `actionKey` below: nothing the caller sent contributes. */
     requestKey: string;
   };
-}): Promise<Outcome<CashOpportunity>> {
+}, continuation?: { requestKey: string; authorityId: string; receiptRef: string }): Promise<Outcome<CashOpportunity>> {
   const opportunity = await getOpportunity(input.opportunityId);
   if (!opportunity) return refuse('No opportunity with that id.');
 
@@ -585,7 +585,7 @@ export async function beginExecution(input: {
   const decision = await checkCommercialAuthority({
     projectId: opportunity.projectId,
     action: performed,
-    ...actionContext({ principal: input.actorRef, performedBy: input.firstAction?.performedBy ?? 'PERSON' }),
+    ...actionContext({ principal: input.actorRef, performedBy: input.firstAction?.performedBy ?? (continuation ? 'BRAIN' : 'PERSON') }),
   });
   if (!decision.ok || !decision.authority) {
     return refuse(
@@ -676,6 +676,12 @@ export async function beginExecution(input: {
             },
           });
         }
+      } else if (continuation) {
+        const witnessed = (await actionsFor(opportunity.id)).some((one) =>
+          one.projectId === opportunity.projectId && one.opportunityId === opportunity.id &&
+          one.requestKey === continuation.requestKey && one.authorityId === continuation.authorityId &&
+          one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' && one.reference === continuation.receiptRef);
+        if (!witnessed) throw new Refused('The confirmed contact action is not on the record for this continuation.');
       } else if ((await countActions(opportunity.id)) === 0) {
         throw new Refused(
           'Nothing has happened on this yet, so it is not executing. Record the first action — ' +
