@@ -350,10 +350,10 @@ export async function recordWorkstreamEvent(input: {
     if (!row) throw new Error('The event was written and could not be read back.');
     return mapEvent(row);
   };
-  // Every native contract/withdrawal append uses the same short lock as
+  // Every native planning authority append uses the same short lock as
   // finalization. Keep the existing separate-write invalidation-first crash
   // behavior (do not put establishContract's two writes in one transaction).
-  return input.kind === 'PLANNING_CONTRACT' || input.kind === 'PLANNING_INVALIDATED'
+  return ['PLANNING_CONTRACT', 'PLANNING_INVALIDATED', 'PLANNING_REVISION', 'PLANNING_CHECK', 'PLANNING_REVIEW'].includes(input.kind)
     ? serializePlanningAuthority(input.workstreamId, append)
     : append();
 }
