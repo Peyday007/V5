@@ -479,6 +479,8 @@ export async function totalsByKind(input: {
    * Count all visited append-only rows; a future-known row makes it unsafe
    * to reuse this result at a later clock even if that count stays unchanged. */
   onAsOfScope?: (scope: { rowCount: number; allKnown: boolean }) => void;
+  /** Reuse the exact admitted decision snapshot for per-opening projections. */
+  onAdmittedMoney?: (entry: { opportunityId: string | null; kind: CashMoneyKind; amountCents: number }) => void;
 }): Promise<Record<CashMoneyKind, number>> {
   const where = ['project_id = ?'];
   const params: SqlParam[] = [input.projectId];
@@ -513,9 +515,9 @@ export async function totalsByKind(input: {
     let rowCount = 0;
     let allKnown = true;
     for (;;) {
-      const page: { id: string; kind: string; amount_cents: number; occurred_at: string; created_at: string }[] =
-        await getDb().all<{ id: string; kind: string; amount_cents: number; occurred_at: string; created_at: string }>(
-          `SELECT id, kind, amount_cents, occurred_at, created_at
+      const page: { id: string; opportunity_id: string | null; kind: string; amount_cents: number; occurred_at: string; created_at: string }[] =
+        await getDb().all<{ id: string; opportunity_id: string | null; kind: string; amount_cents: number; occurred_at: string; created_at: string }>(
+          `SELECT id, opportunity_id, kind, amount_cents, occurred_at, created_at
              FROM cash_money_entries
             WHERE ${where.join(' AND ')}${after === null ? '' : ' AND id > ?'}
             ORDER BY id ASC LIMIT ${pageSize}`,
@@ -528,6 +530,7 @@ export async function totalsByKind(input: {
         if (occurred > through || since !== null && occurred < since) continue;
         const kind = row.kind as CashMoneyKind;
         out[kind] = addKnownMoneyCents(out[kind] ?? 0, row.amount_cents);
+        input.onAdmittedMoney?.({ opportunityId: row.opportunity_id, kind, amountCents: Number(row.amount_cents) });
       }
       if (page.length < pageSize) { input.onAsOfScope?.({ rowCount, allKnown }); return out; }
       const next = page[page.length - 1].id;
@@ -550,6 +553,25 @@ export async function totalsByKind(input: {
   const out = {} as Record<CashMoneyKind, number>;
   for (const row of rows) out[row.kind as CashMoneyKind] = Number(row.total ?? 0);
   return out;
+}
+
+/** Per-opening totals over the same admitted scope and knowledge instant as the goal.
+ * One paged project/currency scan, never a query per opening. */
+export async function openingTotalsByKind(input: {
+  projectId: string; currency: string; since: string; asOf: string;
+}): Promise<{ opportunityId: string; kind: string; cents: number }[]> {
+  const openings = new Map<string, Map<string, number>>();
+  await totalsByKind({
+    ...input,
+    onAdmittedMoney: ({ opportunityId, kind, amountCents }) => {
+      if (opportunityId === null) return;
+      const totals = openings.get(opportunityId) ?? new Map<string, number>();
+      totals.set(kind, addKnownMoneyCents(totals.get(kind) ?? 0, amountCents));
+      openings.set(opportunityId, totals);
+    },
+  });
+  return [...openings].sort(([a], [b]) => a.localeCompare(b)).flatMap(([opportunityId, totals]) =>
+    [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([kind, cents]) => ({ opportunityId, kind, cents })));
 }
 
 /** Material goal money by exact opening, project and currency, with separate

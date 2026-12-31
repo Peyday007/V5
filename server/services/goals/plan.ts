@@ -97,7 +97,7 @@ import { arrangementVerdicts } from '../../repos/monetization.ts';
 import { exclusionSentence, goalExclusions } from '../cash/exclusions.ts';
 import { OPENING_SENTENCE } from '../cash/construct.ts';
 import { listRounds } from '../../repos/cashDiscovery.ts';
-import { listMoneyEntries } from '../../repos/cashLedger.ts';
+import { listMoneyEntries, openingTotalsByKind } from '../../repos/cashLedger.ts';
 import { exemptSales, recordMateriality } from './materiality.ts';
 import { inReadScope, scopedRead, withReadScope } from '../../repos/readScope.ts';
 import { cashSpareSurfaces } from '../cash/researchRoom.ts';
@@ -648,21 +648,25 @@ export function openingLedgerFrom(metric: TargetReading['metric'], rows: readonl
 }
 
 /**
- * Each opening's own ledger since the target was set, in one grouped
- * statement (the goal plan has a statement budget: one per opening is what
- * got #758 reverted). Counted exactly as the target counts its figure, so a
- * plan's observed collections are the same money the target reads as held.
+ * Each opening's own ledger since the target was set, using the target's
+ * canonical admitted decision boundary and one paged scope scan (one query
+ * per opening is what got #758 reverted). Share admission rules, but retain
+ * the existing nonnegative per-opening view; project net exposure is separate.
  */
-export async function readOpeningLedger(target: Pick<TargetReading, 'projectId' | 'currency' | 'since' | 'metric'>): Promise<Map<string, OpeningLedger>> {
-  const rows = await getDb().all<{ opportunity_id: string; kind: string; total: number | string }>(
-    `SELECT opportunity_id, kind, COALESCE(SUM(amount_cents), 0) AS total
-       FROM cash_money_entries
-      WHERE project_id = ? AND currency = ? AND occurred_at >= ? AND opportunity_id IS NOT NULL
-      GROUP BY opportunity_id, kind
-      ORDER BY opportunity_id ASC, kind ASC`,
-    [target.projectId, target.currency, target.since],
-  );
-  return openingLedgerFrom(target.metric, rows.map((r) => ({ opportunityId: r.opportunity_id, kind: r.kind, cents: Number(r.total ?? 0) })));
+export async function readOpeningLedger(target: Pick<TargetReading, 'projectId' | 'currency' | 'since' | 'metric' | 'recurringAttribution'>, now: Date = new Date()): Promise<Map<string, OpeningLedger>> {
+  const rows = await openingTotalsByKind({
+    projectId: target.projectId, currency: target.currency, since: target.since, asOf: now.toISOString(),
+  });
+  // The target explicitly holds unclassified positive inflow for a monthly
+  // objective. Keep facts of executed sales distinct from counted collections.
+  if (target.recurringAttribution?.status === 'UNRESOLVED') {
+    const executions = openingLedgerFrom(target.metric, rows);
+    const attributed = openingLedgerFrom(target.metric, rows.map(row =>
+      row.kind === 'CUSTOMER_PAYMENT' || row.kind === 'SETTLEMENT' ? { ...row, cents: 0 } : row));
+    for (const [id, reading] of attributed) reading.executed = executions.get(id)?.executed ?? false;
+    return attributed;
+  }
+  return openingLedgerFrom(target.metric, rows);
 }
 
 export interface Continuation {
@@ -3870,7 +3874,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   supportedRead.catch(() => undefined);
   let ledger: Map<string, OpeningLedger> | null = null;
   try {
-    ledger = await readOpeningLedger(target);
+    ledger = await readOpeningLedger(target, now);
   } catch (error) {
     degraded.push(`opening ledger: ${errorText(error)} (the plan set reads no observed collections or executed sales)`);
   }
