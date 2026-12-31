@@ -1,0 +1,102 @@
+--- a/server/repos/register.ts
++++ b/server/repos/register.ts
+@@ -309,6 +309,19 @@
+   return rows.map((row) => row.workstream_id);
+ }
+ 
++/** Serialize the last authority read and FINAL append with the same goal's
++ * contract/invalidation appends. The no-op row UPDATE holds the existing
++ * workstream row until this native transaction commits on both adapters.
++ * Never put model, provider, continuation or other external work in fn. */
++export async function serializePlanningAuthority<T>(workstreamId: string, fn: () => Promise<T>): Promise<T> {
++  const db = getDb();
++  return db.transaction(async () => {
++    const locked = await db.run('UPDATE workstreams SET updated_at = updated_at WHERE id = ?', [workstreamId]);
++    if (locked.changes !== 1) throw new Error('The planning workstream lock could not be acquired.');
++    return fn();
++  });
++}
++
+ export async function recordWorkstreamEvent(input: {
+   workstreamId: string;
+   kind: string;
+@@ -318,23 +331,31 @@
+   /** When the event happened, if the caller judged it at a moment of its own; defaults to now. */
+   at?: string;
+ }): Promise<WorkstreamEvent> {
+-  const id = newId('wse');
+-  await getDb().run(
+-    `INSERT INTO workstream_events (id, workstream_id, kind, summary, detail, actor_ref, created_at)
+-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+-    [
+-      id,
+-      input.workstreamId,
+-      input.kind,
+-      input.summary,
+-      toJson(input.detail ?? {}),
+-      input.actorRef,
+-      input.at ?? nowIso(),
+-    ],
+-  );
+-  const row = await getDb().get<WorkstreamEventRow>(`SELECT * FROM workstream_events WHERE id = ?`, [id]);
+-  if (!row) throw new Error('The event was written and could not be read back.');
+-  return mapEvent(row);
++  const append = async (): Promise<WorkstreamEvent> => {
++    const id = newId('wse');
++    await getDb().run(
++      `INSERT INTO workstream_events (id, workstream_id, kind, summary, detail, actor_ref, created_at)
++       VALUES (?, ?, ?, ?, ?, ?, ?)`,
++      [
++        id,
++        input.workstreamId,
++        input.kind,
++        input.summary,
++        toJson(input.detail ?? {}),
++        input.actorRef,
++        input.at ?? nowIso(),
++      ],
++    );
++    const row = await getDb().get<WorkstreamEventRow>(`SELECT * FROM workstream_events WHERE id = ?`, [id]);
++    if (!row) throw new Error('The event was written and could not be read back.');
++    return mapEvent(row);
++  };
++  // Every native contract/withdrawal append uses the same short lock as
++  // finalization. Keep the existing separate-write invalidation-first crash
++  // behavior (do not put establishContract's two writes in one transaction).
++  return input.kind === 'PLANNING_CONTRACT' || input.kind === 'PLANNING_INVALIDATED'
++    ? serializePlanningAuthority(input.workstreamId, append)
++    : append();
+ }
+ 
+ /** A workstream's events of one kind recorded at or after `since`, newest first. */
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -21,7 +21,7 @@
+  * contacts a buyer, resumes a goal or writes a verified fact.
+  */
+ import { createHash, randomBytes } from 'node:crypto';
+-import { allWorkstreamEventsOfKind, getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
++import { allWorkstreamEventsOfKind, getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, serializePlanningAuthority, workstreamEventsOfKind } from '../../repos/register.ts';
+ import { readTarget } from '../goals/target.ts';
+ import { PUBLISHED_PLAN_EVENT, weighedBy } from './contactAdmission.ts';
+ import { goalFundingBasis } from '../goals/spending.ts';
+@@ -2623,10 +2623,16 @@
+   }
+   // Completion/referee/qualification reads can outlive the generation they evaluated. Recheck the captured
+   // generation against the complete scoped contract chain after those awaits, for experiments and qualifying plans.
+-  // This is a last pre-append read, not transactional serialization with a concurrent contract writer.
+-  const lateEpochProblem = await revisionContractEpochProblem(input.goalId, rev, state.contract);
++  // The authority read and append share the existing workstream's row lock
++  // with native contract and withdrawal appends. Do not hold it through
++  // referee/model calls, continuation or artifact binding.
++  const lateEpochProblem = await serializePlanningAuthority(input.goalId, async () => {
++    const problem = await revisionContractEpochProblem(input.goalId, rev, state.contract);
++    if (problem) return problem;
++    await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
++    return null;
++  }).catch(() => 'the planning authority lock or durable publication could not be verified');
+   if (lateEpochProblem) return { published: false as const, blockers: [`contract authority changed or could not be verified before publication: ${lateEpochProblem}`], intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };
+-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
+   // Completion is announced only from the exact persisted qualifying revision, not a generic goal reading.
+   if (qualification.qualifies) await import('../goals/planReady.ts').then((m) => m.notifyPublishedPlanReady(input.goalId)).catch((error: unknown) => console.warn(`plan-ready notice: ${String((error as Error)?.message ?? error)}`));
+ 
