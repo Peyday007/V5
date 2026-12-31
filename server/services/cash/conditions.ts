@@ -216,8 +216,18 @@ export async function readNeedCondition(need: CashNeed): Promise<NeedVerificatio
     const operationId = need.requestKey.slice(need.requestKey.lastIndexOf(':') + 1);
     const operation = await getOperation(operationId);
     if (!operation?.resultRef) return null;
+    if (operation.projectId !== need.projectId || operation.state !== 'SUCCEEDED') {
+      return { holds: false, reading: 'The confirmed operation is not established for this project.' };
+    }
+    const correlation = operation.correlationId?.split(':');
+    const commercial = correlation?.[0] === 'cash' ? correlation : null;
+    if (commercial && commercial[1] !== need.opportunityId) {
+      return { holds: false, reading: 'The confirmed operation is not established for this opportunity.' };
+    }
     const receipt = operation.resultRef;
-    const recorded = (await actionsFor(need.opportunityId)).some((one) => one.reference === receipt);
+    const recorded = (await actionsFor(need.opportunityId)).some((one) =>
+      one.projectId === need.projectId && one.opportunityId === need.opportunityId &&
+      one.reference === receipt && (!commercial || one.action === commercial[2]));
     return {
       holds: recorded,
       reading: recorded

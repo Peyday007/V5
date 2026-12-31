@@ -1,0 +1,170 @@
+--- a/server/services/cash/effects.ts
++++ b/server/services/cash/effects.ts
+@@ -530,8 +530,15 @@
+   }
+   let found: EffectIntent | null = null;
+   let witness: string | null = null;
++  let foreignWitness = false;
+   for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
+-    if (contactProjectId !== undefined && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) continue;
++    if (expected && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) {
++      const detail = event.detail;
++      if (detail && typeof detail === 'object' && !Array.isArray(detail) &&
++          (detail.correlationId === correlationId ||
++            (detail.action === expected.action && detail.occurrence === expected.occurrence && detail.retry === expected.retry))) foreignWitness = true;
++      continue;
++    }
+     if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) {
+       if (expected) throw new Error('Unattributable contact intent.');
+       continue;
+@@ -568,6 +575,9 @@
+     witness = key;
+     if (!found) found = next;
+   }
++  // A foreign row cannot establish local attribution or turn a known but
++  // mis-scoped intent into the legacy 'no intent was written' case.
++  if (expected && !found && foreignWitness) throw new Error('Unattributable contact intent.');
+   return found;
+ }
+ 
+--- a/server/services/cash/perform.ts
++++ b/server/services/cash/perform.ts
+@@ -85,7 +85,7 @@
+   type PaymentTerms,
+   type PerformableAction,
+ } from './effects.ts';
+-import type { CashOpportunity, IdempotencyOperation } from '../../domain/types.ts';
++import type { CashAction, CashOpportunity, IdempotencyOperation } from '../../domain/types.ts';
+ import { createHash } from 'node:crypto';
+ import { composeBuyerMessage } from './outreach.ts';
+ import { dealPosition } from './journey/position.ts';
+@@ -336,6 +336,11 @@
+       created: false,
+     };
+   }
++  // A receipt belonging to another project must remain on its own operation,
++  // never in this opportunity's actions or reconciliation needs.
++  if (action === 'CONTACT_BUYER' && operation.projectId !== opportunity.projectId) {
++    return { result: { kind: 'PERFORMED_NOT_RECORDED', receiptRef, reason: 'the confirmed contact belongs to another project.' }, created: false };
++  }
+   let intent: Awaited<ReturnType<typeof intentFor>> = null;
+   let conflictingIntent = false;
+   if (operation.correlationId) {
+@@ -343,7 +348,6 @@
+       // A confirmed provider fact is not authority to assign an ambiguous
+       // historical send to today's grant. Preserve its reference on a need.
+       try {
+-        if (operation.projectId !== opportunity.projectId) throw new Error('Unattributable contact operation.');
+         intent = await intentFor(opportunity.id, operation.correlationId, opportunity.projectId, occurrence);
+       } catch {
+         conflictingIntent = true;
+@@ -357,37 +361,57 @@
+    * covers the action now; with neither, the fact stays visible on a need
+    * rather than being written against an authority nobody can name.
+    */
+-  let authorityId = intent?.authorityId ?? null;
+-  if (!authorityId && !conflictingIntent) {
++  const requestKey = actionKey(opportunity.id, action, occurrence);
++  const contactMatches = (one: CashAction, grant?: string): boolean =>
++    one.projectId === opportunity.projectId && one.opportunityId === opportunity.id &&
++    one.requestKey === requestKey && one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' &&
++    one.reference === receiptRef && !!one.authorityId.trim() && (grant === undefined || one.authorityId === grant);
++  // The repository's key is project-scoped; an unrelated project's row is
++  // not an idempotent replay. An existing local receipt also preserves its
++  // already-recorded grant when the original intent was genuinely absent.
++  const priorContact = action === 'CONTACT_BUYER'
++    ? (await actionsFor(opportunity.id)).find(one => one.projectId === opportunity.projectId && one.requestKey === requestKey)
++    : undefined;
++  const conflictingAction = !!priorContact && !contactMatches(priorContact, intent?.authorityId);
++  let authorityId = intent?.authorityId ?? (!conflictingAction ? priorContact?.authorityId : null) ?? null;
++  if (!authorityId && !conflictingIntent && !conflictingAction) {
+     const decision = await checkCommercialAuthority({ projectId: opportunity.projectId, action, ...actionContext({ principal: BRAIN }) });
+     authorityId = decision.ok && decision.authority ? decision.authority.id : null;
+   }
+-  if (!authorityId) {
++  const unattributed = async (conflict: boolean): Promise<{ result: EffectResult; created: boolean }> => {
+     await raiseNeed({
+       projectId: opportunity.projectId,
+       opportunityId: opportunity.id,
+       actorRef: BRAIN,
+       blockedAction: `Record ${effect.doing} for "${opportunity.title}"`,
+-      whyItMatters:
+-        `The provider confirmed it (reference ${receiptRef}), and Brain holds no record of which ` +
+-        'standing grant it was sent under, so it cannot be attributed to one.',
+-      recommendedPath: "Record it on this piece yourself with the provider's reference.",
++      whyItMatters: conflict
++        ? `The provider confirmed it (reference ${receiptRef}), but its contact attribution conflicts with the record. Brain cannot claim it has been recorded.`
++        : `The provider confirmed it (reference ${receiptRef}), and Brain holds no record of which ` +
++          'standing grant it was sent under, so it cannot be attributed to one.',
++      recommendedPath: conflict
++        ? 'Reconcile the conflicting contact against its original operation and grant before deciding what to record.'
++        : "Record it on this piece yourself with the provider's reference.",
+       setupEffort: 'A minute.',
+-      nextStep: `Record ${action} with reference ${receiptRef}.`,
+-      completionCondition: `A ${action} carrying reference ${receiptRef} is on the record for this piece.`,
+-      requestKey: unattributedEffectKey(opportunity.id, operation.id),
++      nextStep: conflict ? 'Resolve the conflicting attribution without rewriting the original record.' : `Record ${action} with reference ${receiptRef}.`,
++      completionCondition: conflict ? 'The conflicting contact attribution has been independently reconciled.'
++        : `A ${action} carrying reference ${receiptRef} is on the record for this piece.`,
++      // A conflict is not resolved by any row carrying this receipt; retain
++      // an explicit reconciliation need instead of auto-closing on that.
++      requestKey: conflict ? `effect-attribution-conflict:${opportunity.id}:${operation.id}`
++        : unattributedEffectKey(opportunity.id, operation.id),
+     });
+     return {
+       result: {
+         kind: 'PERFORMED_NOT_RECORDED',
+         receiptRef,
+-        reason: 'no grant can be named for it, so it waits on an open need instead.',
++        reason: conflict ? 'the contact attribution conflicts with the record; the receipt waits on an open need instead.'
++          : 'no grant can be named for it, so it waits on an open need instead.',
+       },
+       created: false,
+     };
+-  }
++  };
++  if (conflictingIntent || conflictingAction || !authorityId) return unattributed(conflictingIntent || conflictingAction);
+ 
+-  const requestKey = actionKey(opportunity.id, action, occurrence);
+   const detail = detailFor(action, opportunity);
+   let created = false;
+   let unapplied: string | null = null;
+@@ -461,7 +485,7 @@
+     }
+   }
+ 
+-  const already = (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
++  const already = action === 'CONTACT_BUYER' ? !!priorContact : (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
+   if (!already) {
+     // A confirmed external contact already happened. Persist that fact with
+     // the original grant first; beginning execution is a separate current
+@@ -486,6 +510,9 @@
+         confirmedBy: input.actorRef,
+         requestKey,
+       });
++      // ON CONFLICT returns the winner, not proof the winner was this
++      // receipt. Check that row before audit, transition or closing a need.
++      if (action === 'CONTACT_BUYER' && !contactMatches(written.action, authorityId)) return unattributed(true);
+       if (written.created) {
+         created = true;
+         await recordCashEvent({
+@@ -791,7 +818,10 @@
+     const paid =
+       one.action !== 'ACCEPT_PAYMENT' ||
+       (await customerPaymentByReference(projectId, receiptRef)) !== null;
+-    if (recorded && paid) continue;
++    // A contact's same-key row alone does not certify its receipt or grant.
++    // Reconcile it through the exact witness and resume READY only under the
++    // separate current authority gate; non-contact replay is unchanged.
++    if (one.action !== 'CONTACT_BUYER' && recorded && paid) continue;
+ 
+     let done: { result: EffectResult; created: boolean };
+     try {
+@@ -824,6 +854,7 @@
+         },
+       });
+     }
++    if (one.action === 'CONTACT_BUYER' && recorded && !done.created && done.result.kind === 'RECORDED') continue;
+     out.push({
+       operationId: operation.id,
+       opportunityId: one.opportunityId,

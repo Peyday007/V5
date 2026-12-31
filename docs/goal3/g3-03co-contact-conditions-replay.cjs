@@ -1,0 +1,14 @@
+'use strict';const fs=require('node:fs'),{stripTypeScriptTypes:strip}=require('node:module'),{DatabaseSync}=require('node:sqlite'),path=require('node:path');
+const d=__dirname,src=n=>fs.readFileSync(path.join(d,n),'utf8'),s=src('conditions-'+process.argv[2]+'.ts'),a=src('cashActions.ts');
+const fn=(s,n)=>{let i=s.search(new RegExp('^(?:export )?(?:async )?function '+n+'\\(','m'));if(i<0)throw Error(n);return s.slice(i,s.indexOf('\n}\n',i)+3).replace(/^export /,'')};
+const comp=(s,deps,n)=>Function(...Object.keys(deps),strip(n.map(x=>fn(s,x)).join('\n'))+'\nreturn {'+n.join(',')+'}')(...Object.values(deps));
+async function run(opt={}){
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE cash_actions(id,project_id,opportunity_id,authority_id,action,performed_by,reference,detail,confirmed_by,request_key,created_at)');
+ const record=['row',opt.rowProject??'p',opt.rowOpening??'o','g',opt.action??'CONTACT_BUYER',opt.performer??'PERSON',opt.ref??'r','controlled','controlled','action-key','2026-12-31'];
+ if(!opt.noRow)db.prepare('INSERT INTO cash_actions VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...record);
+ const actionsFor=comp(a,{getDb:()=>({all:async(q,p)=>db.prepare(q).all(...p)})},['mapAction','actionsFor']).actionsFor;
+ const getOperation=async()=>({projectId:opt.opProject??'p',state:opt.state??'SUCCEEDED',resultRef:'r',correlationId:opt.legacy?null:`cash:${opt.opOpening??'o'}:CONTACT_BUYER:one`});
+ const out=await comp(s,{actionsFor,getOperation},['readNeedCondition']).readNeedCondition({projectId:'p',opportunityId:'o',requestKey:opt.conflict?'effect-attribution-conflict:o:op':'effect-unattributed:o:op'});
+ return out?.holds??null;
+}
+(async()=>{let cases=[['contact receipt on same local project and opening',{},true],['foreign same-receipt action',{rowProject:'foreign'},false],['foreign confirmed operation',{opProject:'foreign'},false],['operation other opening',{opOpening:'foreign'},false],['same receipt wrong action',{action:'QUOTE_AND_INVOICE'},false],['operation uncertain not confirmed',{state:'UNCERTAIN'},false],['no local action',{noRow:true},false],['other opening action',{rowOpening:'foreign'},false],['genuinely legacy local reference',{legacy:true},true],['dedicated conflict must not auto-verify',{conflict:true},null],['wrong reference',{ref:'other'},false]];let checks=[];for(let [name,opt,expected] of cases){let actual=await run(opt);checks.push({name,actual,expected,pass:actual===expected})}let passed=checks.filter(x=>x.pass).length;console.log(JSON.stringify({classification:'Controlled native readNeedCondition + actual actionsFor native SQL on isolated SQLite, operation read fixture, no live effect',passed,total:checks.length,checks},null,2));if(passed!==checks.length)process.exitCode=1;})().catch(e=>{console.error(e);process.exitCode=1});

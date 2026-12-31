@@ -391,7 +391,6 @@ export async function establishContract(input: {
   const silent = prior && prior.words.trim() === input.words.trim() ? changes.filter((c) => !c.why) : [];
   if (silent.length) throw new PlanningRefusal(`the owner's words are unchanged, so a changed meaning needs its explanation: ${silent.map((c) => `${c.term} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join('; ')}`, 'planning:contract');
   const contract: GoalContract = { goalId: input.goalId, words: input.words, source: input.source, terms: input.terms, explanations, version: (prior?.version ?? 0) + 1, digest, ...(prior ? { changes } : {}) };
-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})${changes.length ? `: ${changes.map((c) => c.term).join(', ')} changed` : ''}`, detail: { contract, previous: prior?.digest ?? null }, actorRef: actorOf(input.actor) });
   const invalidated: string[] = [];
   if (prior) {
     for (const rev of await revisions(input.goalId)) {
@@ -401,6 +400,9 @@ export async function establishContract(input: {
       await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.invalidated, summary: `${invalidated.length} revision(s) built on contract v${prior.version} invalidated by v${contract.version}`, detail: { revisions: invalidated, from: prior.digest, to: digest }, actorRef: actorOf(input.actor) });
     }
   }
+  // Publish new authority only after its superseded revisions are durably withdrawn.
+  // If the process stops between the writes, the old terms remain, but the old approval cannot revive.
+  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})${changes.length ? `: ${changes.map((c) => c.term).join(', ')} changed` : ''}`, detail: { contract, previous: prior?.digest ?? null }, actorRef: actorOf(input.actor) });
   // Instruction fidelity, ASSIGNMENT: the contract is the goal's statement of the owner's words; a stand-in or a term
   // from another goal never becomes an owner requirement, and the decision is recorded against the governing intent.
   const intentDecision = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'establish_contract', goalId: input.goalId }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [{ kind: 'SOURCED_FACT', ref: `owner words (${input.source.kind} ${input.source.ref})` }], producer: `establishContract (${input.actor.kind} ${input.actor.id})` }).catch(() => null);

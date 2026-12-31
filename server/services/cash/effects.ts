@@ -530,8 +530,15 @@ export async function intentFor(
   }
   let found: EffectIntent | null = null;
   let witness: string | null = null;
+  let foreignWitness = false;
   for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
-    if (contactProjectId !== undefined && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) continue;
+    if (expected && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) {
+      const detail = event.detail;
+      if (detail && typeof detail === 'object' && !Array.isArray(detail) &&
+          (detail.correlationId === correlationId ||
+            (detail.action === expected.action && detail.occurrence === expected.occurrence && detail.retry === expected.retry))) foreignWitness = true;
+      continue;
+    }
     if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) {
       if (expected) throw new Error('Unattributable contact intent.');
       continue;
@@ -568,6 +575,9 @@ export async function intentFor(
     witness = key;
     if (!found) found = next;
   }
+  // A foreign row cannot establish local attribution or turn a known but
+  // mis-scoped intent into the legacy 'no intent was written' case.
+  if (expected && !found && foreignWitness) throw new Error('Unattributable contact intent.');
   return found;
 }
 

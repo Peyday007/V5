@@ -1,0 +1,73 @@
+{
+  "classification": "Controlled native readNeedCondition + actual actionsFor native SQL on isolated SQLite, operation read fixture, no live effect",
+  "passed": 6,
+  "total": 11,
+  "checks": [
+    {
+      "name": "contact receipt on same local project and opening",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "foreign same-receipt action",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "foreign confirmed operation",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "operation other opening",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "same receipt wrong action",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "operation uncertain not confirmed",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "no local action",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "other opening action",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "genuinely legacy local reference",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "dedicated conflict must not auto-verify",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "wrong reference",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    }
+  ]
+}
