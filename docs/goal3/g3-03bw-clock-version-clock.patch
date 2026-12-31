@@ -1,0 +1,23 @@
+--- a/server/services/quant/forecast.ts
++++ b/server/services/quant/forecast.ts
+@@ -136,11 +136,18 @@
+   return (rows - 1) / (rows + 1);
+ }
+ 
+-/** The version of each claim that was current at `at`: the latest made on or before it. */
++/** The version of each claim that was current at `at`: the latest made on or before it.
++ * Compare instants rather than timestamp spellings (legacy offset/precision). An
++ * unreadable clock on this claim cannot establish which version was current. */
+ export function versionAt(predictions: readonly PredictionRow[], claimId: string, at: string): PredictionRow | null {
++  const cutoff = typeof at === 'string' ? Date.parse(at) : NaN;
++  if (!Number.isFinite(cutoff)) return null;
+   let found: PredictionRow | null = null;
+   for (const p of predictions) {
+-    if (p.claimId !== claimId || p.madeAt > at) continue;
++    if (p.claimId !== claimId) continue;
++    const made = typeof p.madeAt === 'string' ? Date.parse(p.madeAt) : NaN;
++    if (!Number.isFinite(made)) return null;
++    if (made > cutoff) continue;
+     if (!found || p.version > found.version) found = p;
+   }
+   return found;

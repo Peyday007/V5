@@ -11,7 +11,7 @@ import {
   recordCashOutcomes,
 } from '../server/services/quant/ledger.ts';
 import type { CashOutcome } from '../server/domain/cashJourney.ts';
-import { MIN_CALIBRATION_SAMPLE, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
+import { MIN_CALIBRATION_SAMPLE, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
 import { assessModelLearning } from '../server/services/quant/learning.ts';
 
 /*
@@ -213,6 +213,41 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     const onlyLate = { ...l, predictions: [l.predictions[1]!], exposures: [l.exposures[1]!], outcomes: [] };
     expect(await recordCashOutcomes('p', rows, { ...l.deps, read: async () => onlyLate } as never)).toEqual([]);
     expect(realizedDealsFrom(rows.map(row => ({ ...row, createdAt: '2026-12-29T09:59:59.999Z' })))).toEqual([]);
+  });
+
+  it('binds the first terminal read to the correct version across equivalent ISO calendar clocks', async () => {
+    // Exact retained controlled 03ae receipt; only representation/delay of the clock varies.
+    const cutoff = '2026-12-29T10:00:00.000Z';
+    const appended = '2026-12-29T10:00:02.000Z';
+    const rows = revisedTerminalRows().slice(0, 3).map(row => ({ ...row, createdAt: appended }));
+    const held = ledger();
+    held.predictions[0]!.madeAt = held.exposures[0]!.exposedAt = '2026-12-29T09:00:00.000Z';
+    held.predictions[1]!.madeAt = '2026-12-29T05:00:01.000-05:00';
+    held.exposures[1]!.exposedAt = '2026-12-29T10:00:01.000Z';
+    const offsetCutoff = rows.map(row => ({ ...row, basis: JSON.stringify({ ...JSON.parse(row.basis), asOf: '2026-12-29T05:00:00.000-05:00' }) }));
+    const [first] = await recordCashOutcomes('p', offsetCutoff, held.deps as never);
+    expect(first).toMatchObject({ predictionId: held.predictions[0]!.id, realized: 100, observedAt: appended });
+    expect((await recordCashOutcomes('p', rows, held.deps as never)).map(o => o.predictionId)).toEqual([held.predictions[0]!.id]);
+
+    // The same instant encoded in a different offset or precision is not another forecast.
+    held.predictions[1]!.madeAt = '2026-12-29T11:30:00.000+02:00';
+    held.exposures[1]!.exposedAt = '2026-12-29T09:31:00.000Z';
+    held.outcomes.push(first!);
+    expect(admissibleCashLedger(held, rows, ['p']).outcomes).toEqual([]);
+    const correction = await recordCashOutcomes('p', rows, held.deps as never);
+    expect(correction).toHaveLength(1);
+    expect(correction[0]).toMatchObject({ predictionId: held.predictions[1]!.id, evidence: first!.evidence + '#corrected', realized: 100 });
+    held.outcomes.push(...correction);
+    expect(admissibleCashLedger(held, rows, ['p']).outcomes).toEqual(correction);
+    expect(held.outcomes).toHaveLength(2);
+    expect(await recordCashOutcomes('p', rows, held.deps as never)).toEqual([]);
+
+    const exact = { ...held.predictions[1]!, madeAt: '2026-12-29T10:00:00Z' };
+    const invalid = { ...exact, madeAt: 'not-a-clock' };
+    expect(versionAt([held.predictions[0]!, exact], claimId, cutoff)).toEqual(exact);
+    expect(versionAt([held.predictions[0]!, invalid], claimId, cutoff)).toBeNull();
+    expect(versionAt([held.predictions[0]!, exact], claimId, 'not-a-clock')).toBeNull();
+    expect(versionAt([held.predictions[0]!, { ...invalid, claimId: 'foreign' }], claimId, cutoff)).toEqual(held.predictions[0]);
   });
 
   it('never attributes a later or foreign refund to the first end, or records a corrected prior draw twice', async () => {

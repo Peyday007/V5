@@ -131,11 +131,12 @@ import {
 } from './perform.ts';
 import type { ExternalOutcome } from '../effects/external.ts';
 import { cashNow, getCashMode } from '../../repos/cashMode.ts';
+import { listAttempts } from '../../repos/idempotency.ts';
 import { decideOpenings, type DecideOpeningsPass } from './decisions.ts';
 import { closesWithin, closingInstant, describeNotWorthResearching, notWorthResearching } from './worthResearching.ts';
 import { orderFieldsByCost } from './infoValue.ts';
 import { recordQuestionsSkipped } from './screenMetrics.ts';
-import type { CashNeed, CashOpportunity } from '../../domain/types.ts';
+import type { CashNeed, CashOpportunity, IdempotencyOperation } from '../../domain/types.ts';
 import { historyKindOf, historyQuestion, statedMarket } from '../quant/history.ts';
 
 /*
@@ -1728,6 +1729,34 @@ export function readyContactOrder<T extends Pick<CashOpportunity, 'id' | 'expire
   return out;
 }
 
+/** A released authorization hold can resume on the existing key only if the
+ * attempt ledger proves no provider invocation ever occurred. A late hold
+ * closes the attempted bookkeeping as INTENT/FAILED before invoking the
+ * provider. A provider rejection can also report NOT_AUTHORIZED; its FAILED
+ * attempt must not be mistaken for an unsent hold. */
+async function authorizationHoldNeverSent(operation: IdempotencyOperation): Promise<boolean> {
+  if (operation.failureCategory !== 'NOT_AUTHORIZED' || operation.state !== 'RESERVED' ||
+      !Number.isSafeInteger(operation.attemptCount) || operation.attemptCount < 0 ||
+      operation.correlationId === null) return false;
+  try {
+    const attempts = await listAttempts(operation.id);
+    return attempts.length === operation.attemptCount && attempts.every((attempt, i) =>
+      attempt.operationId === operation.id &&
+      attempt.attemptNumber === i + 1 &&
+      attempt.requestId === operation.correlationId &&
+      attempt.phase === 'INTENT' && attempt.outcome === 'FAILED' &&
+      attempt.endedAt !== null &&
+      Number.isFinite(Date.parse(attempt.startedAt)) &&
+      Date.parse(attempt.endedAt) >= Date.parse(attempt.startedAt) &&
+      attempt.receiptRef === null &&
+      attempt.detail?.startsWith('Withheld before provider invocation: '),
+    );
+  } catch {
+    // An unreadable ledger is no evidence of an unsent attempt.
+    return false;
+  }
+}
+
 export async function advanceWithinAuthority(projectId: string): Promise<AuthorityAdvance> {
   const out: AuthorityAdvance = { took: [], withheld: [] };
   const mode = await getCashMode(projectId);
@@ -1957,17 +1986,18 @@ export async function advanceWithinAuthority(projectId: string): Promise<Authori
     // retrying a refusal would send into the same refusal on every pass.
     // And a same-key attempt the provider refused retryably is waiting on its
     // own backoff and a person, not on the tick sending into it again.
-    const refusedHere = (await commercialOperationsFor(opportunity.projectId, opportunity.id)).some(
-      (one) =>
-        one.action === CONTACT_ACTION &&
-        one.occurrence === occurrence &&
-        one.retry === retry &&
-        one.operation.state === 'RESERVED' &&
-        one.operation.failureCategory !== null &&
-        // A plan/authority hold made before any provider attempt can be
-        // re-evaluated after re-planning; provider failures still need a person.
-        !(one.operation.failureCategory === 'NOT_AUTHORIZED' && one.operation.attemptCount === 0),
-    );
+    let refusedHere = false;
+    for (const one of await commercialOperationsFor(opportunity.projectId, opportunity.id)) {
+      if (one.action !== CONTACT_ACTION || one.occurrence !== occurrence ||
+          one.retry !== retry || one.operation.state !== 'RESERVED' ||
+          one.operation.failureCategory === null) continue;
+      // A plan/authority hold (including a definitively unsent late hold) can
+      // be re-evaluated on the same key; a provider refusal still needs a person.
+      if (!(await authorizationHoldNeverSent(one.operation))) {
+        refusedHere = true;
+        break;
+      }
+    }
     if (retry > 0 || refusedHere) {
       out.withheld.push({
         opportunityId: opportunity.id,

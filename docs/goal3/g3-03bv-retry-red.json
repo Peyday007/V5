@@ -1,0 +1,179 @@
+{
+  "classification": "CONTROLLED exact native advanceWithinAuthority/sendGate/runExternalEffect/repository operation+attempt+cash-event SQLite source slices, no real provider, mocked plan, authority grants, preparation and ancillary gates; injected stop at exact markAttemptSent boundary",
+  "sources": [
+    {
+      "path": "g3bv-retry-owned/operate.before.ts",
+      "blob": "c1cef09588b5e8c5382b11899d5b4ec9649cc7af"
+    },
+    {
+      "path": "g3bv-retry-owned/idempotency.ts",
+      "blob": "a6e9c81fd02697b90b9d37765c1770d6d6990fd4"
+    },
+    {
+      "path": "g3br-action-readonly/external.ts",
+      "blob": "28220959dcc0f91092c392f16adbf4993834415f"
+    },
+    {
+      "path": "g3bs-root-owned/effects.ts",
+      "blob": "68e34a62a509da00b7ee5752c1fdde0546da9463"
+    },
+    {
+      "path": "g3bq-writer-owned/perform.ts",
+      "blob": "3f509d200018a092bed70a3e0ea13eba482994e6"
+    },
+    {
+      "path": "g3br-action-readonly/authority.ts",
+      "blob": "47559a2e8e719aa150ce4f5174d0a51220ca2fa5"
+    },
+    {
+      "path": "g3br-action-readonly/cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    }
+  ],
+  "passed": 18,
+  "total": 21,
+  "checks": [
+    {
+      "name": "late stop closes exact attempt before provider invocation",
+      "pass": true
+    },
+    {
+      "name": "resumed late stop reuses same occurrence and operation, exactly one mock send",
+      "pass": false,
+      "actual": [
+        0,
+        "idop-1",
+        "RESERVED",
+        [
+          [
+            1,
+            "INTENT"
+          ]
+        ],
+        1,
+        [
+          0
+        ]
+      ],
+      "expected": [
+        1,
+        "idop-1",
+        "SUCCEEDED",
+        [
+          [
+            1,
+            "INTENT"
+          ],
+          [
+            2,
+            "CONFIRMED"
+          ]
+        ],
+        1,
+        [
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "early hold zero attempt remains resumable",
+      "pass": true
+    },
+    {
+      "name": "active stop holds both provider and downstream invocation",
+      "pass": true
+    },
+    {
+      "name": "fresh plan hold still blocks resumed send",
+      "pass": true
+    },
+    {
+      "name": "replacement grant cannot borrow earlier intent",
+      "pass": true
+    },
+    {
+      "name": "repeated late stop persists second unsent row, no provider",
+      "pass": false,
+      "actual": [
+        0,
+        1,
+        [
+          "INTENT"
+        ]
+      ],
+      "expected": [
+        0,
+        2,
+        [
+          "INTENT",
+          "INTENT"
+        ]
+      ]
+    },
+    {
+      "name": "provider rejection NOT_AUTHORIZED remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "prior possibly-sent row remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "confirmed receipt contradiction remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "missing row remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "unclosed intent remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "wrong correlation remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "bad attempt number remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "unproved closure detail remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "backwards clock remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "other failure category remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "terminal failure new key remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "zero count contradictory history remains blocked at automatic gate",
+      "pass": false,
+      "actual": {
+        "calls": 0,
+        "invocations": 2
+      },
+      "expected": {
+        "calls": 0,
+        "invocations": 1
+      }
+    },
+    {
+      "name": "unavailable attempt ledger fails closed",
+      "pass": true
+    },
+    {
+      "name": "confirmed contact history not resent on following pass",
+      "pass": true
+    }
+  ]
+}
