@@ -1,0 +1,235 @@
+{
+  "sourceBlobs": {
+    "plan": "bb2e5499807cc412e35bbac4dd7b7452fc29ba62",
+    "planSet": "c6c50896fb29ce7c7c320ccfa6c5bc707b844593",
+    "target": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca",
+    "cashLedger": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107",
+    "model": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc",
+    "operator": "9cee281b0c1e060fff1850ae1bb2911613dba7c7",
+    "parentPlan": "bb2e5499807cc412e35bbac4dd7b7452fc29ba62"
+  },
+  "classification": "controlled exact source-slice native ledger/plan composer/reading persistence and operator forecast consumer (SQLite), no actual market or external effect",
+  "passed": 6,
+  "total": 18,
+  "rows": [
+    {
+      "name": "same economics legacy forecast acquires signed reconciliation",
+      "expectWrite": true,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": 100,
+        "planObserved": 100,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 90000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "identical current snapshot suppresses duplicate publication",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": 100,
+        "planObserved": 100,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 90000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "late-known cost changes signed target from +100 to +50 with stable verdict/model",
+      "expectWrite": true,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 95000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "replay of same adverse receipt is stable",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 95000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "further cost reverses target to -30 with unchanged positive opening clamp",
+      "expectWrite": true,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 100,
+        "adjustment": -130,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 103000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "offsetting receipts alter plan-view comparison, not signed project net",
+      "expectWrite": true,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 103000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "same net and plan-view repeat suppresses duplicate",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 103000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "foreign project and currency receipts do not alter digest or forecast",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 103000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "modelled median-only churn remains suppressed",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": {
+        "projectObserved": -30,
+        "planObserved": 75,
+        "adjustment": -105,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "actualRec": null,
+      "expectedRemaining": 103000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "plan-set absent on a held reading must not carry earlier comparison",
+      "expectWrite": true,
+      "actualWrite": false,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103000,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "target-only reading still publishes exact new remaining when no plan set exists",
+      "expectWrite": true,
+      "actualWrite": false,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 90000,
+      "pass": false
+    },
+    {
+      "name": "ordinary verdict change still persists",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "identical target-only conclusion does not churn",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "existing acceptance upgrade forces append even on same digest",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "existing allocation upgrade forces append even on same digest",
+      "expectWrite": true,
+      "actualWrite": true,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "same acknowledged allocation and observed receipt do not duplicate",
+      "expectWrite": false,
+      "actualWrite": false,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103100,
+      "actualRemaining": 103100,
+      "pass": true
+    },
+    {
+      "name": "one-cent adverse change remains exact on target-only held reading",
+      "expectWrite": true,
+      "actualWrite": false,
+      "expectedRec": null,
+      "actualRec": null,
+      "expectedRemaining": 103101,
+      "actualRemaining": 103100,
+      "pass": false
+    },
+    {
+      "name": "original history row preserved byte-for-byte",
+      "pass": true
+    }
+  ]
+}

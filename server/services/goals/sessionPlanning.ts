@@ -34,6 +34,7 @@ import { cashPlanningBasis } from '../../repos/cashLedger.ts';
 import { heldCentsForProject } from '../../repos/cashAuthority.ts';
 import { cashPosition } from '../cash/money.ts';
 import { canonicalJson, sha256 } from '../scenario/model.ts';
+import { claimSources, type ClaimSource } from '../../repos/research.ts';
 import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
 import { CORE_CHAIN_LINK, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
@@ -755,6 +756,15 @@ async function openingRecords(opportunityIds: readonly string[], includeBasis = 
     agreementsForMany(ids).catch(() => null),
     cardFactsForMany(ids).catch(() => null),
   ]);
+  const claimIds = includeBasis && facts ? [...new Set(ids.flatMap(id => {
+    const opening = openings.get(id);
+    if (!opening) return [];
+    const rows = (facts.get(id) ?? []).filter(f => f.projectId === opening.projectId && f.opportunityId === id);
+    return [...(opening.sourceClaimId ? [opening.sourceClaimId] : []), ...rows.flatMap(f => f.claimId ? [f.claimId] : [])];
+  }))] : [];
+  // Only selected cards' claim dependencies, using the existing batched source reader.
+  // No source text/notes are added to the public/session projection.
+  const sources = includeBasis ? await claimSources(claimIds).catch(() => null) : null;
   const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null; basisKey?: string }>();
   for (const id of ids) {
     const opening = openings.get(id) ?? null;
@@ -766,8 +776,8 @@ async function openingRecords(opportunityIds: readonly string[], includeBasis = 
     // alone binds the field's source and decision provenance; the current
     // value and role do not establish that it still rests on the same evidence.
     const basisKey = includeBasis
-      ? opening && agreements && facts && factRows.every(f => f.projectId === opening.projectId && f.opportunityId === id)
-        ? openingBasisKey(record, factRows)
+      ? opening && agreements && facts && sources && (!opening.sourceClaimId || sources.has(opening.sourceClaimId)) && factRows.every(f => f.projectId === opening.projectId && f.opportunityId === id && (!f.claimId || sources.has(f.claimId)))
+        ? openingBasisKey(record, factRows, sources, opening.sourceClaimId)
         : 'unreadable'
       : undefined;
     out.set(id, { ...record, opening, readiness: opening && facts ? readinessOfCard(opening, factRows) : null, ...(basisKey ? { basisKey } : {}) });
@@ -778,15 +788,20 @@ async function openingRecords(opportunityIds: readonly string[], includeBasis = 
 /** Material evidence identity, not row timestamps or a second writer. A
  * replay with identical content stays current; a change of source, scope,
  * assumptions or uncertainty cannot reuse the previous approval. */
-function openingBasisKey(record: OpeningRecord, factRows: readonly CashCardFact[]): string {
+function openingBasisKey(record: OpeningRecord, factRows: readonly CashCardFact[], sources: ReadonlyMap<string, ClaimSource>, openingClaimId: string | null): string {
+  // A claim's source may be invalidated without altering the card. A held
+  // publication must bind the current source status as well as that card.
+  // Retain the dated observation itself: this is not the economics model.
+  if ((openingClaimId && sources.get(openingClaimId)?.invalidationMetAt) || factRows.some(f => f.kind === 'EVIDENCE' && f.claimId && sources.get(f.claimId)?.invalidationMetAt)) return 'inadmissible-source';
   const facts = factRows.map(f => canonicalJson({
     projectId: f.projectId, opportunityId: f.opportunityId, field: f.field,
     value: f.value, kind: f.kind, claimId: f.claimId ?? null, needId: f.needId ?? null,
     basis: f.basis ?? null, assumptions: f.assumptions ?? null,
     uncertainty: f.uncertainty ?? null, decidedBy: f.decidedBy ?? null,
+    claimSource: f.claimId ? sources.get(f.claimId) : null,
   })).sort();
   const agreements = record.agreements.map(a => canonicalJson(a)).sort();
-  return 'card-v2:' + sha256(canonicalJson({ card: record.card, agreements, facts }));
+  return 'card-v3:' + sha256(canonicalJson({ card: record.card, agreements, facts, openingSource: openingClaimId ? { id: openingClaimId, source: sources.get(openingClaimId) } : null }));
 }
 
 /** An opening's readiness stage read off its engine card (F-05): never SUPPORTED while a core link rests on an estimate. */
@@ -2230,7 +2245,8 @@ async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRe
   if (now.financialFeedback !== basis.financialFeedback) out.push('the actual project cash, goal-scoped financial commitments, or target proof basis changed since the plan was checked');
   for (const [id, fp] of Object.entries(basis.openings)) {
     if (fp === 'unreadable' || now.openings[id] === 'unreadable') out.push(`the evidence basis of opening ${id} could not be read; recheck it`);
-    else if (!fp.startsWith('card-v2:')) out.push(`the recorded basis of opening ${id} predates source-provenance binding; recheck it`);
+    else if (fp === 'inadmissible-source' || now.openings[id] === 'inadmissible-source') out.push(`opening ${id} has invalidated source evidence; recheck the card`);
+    else if (!fp.startsWith('card-v3:')) out.push(`the recorded basis of opening ${id} predates current claim-source binding; recheck it`);
     else if (now.openings[id] !== fp) out.push(`the record of opening ${id} (its card, facts, provenance or agreements) changed since publication`);
   }
   if (basis.quantProjectId && basis.quantEvidence) {

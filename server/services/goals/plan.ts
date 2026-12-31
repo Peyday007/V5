@@ -6573,6 +6573,24 @@ export function readingDigest(reading: PlanReading): string {
     next: reading.adoption?.source === 'RECONSTRUCTED' && reading.nextTest ? { link: reading.nextTest.link, by: reading.nextTest.by } : reading.nextTest,
     refusal: reading.refusal,
     progress: planProgress(reading),
+    // The ledger and the signed plan-view comparison can change while the
+    // selected strategies and rounded simulation are unchanged. Publish the
+    // new observed conclusion, never silently keep an older cash reading.
+    ...(reading.target ? { targetProgress: {
+      projectId: reading.target.projectId,
+      metric: reading.target.metric,
+      currency: reading.target.currency,
+      targetCents: reading.target.targetCents,
+      achievedCents: reading.target.achievedCents,
+      remainingCents: reading.target.remainingCents,
+      achieved: reading.target.achieved,
+      recurringAttribution: reading.target.recurringAttribution?.status ?? null,
+    } } : {}),
+    ...(reading.planSet?.observedReconciliation ? { observedReconciliation: {
+      projectObservedCents: Math.round(reading.planSet.observedReconciliation.projectObserved * 100),
+      planObservedCents: Math.round(reading.planSet.observedReconciliation.planObserved * 100),
+      adjustmentCents: Math.round(reading.planSet.observedReconciliation.adjustment * 100),
+    } } : {}),
     sales: reading.sales.map((one) => one.opportunityId),
     acceptance: {
       status: reading.acceptance.status,

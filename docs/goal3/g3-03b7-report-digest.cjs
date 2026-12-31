@@ -1,0 +1,138 @@
+'use strict';
+// Controlled ledger/plan fixtures, no live or private data; exact native producer,
+// plan composer, plan-set builder and persistence projection. Only unrelated
+// timeline construction/empty objective tradeoffs supply neutral stubs.
+const fs=require('fs');
+const {DatabaseSync}=require('node:sqlite');
+const {stripTypeScriptTypes}=require('node:module');
+const {createHash}=require('node:crypto');
+const {pathToFileURL}=require('node:url');
+const path=require('path');
+const files=process.argv.slice(2,9);
+if(files.length!==7) throw Error('usage: node replay.cjs plan.ts planSet.ts target.ts cashLedger.ts model.ts actions.ts parent-plan.ts');
+const [plan,ps,targetSource,repo,modelSource,actionsSource,parentPlan]=files.map(p=>fs.readFileSync(p,'utf8'));
+const sourceBlobs=Object.fromEntries(files.map((p,i)=>{const b=fs.readFileSync(p);return [['plan','planSet','target','cashLedger','model','operator','parentPlan'][i],createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex')]}));
+function extract(s,n) {
+ const m=new RegExp('^(?:export )?(?:async )?function '+n+'\\(','m').exec(s);
+ if(!m) throw Error('missing native function '+n);
+ return s.slice(m.index,s.indexOf('\n}\n',m.index)+3).replace(/^export /,'');
+}
+function moduleOf(s,names,dependencies,preamble=''){
+ return new Function(...Object.keys(dependencies),stripTypeScriptTypes(preamble+'\n'+names.map(n=>extract(s,n)).join('\n'))+'\nreturn { '+names.join(', ')+' };')(...Object.values(dependencies));
+}
+async function main(){
+ const set=await import(pathToFileURL(path.resolve(files[1])));
+ const mdecl=targetSource.slice(targetSource.indexOf('export const METRIC_RULES:'),targetSource.indexOf('\n};',targetSource.indexOf('export const METRIC_RULES:'))+3).replace(/^export /,'');
+ const {achievedFrom,countedKinds}=moduleOf(targetSource,['achievedFrom','countedKinds'],{},mdecl);
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE cash_money_entries(id TEXT PRIMARY KEY,project_id TEXT,opportunity_id TEXT,currency TEXT,kind TEXT,amount_cents,occurred_at TEXT,created_at TEXT)');
+ db.exec('CREATE TABLE goal_plan_readings(id TEXT PRIMARY KEY,workstream_id TEXT,digest TEXT,scenario_model_id TEXT,scenario_run_id TEXT,verdict TEXT,chosen_strategy TEXT,strategies TEXT,next_test TEXT,forecast TEXT,created_at TEXT)');
+ const getDb=()=>({all:async(sql,params)=>db.prepare(sql).all(...params),get:async(sql,params)=>db.prepare(sql).get(...params),run:async(sql,params)=>db.prepare(sql).run(...params)});
+ const ledgerApi=moduleOf(repo,['canonicalMoneyOccurrence','knownMoneyOccurrence','addKnownMoneyCents','totalsByKind','openingTotalsByKind'],{getDb});
+ const {readTarget}=moduleOf(targetSource,['readTarget'],{totalsByKind:ledgerApi.totalsByKind,goalScope:g=>({recurring:g.monthly?'MONTHLY':null}),daysLeftOf:()=>10,achievedFrom,countedKinds,GOAL_METRIC_LABEL:{COLLECTED_CASH:'cash',SETTLED_CASH:'settled',CONTRIBUTION:'contribution'},RUN_RATE_DAYS:30,DAY:86400000});
+ const native=moduleOf(plan,['openingLedgerFrom','readOpeningLedger','composeGoalReadings','planCalibration','heldDistribution','simulatedCombination','outcomeSupport','legsOf','readingsSummary'],{getDb,achievedFrom,openingTotalsByKind:ledgerApi.openingTotalsByKind,
+  allocatorExcluded:p=>{if(p)throw Error('unexpected portfolio');return new Set()},readTimelines:()=>({shortestCovered:null,horizons:[]}), tradeOffs:(_o,cs)=>{if(cs.length)throw Error('unexpected modelled combination');return []},
+  buildPlanSet:set.buildPlanSet,candidateFromPathway:set.candidateFromPathway,candidateFromStrategy:set.candidateFromStrategy,candidateFromArrangement:set.candidateFromArrangement,rebuildAfter:set.rebuildAfter,calibrationFor:set.calibrationFor,
+ },plan.match(/^const EXECUTED_KINDS = .*$/m)[0]);
+ const ns='2026-12-30T00:00:00.000Z',t0='2026-12-30T10:00:00.000Z',t1='2026-12-30T12:01:00.000Z',now=new Date('2026-12-30T12:00:00Z'),later=new Date('2026-12-30T12:02:00Z');
+ const p=(value)=>({value,status:'PROVEN',low:null,high:null,basis:'controlled'});
+ const route=(id,buyer=id)=>({opportunityId:id,title:'Controlled '+id,producedBy:null,origin:'BUYER',acquisition:{method:'channel '+id,basis:'controlled'},fulfiller:p('fulfiller '+id),channel:p('channel '+id),buyer:p('buyer '+buyer),frequency:p('once'),correlationGroup:'risk '+id,acquisitionCost:p(1),fulfilmentCost:p(1),capital:p(2),daysToCash:p(3),rights:p('allowed'),counts:{unknown:0,estimated:0,proven:7},permissionsMissing:[],contribution:{p10:500,p50:1000,p90:2000},executable:true,motivation:p('need'),moves:[],notExecutable:[]});
+ const add=(id,o,k,a,occ=t0,created=t0,project='p',currency='USD')=>db.prepare('INSERT INTO cash_money_entries VALUES(?,?,?,?,?,?,?,?)').run(id,project,o,currency,k,a,occ,created);
+ const rows=[];
+ const {canonicalJson,sha256}=moduleOf(modelSource,['canonicalJson','sha256'],{createHash});
+ // Exact native database persistence and digest; unrelated downstream side effects are neutral.
+ let idCounter=0;
+ const deps={getDb,canonicalJson,sha256,assessedAt:new Map(),
+  currentMeasuredAcceptance:async()=>true,storedDefectKeys:()=>null,readingDefectKeys:()=>[],defectIteration:()=>({controlled:true}),
+  newId:()=>String(++idCounter).padStart(5,'0'),recordWorkstreamEvent:async()=>{},
+  recordReadingEvaluations:async()=>{},ARRANGEMENT_ID_PREFIX:'arr_',listLinks:async()=>[],
+  linkWorkstream:async()=>{throw Error('unexpected pursuit')},isArrangementId:()=>false};
+ const names=['readingsSummary','planProgress','reconstructionSummary','reconstructionDigest','readingDigest','persistableVerdict','storableAcceptance','forecastCarriesAllocation','forecastCarriesAcceptance','latestRecordedReading','latestReading','openingsToPursue','persistReading'];
+ const live=moduleOf(plan,names,deps);
+ const parent=moduleOf(parentPlan,names,deps);
+ // Replace only dynamic import binding of native MCP-facing summary with exact
+ // local latestReading adapter. Access against external data not exercised.
+ const summary=extract(actionsSource,'readGoalPlanSummary').replace("const { latestReading } = await import('../goals/plan.ts');",'');
+ const operator=new Function('latestReading',stripTypeScriptTypes(summary)+'\nreturn readGoalPlanSummary;')(live.latestReading);
+ const goal={id:'g',monthly:false,target:{projectId:'p',currency:'USD',metric:'CONTRIBUTION',setAt:ns,amountCents:100000,capitalCeilingCents:10000}};
+ async function read(at,pathways=[route('A'),route('B')],mode=goal) {
+  const target=await readTarget(mode,at);
+  const ledger=await native.readOpeningLedger(target,at);
+  const out=native.composeGoalReadings({objective:{requiredConfidence:{value:null},targets:{upside:{source:'INFERRED'},downsideProtection:{source:'INFERRED'}}},target,portfolio:null,pathways:{pathways},arrangements:[],reconstruction:null,acceptance:{status:'CANDIDATE_ONLY',accepted:null,candidate:null,probability:null},ledger});
+  return {...out,target,verdict:'NEEDS_EVIDENCE',chosen:null,strategies:[],nextTest:null,refusal:null,sales:[],considered:[],ladder:{},researchDiagnosis:[],bestReach:null,portfolio:null,pathways:null,acceptance:{status:'CANDIDATE_ONLY',accepted:null,candidate:null,probability:null},adoption:null,reconstruction:null,continuation:null,committee:null,integrity:[],scenarioModelId:null,scenarioRunId:null,summary:'Controlled stable strategy',degraded:[],steps:[]};
+ }
+ const count=()=>db.prepare('SELECT COUNT(*) AS n FROM goal_plan_readings').get().n;
+ async function assess(name,reading,expectWrite,expectObserved=true) {
+  const n=count();
+  await live.persistReading(goal,reading,null);
+  const latest=await operator(goal.id);
+  const f=latest.forecast;
+  const actualWrite=count()===n+1;
+  const actualRec=f?.planSet?.observedReconciliation??null;
+  const expectedRec=reading.planSet?.observedReconciliation??null;
+  const matches=JSON.stringify(actualRec)===JSON.stringify(expectedRec);
+  const remainingMatches=f?.remainingCents===reading.target.remainingCents;
+  const pass=actualWrite===expectWrite && (!expectObserved || (matches&&remainingMatches));
+  rows.push({name,expectWrite,actualWrite,expectedRec,actualRec,expectedRemaining:reading.target.remainingCents,actualRemaining:f?.remainingCents??null,pass});
+ }
+ // Preserve prior signed reconciliation replay's controlled original receipts
+ // and make ordinary persistence + operator summary execute.
+ add('a','A','CUSTOMER_PAYMENT',10000);
+ add('b','B','COST',5000,t0,t1);
+ const before=await read(now);
+ const legacy={...before,planSet:{...before.planSet}};
+ delete legacy.planSet.observedReconciliation;
+ await parent.persistReading(goal,legacy,null);
+ const legacyStored=db.prepare('SELECT * FROM goal_plan_readings WHERE id=?').get('00001');
+ const old=(await operator(goal.id)).forecast;
+ if(old.planSet.observedReconciliation!==undefined)throw Error('legacy row fixture not legacy');
+ await assess('same economics legacy forecast acquires signed reconciliation',before,true);
+ await assess('identical current snapshot suppresses duplicate publication',before,false);
+ const adverse=await read(later);
+ if(adverse.target.achievedCents!==5000)throw Error('actual test scope changed');
+ await assess('late-known cost changes signed target from +100 to +50 with stable verdict/model',adverse,true);
+ await assess('replay of same adverse receipt is stable',adverse,false);
+ add('c','B','COST',8000);
+ const negative=await read(later);
+ if(negative.target.achievedCents!==-3000)throw Error('actual test scope changed');
+ await assess('further cost reverses target to -30 with unchanged positive opening clamp',negative,true);
+ add('d','A','COST',2500); add('e','B','CUSTOMER_PAYMENT',2500);
+ const redistributed=await read(later);
+ if(redistributed.target.achievedCents!==negative.target.achievedCents || redistributed.planSet.observedReconciliation.planObserved===negative.planSet.observedReconciliation.planObserved)throw Error('same-project-net fixture invalid');
+ await assess('offsetting receipts alter plan-view comparison, not signed project net',redistributed,true);
+ await assess('same net and plan-view repeat suppresses duplicate',redistributed,false);
+ add('foreign','A','CUSTOMER_PAYMENT',50000,t0,t0,'foreign','USD');
+ add('currency','A','CUSTOMER_PAYMENT',50000,t0,t0,'p','EUR');
+ await assess('foreign project and currency receipts do not alter digest or forecast',await read(later),false);
+ await assess('modelled median-only churn remains suppressed',{...redistributed,planSet:{...redistributed.planSet,collections:{...redistributed.planSet.collections,modelledP50:12345}}},false);
+ const without={...redistributed,planSet:null};
+ await assess('plan-set absent on a held reading must not carry earlier comparison',without,true);
+ add('f','A','COST',100);
+ await assess('target-only reading still publishes exact new remaining when no plan set exists',{...(await read(later)),planSet:null},true);
+ const final={...(await read(later)),planSet:null,verdict:'NOT_VIABLE'};
+ await assess('ordinary verdict change still persists',final,true);
+ await assess('identical target-only conclusion does not churn',final,false);
+ // Independent prior schema-upgrade controls: simulate missing metadata on
+ // the newest fixture row (not the retained historical legacy row).
+ function removeNewest(field) {
+  const row=db.prepare('SELECT * FROM goal_plan_readings ORDER BY created_at DESC,id DESC LIMIT 1').get();
+  const f=JSON.parse(row.forecast);
+  delete f[field];
+  db.prepare('UPDATE goal_plan_readings SET forecast=? WHERE id=?').run(JSON.stringify(f),row.id);
+ }
+ removeNewest('acceptance');
+ await assess('existing acceptance upgrade forces append even on same digest',final,true);
+ if((await operator(goal.id)).forecast?.acceptance?.status!=='CANDIDATE_ONLY')throw Error('acceptance upgrade lost');
+ const allocated={...final,portfolio:{allocation:{controlled:'existing allocation marker'}}};
+ removeNewest('allocation');
+ await assess('existing allocation upgrade forces append even on same digest',allocated,true);
+ if((await operator(goal.id)).forecast?.allocation?.controlled!=='existing allocation marker')throw Error('allocation upgrade lost');
+ await assess('same acknowledged allocation and observed receipt do not duplicate',allocated,false);
+ add('cent','A','COST',1);
+ await assess('one-cent adverse change remains exact on target-only held reading',{...(await read(later)),planSet:null,verdict:'NOT_VIABLE',portfolio:{allocation:{controlled:'existing allocation marker'}}},true);
+ const immutable=JSON.stringify(db.prepare('SELECT * FROM goal_plan_readings WHERE id=?').get('00001'))===JSON.stringify(legacyStored);
+ rows.push({name:'original history row preserved byte-for-byte',pass:immutable});
+ console.log(JSON.stringify({sourceBlobs,classification:'controlled exact source-slice native ledger/plan composer/reading persistence and operator forecast consumer (SQLite), no actual market or external effect',passed:rows.filter(x=>x.pass).length,total:rows.length,rows},null,2));
+ if(rows.some(x=>!x.pass))process.exitCode=2;
+}
+main().catch(e=>{console.error(e);process.exitCode=1});

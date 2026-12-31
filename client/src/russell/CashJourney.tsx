@@ -71,6 +71,12 @@ export function JourneyTotals({ journey, currency }: { journey: JourneyView; cur
  * of the commercial journey — learning — was invisible. A lesson below the
  * sample floor says it is one result rather than a pattern, because it is.
  */
+function contactLessonLabel(lesson: JourneyView['lessons'][number]): string {
+  if (!lesson.contactScopeHeld) return `${lesson.answered} of ${lesson.contacts} contacted answered`;
+  if (!lesson.contacts) return 'contact attribution held pending reconciliation; no scoped answer count established';
+  return `${lesson.answered} of ${lesson.contacts} scoped contact actions answered; other contact attribution held pending reconciliation`;
+}
+
 export function JourneyLessons({ journey, currency }: { journey: JourneyView; currency: string }): JSX.Element | null {
   if (journey.lessons.length === 0) return null;
   return (
@@ -80,11 +86,10 @@ export function JourneyLessons({ journey, currency }: { journey: JourneyView; cu
         {journey.lessons.map((lesson, index) => (
           <li key={`${lesson.mechanism ?? 'any'}-${lesson.channel ?? 'any'}-${index}`} className="rs-item-meta">
             {lesson.mechanism ? lesson.mechanism.toLowerCase().replace(/_/g, ' ') : 'Any kind of deal'}
-            {lesson.channel ? ` via ${lesson.channel.toLowerCase().replace(/_/g, ' ')}` : ''}: {lesson.answered} of{' '}
-            {lesson.contacts} contacted answered, {lesson.agreements} agreed, {lesson.completed} terminal economic readings,{' '}
+            {lesson.channel ? ` via ${lesson.channel.toLowerCase().replace(/_/g, ' ')}` : ''}: {contactLessonLabel(lesson)}, {lesson.agreements} agreed, {lesson.completed} terminal economic readings,{' '}
             {lesson.economicReadingHeld ? 'economic total held pending reconciliation'
               : `${money(lesson.realizedContributionCents, lesson.currency ?? currency)} last recorded contribution after costs`}
-            {lesson.anecdote ? ' — one result so far, not yet a pattern.' : '.'}
+            {lesson.anecdote ? (lesson.contactScopeHeld ? ' — too few scoped contact actions to establish a pattern.' : ' — one result so far, not yet a pattern.') : '.'}
           </li>
         ))}
       </ul>

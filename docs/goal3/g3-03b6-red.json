@@ -1,0 +1,116 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_SCOPED_CONTACT_CORRECTION",
+  "head": "41d974505ef5e9690ef3edb59bb34dab6bc15a74",
+  "sources": {
+    "learning": "6aa0efc4adc1bbd0e1aa7d4d258f558e861a6b7c",
+    "domain": "0dd222ab63572757b72420726f29677675e3c3b7",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "actions": "1f29b76ec63ee8e193de04a2361e778e08a8047c"
+  },
+  "actualMarketEvidence": false,
+  "passed": 8,
+  "failed": 6,
+  "total": 14,
+  "cases": [
+    {
+      "name": "late reply correction preserves old receipt",
+      "pass": true
+    },
+    {
+      "name": "historic old channel unresolved, not a fabricated current answer",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   1,\n+   false,\n-   0,\n-   0,\n-   true,\n    null\n  ]\n"
+    },
+    {
+      "name": "new mutable channel receives no unproved reply count",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   1,\n+   false,\n-   0,\n-   0,\n-   true,\n    null\n  ]\n"
+    },
+    {
+      "name": "same receipt replay and lesson idempotent",
+      "pass": true
+    },
+    {
+      "name": "reading hold preserves immutable historic rows",
+      "pass": true
+    },
+    {
+      "name": "same-scope late response corrects old silence: one action/sample",
+      "pass": true
+    },
+    {
+      "name": "card edit alone cannot rewrite immutable contact scope",
+      "pass": true
+    },
+    {
+      "name": "same-scope conflicting response/delivery failure holds answer",
+      "pass": true
+    },
+    {
+      "name": "same time opposite IDs do not break attribution tie",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   1,\n+   false,\n-   0,\n-   0,\n-   true,\n    null\n  ]\n"
+    },
+    {
+      "name": "valid unrelated contact survives in held group",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   2,\n+   2,\n+   false,\n-   1,\n-   1,\n-   true,\n    null\n  ]\n"
+    },
+    {
+      "name": "foreign action and outcome cannot poison scope",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   2,\n+   2,\n+   false,\n-   1,\n-   1,\n-   true,\n    null\n  ]\n"
+    },
+    {
+      "name": "same-scope historical price ratio and contact preserved",
+      "pass": true
+    },
+    {
+      "name": "held contact cannot supply scoped offered-price statistic",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   1,\n+   false,\n+   12000\n-   0,\n-   0,\n-   true,\n-   null\n  ]\n"
+    },
+    {
+      "name": "different contact IDs in one opening may have distinct scopes",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "case": "late source and changed channel",
+      "written": 1,
+      "lessons": [
+        {
+          "mechanism": "service",
+          "channel": "email",
+          "contacts": 1,
+          "answered": 1,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        },
+        {
+          "mechanism": "service",
+          "channel": "direct",
+          "contacts": 1,
+          "answered": 1,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        }
+      ]
+    }
+  ]
+}

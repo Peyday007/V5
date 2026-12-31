@@ -354,6 +354,8 @@ export interface CashLesson {
   contacts: number;
   /** Contacts that drew any buyer answer (not silence, not undeliverable). */
   answered: number;
+  /** A contact has conflicting immutable mechanism/channel readings; omitted from scoped contact/offer statistics. */
+  contactScopeHeld?: boolean;
   agreements: number;
   medianTimeToAgreementMs: number | null;
   /** Accepted price over offered price, as a median ratio in basis points. */
@@ -468,11 +470,39 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       answers: new Set(contacts.filter((c) => contactResult(c, contacts, observations)?.kind === 'BUYER_REPLIED').map((c) => c.id)),
     });
   }
+  // The writer can append a corrected reading after the mutable opening's
+  // mechanism/channel changed. Resolve each real contact's attribution across
+  // all its immutable result/offer rows *before* grouping, not once per group.
+  // Conflicting scopes do not establish which channel produced the answer;
+  // preserve every row but hold the scoped statistic until reconciled.
+  const contactIdentity = (row: CashOutcome): string | null => {
+    const id = row.requestKey.split(':').at(-1) ?? '';
+    return row.projectId === projectId && observedContacts.get(row.opportunityId)?.actionIds.has(id)
+      ? JSON.stringify([row.opportunityId, id]) : null;
+  };
+  const contactScopes = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (row.kind !== 'CONTACT_RESULT' && row.kind !== 'OFFERED_PRICE') continue;
+    const identity = contactIdentity(row);
+    if (!identity) continue;
+    const scopes = contactScopes.get(identity) ?? new Set<string>();
+    scopes.add(JSON.stringify([row.mechanism, row.channel]));
+    contactScopes.set(identity, scopes);
+  }
+  const scopedContactRow = (row: CashOutcome): boolean => {
+    const identity = contactIdentity(row);
+    return identity !== null && contactScopes.get(identity)?.size === 1;
+  };
   const out: CashLesson[] = [];
   for (const [key, items] of groups) {
     const of = (kind: OutcomeKind) => items.filter((one) => one.kind === kind);
-    const contactRows = of('CONTACT_RESULT');
-    const offered = new Map(of('OFFERED_PRICE').map((one) => [one.opportunityId, one.valueCents ?? 0]));
+    const contactRows = of('CONTACT_RESULT').filter(scopedContactRow);
+    const offerRows = of('OFFERED_PRICE').filter(scopedContactRow);
+    const contactScopeHeld = [...of('CONTACT_RESULT'), ...of('OFFERED_PRICE')].some(row => {
+      const identity = contactIdentity(row);
+      return identity !== null && (contactScopes.get(identity)?.size ?? 0) > 1;
+    });
+    const offered = new Map(offerRows.map((one) => [one.opportunityId, one.valueCents ?? 0]));
     const ratios = of('ACCEPTED_PRICE')
       .filter((one) => (offered.get(one.opportunityId) ?? 0) > 0)
       .map((one) => Math.round(((one.valueCents ?? 0) * 10_000) / offered.get(one.opportunityId)!));
@@ -494,7 +524,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     // from current observations so late receipts supersede stale silence.
     const contactKeys = new Set<string>();
     const answerKeys = new Set<string>();
-    for (const row of [...contactRows, ...of('OFFERED_PRICE')]) {
+    for (const row of [...contactRows, ...offerRows]) {
       const id = row.requestKey.split(':').at(-1) ?? '';
       const current = observedContacts.get(row.opportunityId);
       if (!current?.actionIds.has(id)) continue;
@@ -508,6 +538,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       channel: (items[0] ?? held.get(key)!).channel,
       contacts,
       answered: answerKeys.size,
+      ...(contactScopeHeld ? { contactScopeHeld: true } : {}),
       agreements: of('ACCEPTED_PRICE').length,
       medianTimeToAgreementMs: median(of('TIME_TO_AGREEMENT').map((one) => one.valueMs ?? 0)),
       medianAcceptedOverOfferedBp: median(ratios),

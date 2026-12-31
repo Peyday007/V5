@@ -1,0 +1,33 @@
+{
+  "kind": "CONTROLLED_NATIVE_UI_CONTACT_SCOPE_LABEL",
+  "source": "b3879a96bea7aeb8a2da70e187864323fef7a7a8",
+  "passed": 2,
+  "total": 4,
+  "failed": 2,
+  "cases": [
+    {
+      "name": "held only: cannot read zero as no market demand",
+      "expected": "contact attribution held pending reconciliation; no scoped answer count established",
+      "actual": "0 of 0 contacted answered",
+      "pass": false
+    },
+    {
+      "name": "mixed held plus known count",
+      "expected": "1 of 2 scoped contact actions answered; other contact attribution held pending reconciliation",
+      "actual": "1 of 2 contacted answered",
+      "pass": false
+    },
+    {
+      "name": "legacy same scope label unchanged",
+      "expected": "1 of 2 contacted answered",
+      "actual": "1 of 2 contacted answered",
+      "pass": true
+    },
+    {
+      "name": "ordinary no response label unchanged",
+      "expected": "0 of 2 contacted answered",
+      "actual": "0 of 2 contacted answered",
+      "pass": true
+    }
+  ]
+}
