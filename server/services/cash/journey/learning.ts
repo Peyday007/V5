@@ -426,18 +426,33 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
   else if (snapshots.size && currency) {
     // The ledger can admit a delayed receipt before the next ordinary tick
     // appends a revised outcome. Do not present the previous contribution
-    // as current in that gap. One existing batched read per currency, no
-    // per-opening position read, outcome write or effect.
+    // as current in that gap. The batched totals cheaply reject known money
+    // changes; matching totals cannot prove terminal position freshness because
+    // release, settlement, delivery, and attribution can change independently.
+    // Only still-eligible versioned rows require the existing scoped reading;
+    // neither read path writes outcomes or triggers effects.
     const asOf = journeyNow();
     const totals = await scopedGoalMoneyTotals({
       projectId, currency, opportunityIds: [...snapshots.keys()], goalSince: asOf, proofSince: asOf, asOf,
     }).catch(() => null);
-    usableMoney = currentMoney.filter(row => {
+    const current: CashOutcome[] = [];
+    for (const row of currentMoney) {
       const snapshot = snapshots.get(row.opportunityId);
-      if (!snapshot || matchesLastReconciledMoney(snapshot, totals?.get(row.opportunityId)?.all)) return true;
+      if (!snapshot) { current.push(row); continue; }
+      if (matchesLastReconciledMoney(snapshot, totals?.get(row.opportunityId)?.all)) {
+        try {
+          const opportunity = await getOpportunity(row.opportunityId);
+          if (opportunity && opportunity.projectId === projectId && opportunity.id === row.opportunityId &&
+              opportunity.currency === currency && TERMINAL.has(opportunity.state)) {
+            const position = await dealPosition({ opportunity, currency, asOf });
+            const reading = await terminalSnapshot(opportunity, currency, position, asOf, snapshot.ending, snapshot);
+            if (digestOf(reading) === digestOf(snapshot)) { current.push(row); continue; }
+          }
+        } catch { /* unavailable is not a current economic reading */ }
+      }
       hold([row]);
-      return false;
-    });
+    }
+    usableMoney = current;
   }
   for (const row of [...rows.filter(row => !MONEY_OUTCOME_SET.has(row.kind)), ...usableMoney]) {
     const key = `${row.mechanism ?? ''}\u0000${row.channel ?? ''}`;

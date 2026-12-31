@@ -1,0 +1,188 @@
+{
+  "pass": 26,
+  "total": 26,
+  "baseReads": 15,
+  "scopeReads": 15,
+  "tests": [
+    {
+      "name": "new admitted terms fingerprint",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "new terms wake",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "bounded floor",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "held refresh no longer suppressed",
+      "actual": "REFRESH",
+      "expected": "REFRESH",
+      "pass": true
+    },
+    {
+      "name": "unchanged held refresh suppressed",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "arrival during read retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "identical read not due",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "same ID correction changes",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "correction wakes",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "same ID mid-read correction retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "withdrawal restores empty projection",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "withdrawal wakes",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "duplicate reorder stable",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "opening identity differs",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source change differs",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "basis change differs",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prior arrival vs own write",
+      "actual": [
+        "1",
+        "changed"
+      ],
+      "expected": [
+        "1",
+        "changed"
+      ],
+      "pass": true
+    },
+    {
+      "name": "durable same-goal correction wakes without volatile request",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "durable correction unsuppresses held refresh",
+      "actual": "REFRESH",
+      "expected": "REFRESH",
+      "pass": true
+    },
+    {
+      "name": "mid-read correction remains pending",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unchanged correction does not wake twice",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "correction floor unchanged",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "unchanged held suppressed after correction read",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "fresh scoped projection attaches accepted answer",
+      "actual": [
+        {
+          "mechanism": "SUPPLIER_TERMS",
+          "claimId": "fixture-supplier",
+          "sourceUrl": "https://example.org/terms",
+          "basis": "Restaurant equipment distributors invoice new commercial accounts on net 30 terms.",
+          "termDays": 30
+        }
+      ],
+      "expected": [
+        {
+          "mechanism": "SUPPLIER_TERMS",
+          "claimId": "fixture-supplier",
+          "sourceUrl": "https://example.org/terms",
+          "basis": "Restaurant equipment distributors invoice new commercial accounts on net 30 terms.",
+          "termDays": 30
+        }
+      ],
+      "pass": true
+    },
+    {
+      "name": "scoped input error propagates; not a false empty read",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "genuine empty remains untreated",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    }
+  ],
+  "hashAdapter": "nativeSha256",
+  "stub": "admitted scoped evidence projection and existing aggregate DB row, controlled historical native fixture"
+}

@@ -7082,7 +7082,7 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
  * 04b754ce traced 5 accepted goal claims with "no plan evaluation since".
  */
 // Money receipts (5), admitted restructuring (11) and durable correction notes (12) can arrive during a read.
-const ARRIVAL_PARTS = new Set([0, 2, 5, 7, 8, 11, 12]);
+const ARRIVAL_PARTS = new Set([0, 2, 5, 7, 8, 9, 10, 11, 12]);
 
 /**
  * The inputs a reading was actually taken over. Pure.

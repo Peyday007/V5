@@ -1,0 +1,269 @@
+{
+  "pass": 43,
+  "total": 43,
+  "queries": 39,
+  "checks": [
+    {
+      "name": "arrival writer outside read scope",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "memo returns old row after writer",
+      "actual": "{\"id\":\"ccf1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"RECOMMENDATION\",\"value\":\"old-proposal\",\"claimId\":null,\"needId\":null,\"basis\":\"fixture\",\"assumptions\":\"fixture\",\"uncertainty\":\"fixture\",\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:00.000Z\",\"updatedAt\":\"2026-12-30T07:12:00.000Z\"}",
+      "expected": "{\"id\":\"ccf1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"RECOMMENDATION\",\"value\":\"old-proposal\",\"claimId\":null,\"needId\":null,\"basis\":\"fixture\",\"assumptions\":\"fixture\",\"uncertainty\":\"fixture\",\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:00.000Z\",\"updatedAt\":\"2026-12-30T07:12:00.000Z\"}",
+      "pass": true
+    },
+    {
+      "name": "correction old recommendation",
+      "actual": "RECOMMENDATION",
+      "expected": "RECOMMENDATION",
+      "pass": true
+    },
+    {
+      "name": "correction fresh provenanced evidence",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "correction count unchanged",
+      "actual": "2",
+      "expected": "2",
+      "pass": true
+    },
+    {
+      "name": "correction newest changes",
+      "actual": "2026-12-30T07:12:02.000Z",
+      "expected": "2026-12-30T07:12:02.000Z",
+      "pass": true
+    },
+    {
+      "name": "correction late remains pending",
+      "actual": "1|initial|initial|0||0|initial|0||2|2026-12-30T07:12:01.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||2|2026-12-30T07:12:01.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "correction late requires EVIDENCE at floor",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "correction before floor is bounded",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "correction late pending survives held refresh",
+      "actual": "REFRESH",
+      "expected": "REFRESH",
+      "pass": true
+    },
+    {
+      "name": "correction consumed no duplicate wake",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "correction consumed held refresh suppressed",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "guarded evidence replay does not write",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "guarded evidence leaves fingerprint unchanged",
+      "actual": "1|initial|initial|0||0|initial|0||2|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||2|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "arrival writer outside read scope",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "memo returns old row after writer",
+      "actual": "{\"id\":\"ccf2\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"deliveryCost\",\"kind\":\"EVIDENCE\",\"value\":\"source-revised-obligation\",\"claimId\":\"claim-fixture\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:01.000Z\",\"updatedAt\":\"2026-12-30T07:12:01.000Z\"}",
+      "expected": "{\"id\":\"ccf2\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"deliveryCost\",\"kind\":\"EVIDENCE\",\"value\":\"source-revised-obligation\",\"claimId\":\"claim-fixture\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:01.000Z\",\"updatedAt\":\"2026-12-30T07:12:01.000Z\"}",
+      "pass": true
+    },
+    {
+      "name": "withdrawal prior evidence",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "withdrawal removed fact",
+      "pass": true
+    },
+    {
+      "name": "withdrawal count decreases",
+      "actual": -1,
+      "expected": -1,
+      "pass": true
+    },
+    {
+      "name": "withdrawal latest unchanged",
+      "actual": "2026-12-30T07:12:02.000Z",
+      "expected": "2026-12-30T07:12:02.000Z",
+      "pass": true
+    },
+    {
+      "name": "withdrawal late remains pending",
+      "actual": "1|initial|initial|0||0|initial|0||2|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||2|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "withdrawal late requires EVIDENCE at floor",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "withdrawal before floor is bounded",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "withdrawal late pending survives held refresh",
+      "actual": "REFRESH",
+      "expected": "REFRESH",
+      "pass": true
+    },
+    {
+      "name": "withdrawal consumed no duplicate wake",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "withdrawal consumed held refresh suppressed",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "repeat withdrawal does not write",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "repeat withdrawal fingerprint unchanged",
+      "actual": "1|initial|initial|0||0|initial|0||1|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||1|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "arrival writer outside read scope",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "memo returns old row after writer",
+      "actual": "{\"id\":\"ccf1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"EVIDENCE\",\"value\":\"source-revised-obligation\",\"claimId\":\"claim-fixture\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:00.000Z\",\"updatedAt\":\"2026-12-30T07:12:02.000Z\"}",
+      "expected": "{\"id\":\"ccf1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"EVIDENCE\",\"value\":\"source-revised-obligation\",\"claimId\":\"claim-fixture\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:00.000Z\",\"updatedAt\":\"2026-12-30T07:12:02.000Z\"}",
+      "pass": true
+    },
+    {
+      "name": "person old evidence",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "person fresh correction",
+      "actual": "PERSON",
+      "expected": "PERSON",
+      "pass": true
+    },
+    {
+      "name": "person count same",
+      "actual": "1",
+      "expected": "1",
+      "pass": true
+    },
+    {
+      "name": "person late remains pending",
+      "actual": "1|initial|initial|0||0|initial|0||1|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||1|2026-12-30T07:12:02.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "person late requires EVIDENCE at floor",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "person before floor is bounded",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "person late pending survives held refresh",
+      "actual": "REFRESH",
+      "expected": "REFRESH",
+      "pass": true
+    },
+    {
+      "name": "person consumed no duplicate wake",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "person consumed held refresh suppressed",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "foreign arrival unchanged",
+      "actual": "1|initial|initial|0||0|initial|0||1|2026-12-30T07:12:04.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||0|initial|0||1|2026-12-30T07:12:04.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "own timestamp updates consumed",
+      "actual": "1|own-write|initial|0||0|own-write|0||1|2026-12-30T07:12:04.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|own-write|initial|0||0|own-write|0||1|2026-12-30T07:12:04.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "same timestamp content changed",
+      "actual": "same-timestamp-correction",
+      "expected": "same-timestamp-correction",
+      "pass": true
+    },
+    {
+      "name": "same count and max remain aggregate-invisible",
+      "actual": "1|own-write|initial|0||0|own-write|0||1|2026-12-30T07:12:04.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|own-write|initial|0||0|own-write|0||1|2026-12-30T07:12:04.000Z|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    }
+  ],
+  "sourceSha256": "cb1ac991087441c6ee163ea4ea4b1f4d09a8ba4dcaef9c20e99249faebe6b598",
+  "modelSha256": "333a225cacc3117df98678f0bd5a3454b1913bede7dc483080e0569b8cca5003",
+  "repoSha256": "604e76095d505f6ca78f41d6ce4b541bd635e2d12e3f7e8ffb1e3cbd0aa69a2b",
+  "scopeSha256": "dc5f1c536bec686da48f9a0e6d0cd9fbd362a280373488d2f8269227d5722232",
+  "fixture": "controlled SQLite projection; no actual market outcomes",
+  "runtime": "v24.24.0"
+}

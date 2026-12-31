@@ -1,0 +1,101 @@
+{
+  "pass": 15,
+  "total": 15,
+  "queries": 9,
+  "checks": [
+    {
+      "name": "gross target unchanged despite adverse cost",
+      "actual": 10000,
+      "expected": 10000,
+      "pass": true
+    },
+    {
+      "name": "stale contribution differs by cost",
+      "actual": 2000,
+      "expected": 2000,
+      "pass": true
+    },
+    {
+      "name": "actual project count changes",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "late cost remains pending",
+      "actual": "1|initial|initial|0||1|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||1|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "late cost wakes at floor",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "late cost cannot be hidden by held refresh",
+      "actual": "REFRESH",
+      "expected": "REFRESH",
+      "pass": true
+    },
+    {
+      "name": "earlier than evidence floor",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "consumed cost no duplicate wake",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "consumed held refresh suppressed",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "new cost changes contribution",
+      "actual": 5000,
+      "expected": 5000,
+      "pass": true
+    },
+    {
+      "name": "later cost triggers fresh read",
+      "actual": "EVIDENCE",
+      "expected": "EVIDENCE",
+      "pass": true
+    },
+    {
+      "name": "foreign money does not change scope",
+      "actual": "1|initial|initial|0||3|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|initial|initial|0||3|initial|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "own timestamp updates are consumed",
+      "actual": "1|own-write|initial|0||3|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|own-write|initial|0||3|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "forecast correction remains pending",
+      "actual": "1|own-write|initial|0||3|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "1|own-write|initial|0||3|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "funding revision remains pending",
+      "actual": "1|own-write|initial|0||3|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|1",
+      "expected": "1|own-write|initial|0||3|own-write|0||0||4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|1",
+      "pass": true
+    }
+  ],
+  "sourceSha256": "cb1ac991087441c6ee163ea4ea4b1f4d09a8ba4dcaef9c20e99249faebe6b598",
+  "modelSha256": "333a225cacc3117df98678f0bd5a3454b1913bede7dc483080e0569b8cca5003",
+  "fixture": "controlled SQLite projection; no actual market outcomes",
+  "runtime": "v24.24.0"
+}
