@@ -1,0 +1,51 @@
+{
+  "classification": "CONTROLLED exact native source slices, SQLite, mock effect only",
+  "passed": 11,
+  "total": 11,
+  "checks": [
+    {
+      "name": "native perform -> durable intent",
+      "pass": true
+    },
+    {
+      "name": "read original scope",
+      "pass": true
+    },
+    {
+      "name": "replay original no new event",
+      "pass": true
+    },
+    {
+      "name": "no repeated mock effect",
+      "pass": true
+    },
+    {
+      "name": "discordant retry",
+      "pass": true
+    },
+    {
+      "name": "foreign project excluded",
+      "pass": true
+    },
+    {
+      "name": "legacy held",
+      "pass": true
+    },
+    {
+      "name": "contradictory correlation held",
+      "pass": true
+    },
+    {
+      "name": "later intent held",
+      "pass": true
+    },
+    {
+      "name": "unrelated absent",
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff held",
+      "pass": true
+    }
+  ]
+}

@@ -1501,6 +1501,11 @@ export async function performCommercialAction(input: {
       subjectRef: prepared.value.subjectRef,
       via: continuing.value.via,
       terms: prepared.value.terms ?? null,
+      // Seal the scope at preparation/send time, not when a delayed provider
+      // response or outcome pass later re-reads a changed card.
+      contactScope: action === 'CONTACT_BUYER'
+        ? { mechanism: opportunity.mechanism, channel: opportunity.reachableChannel }
+        : null,
     });
   } catch (error) {
     if (error instanceof OperationInProgress) {

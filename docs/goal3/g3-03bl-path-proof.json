@@ -1,0 +1,1826 @@
+{
+  "kind": "Goal 3 path history and native syntax inspection; not application/runtime acceptance",
+  "head": "a9dbe3ee580e17512988228380250c3a5fcb26b3",
+  "baseline": "172823046435e6cb2e75787d22bda7169e10d1e0",
+  "coverage": {
+    "ancestryComparisons": [
+      {
+        "base": "172823046435e6cb2e75787d22bda7169e10d1e0",
+        "head": "f9adab0dbd4c83b57e33001cc42bee2fc919fb1e",
+        "files": 12,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "f9adab0dbd4c83b57e33001cc42bee2fc919fb1e",
+        "head": "1fd9cd8707041a79155c2c6c74545be468fc7fc7",
+        "files": 35,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "1fd9cd8707041a79155c2c6c74545be468fc7fc7",
+        "head": "c0b97a6946892b7c810d2ae0fba9b92feeaa668c",
+        "files": 48,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "c0b97a6946892b7c810d2ae0fba9b92feeaa668c",
+        "head": "904cb523ae5fbf77d7c80fe2fa28af63510bfb3b",
+        "files": 24,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "904cb523ae5fbf77d7c80fe2fa28af63510bfb3b",
+        "head": "41f9ed64b7858369b9719e2e7eb2a0ba2b65ca0a",
+        "files": 15,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "41f9ed64b7858369b9719e2e7eb2a0ba2b65ca0a",
+        "head": "76694fe4077cb3085bd582ee9c4e2434fb9383f2",
+        "files": 22,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "76694fe4077cb3085bd582ee9c4e2434fb9383f2",
+        "head": "77e99a41df2b694f24d8a96d90cfa47063df145d",
+        "files": 37,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "77e99a41df2b694f24d8a96d90cfa47063df145d",
+        "head": "3c49b676596c648899c95765ddf702b053d88cf6",
+        "files": 29,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "3c49b676596c648899c95765ddf702b053d88cf6",
+        "head": "6b936ce880d369477c53b18a18dee5d9bba251b4",
+        "files": 28,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "6b936ce880d369477c53b18a18dee5d9bba251b4",
+        "head": "262e5d3fbbdb9b24238743d4521a0190d60471de",
+        "files": 27,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "262e5d3fbbdb9b24238743d4521a0190d60471de",
+        "head": "6870156a0a61b8c9934f1aa0c7344151c615f53f",
+        "files": 38,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "6870156a0a61b8c9934f1aa0c7344151c615f53f",
+        "head": "e12b6c700603e4b5b52e832ab8e60d3db862623b",
+        "files": 24,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "e12b6c700603e4b5b52e832ab8e60d3db862623b",
+        "head": "0e8a8d5a3208d0db37a8736f7863dd6e42e6c860",
+        "files": 27,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "0e8a8d5a3208d0db37a8736f7863dd6e42e6c860",
+        "head": "a32690b5ed758a05096ceed292286ae2818d4758",
+        "files": 35,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "a32690b5ed758a05096ceed292286ae2818d4758",
+        "head": "91a0fd23b28fe52e6213a8daa5135b4fb05b4f90",
+        "files": 56,
+        "status": "ahead",
+        "too_large": null
+      },
+      {
+        "base": "91a0fd23b28fe52e6213a8daa5135b4fb05b4f90",
+        "head": "a9dbe3ee580e17512988228380250c3a5fcb26b3",
+        "files": 41,
+        "status": "ahead",
+        "too_large": null
+      }
+    ],
+    "distinctSourcePaths": 49,
+    "history": {
+      "server/domain/cashJourney.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/repos/cashActions.ts": [
+        "modified"
+      ],
+      "server/services/cash/goalScenario.ts": [
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/journey/learning.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/journey/tick.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/providers/instantlySync.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/quant/knowledge.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/providers/instantly.ts": [
+        "modified",
+        "modified"
+      ],
+      "server/services/goals/evidenceAuthority.ts": [
+        "modified",
+        "modified"
+      ],
+      "server/services/goals/plan.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/goals/portfolio.ts": [
+        "modified"
+      ],
+      "server/services/goals/reconstruction.ts": [
+        "modified"
+      ],
+      "server/services/planning/revisionModel.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/quant/fallbackApply.ts": [
+        "modified"
+      ],
+      "server/services/quant/fallbackIndependence.ts": [
+        "modified"
+      ],
+      "server/services/quant/fallbackPlanReading.ts": [
+        "modified"
+      ],
+      "server/services/quant/fallbackPreparation.ts": [
+        "modified"
+      ],
+      "server/repos/cashAuthority.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/repos/cashLedger.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/repos/cashMode.ts": [
+        "modified"
+      ],
+      "server/repos/register.ts": [
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/effects.ts": [
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/invoicing.ts": [
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/journey/deal.ts": [
+        "modified"
+      ],
+      "server/services/cash/journey/fulfillment.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/journey/position.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/offerExperiment.ts": [
+        "modified"
+      ],
+      "server/services/cash/operate.ts": [
+        "modified"
+      ],
+      "server/services/cash/opportunities.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/perform.ts": [
+        "modified"
+      ],
+      "server/services/effects/external.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/goals/spending.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/planning/contactAdmission.ts": [
+        "added",
+        "modified"
+      ],
+      "server/services/planning/revisionForecast.ts": [
+        "modified"
+      ],
+      "server/services/planning/sessionPlanning.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/goals/target.ts": [
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/money.ts": [
+        "modified"
+      ],
+      "server/services/goals/planReady.ts": [
+        "modified"
+      ],
+      "server/repos/cashInvoices.ts": [
+        "modified"
+      ],
+      "server/services/cash/journey/view.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "client/src/russell/CashJourney.tsx": [
+        "modified",
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/deliverables/exceptions.ts": [
+        "modified",
+        "modified",
+        "modified"
+      ],
+      "server/services/cash/deliverables/realization.ts": [
+        "modified"
+      ],
+      "server/services/cash/deliverables/lifecycleProbes.ts": [
+        "modified"
+      ],
+      "server/services/quant/ledger.ts": [
+        "modified",
+        "modified"
+      ],
+      "server/services/goals/sessionPlanning.ts": [
+        "added",
+        "modified",
+        "removed"
+      ],
+      "server/repos/research.ts": [
+        "modified"
+      ],
+      "server/services/goals/planSet.ts": [
+        "modified"
+      ],
+      "server/domain/sessionPlanning.ts": [
+        "modified"
+      ]
+    },
+    "baseline": [
+      {
+        "path": "server/domain/cashJourney.ts",
+        "sha": "3eed2c45289eadcd4c6072c215e2852942385b24",
+        "error": false
+      },
+      {
+        "path": "server/repos/cashActions.ts",
+        "sha": "f0fea21b9991bf72aff188afb40c9c326f581b49",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/goalScenario.ts",
+        "sha": "65eadd1a9eed278b9a9b9059839f88b98921b4a8",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/journey/learning.ts",
+        "sha": "bc922dc13b20c515e5b6e47ed5ee737eaba38445",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/journey/tick.ts",
+        "sha": "369171c6969964f14bbf8effde70fbb6c92f3473",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/providers/instantlySync.ts",
+        "sha": "619a43f1ba1dcd6b0dbc2cb0d218cd7b26d72fe6",
+        "error": false
+      },
+      {
+        "path": "server/services/quant/knowledge.ts",
+        "sha": "af333e8006c50a45cc63642401e8f1364e9a0cfb",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/providers/instantly.ts",
+        "sha": "56b135c5f3b7ed0128f81f6f19cfe743246ed953",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/evidenceAuthority.ts",
+        "sha": "bc6cdcc7f9bc1e9bbb75d1294689471dff3cb5e9",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "sha": "196e4ba699914f2f54bf5bb7edda1a2dd2ca7952",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/portfolio.ts",
+        "sha": "265e035d40c5a936db3af39741282adbd58aac15",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/reconstruction.ts",
+        "sha": "5bc0f7d64f825d51bbdc9b60e40d5a32c12bdb3e",
+        "error": false
+      },
+      {
+        "path": "server/services/planning/revisionModel.ts",
+        "sha": "fd359cf0ee95c5fb514b7f1acaa5b41918c1d71a",
+        "error": false
+      },
+      {
+        "path": "server/services/quant/fallbackApply.ts",
+        "sha": "a4fa2f6d002b5c920a37c6abf0557217a99f8596",
+        "error": false
+      },
+      {
+        "path": "server/services/quant/fallbackIndependence.ts",
+        "sha": "74fab9bca41d7e01f3049d0f0f3e705c75edf3a9",
+        "error": false
+      },
+      {
+        "path": "server/services/quant/fallbackPlanReading.ts",
+        "sha": "c662303b405e9d73191ea8785369479df90aa239",
+        "error": false
+      },
+      {
+        "path": "server/services/quant/fallbackPreparation.ts",
+        "sha": "d97bacdeaebd1cf0d06fb2f3c3dcb0ff3f7cc508",
+        "error": false
+      },
+      {
+        "path": "server/repos/cashAuthority.ts",
+        "sha": "14a44bc5ab4503177776a1df87d7b2c0757458e3",
+        "error": false
+      },
+      {
+        "path": "server/repos/cashLedger.ts",
+        "sha": "36aa17ed9f29e4427236f8ac9e4a37a94a5d5f58",
+        "error": false
+      },
+      {
+        "path": "server/repos/cashMode.ts",
+        "sha": "34c0867f0ba3f9a171fbe0bc3719cf6261d32319",
+        "error": false
+      },
+      {
+        "path": "server/repos/register.ts",
+        "sha": "45003b94185255a9a93f73533ae47380d6e3f926",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/effects.ts",
+        "sha": "7426e46d234bedd49515809d07cf708c33cb751b",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/invoicing.ts",
+        "sha": "f3a67f32bc15e238b5630909d10fad0fb5e4dc62",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/journey/deal.ts",
+        "sha": "0f47bf89785fbe5c0c6e2c4f46cdbff9399272c0",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/journey/fulfillment.ts",
+        "sha": "f17410ce8824da56645d36da726b58a28189088b",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/journey/position.ts",
+        "sha": "c10f6f9deb037baddacb4d718b1a77bb0df14540",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/offerExperiment.ts",
+        "sha": "9337c396dbe55130b35783428998400e4e9af412",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/operate.ts",
+        "sha": "bdc2d2e9f686d7ec96d61a58f7fe5e5698cdab3a",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/opportunities.ts",
+        "sha": "65dd5a670d6d7b8c151e12f44bd6178a06d253ef",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/perform.ts",
+        "sha": "0afdbb2a6a0a8755152d059e3c22533dfbcdb24d",
+        "error": false
+      },
+      {
+        "path": "server/services/effects/external.ts",
+        "sha": "579ff3fc86e39141ffc8ae42dd76ec0e92b584be",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/spending.ts",
+        "sha": "1185139a63a50903ab63778a9df940f4fc72b989",
+        "error": false
+      },
+      {
+        "path": "server/services/planning/contactAdmission.ts",
+        "error": true
+      },
+      {
+        "path": "server/services/planning/revisionForecast.ts",
+        "sha": "4d52d28510b63071d6eb284b66a74173db767773",
+        "error": false
+      },
+      {
+        "path": "server/services/planning/sessionPlanning.ts",
+        "sha": "1b5fa042b85cd60324be0eb87667b4704caa89a6",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/target.ts",
+        "sha": "6441d48af3e3864c24ae52ebdff5256c210cf562",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/money.ts",
+        "sha": "8c8762349c9933b86a905b3efb0aa3d5300a965d",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/planReady.ts",
+        "sha": "b4993ead8139b624100a8b3db57851b4bfdd69ba",
+        "error": false
+      },
+      {
+        "path": "server/repos/cashInvoices.ts",
+        "sha": "81d8e68ba4ff2a2f7c80f50cc55ee0708673b783",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/journey/view.ts",
+        "sha": "6899cbc6dd17795aeec5994ca760f92936cfae67",
+        "error": false
+      },
+      {
+        "path": "client/src/russell/CashJourney.tsx",
+        "sha": "f2b353ef046837bd61e12ac5a30994f3e368cbf2",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/deliverables/exceptions.ts",
+        "sha": "32ef0dff6a304bfc461dba20e580127fbfc0b0a6",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/deliverables/realization.ts",
+        "sha": "4aedf32d3d46929fe8b6f4cda802283591c1a0c0",
+        "error": false
+      },
+      {
+        "path": "server/services/cash/deliverables/lifecycleProbes.ts",
+        "sha": "1f4721c862c9001eaa7727612ce38d14220356bf",
+        "error": false
+      },
+      {
+        "path": "server/services/quant/ledger.ts",
+        "sha": "aa6114337fe542a3603f776916af526edb5320c4",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/sessionPlanning.ts",
+        "error": true
+      },
+      {
+        "path": "server/repos/research.ts",
+        "sha": "220bf684558645aa5d081aa2efe1dd90fe04cb2b",
+        "error": false
+      },
+      {
+        "path": "server/services/goals/planSet.ts",
+        "sha": "1c6e5458712b3672920c667617dd48443a901d49",
+        "error": false
+      },
+      {
+        "path": "server/domain/sessionPlanning.ts",
+        "sha": "306fbb2ceaa20cee87a5fd5073d023b35d119f4c",
+        "error": false
+      }
+    ],
+    "current": [
+      {
+        "path": "server/domain/cashJourney.ts",
+        "sha": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/repos/cashActions.ts",
+        "sha": "1f29b76ec63ee8e193de04a2361e778e08a8047c",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/goalScenario.ts",
+        "sha": "0c5837a63e5a807f9b3b85c62d6d952de8f460b1",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/journey/learning.ts",
+        "sha": "6eb55df39d9787ce3d067f2e0dd9f1fa1c75c419",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/journey/tick.ts",
+        "sha": "ccd024691bf0a06c9b76caf985e5ac7f68e861dd",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/providers/instantlySync.ts",
+        "sha": "deac8a56996640a4139f3bf4e37f6b14f22db6a6",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/quant/knowledge.ts",
+        "sha": "2dd729ea1b0ab20e0945c551e87361a641e40282",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/providers/instantly.ts",
+        "sha": "7c78ec1ccb4ace10471857ee3ec57f8ecb3d010f",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/goals/evidenceAuthority.ts",
+        "sha": "a67362e9e8f697971cc3eb568865412eceae7c22",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "sha": "b11f28cc1cf635a0eb766add1c0c589b88fa48dd",
+        "error": false,
+        "first": "import type { TargetedPlanningPhase } from '../planning/planningMeter.ts';"
+      },
+      {
+        "path": "server/services/goals/portfolio.ts",
+        "sha": "53b30afc7c10d6f31178caba7f515250792896a2",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/goals/reconstruction.ts",
+        "sha": "d5c9d7e7082f3a94d51ea542efd17c9286adbefc",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/planning/revisionModel.ts",
+        "sha": "a9bde79e5d5e0c53f188825282e56127ef1117db",
+        "error": false,
+        "first": "import { digestOf, grounded, type PlanRevisionInput, type GoalContract, type GroundedGap } from '../../domain/sessionPlanning.ts';"
+      },
+      {
+        "path": "server/services/quant/fallbackApply.ts",
+        "sha": "ee33975491a017784a699619b55192c1a103fb52",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/quant/fallbackIndependence.ts",
+        "sha": "5235e41d1675a3b8867bd0e84bc1aca61ee37c22",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/quant/fallbackPlanReading.ts",
+        "sha": "a4839a20ef4460569457f913d2925176f473dafd",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/quant/fallbackPreparation.ts",
+        "sha": "25950431fe76a636784b644226a1b2d18f5a46eb",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/repos/cashAuthority.ts",
+        "sha": "738b89983666beace6fa31ac85ac0c96bc312967",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/repos/cashLedger.ts",
+        "sha": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/repos/cashMode.ts",
+        "sha": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/repos/register.ts",
+        "sha": "99630fdbf78ee60836538be46e8ccf9bf659fcd5",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/effects.ts",
+        "sha": "0ff4ffb6763a11b2568208e8922d8c4028e4b94d",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/invoicing.ts",
+        "sha": "608735440bad95c104441ac4ab0d4ef5d8d4ec05",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/journey/deal.ts",
+        "sha": "a81983292596ccd938a6cb430ebac8a8fae549d9",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/journey/fulfillment.ts",
+        "sha": "4a0f66e9cfcccf9020e07bc532a308128c8b429b",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/journey/position.ts",
+        "sha": "1d4a4620bd928b06de752658f0506c885f55c9aa",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/offerExperiment.ts",
+        "sha": "ad104d44a9084ce1c692cde94ac5aa9324359248",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/operate.ts",
+        "sha": "5203e385d42c8bc508e84563a255587acb00b9a1",
+        "error": false,
+        "first": "import { withActivity } from '../../db/infra.ts';"
+      },
+      {
+        "path": "server/services/cash/opportunities.ts",
+        "sha": "8cecb49bde0e291b45068d648bcd4a0e2f6a1ab2",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/perform.ts",
+        "sha": "b5f33c4cdf5db465c8da4b730ae036b735d530b2",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/effects/external.ts",
+        "sha": "28220959dcc0f91092c392f16adbf4993834415f",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/goals/spending.ts",
+        "sha": "51e1e774580e22718e397f99f243dde6cc26a4fa",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/planning/contactAdmission.ts",
+        "sha": "3594cda086d326591f0f351452142b4210f1ba6c",
+        "error": false,
+        "first": "import { getWorkstream, workstreamEventsMentioning, allWorkstreamEventsOfKind } from '../../repos/register.ts';"
+      },
+      {
+        "path": "server/services/planning/revisionForecast.ts",
+        "sha": "8ae0457afeb020958b619b50f97162efc4899a55",
+        "error": false,
+        "first": "/** Forecast the submitted execution schedule using Brain's existing demand/parameter engine."
+      },
+      {
+        "path": "server/services/planning/sessionPlanning.ts",
+        "sha": "308754f19b28a63316d1ecbf06473c49d565e8f8",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/goals/target.ts",
+        "sha": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/money.ts",
+        "sha": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/goals/planReady.ts",
+        "sha": "c3a90e64b319513a518474d074592b029e5b40cd",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/repos/cashInvoices.ts",
+        "sha": "303552cf7063d678915bfdebf118dadff5b31b8c",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/journey/view.ts",
+        "sha": "08a92087b09027ef58f31805e66eeeec143195f5",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "client/src/russell/CashJourney.tsx",
+        "sha": "5126d856bda1b18e4f901bef768626a2ef0d6096",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/deliverables/exceptions.ts",
+        "sha": "b62bc271a847cb4911736c5db7a7e779e7639d32",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/deliverables/realization.ts",
+        "sha": "b059c29995b9fd013cadef52abfd4105cc7a8039",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/cash/deliverables/lifecycleProbes.ts",
+        "sha": "2becfb783f974c9d668eba762aa59635d116c377",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/quant/ledger.ts",
+        "sha": "e52b997534039910a5d5c3f32cb42da59417d1f7",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/repos/research.ts",
+        "sha": "3ce537dbe7001344798f46114f107677c6eec36a",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/services/goals/planSet.ts",
+        "sha": "c6c50896fb29ce7c7c320ccfa6c5bc707b844593",
+        "error": false,
+        "first": "/**"
+      },
+      {
+        "path": "server/domain/sessionPlanning.ts",
+        "sha": "92499a7628431631198168eb50b347d222e38131",
+        "error": false,
+        "first": "/**"
+      }
+    ],
+    "deleted": {
+      "path": "server/services/goals/sessionPlanning.ts",
+      "error": true,
+      "message": "GitHub API error 404: {\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/repos/contents#get-repository-content\",\"status\":\"404\"}"
+    }
+  },
+  "imports": {
+    "sources": [
+      {
+        "path": "server/services/planning/sessionPlanning.ts",
+        "sha": "308754f19b28a63316d1ecbf06473c49d565e8f8"
+      },
+      {
+        "path": "server/services/planning/contactAdmission.ts",
+        "sha": "3594cda086d326591f0f351452142b4210f1ba6c"
+      },
+      {
+        "path": "server/services/planning/revisionModel.ts",
+        "sha": "a9bde79e5d5e0c53f188825282e56127ef1117db"
+      },
+      {
+        "path": "server/services/cash/goalScenario.ts",
+        "sha": "0c5837a63e5a807f9b3b85c62d6d952de8f460b1"
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "sha": "b11f28cc1cf635a0eb766add1c0c589b88fa48dd"
+      },
+      {
+        "path": "server/services/goals/target.ts",
+        "sha": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca"
+      }
+    ],
+    "relativeTargets": [
+      {
+        "path": "server/repos/register.ts",
+        "sha": "99630fdbf78ee60836538be46e8ccf9bf659fcd5",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/planning/contactAdmission.ts",
+          "server/services/goals/plan.ts",
+          "server/services/goals/target.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/target.ts",
+        "sha": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/planning/contactAdmission.ts",
+        "sha": "3594cda086d326591f0f351452142b4210f1ba6c",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/spending.ts",
+        "sha": "51e1e774580e22718e397f99f243dde6cc26a4fa",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/committee.ts",
+        "sha": "ad967ec399131032dded66d035b332aab4fc90e3",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "sha": "b11f28cc1cf635a0eb766add1c0c589b88fa48dd",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/domain/types.ts",
+        "sha": "fcbf0eb34b8dcc4416f071a14d95659d0d3d4cb3",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/domain/cashJourney.ts",
+        "sha": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/repos/cashCardFacts.ts",
+        "sha": "aabb97da35f4c7b50f006f842e2bb48728c56d00",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/cashLedger.ts",
+        "sha": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/goals/plan.ts",
+          "server/services/goals/target.ts"
+        ]
+      },
+      {
+        "path": "server/repos/cashAuthority.ts",
+        "sha": "738b89983666beace6fa31ac85ac0c96bc312967",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/money.ts",
+        "sha": "3cdd475f910fe78acb21a67237448c0bab02b83f",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/scenario/model.ts",
+        "sha": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/research.ts",
+        "sha": "3ce537dbe7001344798f46114f107677c6eec36a",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/repos/cashPortfolio.ts",
+        "sha": "519dfeec5c1da9f6778db6c9b689258dbf6b0a01",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/routeOrigin.ts",
+        "sha": "2f9947c65f0082209a0f8eeffcad540745321f4b",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/openingReadiness.ts",
+        "sha": "6acabd8c1bc8bda39a9fe3e789350ab57e75f2e8",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/domain/planningHandoff.ts",
+        "sha": "e34c04b5009512cea15066da10aea74643de5e5d",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/domain/planningAlternatives.ts",
+        "sha": "e51c95d36cee293b061be8d514d09617214b4772",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/engineCard.ts",
+        "sha": "ae31b7ab7c6c798b9c3590788e75b0aeea400a7e",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/domain/sessionPlanning.ts",
+        "sha": "92499a7628431631198168eb50b347d222e38131",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts",
+          "server/services/planning/contactAdmission.ts",
+          "server/services/planning/revisionModel.ts",
+          "server/services/goals/plan.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/planReady.ts",
+        "sha": "d4c18fe82621e381d95f32d9a129a8441b16ed41",
+        "error": false,
+        "consumers": [
+          "server/services/planning/sessionPlanning.ts"
+        ]
+      },
+      {
+        "path": "server/services/planning/revisionForecast.ts",
+        "sha": "8ae0457afeb020958b619b50f97162efc4899a55",
+        "error": false,
+        "consumers": [
+          "server/services/planning/revisionModel.ts"
+        ]
+      },
+      {
+        "path": "server/services/quant/knowledge.ts",
+        "sha": "2dd729ea1b0ab20e0945c551e87361a641e40282",
+        "error": false,
+        "consumers": [
+          "server/services/planning/revisionModel.ts",
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/quant/reconstruct.ts",
+        "sha": "afd5d34cdb7a6944d345d7c51d3f8e7ea1b4ad5c",
+        "error": false,
+        "consumers": [
+          "server/services/planning/revisionModel.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/evidenceAuthority.ts",
+        "sha": "a67362e9e8f697971cc3eb568865412eceae7c22",
+        "error": false,
+        "consumers": [
+          "server/services/planning/revisionModel.ts"
+        ]
+      },
+      {
+        "path": "server/domain/industry.ts",
+        "sha": "4733847da3bb6090bf5ff0c8f9cb4e79ed5a6893",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/paymentNature.ts",
+        "sha": "b9cf9aa9438e573d3c0181222b14839a1bef033a",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/providers/instantly.ts",
+        "sha": "7c78ec1ccb4ace10471857ee3ec57f8ecb3d010f",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/domain/operatingModel.ts",
+        "sha": "0b02440a3394f986d714ecc8bf59d73dd7b1f0bf",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/exclusions.ts",
+        "sha": "0f2397832f8a7934e113fe402a54ba115773c827",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/sourceFit.ts",
+        "sha": "c648ce9d17858301716cf7f5db7d9a374ed50109",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/duplicates.ts",
+        "sha": "ca40f0d8544182181e5198dfe8bb9ecd1ad8ba26",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/cashJourney.ts",
+        "sha": "da25caf3c28411138619257bfedc644d1203893e",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/figures.ts",
+        "sha": "550b581bda62040046599dfbb5cccbd12bb07490",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/journey/learning.ts",
+        "sha": "6eb55df39d9787ce3d067f2e0dd9f1fa1c75c419",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/tier.ts",
+        "sha": "e034f22adc630ed6bdd4fb3e5267ba4461215f1e",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/volume.ts",
+        "sha": "2d7c56f066c528d8753732e8c5578039dcf2a50b",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/pathways.ts",
+        "sha": "2ee788db029cfd148de4dece357404b6f40ad7eb",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/shared.ts",
+        "sha": "cc8960203afbbfbb3b77cd9b68c272193fe704cd",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/properties.ts",
+        "sha": "05da5acff639b9e1181a9548cf209772f75b98f0",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/paymentTiming.ts",
+        "sha": "65be46ec8bbcc37ed42982f67ce260f04fbe26c5",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/domain/scenario.ts",
+        "sha": "e3055f10881d8de40d0440707ddd9616625eb22d",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/register.ts",
+        "sha": "6338536d460255022f5256dd2c5deb739dc69910",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts",
+          "server/services/goals/target.ts"
+        ]
+      },
+      {
+        "path": "server/services/quant/export.ts",
+        "sha": "bd95c42d2202d9a9eca8916c5fc68fd6eec5a239",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/portfolio.ts",
+        "sha": "53b30afc7c10d6f31178caba7f515250792896a2",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/quant/pool.ts",
+        "sha": "1a8b452c912f9d8d712b41f2e65fedea455daf85",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/domain/quant.ts",
+        "sha": "3355bf99059357d2ab20b1c7d1c401f23374ffc0",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/construct.ts",
+        "sha": "d1819a496629be7ee575ea090e9b593435b18ea3",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/unmodelledVerdict.ts",
+        "sha": "ac25be6da52ebef446bd6e339f7645987eaf00c2",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/towardTarget.ts",
+        "sha": "ec9ecf8a5bf8e243bbaf9341dc053e0b921c3e0c",
+        "error": false,
+        "consumers": [
+          "server/services/cash/goalScenario.ts",
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/planning/planningMeter.ts",
+        "sha": "9b79b6d52fd9c2e85eb8f5b80c649d2e5f789935",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/db/infra.ts",
+        "sha": "f203a87eb6b35639224b485efcc943143a5a441d",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/knowledge/apply.ts",
+        "sha": "cc1f203c098adcb5d09fe42ea5ab471b7c10d0d5",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/db/database.ts",
+        "sha": "a364cbe5d5e39d4971d7c421df3bfa4ef7595984",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts",
+          "server/services/goals/target.ts"
+        ]
+      },
+      {
+        "path": "server/repos/util.ts",
+        "sha": "755a8973596e367682b2e492406a2641a7249dd2",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts",
+          "server/services/goals/target.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/capabilities.ts",
+        "sha": "7c57ef3b507b816d858e7e52575f913158881965",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/answers.ts",
+        "sha": "1880201879c36e70fe031eb4372400280999e63a",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/authority.ts",
+        "sha": "47559a2e8e719aa150ce4f5174d0a51220ca2fa5",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/outreach.ts",
+        "sha": "9baf70da6ddb31833ee8a45975aa39aa93eacdec",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/card.ts",
+        "sha": "df814086b18506707da4ea8f2e6c4ba1765b64c3",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/goalScenario.ts",
+        "sha": "0c5837a63e5a807f9b3b85c62d6d952de8f460b1",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/quant/allocation.ts",
+        "sha": "69af4b8f6a87adc0635eef7e36418c89081bbc5e",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/allocationReading.ts",
+        "sha": "7c2e05fea2213e944ffb08eec705b3d7f0f92d16",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/discovery.ts",
+        "sha": "145297cc6c4b8fe788d22b4d581131f3feec61de",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/arrangementSteps.ts",
+        "sha": "68fd3f478463f26985dac5ef78e0328264cd53ef",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/arrangementLibrary.ts",
+        "sha": "5cbaf6d642be18f02a9678cd75fca94ce639a1c8",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/monetization.ts",
+        "sha": "fc66f4d0058b4f50f45c0aeafe79d8166ca46c7b",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/cashDiscovery.ts",
+        "sha": "ee684e297ab4145c51f7dca2431bf06e2d6f1b62",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/materiality.ts",
+        "sha": "e287fd82b8aade08f4c0b023efff23b5da11a07c",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/readScope.ts",
+        "sha": "66ce648569a2f97e9042c98caf3932878502f9fa",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/cash/researchRoom.ts",
+        "sha": "db904725cbf51a1b6799cf6d7d2561c7a3bbaa23",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/pathResearch.ts",
+        "sha": "d6d6ff67efa2028028c9416cdfaa5169138496f4",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/researchAllocation.ts",
+        "sha": "0454c8c8262ffe2276baab079de86ecefa159c45",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/scenario.ts",
+        "sha": "b2319bb3b9ebf9aeb6ae994e010badcfce3f7fd6",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/scenario/service.ts",
+        "sha": "4ff14a1549ac98348fb129135b7567fea5ba325f",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/scenario/isolate.ts",
+        "sha": "1abc9d4eaf09fa69edfa439823bb6c43518d39e2",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/scenario/engine.ts",
+        "sha": "838ee148ca204c12134e041166568ba6350a7318",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/quant/deadline.ts",
+        "sha": "b529025062fab8c381d7b6a6e77e0605e2c09d28",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/goalPolicy.ts",
+        "sha": "e4ca964f46a88a6783b8f6f26ad645e4abdd872c",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/portfolioNeeds.ts",
+        "sha": "34a0b1e8e062b9105b707d9852de347ac01ffdba",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/researchYield.ts",
+        "sha": "e3952a68f590da6c2309038483c2ea0c97cb0dc3",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/reconstruction.ts",
+        "sha": "d5c9d7e7082f3a94d51ea542efd17c9286adbefc",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/repos/events.ts",
+        "sha": "0cbc7cfd05a51759eaf9ea7450bc330713d17a12",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/reasoning/evaluatorPool.ts",
+        "sha": "d3c3c83aea33c4982beed7a175fb79111941a4ef",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/reasoning/invent.ts",
+        "sha": "882600c126f75dff17d122b80ebaff4b69dbec46",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/reasoning/directions.ts",
+        "sha": "5a3d53511a98a5fe9c33767f0c412c9efe3f5b9d",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/reasoning/learning.ts",
+        "sha": "e73261c45dde025a5f110e99b17814bdbdfcc291",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/puzzle/formats/index.ts",
+        "sha": "e526e7492e0fa8a60c5c43085d84ac029cb71ef8",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/timelines.ts",
+        "sha": "dc29080ca2e9b14c79b182f3f08bd5c16cadc282",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/stepTitle.ts",
+        "sha": "1de68a131df0284cf538c1353c7e75d46fbd63a2",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/planIntegrity.ts",
+        "sha": "0a134a24d395ce625c1086f29a2b07753aff1363",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/planIntegrityInput.ts",
+        "sha": "6ad674b0f27e753db083fba4b16f059838436bac",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/committeeSpecialists.ts",
+        "sha": "f3be27fab9f64ce5e02633f17c2cb6a095739918",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/routeProposal.ts",
+        "sha": "5ac1b0293a64dbb39b5f978d0c2ae9dffb899182",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/stepExecutor.ts",
+        "sha": "57762d265acb26f878adf22a7897aecc5b9de2ac",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/objective.ts",
+        "sha": "2f15a6da2265e083654a2c91502fe0f47865cd10",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/planSet.ts",
+        "sha": "c6c50896fb29ce7c7c320ccfa6c5bc707b844593",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/services/goals/resolution.ts",
+        "sha": "01b09fa7589bff493143560868f95fefe3f57686",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts"
+        ]
+      },
+      {
+        "path": "server/domain/executionWindow.ts",
+        "sha": "0b38111ab1dd57a50eb70eca4097f92a0a64b4fe",
+        "error": false,
+        "consumers": [
+          "server/services/goals/plan.ts",
+          "server/services/goals/target.ts"
+        ]
+      },
+      {
+        "path": "server/repos/projects.ts",
+        "sha": "45c21242d8a154d118b078fc7568db76513767c4",
+        "error": false,
+        "consumers": [
+          "server/services/goals/target.ts"
+        ]
+      },
+      {
+        "path": "server/services/industry/construction/intent.ts",
+        "sha": "702fa9c6434057e513fafa774641b2b86176c02c",
+        "error": false,
+        "consumers": [
+          "server/services/goals/target.ts"
+        ]
+      }
+    ],
+    "canonicalDynamicCallers": [
+      {
+        "path": "server/services/planning/contactAdmission.ts",
+        "line": 60,
+        "text": "const { planningState } = await import('./sessionPlanning.ts');"
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "line": 7317,
+        "text": "const planOpenings = await (await import('../planning/sessionPlanning.ts')).revisionPlanOpenings(goal.id).catch(() => []);"
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "line": 7918,
+        "text": "const { continuePlanning } = await import('../planning/sessionPlanning.ts');"
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "line": 8018,
+        "text": "const { sweepPlanningJudges } = await import('../planning/sessionPlanning.ts');"
+      }
+    ]
+  },
+  "native": {
+    "node": "v24.24.0",
+    "verifiedLocalGitBlobHashes": [
+      {
+        "path": "server/services/planning/sessionPlanning.ts",
+        "sha": "308754f19b28a63316d1ecbf06473c49d565e8f8"
+      },
+      {
+        "path": "server/services/planning/contactAdmission.ts",
+        "sha": "3594cda086d326591f0f351452142b4210f1ba6c"
+      },
+      {
+        "path": "server/services/planning/revisionModel.ts",
+        "sha": "a9bde79e5d5e0c53f188825282e56127ef1117db"
+      },
+      {
+        "path": "server/services/cash/goalScenario.ts",
+        "sha": "0c5837a63e5a807f9b3b85c62d6d952de8f460b1"
+      },
+      {
+        "path": "server/services/goals/plan.ts",
+        "sha": "b11f28cc1cf635a0eb766add1c0c589b88fa48dd"
+      },
+      {
+        "path": "server/services/goals/target.ts",
+        "sha": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca"
+      }
+    ],
+    "stripTransformAndNativeESMSyntax": "6/6 passed",
+    "fullTypeCheck": "unavailable: command -v tsc no result; no tsc.js in system paths checked; workspace no checkout or node_modules."
+  },
+  "conclusion": "47 changed canonical source paths existed at baseline and exist at head; sole still-added source contactAdmission.ts is correctly imported, prior mistaken goals/sessionPlanning.ts absent. All 102 direct relative static import targets in 6 decisive sources resolve exact head. Four dynamic canonical sessionPlanning imports confirmed. No further demonstrated placement defect. No remote writes/activation/approval or actual effects."
+}

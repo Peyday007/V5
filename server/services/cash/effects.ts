@@ -418,6 +418,60 @@ export async function contactOfferVersions(opportunityId: string, occurrence: st
   return out;
 }
 
+/** The exact mechanism/channel pair used when a native contact was prepared. */
+export interface ContactLearningScope {
+  mechanism: string;
+  channel: string;
+}
+
+function contactScopeFrom(value: unknown): ContactLearningScope | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.mechanism !== 'string' || !raw.mechanism.trim() ||
+      typeof raw.channel !== 'string' || !raw.channel.trim()) return null;
+  // Do not normalize a scope: it must agree with the exact historical cohort.
+  return { mechanism: raw.mechanism, channel: raw.channel };
+}
+
+/**
+ * Every native intent for this recorded contact occurrence, including retries.
+ * A legacy or malformed matching intent is explicitly unknown, not an absent
+ * attempt. The lesson reader must hold disagreement rather than choose a scope
+ * from today's editable card. The intent alone is not proof of a sent contact.
+ */
+export async function contactLearningScopes(
+  projectId: string,
+  opportunityId: string,
+  occurrence: string,
+  contactAt: string,
+): Promise<(ContactLearningScope | null)[]> {
+  const out: (ContactLearningScope | null)[] = [];
+  const correlation = effectCorrelation(opportunityId, 'CONTACT_BUYER', occurrence);
+  const contactTime = Date.parse(contactAt);
+  for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
+    if (event.projectId !== projectId || event.opportunityId !== opportunityId) continue;
+    if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) {
+      // The event cannot be attributed to any specific occurrence.
+      out.push(null);
+      continue;
+    }
+    const detail = event.detail as Record<string, unknown>;
+    const correlationMatches = typeof detail.correlationId === 'string' &&
+      (detail.correlationId === correlation || detail.correlationId.startsWith(correlation + ':'));
+    const fieldsMatch = detail.action === 'CONTACT_BUYER' && String(detail.occurrence ?? '') === occurrence;
+    if (!correlationMatches && !fieldsMatch) continue;
+    const retry = detail.retry;
+    const intentTime = Date.parse(event.createdAt);
+    const native = event.actorRef === 'BRAIN' && detail.action === 'CONTACT_BUYER' &&
+      detail.occurrence === occurrence && typeof retry === 'number' &&
+      Number.isSafeInteger(retry) && retry >= 0 &&
+      detail.correlationId === effectCorrelation(opportunityId, 'CONTACT_BUYER', occurrence, retry) &&
+      Number.isFinite(contactTime) && Number.isFinite(intentTime) && intentTime <= contactTime;
+    out.push(native ? contactScopeFrom(detail.contactScope) : null);
+  }
+  return out;
+}
+
 /** The first intent recorded for this correlation, or none. */
 export async function intentFor(
   opportunityId: string,
@@ -474,6 +528,8 @@ export interface CommercialEffectRequest {
   via?: string | null;
   /** See `EffectIntent.terms`. */
   terms?: PaymentTerms | null;
+  /** Scope from the same checked card as the prepared contact payload. */
+  contactScope?: { mechanism: string | null; channel: string | null } | null;
 }
 
 /**
@@ -525,6 +581,12 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
         subjectRef: input.subjectRef ?? null,
         via: input.via ?? null,
         terms: input.terms ?? null,
+        ...(input.action === 'CONTACT_BUYER' ? {
+          // A supplied scope is admissible only for the channel actually in
+          // the payload; legacy calls without its checked card stay unknown.
+          contactScope: input.contactScope?.channel === input.payload.channel
+            ? contactScopeFrom(input.contactScope) : null,
+        } : {}),
       },
     });
   };

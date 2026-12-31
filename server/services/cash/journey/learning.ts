@@ -22,7 +22,7 @@ import { entriesOfKinds, scopedGoalMoneyTotals } from '../../../repos/cashLedger
 import { serializeCash } from '../../../repos/cashLock.ts';
 import { getOpportunity } from '../../../repos/cashPortfolio.ts';
 import { dealPosition, type DealPosition } from './position.ts';
-import { contactOfferVersions } from '../effects.ts';
+import { contactLearningScopes, contactOfferVersions } from '../effects.ts';
 import { composeBuyerMessage } from '../outreach.ts';
 import { offerVersion } from '../perform.ts';
 import type { CashOpportunity } from '../../../domain/types.ts';
@@ -232,7 +232,7 @@ function evidencedAgreement(agreement: CashAgreement, scope: { projectId: string
   return true;
 }
 
-type LearningContact = { id: string; createdAt: string };
+type LearningContact = { id: string; createdAt: string; requestKey?: string | null; performedBy?: string; reference?: string | null };
 type LearningScope = Pick<CashOutcome, 'mechanism' | 'channel'>;
 const learningScopeKey = (scope: LearningScope) => JSON.stringify([scope.mechanism, scope.channel]);
 
@@ -243,6 +243,30 @@ function uniqueLearningScope(scopes: ReadonlySet<string> | undefined): LearningS
   if (scopes?.size !== 1) return null;
   const [mechanism, channel] = JSON.parse([...scopes][0]!) as [string | null, string | null];
   return mechanism?.trim() && channel?.trim() ? { mechanism, channel } : null;
+}
+
+/**
+ * A native intent is immutable evidence of the scope at the time of the
+ * attempted action. All matching attempts must carry the same complete
+ * seal and agree with any previously attributed outcome. No native attempts
+ * leaves prior historical attribution unchanged, but cannot originate a
+ * new attribution; an old or malformed attempt is not a missing attempt.
+ */
+async function resolvedContactScope(
+  projectId: string, opportunityId: string, contact: LearningContact, history: ReadonlySet<string> | undefined,
+): Promise<LearningScope | null> {
+  const occurrence = contact.requestKey?.split(':').at(-1) ?? '';
+  if (!Number.isFinite(Date.parse(contact.createdAt))) return null;
+  // Manual/legacy keys may have a coincident suffix. Never attach a native
+  // seal to a different action merely because the last key component matches.
+  if (!occurrence || contact.requestKey !== `action:${opportunityId}:CONTACT_BUYER:${occurrence}`) return uniqueLearningScope(history);
+  if (contact.performedBy !== 'BRAIN' || !contact.reference?.trim()) return null;
+  const attempts = await contactLearningScopes(projectId, opportunityId, occurrence, contact.createdAt).catch(() => [null]);
+  if (attempts.length === 0) return uniqueLearningScope(history);
+  if (attempts.some(scope => !scope || !scope.mechanism?.trim() || !scope.channel?.trim())) return null;
+  const seals = new Set(attempts.map(scope => learningScopeKey(scope!)));
+  if (history) for (const prior of history) seals.add(prior);
+  return uniqueLearningScope(seals);
 }
 
 /** Use only a linked observation's unique contact, or the one possible
@@ -300,12 +324,15 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
   // Existing conflicts remain held by the reader; a new correction must not
   // manufacture a third attribution or rewrite a previous receipt.
   const contactScopeRows = await outcomesFor({ projectId: opportunity.projectId, opportunityId: opportunity.id });
-  const contactScope = (contact: LearningContact): LearningScope | null => {
+  const scopesByContact = new Map<string, LearningScope | null>();
+  for (const contact of contacts) {
     const history = contactScopeRows.filter(row => row.projectId === base.projectId &&
       row.opportunityId === base.opportunityId && (row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE') &&
       row.requestKey.split(':').at(-1) === contact.id);
-    return uniqueLearningScope(new Set(history.map(learningScopeKey)));
-  };
+    scopesByContact.set(contact.id, await resolvedContactScope(base.projectId, base.opportunityId, contact,
+      new Set(history.map(learningScopeKey))));
+  }
+  const contactScope = (contact: LearningContact): LearningScope | null => scopesByContact.get(contact.id) ?? null;
   let created = 0;
   const write = async (
     kind: OutcomeKind,
@@ -336,7 +363,7 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
   // underlying observations, so stale historical results are never authoritative.
   for (const contact of contacts) {
     const scope = contactScope(contact);
-    if (!scope) continue; // First scope is not sealed in the action; retain raw evidence without assigning the current card.
+    if (!scope) continue; // No defensible attribution: preserve raw evidence, not mutable card scope.
     const reading = contactResult(contact, contacts, position.observations);
     if (reading) {
       const digest = createHash('sha256').update(JSON.stringify([reading.kind, reading.evidence])).digest('hex');
@@ -575,18 +602,26 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     return row.projectId === projectId && observedContacts.get(row.opportunityId)?.actionIds.has(id)
       ? JSON.stringify([row.opportunityId, id]) : null;
   };
-  const contactScopes = new Map<string, Set<string>>();
+  const historicalContactScopes = new Map<string, Set<string>>();
   for (const row of rows) {
     if (row.kind !== 'CONTACT_RESULT' && row.kind !== 'OFFERED_PRICE') continue;
     const identity = contactIdentity(row);
     if (!identity) continue;
-    const scopes = contactScopes.get(identity) ?? new Set<string>();
+    const scopes = historicalContactScopes.get(identity) ?? new Set<string>();
     scopes.add(learningScopeKey(row));
-    contactScopes.set(identity, scopes);
+    historicalContactScopes.set(identity, scopes);
+  }
+  const contactScopes = new Map<string, LearningScope | null>();
+  for (const [opportunityId, history] of observedContacts) {
+    for (const contact of history.contacts) {
+      const identity = JSON.stringify([opportunityId, contact.id]);
+      contactScopes.set(identity, await resolvedContactScope(projectId, opportunityId, contact, historicalContactScopes.get(identity)));
+    }
   }
   const scopedContactRow = (row: CashOutcome): boolean => {
     const identity = contactIdentity(row);
-    return identity !== null && uniqueLearningScope(contactScopes.get(identity)) !== null;
+    const scope = identity && contactScopes.get(identity);
+    return !!scope && learningScopeKey(scope) === learningScopeKey(row);
   };
   // Reconcile immutable acceptance outcomes against their underlying agreement
   // and scoped source even when those outcomes predate the writer's hold.
@@ -603,7 +638,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       if (!row || row.currency !== agreement.currency || row.valueCents !== agreement.amountCents) continue;
       const history = observedContacts.get(opportunityId);
       const scope = history && agreementLearningScope(agreement, history.contacts, history.observations,
-        contact => uniqueLearningScope(contactScopes.get(JSON.stringify([opportunityId, contact.id]))));
+        contact => contactScopes.get(JSON.stringify([opportunityId, contact.id])) ?? null);
       // A legacy row could have been stamped after a card edit. Keep its raw
       // fact, but never count an unknown or contradicted acquisition scope.
       if (!scope || learningScopeKey(scope) !== learningScopeKey(row)) continue;
@@ -617,7 +652,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     const offerRows = of('OFFERED_PRICE').filter(scopedContactRow);
     const contactScopeHeld = [...of('CONTACT_RESULT'), ...of('OFFERED_PRICE')].some(row => {
       const identity = contactIdentity(row);
-      return identity !== null && uniqueLearningScope(contactScopes.get(identity)) === null;
+      return identity !== null && !scopedContactRow(row);
     });
     const accepted = of('ACCEPTED_PRICE').filter(row => acceptedKeys.has(row.requestKey));
     const agreementReadingHeld = accepted.length !== of('ACCEPTED_PRICE').length;
@@ -630,7 +665,8 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       const contact = agreementLearningContact(agreement, history.contacts, history.observations);
       if (!contact) continue;
       const identity = JSON.stringify([row.opportunityId, contact.id]);
-      if (contactScopes.get(identity)?.size !== 1 || !contactScopes.get(identity)?.has(JSON.stringify([row.mechanism,row.channel]))) continue;
+      const scope = contactScopes.get(identity);
+      if (!scope || learningScopeKey(scope) !== learningScopeKey(row)) continue;
       const duration = Date.parse(agreement.createdAt) - Date.parse(contact.createdAt);
       if (Number.isSafeInteger(duration) && duration >= 0) elapsed.push(duration);
       const offers = offerRows.filter(offer => contactIdentity(offer) === identity);

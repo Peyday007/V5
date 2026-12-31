@@ -1,0 +1,102 @@
+{
+  "classification": "CONTROLLED exact native source slices, SQLite, mock effect only",
+  "passed": 3,
+  "total": 11,
+  "checks": [
+    {
+      "name": "native perform -> durable intent",
+      "pass": false,
+      "expected": {
+        "mechanism": "service",
+        "channel": "email"
+      }
+    },
+    {
+      "name": "read original scope",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        {
+          "mechanism": "service",
+          "channel": "email"
+        }
+      ]
+    },
+    {
+      "name": "replay original no new event",
+      "pass": true
+    },
+    {
+      "name": "no repeated mock effect",
+      "pass": true
+    },
+    {
+      "name": "discordant retry",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        {
+          "mechanism": "service",
+          "channel": "email"
+        },
+        {
+          "mechanism": "other",
+          "channel": "direct"
+        }
+      ]
+    },
+    {
+      "name": "foreign project excluded",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        {
+          "mechanism": "service",
+          "channel": "email"
+        },
+        {
+          "mechanism": "other",
+          "channel": "direct"
+        }
+      ]
+    },
+    {
+      "name": "legacy held",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "contradictory correlation held",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "later intent held",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        null,
+        null
+      ]
+    },
+    {
+      "name": "unrelated absent",
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff held",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        null,
+        null
+      ]
+    }
+  ]
+}
