@@ -1,0 +1,710 @@
+{
+  "classification": "CONTROLLED_NATIVE_SOURCE_SLICE_NOT_REAL_OUTCOME",
+  "sources": {
+    "session": "96b1753f6d14b4079baf2927deec90fcb823d7bc3048563a527fda3a0712d9e6",
+    "admission": "9745c4a9ab1cb5a85a8895b8c26fde136bd51daea59c3ead1de9b644a3b76b6a",
+    "repo": "604e76095d505f6ca78f41d6ce4b541bd635e2d12e3f7e8ffb1e3cbd0aa69a2b",
+    "effects": "8dbbcc1f3a73ecfa5eab4e10ac3a19a64c78c9b0f20afa5318790542d0c97e9a",
+    "model": "333a225cacc3117df98678f0bd5a3454b1913bede7dc483080e0569b8cca5003"
+  },
+  "passed": 74,
+  "total": 116,
+  "checks": [
+    {
+      "name": "unchanged conditional check stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "session fact shape unchanged",
+      "actual": "field,kind,value",
+      "expected": "field,kind,value",
+      "pass": true
+    },
+    {
+      "name": "public record contains no extra internal proof key",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "benign fact and agreement reordering stale published state",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "benign fact and agreement reordering actual basis changed",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "benign fact and agreement reordering contact hold",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "benign fact and agreement reordering discretionary hold",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "benign fact and agreement reordering mock send edge withheld",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "benign fact and agreement reordering intent withheld",
+      "actual": true,
+      "expected": false,
+      "pass": false
+    },
+    {
+      "name": "same timestamp changed value stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same time correction persisted",
+      "actual": "2026-12-30T07:12:04.000Z",
+      "expected": "2026-12-30T07:12:04.000Z",
+      "pass": true
+    },
+    {
+      "name": "same field/value/kind persisted",
+      "actual": "[\"supplierCost\",\"100 cents\",\"PERSON\"]",
+      "expected": "[\"supplierCost\",\"100 cents\",\"PERSON\"]",
+      "pass": true
+    },
+    {
+      "name": "different source persisted",
+      "actual": "source-revised-fixture",
+      "expected": "source-revised-fixture",
+      "pass": true
+    },
+    {
+      "name": "different decision provenance persisted",
+      "actual": "reviewer-revised-fixture",
+      "expected": "reviewer-revised-fixture",
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected provenance stale published state",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected provenance actual basis changed",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected provenance contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected provenance discretionary hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected provenance mock send edge withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected provenance intent withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected uncertainty stale published state",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected uncertainty actual basis changed",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected uncertainty contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected uncertainty discretionary hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected uncertainty mock send edge withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected uncertainty intent withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected economic assumptions stale published state",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected economic assumptions actual basis changed",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected economic assumptions contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected economic assumptions discretionary hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected economic assumptions mock send edge withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "same timestamp corrected economic assumptions intent withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "identical replay stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "replacement of evidence source identity stale published state",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "replacement of evidence source identity actual basis changed",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "replacement of evidence source identity contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "replacement of evidence source identity discretionary hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "replacement of evidence source identity mock send edge withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "replacement of evidence source identity intent withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "restored identical content with new physical row stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy snapshot lacks provenance stale published state",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "legacy snapshot lacks provenance actual basis changed",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "legacy snapshot lacks provenance contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "legacy snapshot lacks provenance discretionary hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "legacy snapshot lacks provenance mock send edge withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "legacy snapshot lacks provenance intent withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "fresh versioned snapshot stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself stale published state",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself actual basis changed",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself contact hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself discretionary hold",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself mock send edge withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself intent withheld",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "valid restored read stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "changed live grant blocks mock contact",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "changed live grant never reaches provider edge",
+      "actual": 13,
+      "expected": 13,
+      "pass": true
+    }
+  ]
+}

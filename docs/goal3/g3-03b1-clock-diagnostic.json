@@ -1,0 +1,18 @@
+{
+  "controlledDiagnostic": true,
+  "sourceSha256": {
+    "ledger": "3e2801a0bbf01785fdbc2cda5ec5449dcd0ba2d1eaf46e131ff6d2ae1bb88f08",
+    "plan": "5ef431073f489369649e2551e89f215b1c7aa10d13aaff6e0727c7f76bd079e2"
+  },
+  "nativeWriterAcceptedFutureOccurrence": true,
+  "duplicateReplayed": true,
+  "count": 1,
+  "beforeMoney": {},
+  "laterMoney": {
+    "COST": 25000
+  },
+  "fingerprintUnchanged": true,
+  "refreshDue": "REFRESH",
+  "heldRefreshAfterGuard": null,
+  "scope": "repository native writer permits future occurrence; higher-level production caller admission not established"
+}
