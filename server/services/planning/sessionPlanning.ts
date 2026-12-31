@@ -21,7 +21,7 @@
  * contacts a buyer, resumes a goal or writes a verified fact.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
+import { allWorkstreamEventsOfKind, getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
 import { PUBLISHED_PLAN_EVENT, weighedBy } from './contactAdmission.ts';
 import { goalFundingBasis } from '../goals/spending.ts';
@@ -2180,6 +2180,12 @@ export async function planningState(goalId: string, options: { resumePending?: b
   let publishedIntentIdentity: string | null = null;
   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
   if (final) {
+    // A restored contract digest must not revive a revision explicitly invalidated in between.
+    const invalidations = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated);
+    if (invalidations.some(({ detail }) => {
+      const ids = detail['revisions'];
+      return !Array.isArray(ids) || ids.includes(final.revisionId);
+    })) changed.push('the published revision was invalidated or its invalidation history is unreadable');
     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
       const live = await withExecutors(final.plan.steps, final.plan.strategy.opportunityIds, await fulfilmentOf(final.plan.strategy.opportunityIds), final.plan.execution);
       if (fingerprint(live.map((s) => s.executor)) !== fingerprint(final.plan.steps.map((s) => s.executor))) changed.push('execution capability changed since publication');
