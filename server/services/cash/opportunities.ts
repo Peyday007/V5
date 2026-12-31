@@ -1417,6 +1417,7 @@ export async function commitSpend(input: {
     // this only on a provisional new hold, before transaction commit.
     authorityAdmissionAfter: async (provisionalCommitmentId) => {
       try {
+        await serializeCash(input.projectId, 'STOP_CONTROL', async () => undefined);
         const current = await checkCommercialAuthority({
           projectId: input.projectId, action: input.action,
           ...actionContext({ principal: input.actorRef }),

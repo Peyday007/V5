@@ -46,6 +46,7 @@ import {
   listCommitments,
   liveAuthority,
 } from '../../repos/cashAuthority.ts';
+import { serializeCash } from '../../repos/cashLock.ts';
 import { cashEventsOfKindInProject, recordCashEvent } from '../../repos/cashMode.ts';
 import { needForKey, openNeedForKey } from '../../repos/cashPortfolio.ts';
 import { getProject } from '../../repos/projects.ts';
@@ -896,12 +897,12 @@ export async function setEmergencyStop(input: {
   actorUserId: string;
   reason: string;
 }) {
-  return recordCashEvent({
+  return serializeCash(input.projectId, 'STOP_CONTROL', () => recordCashEvent({
     projectId: input.projectId,
     kind: input.on ? EMERGENCY_STOP_KIND : EMERGENCY_RESUME_KIND,
     actorRef: input.actorUserId,
     summary: input.reason.trim() || (input.on ? 'emergency stop on' : 'emergency stop lifted'),
-  });
+  }));
 }
 
 /** Whether the project's newest stop-control row says risky mutations are paused. */
