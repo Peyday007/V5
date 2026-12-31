@@ -764,7 +764,9 @@ async function openingRecords(opportunityIds: readonly string[], includeBasis = 
   }))] : [];
   // Only selected cards' claim dependencies, using the existing batched source reader.
   // No source text/notes are added to the public/session projection.
-  const sources = includeBasis ? await claimSources(claimIds).catch(() => null) : null;
+  const sources = includeBasis ? await claimSources(claimIds, true).catch(() => null) : null;
+  // Read the wall clock after the batched reads, not before a potentially queued query.
+  const now = new Date();
   const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null; basisKey?: string }>();
   for (const id of ids) {
     const opening = openings.get(id) ?? null;
@@ -777,7 +779,7 @@ async function openingRecords(opportunityIds: readonly string[], includeBasis = 
     // value and role do not establish that it still rests on the same evidence.
     const basisKey = includeBasis
       ? opening && agreements && facts && sources && (!opening.sourceClaimId || sources.has(opening.sourceClaimId)) && factRows.every(f => f.projectId === opening.projectId && f.opportunityId === id && (!f.claimId || sources.has(f.claimId)))
-        ? openingBasisKey(record, factRows, sources, opening.sourceClaimId)
+        ? openingBasisKey(record, factRows, sources, opening.sourceClaimId, now)
         : 'unreadable'
       : undefined;
     out.set(id, { ...record, opening, readiness: opening && facts ? readinessOfCard(opening, factRows) : null, ...(basisKey ? { basisKey } : {}) });
@@ -785,14 +787,42 @@ async function openingRecords(opportunityIds: readonly string[], includeBasis = 
   return out;
 }
 
+/** A date-only validity boundary is inclusive through UTC end-of-day, as
+ * in the quantitative evidence reader. An explicit but malformed boundary
+ * is not proof of validity. Absent metadata retains its existing semantics. */
+function claimDateBoundary(value: string, endOfDay: boolean): number | null {
+  // The research ledger explicitly allows source dates known only to month/year.
+  // Use the start of that known period only to detect an impossible future source.
+  const normalized = !endOfDay && /^\d{4}$/.test(value) ? value + '-01-01'
+    : !endOfDay && /^\d{4}-\d{2}$/.test(value) ? value + '-01' : value;
+  const date = /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(normalized);
+  if (!date) return null;
+  const midnight = Date.parse(date[1] + 'T00:00:00.000Z');
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date[1]) return null;
+  const boundary = date[1] === normalized ? midnight + (endOfDay ? 86_399_999 : 0) : Date.parse(normalized);
+  return Number.isFinite(boundary) ? boundary : null;
+}
+
+/** Explicit claim authority can lapse even when neither a claim nor a
+ * card was edited. A contested assertion is not a current evidence basis. */
+function claimSourceAdmissible(source: ClaimSource | undefined, now: Date): boolean {
+  if (!source || source.invalidationMetAt != null) return false;
+  if (source.contradictionState != null && source.contradictionState !== 'UNCHALLENGED' && source.contradictionState !== 'SUPPORTED') return false;
+  const observed = source.sourceDate == null ? null : claimDateBoundary(source.sourceDate, false);
+  const expiry = source.validUntil == null ? null : claimDateBoundary(source.validUntil, true);
+  if (source.sourceDate != null && (observed === null || observed > now.getTime())) return false;
+  if (source.validUntil != null && (expiry === null || expiry < now.getTime())) return false;
+  return observed === null || expiry === null || observed <= expiry;
+}
+
 /** Material evidence identity, not row timestamps or a second writer. A
  * replay with identical content stays current; a change of source, scope,
  * assumptions or uncertainty cannot reuse the previous approval. */
-function openingBasisKey(record: OpeningRecord, factRows: readonly CashCardFact[], sources: ReadonlyMap<string, ClaimSource>, openingClaimId: string | null): string {
+function openingBasisKey(record: OpeningRecord, factRows: readonly CashCardFact[], sources: ReadonlyMap<string, ClaimSource>, openingClaimId: string | null, now: Date): string {
   // A claim's source may be invalidated without altering the card. A held
   // publication must bind the current source status as well as that card.
   // Retain the dated observation itself: this is not the economics model.
-  if ((openingClaimId && sources.get(openingClaimId)?.invalidationMetAt) || factRows.some(f => f.kind === 'EVIDENCE' && f.claimId && sources.get(f.claimId)?.invalidationMetAt)) return 'inadmissible-source';
+  if ((openingClaimId && !claimSourceAdmissible(sources.get(openingClaimId), now)) || factRows.some(f => f.kind === 'EVIDENCE' && f.claimId && !claimSourceAdmissible(sources.get(f.claimId), now))) return 'inadmissible-source';
   const facts = factRows.map(f => canonicalJson({
     projectId: f.projectId, opportunityId: f.opportunityId, field: f.field,
     value: f.value, kind: f.kind, claimId: f.claimId ?? null, needId: f.needId ?? null,
@@ -2245,7 +2275,7 @@ async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRe
   if (now.financialFeedback !== basis.financialFeedback) out.push('the actual project cash, goal-scoped financial commitments, or target proof basis changed since the plan was checked');
   for (const [id, fp] of Object.entries(basis.openings)) {
     if (fp === 'unreadable' || now.openings[id] === 'unreadable') out.push(`the evidence basis of opening ${id} could not be read; recheck it`);
-    else if (fp === 'inadmissible-source' || now.openings[id] === 'inadmissible-source') out.push(`opening ${id} has invalidated source evidence; recheck the card`);
+    else if (fp === 'inadmissible-source' || now.openings[id] === 'inadmissible-source') out.push(`opening ${id} has invalidated, expired, contradicted or otherwise inadmissible source evidence; recheck the card`);
     else if (!fp.startsWith('card-v3:')) out.push(`the recorded basis of opening ${id} predates current claim-source binding; recheck it`);
     else if (now.openings[id] !== fp) out.push(`the record of opening ${id} (its card, facts, provenance or agreements) changed since publication`);
   }

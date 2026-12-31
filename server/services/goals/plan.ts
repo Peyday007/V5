@@ -6453,15 +6453,37 @@ async function latestRecordedReading(goalId: string): Promise<ReadingRow | null>
   )) ?? null;
 }
 
+/** Exact scope and signed ledger balance of a target-met conclusion, not a grant or forecast. */
+function targetMetEvidence(target: TargetReading): Record<string, unknown> {
+  return {
+    projectId: target.projectId, metric: target.metric, currency: target.currency,
+    since: target.since, targetCents: target.targetCents, achievedCents: target.achievedCents,
+    remainingCents: target.remainingCents, achieved: target.achieved,
+    recurringAttribution: target.recurringAttribution?.status ?? null,
+  };
+}
+
 /** Current reading, not an immutable historical approval. A held measured proof
- * may have been revoked by a receipt on a different project since this row.
+ * may have been revoked by a receipt on a different project since this row, or
+ * a target-met conclusion may have been reversed by a scoped ledger receipt.
  * listReadings still returns the unmodified historical record.
  */
 export async function latestReading(goalId: string): Promise<ReadingRow | null> {
   const row = await latestRecordedReading(goalId);
   if (!row?.forecast) return row;
-  let acceptance: PlanAcceptance | undefined;
-  try { acceptance = JSON.parse(row.forecast)?.acceptance; } catch { return row; }
+  let forecast: { acceptance?: PlanAcceptance; targetMetEvidence?: unknown } | null;
+  try { forecast = JSON.parse(row.forecast); } catch { return row; }
+  const acceptance = forecast?.acceptance;
+  if (acceptance?.status === 'ACCEPTED' && acceptance.probability?.basis === 'TARGET_MET') {
+    // A legacy row never bound its target identity. Even if the current balance
+    // reaches some target, it cannot attest that the old conclusion is current.
+    if (!forecast?.targetMetEvidence) return null;
+    try {
+      const goal = await getWorkstream(goalId);
+      const target = goal ? await readTarget(goal) : null;
+      if (!target?.achieved || canonicalJson(targetMetEvidence(target)) !== canonicalJson(forecast.targetMetEvidence)) return null;
+    } catch { return null; }
+  }
   return !acceptance || await currentMeasuredAcceptance(acceptance) ? row : null;
 }
 
@@ -6586,6 +6608,10 @@ export function readingDigest(reading: PlanReading): string {
       achieved: reading.target.achieved,
       recurringAttribution: reading.target.recurringAttribution?.status ?? null,
     } } : {}),
+    // Target-met records must bind their exact ledger window and signed balance.
+    // Older target-met records had no such evidence, so the next read appends a
+    // newly bound conclusion without changing history.
+    ...(reading.acceptance.status === 'ACCEPTED' && reading.acceptance.probability?.basis === 'TARGET_MET' ? { targetMetEvidence: targetMetEvidence(reading.target) } : {}),
     ...(reading.planSet?.observedReconciliation ? { observedReconciliation: {
       projectObservedCents: Math.round(reading.planSet.observedReconciliation.projectObserved * 100),
       planObservedCents: Math.round(reading.planSet.observedReconciliation.planObserved * 100),
@@ -6797,6 +6823,7 @@ async function persistReading(goal: Workstream, reading: PlanReading, chosen: St
   const forecast = {
     ...(chosen ? { conservativeSettled: chosen.conservativeSettled, sweep: chosen.sweep } : {}),
     acceptance: reading.acceptance,
+    ...(reading.acceptance.status === 'ACCEPTED' && reading.acceptance.probability?.basis === 'TARGET_MET' ? { targetMetEvidence: targetMetEvidence(reading.target) } : {}),
     remainingCents: reading.target.remainingCents,
     daysLeft: reading.target.daysLeft,
     ...planProgress(reading),

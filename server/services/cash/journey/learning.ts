@@ -17,7 +17,7 @@
  */
 import { createHash } from 'node:crypto';
 import { actionsFor } from '../../../repos/cashActions.ts';
-import { insertOutcome, journeyNow, observationsFor, outcomesFor } from '../../../repos/cashJourney.ts';
+import { agreementsFor, insertOutcome, journeyNow, observationsFor, outcomesFor } from '../../../repos/cashJourney.ts';
 import { entriesOfKinds, scopedGoalMoneyTotals } from '../../../repos/cashLedger.ts';
 import { serializeCash } from '../../../repos/cashLock.ts';
 import { getOpportunity } from '../../../repos/cashPortfolio.ts';
@@ -26,7 +26,7 @@ import { contactOfferVersions } from '../effects.ts';
 import { composeBuyerMessage } from '../outreach.ts';
 import { offerVersion } from '../perform.ts';
 import type { CashOpportunity } from '../../../domain/types.ts';
-import { isProviderInterestLabel, observationContact, type CashObservation, type CashOutcome, type OutcomeKind } from '../../../domain/cashJourney.ts';
+import { agreementActionHold, isProviderInterestLabel, observationContact, type CashAgreement, type CashObservation, type CashOutcome, type OutcomeKind } from '../../../domain/cashJourney.ts';
 import { asReason, reasonBinds, reasonClass, type GoalConditions, type OutcomeReason } from '../../../domain/cashOutcomeReasons.ts';
 
 /** Below this many observations a figure is an anecdote, and says so. */
@@ -212,11 +212,36 @@ export async function recordOutcomes(opportunity: CashOpportunity, currency: str
   });
 }
 
+/** A historical agreement may be independently valid even when later released.
+ * Apply the existing source-integrity hold, not payment/work permissions or
+ * current agreement state; a recorded status label is not accepted terms. */
+function evidencedAgreement(agreement: CashAgreement, scope: { projectId: string; opportunityId: string }, observations: readonly CashObservation[]): boolean {
+  return agreement.projectId === scope.projectId && agreement.opportunityId === scope.opportunityId &&
+    Number.isSafeInteger(agreement.amountCents) && agreement.amountCents >= 0 &&
+    Boolean(agreement.evidenceRef?.trim()) && !agreementActionHold(agreement, observations);
+}
+
+type LearningContact = { id: string; createdAt: string };
+
+/** Use only a linked observation's unique contact, or the one possible
+ * preceding contact in unlinked history. No first/last row heuristic. */
+function agreementLearningContact(agreement: CashAgreement, contacts: readonly LearningContact[], observations: readonly CashObservation[]): LearningContact | null {
+  const agreed = Date.parse(agreement.createdAt);
+  if (!Number.isFinite(agreed) || contacts.some(contact => !Number.isFinite(Date.parse(contact.createdAt)))) return null;
+  const possible = contacts.filter(contact => Date.parse(contact.createdAt) <= agreed);
+  if (agreement.observationId) {
+    const linked = observations.find(row => row.id === agreement.observationId);
+    if (!linked || !(Date.parse(linked.observedAt) <= agreed)) return null;
+    return observationContact(linked, possible);
+  }
+  return possible.length === 1 ? possible[0]! : null;
+}
+
 async function recordOutcomesScoped(opportunity: CashOpportunity, currency: string): Promise<number> {
   const asOf = journeyNow();
   const position = await dealPosition({ opportunity, currency, asOf });
   const actions = await actionsFor(opportunity.id);
-  const contacts = actions.filter((one) => one.action === 'CONTACT_BUYER');
+  const contacts = actions.filter((one) => one.projectId === opportunity.projectId && one.opportunityId === opportunity.id && one.action === 'CONTACT_BUYER');
   if (contacts.length === 0 && position.agreements.length === 0) return 0;
 
   const base = {
@@ -274,16 +299,20 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
     }
   }
 
-  const firstContact = contacts[0];
   for (const agreement of position.agreements) {
-    await write('ACCEPTED_PRICE', agreement.id, { cents: agreement.amountCents }, `agreement ${agreement.id}`);
-    if (firstContact) {
-      await write(
-        'TIME_TO_AGREEMENT',
-        agreement.id,
-        { ms: ms(firstContact.createdAt, agreement.createdAt) },
-        `action ${firstContact.id} → agreement ${agreement.id}`,
-      );
+    // An already-released genuine acceptance remains a historical observation;
+    // a held source or wrong currency does not become acceptance by repetition.
+    if (agreement.currency === currency && evidencedAgreement(agreement, base, position.observations)) {
+      await write('ACCEPTED_PRICE', agreement.id, { cents: agreement.amountCents }, `agreement ${agreement.id}`);
+      const identified = agreementLearningContact(agreement, contacts, position.observations);
+      if (identified) {
+        await write(
+          'TIME_TO_AGREEMENT',
+          agreement.id,
+          { ms: ms(identified.createdAt, agreement.createdAt) },
+          `action ${identified.id} → agreement ${agreement.id}`,
+        );
+      }
     }
     if (agreement.state === 'RELEASED') {
       await write('FAILURE_REASON', `agreement-${agreement.id}`, { text: agreement.releasedReason ?? 'released' }, `agreement ${agreement.id} released`);
@@ -357,6 +386,8 @@ export interface CashLesson {
   /** A contact has conflicting immutable mechanism/channel readings; omitted from scoped contact/offer statistics. */
   contactScopeHeld?: boolean;
   agreements: number;
+  /** Historical acceptance rows excluded because their original terms/evidence no longer reconcile. */
+  agreementReadingHeld?: boolean;
   medianTimeToAgreementMs: number | null;
   /** Accepted price over offered price, as a median ratio in basis points. */
   medianAcceptedOverOfferedBp: number | null;
@@ -461,11 +492,12 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
   for (const key of held.keys()) if (!groups.has(key)) groups.set(key, []);
-  const observedContacts = new Map<string, { actionIds: Set<string>; answers: Set<string> }>();
-  for (const opportunityId of new Set(rows.filter((row) => row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE').map((row) => row.opportunityId))) {
+  const observedContacts = new Map<string, { actionIds: Set<string>; answers: Set<string>; contacts: LearningContact[]; observations: CashObservation[] }>();
+  for (const opportunityId of new Set(rows.filter((row) => row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE' || row.kind === 'ACCEPTED_PRICE').map((row) => row.opportunityId))) {
     const contacts = (await actionsFor(opportunityId)).filter((a) => a.projectId === projectId && a.opportunityId === opportunityId && a.action === 'CONTACT_BUYER');
     const observations = (await observationsFor(opportunityId)).filter((o) => o.projectId === projectId && o.opportunityId === opportunityId);
     observedContacts.set(opportunityId, {
+      contacts, observations,
       actionIds: new Set(contacts.map((c) => c.id)),
       answers: new Set(contacts.filter((c) => contactResult(c, contacts, observations)?.kind === 'BUYER_REPLIED').map((c) => c.id)),
     });
@@ -493,6 +525,21 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     const identity = contactIdentity(row);
     return identity !== null && contactScopes.get(identity)?.size === 1;
   };
+  // Reconcile immutable acceptance outcomes against their underlying agreement
+  // and scoped source even when those outcomes predate the writer's hold.
+  // Do not delete old rows or count an unverifiable price as a commercial fact.
+  const acceptedKeys = new Map<string, CashAgreement>();
+  for (const opportunityId of new Set(rows.filter(row => row.kind === 'ACCEPTED_PRICE').map(row => row.opportunityId))) {
+    const observations = observedContacts.get(opportunityId)?.observations ?? [];
+    const agreements = await agreementsFor(opportunityId, projectId);
+    for (const agreement of agreements) {
+      if (!evidencedAgreement(agreement, { projectId, opportunityId }, observations)) continue;
+      const key = `outcome:${opportunityId}:ACCEPTED_PRICE:${agreement.id}`;
+      const row = rows.find(row => row.projectId === projectId && row.opportunityId === opportunityId &&
+        row.kind === 'ACCEPTED_PRICE' && row.requestKey === key && row.basis === `agreement ${agreement.id}`);
+      if (row && row.currency === agreement.currency && row.valueCents === agreement.amountCents) acceptedKeys.set(key, agreement);
+    }
+  }
   const out: CashLesson[] = [];
   for (const [key, items] of groups) {
     const of = (kind: OutcomeKind) => items.filter((one) => one.kind === kind);
@@ -502,10 +549,29 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       const identity = contactIdentity(row);
       return identity !== null && (contactScopes.get(identity)?.size ?? 0) > 1;
     });
-    const offered = new Map(offerRows.map((one) => [one.opportunityId, one.valueCents ?? 0]));
-    const ratios = of('ACCEPTED_PRICE')
-      .filter((one) => (offered.get(one.opportunityId) ?? 0) > 0)
-      .map((one) => Math.round(((one.valueCents ?? 0) * 10_000) / offered.get(one.opportunityId)!));
+    const accepted = of('ACCEPTED_PRICE').filter(row => acceptedKeys.has(row.requestKey));
+    const agreementReadingHeld = accepted.length !== of('ACCEPTED_PRICE').length;
+    const ratios: number[] = [];
+    const elapsed: number[] = [];
+    for (const row of accepted) {
+      const agreement = acceptedKeys.get(row.requestKey)!;
+      const history = observedContacts.get(row.opportunityId);
+      if (!history) continue;
+      const contact = agreementLearningContact(agreement, history.contacts, history.observations);
+      if (!contact) continue;
+      const identity = JSON.stringify([row.opportunityId, contact.id]);
+      if (contactScopes.get(identity)?.size !== 1 || !contactScopes.get(identity)?.has(JSON.stringify([row.mechanism,row.channel]))) continue;
+      const duration = Date.parse(agreement.createdAt) - Date.parse(contact.createdAt);
+      if (Number.isSafeInteger(duration) && duration >= 0) elapsed.push(duration);
+      const offers = offerRows.filter(offer => contactIdentity(offer) === identity);
+      if (offers.length !== 1) continue;
+      const offer = offers[0]!;
+      if (row.currency !== offer.currency || !Number.isSafeInteger(offer.valueCents) || offer.valueCents! <= 0) continue;
+      const amount = BigInt(agreement.amountCents);
+      const base = BigInt(offer.valueCents!);
+      const ratio = Number((amount * 10_000n + base / 2n) / base);
+      if (Number.isSafeInteger(ratio)) ratios.push(ratio);
+    }
     const failures = new Map<string, number>();
     // A deal ends once: rows written before that rule (an end per terminal
     // state) count one ending per deal, the first.
@@ -539,8 +605,9 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
       contacts,
       answered: answerKeys.size,
       ...(contactScopeHeld ? { contactScopeHeld: true } : {}),
-      agreements: of('ACCEPTED_PRICE').length,
-      medianTimeToAgreementMs: median(of('TIME_TO_AGREEMENT').map((one) => one.valueMs ?? 0)),
+      agreements: accepted.length,
+      ...(agreementReadingHeld ? { agreementReadingHeld: true } : {}),
+      medianTimeToAgreementMs: median(elapsed),
       medianAcceptedOverOfferedBp: median(ratios),
       completed: completed.length,
       realizedContributionCents: completed.reduce((sum, one) => sum + (one.valueCents ?? 0), 0),

@@ -1,0 +1,51 @@
+{
+  "kind": "CONTROLLED_NATIVE_UI_CONTACT_SCOPE_LABEL",
+  "source": "5126d856bda1b18e4f901bef768626a2ef0d6096",
+  "passed": 7,
+  "total": 7,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "held only: cannot read zero as no market demand",
+      "expected": "contact attribution held pending reconciliation; no scoped answer count established",
+      "actual": "contact attribution held pending reconciliation; no scoped answer count established",
+      "pass": true
+    },
+    {
+      "name": "mixed held plus known count",
+      "expected": "1 of 2 scoped contact actions answered; other contact attribution held pending reconciliation",
+      "actual": "1 of 2 scoped contact actions answered; other contact attribution held pending reconciliation",
+      "pass": true
+    },
+    {
+      "name": "legacy same scope label unchanged",
+      "expected": "1 of 2 contacted answered",
+      "actual": "1 of 2 contacted answered",
+      "pass": true
+    },
+    {
+      "name": "ordinary no response label unchanged",
+      "expected": "0 of 2 contacted answered",
+      "actual": "0 of 2 contacted answered",
+      "pass": true
+    },
+    {
+      "name": "held acceptance only",
+      "expected": "acceptance readings held pending reconciliation; no evidenced agreement count established",
+      "actual": "acceptance readings held pending reconciliation; no evidenced agreement count established",
+      "pass": true
+    },
+    {
+      "name": "partial known acceptance",
+      "expected": "1 evidenced agreement; other acceptance readings held pending reconciliation",
+      "actual": "1 evidenced agreement; other acceptance readings held pending reconciliation",
+      "pass": true
+    },
+    {
+      "name": "ordinary unchanged agreement label",
+      "expected": "1 agreed",
+      "actual": "1 agreed",
+      "pass": true
+    }
+  ]
+}

@@ -1,0 +1,534 @@
+{
+  "head": "a32690b5ed758a05096ceed292286ae2818d4758",
+  "sourceBlobs": {
+    "plan.ts": "07d14f16d5a81d2effcf9139ff38b84590c15fb9",
+    "planSet.ts": "c6c50896fb29ce7c7c320ccfa6c5bc707b844593",
+    "target.ts": "e51bcb45fdd5a97a1203c83b51d9657d34c2a8ca",
+    "cashLedger.ts": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+  },
+  "classification": "controlled source-slice native ledger/plan composer (SQLite), no actual market or external effect",
+  "passed": 9,
+  "total": 9,
+  "rows": [
+    {
+      "name": "positive before late COST known",
+      "metric": "CONTRIBUTION",
+      "monthly": false,
+      "held": 100,
+      "remaining": 900,
+      "planObserved": 100,
+      "unattributed": 0,
+      "reportedTotal": 100,
+      "observedByOpening": {
+        "A": {
+          "observed": 100,
+          "executed": true
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.9513888888888888,
+          "observed": 100,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 1.9513888888888888,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 1. Collections — plan-view observed 100, project metric observed 100, signed adjustment 0 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": 100,
+        "planObserved": 100,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": true
+    },
+    {
+      "name": "adverse COST becomes known: held net 50 but published positive opening remains 100",
+      "metric": "CONTRIBUTION",
+      "monthly": false,
+      "held": 50,
+      "remaining": 950,
+      "planObserved": 100,
+      "unattributed": 0,
+      "reportedTotal": 50,
+      "observedByOpening": {
+        "A": {
+          "observed": 100,
+          "executed": true
+        },
+        "B": {
+          "observed": 0,
+          "executed": false
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.856359649122807,
+          "observed": 100,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 1.856359649122807,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 1. Collections — plan-view observed 100, project metric observed 50, signed adjustment -50 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": false
+    },
+    {
+      "name": "project net negative, plan report unchanged",
+      "metric": "CONTRIBUTION",
+      "monthly": false,
+      "held": -30,
+      "remaining": 1030,
+      "planObserved": 100,
+      "unattributed": 0,
+      "reportedTotal": -30,
+      "observedByOpening": {
+        "A": {
+          "observed": 100,
+          "executed": true
+        },
+        "B": {
+          "observed": 0,
+          "executed": false
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.7235032362459546,
+          "observed": 100,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 1.7235032362459546,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 1. Collections — plan-view observed 100, project metric observed -30, signed adjustment -130 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": -30,
+        "planObserved": 100,
+        "adjustment": -130,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": false
+    },
+    {
+      "name": "positive unassigned ledger offsets loss, total at aggregate target",
+      "metric": "CONTRIBUTION",
+      "monthly": false,
+      "held": 140,
+      "remaining": 860,
+      "planObserved": 100,
+      "unattributed": 40,
+      "reportedTotal": 140,
+      "observedByOpening": {
+        "A": {
+          "observed": 100,
+          "executed": true
+        },
+        "B": {
+          "observed": 0,
+          "executed": false
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 2.0353682170542635,
+          "observed": 100,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 2.0353682170542635,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 1. Collections — plan-view observed 100, project metric observed 140, signed adjustment 40 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": 140,
+        "planObserved": 100,
+        "adjustment": 40,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": true
+    },
+    {
+      "name": "cross-opening refund collected cash",
+      "metric": "COLLECTED_CASH",
+      "monthly": false,
+      "held": 50,
+      "remaining": 950,
+      "planObserved": 100,
+      "unattributed": 0,
+      "reportedTotal": 50,
+      "observedByOpening": {
+        "A": {
+          "observed": 100,
+          "executed": true
+        },
+        "B": {
+          "observed": 0,
+          "executed": false
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.856359649122807,
+          "observed": 100,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 1.856359649122807,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 1. Collections — plan-view observed 100, project metric observed 50, signed adjustment -50 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": false
+    },
+    {
+      "name": "cross-opening refund settled cash",
+      "metric": "SETTLED_CASH",
+      "monthly": false,
+      "held": 50,
+      "remaining": 950,
+      "planObserved": 100,
+      "unattributed": 0,
+      "reportedTotal": 50,
+      "observedByOpening": {
+        "A": {
+          "observed": 100,
+          "executed": true
+        },
+        "B": {
+          "observed": 0,
+          "executed": false
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.856359649122807,
+          "observed": 100,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 1.856359649122807,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 1. Collections — plan-view observed 100, project metric observed 50, signed adjustment -50 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": 50,
+        "planObserved": 100,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": false
+    },
+    {
+      "name": "monthly inflow withheld, known cost retained by target",
+      "metric": "CONTRIBUTION",
+      "monthly": true,
+      "held": -50,
+      "remaining": 1050,
+      "planObserved": 0,
+      "unattributed": 0,
+      "reportedTotal": -50,
+      "observedByOpening": {
+        "A": {
+          "observed": 0,
+          "executed": true
+        },
+        "B": {
+          "observed": 0,
+          "executed": false
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.6934523809523807,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 1.6934523809523807,
+          "observed": 0,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "its conversion is modelled, not observed"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 1. Collections — plan-view observed 0, project metric observed -50, signed adjustment -50 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": -50,
+        "planObserved": 0,
+        "adjustment": -50,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": false
+    },
+    {
+      "name": "two positive distinct openings",
+      "metric": "CONTRIBUTION",
+      "monthly": false,
+      "held": 101,
+      "remaining": 899,
+      "planObserved": 101,
+      "unattributed": 0,
+      "reportedTotal": 101,
+      "observedByOpening": {
+        "A": {
+          "observed": 90,
+          "executed": true
+        },
+        "B": {
+          "observed": 11,
+          "executed": true
+        }
+      },
+      "planAttempts": {
+        "researched": 2,
+        "authorized": 2,
+        "executed": 2
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.9533972932888393,
+          "observed": 90,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        },
+        {
+          "id": "B",
+          "score": 1.9533972932888393,
+          "observed": 11,
+          "repeatability": [
+            "the channel “channel B” stops reaching buyers",
+            "the supplier “fulfiller B” stops delivering or changes terms",
+            "the customer pool “buyer B” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 2, authorized 2, executed 2. Collections — plan-view observed 101, project metric observed 101, signed adjustment 0 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": 101,
+        "planObserved": 101,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": true
+    },
+    {
+      "name": "same-opening netting works",
+      "metric": "CONTRIBUTION",
+      "monthly": false,
+      "held": 50,
+      "remaining": 950,
+      "planObserved": 50,
+      "unattributed": 0,
+      "reportedTotal": 50,
+      "observedByOpening": {
+        "A": {
+          "observed": 50,
+          "executed": true
+        }
+      },
+      "planAttempts": {
+        "researched": 1,
+        "authorized": 1,
+        "executed": 1
+      },
+      "plans": [
+        {
+          "id": "A",
+          "score": 1.856359649122807,
+          "observed": 50,
+          "repeatability": [
+            "the channel “channel A” stops reaching buyers",
+            "the supplier “fulfiller A” stops delivering or changes terms",
+            "the customer pool “buyer A” is exhausted or its need changes",
+            "the budget falls below 2",
+            "a past collection does not prove the same conversion again: it is re-measured on the next attempt"
+          ]
+        }
+      ],
+      "rendered": "Attempts — researched 1, authorized 1, executed 1. Collections — plan-view observed 50, project metric observed 50, signed adjustment 0 (not unassigned receipts), modelled median 1000.",
+      "observedReconciliation": {
+        "projectObserved": 50,
+        "planObserved": 50,
+        "adjustment": 0,
+        "basis": "signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt"
+      },
+      "pass": true,
+      "expectReportEqual": true
+    }
+  ]
+}

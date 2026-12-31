@@ -77,6 +77,12 @@ function contactLessonLabel(lesson: JourneyView['lessons'][number]): string {
   return `${lesson.answered} of ${lesson.contacts} scoped contact actions answered; other contact attribution held pending reconciliation`;
 }
 
+function agreementLessonLabel(lesson: JourneyView['lessons'][number]): string {
+  if (!lesson.agreementReadingHeld) return `${lesson.agreements} agreed`;
+  return lesson.agreements ? `${lesson.agreements} evidenced agreement${lesson.agreements === 1 ? '' : 's'}; other acceptance readings held pending reconciliation`
+    : 'acceptance readings held pending reconciliation; no evidenced agreement count established';
+}
+
 export function JourneyLessons({ journey, currency }: { journey: JourneyView; currency: string }): JSX.Element | null {
   if (journey.lessons.length === 0) return null;
   return (
@@ -86,7 +92,7 @@ export function JourneyLessons({ journey, currency }: { journey: JourneyView; cu
         {journey.lessons.map((lesson, index) => (
           <li key={`${lesson.mechanism ?? 'any'}-${lesson.channel ?? 'any'}-${index}`} className="rs-item-meta">
             {lesson.mechanism ? lesson.mechanism.toLowerCase().replace(/_/g, ' ') : 'Any kind of deal'}
-            {lesson.channel ? ` via ${lesson.channel.toLowerCase().replace(/_/g, ' ')}` : ''}: {contactLessonLabel(lesson)}, {lesson.agreements} agreed, {lesson.completed} terminal economic readings,{' '}
+            {lesson.channel ? ` via ${lesson.channel.toLowerCase().replace(/_/g, ' ')}` : ''}: {contactLessonLabel(lesson)}, {agreementLessonLabel(lesson)}, {lesson.completed} terminal economic readings,{' '}
             {lesson.economicReadingHeld ? 'economic total held pending reconciliation'
               : `${money(lesson.realizedContributionCents, lesson.currency ?? currency)} last recorded contribution after costs`}
             {lesson.anecdote ? (lesson.contactScopeHeld ? ' — too few scoped contact actions to establish a pattern.' : ' — one result so far, not yet a pattern.') : '.'}

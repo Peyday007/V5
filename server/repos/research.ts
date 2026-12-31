@@ -1473,9 +1473,10 @@ export interface ClaimSource {
   invalidatedBy?: string | null;
   invalidationMetAt?: string | null;
   invalidationNote?: string | null;
+  contradictionState?: ContradictionState | null;
 }
 
-export async function claimSources(ids: string[]): Promise<Map<string, ClaimSource>> {
+export async function claimSources(ids: string[], includeContradiction = false): Promise<Map<string, ClaimSource>> {
   const out = new Map<string, ClaimSource>();
   const unique = [...new Set(ids)];
   for (let i = 0; i < unique.length; i += 200) {
@@ -1484,9 +1485,10 @@ export async function claimSources(ids: string[]): Promise<Map<string, ClaimSour
       id: string; source_url: string | null; source_publisher: string | null; source_date: string | null;
       measurement_method: string | null; sample_size: number | null; valid_until: string | null;
       invalidated_by: string | null; invalidation_met_at: string | null; invalidation_note: string | null;
+      contradiction_state?: ContradictionState | null;
     }>(
       `SELECT id, source_url, source_publisher, source_date, measurement_method, sample_size, valid_until,
-              invalidated_by, invalidation_met_at, invalidation_note
+              invalidated_by, invalidation_met_at, invalidation_note${includeContradiction ? ', contradiction_state' : ''}
          FROM research_claims WHERE id IN (${batch.map(() => '?').join(', ')})`,
       batch,
     );
@@ -1501,6 +1503,7 @@ export async function claimSources(ids: string[]): Promise<Map<string, ClaimSour
         invalidatedBy: row.invalidated_by,
         invalidationMetAt: row.invalidation_met_at,
         invalidationNote: row.invalidation_note,
+        ...(includeContradiction ? { contradictionState: row.contradiction_state ?? null } : {}),
       });
     }
   }
