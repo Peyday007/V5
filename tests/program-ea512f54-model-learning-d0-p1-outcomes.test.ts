@@ -167,13 +167,17 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     expect(bucket.verdict).not.toBe('INSUFFICIENT');
     expect(reading.diagnoses).toHaveLength(rows.length);
 
-    // Read back from rows, every observation survives; the same measured row is still recorded once.
+    // Source receipts remain immutable; identical retries collapse, while a
+    // competing receipt payload survives native readback for source reconciliation.
     const persisted = ledgerFromRows([
       ...out.map((row) => ({ measures: JSON.stringify({ ledger: 'OUTCOME', row }) })),
+      { measures: JSON.stringify({ ledger: 'OUTCOME', row: out[0]! }) },
       { measures: JSON.stringify({ ledger: 'OUTCOME', row: { ...out[0]!, occurred: !out[0]!.occurred } }) },
     ]);
-    expect(persisted.outcomes).toHaveLength(rows.length);
-    expect(persisted.outcomes[0]!.occurred).toBe(out[0]!.occurred);
+    expect(persisted.outcomes).toHaveLength(rows.length + 1);
+    expect(buildLedger(l.predictions, l.exposures, persisted.outcomes).filter(e => e.outcome)).toHaveLength(rows.length - 1);
+    const sourceReconciled = admissibleCashLedger({ ...l, outcomes: persisted.outcomes }, rows, ['p']);
+    expect(sourceReconciled.outcomes).toEqual(out);
 
     // A further pass over the same rows records nothing twice.
     const again = ledger();
@@ -412,6 +416,46 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     expect(admissibleCashLedger({ ...sameTag, outcomes: [falseCause, ...fixed] }, rows.slice(0,-1), ['p']).outcomes).toEqual([]);
     sameTag.outcomes.push(...fixed);
     expect(await recordCashOutcomes('p', rows, sameTag.deps as never)).toEqual([]);
+  });
+
+  it('retains competing corrected outcomes through native raw event read before admitting calibration', async () => {
+    const rows = revisedTerminalRows();
+    const held = ledger();
+    const [root] = await recordCashOutcomes('p', rows, held.deps as never);
+    expect(root!.realized).toBe(100);
+    const stale = { ...root!, evidence: 'cash_outcomes:revision-3-REALIZED_CONTRIBUTION#contribution', realized: 50 };
+    held.outcomes.push(stale);
+    const fixed = await recordCashOutcomes('p', rows, held.deps as never);
+    expect(fixed).toHaveLength(1);
+    const correct = fixed[0]!;
+    const conflicting = [
+      { ...correct, realized: 50, occurred: !correct.occurred },
+      { ...correct, observedCauses: ['EXECUTION_BEHAVIOR'] as const },
+      { ...correct, observedAt: new Date(Date.parse(correct.observedAt) + 1).toISOString() },
+    ];
+    const project = (outcomes: OutcomeRow[]) => ledgerFromRows([
+      ...held.predictions.map(row => ({ measures: JSON.stringify({ ledger: 'PREDICTION', row }) })),
+      ...held.exposures.map(row => ({ measures: JSON.stringify({ ledger: 'EXPOSURE', row }) })),
+      ...outcomes.map(row => ({ measures: JSON.stringify({ ledger: 'OUTCOME', row }) })),
+    ]);
+    for (const other of conflicting) {
+      for (const pair of [[correct, other], [other, correct], [correct, other, correct]]) {
+        const raw = project([stale, ...pair]);
+        expect(raw.outcomes).toHaveLength(3);
+        expect(admissibleCashLedger(raw, rows, ['p']).outcomes).toEqual([]);
+        expect(assessModelLearning(admissibleCashLedger(raw, rows, ['p'])).ledger.every(e => !e.outcome)).toBe(true);
+        expect(await recordCashOutcomes('p', rows, { ...held.deps, read: async () => raw } as never)).toEqual([]);
+        expect(admissibleCashLedger(project([stale, ...pair, root!]), rows, ['p']).outcomes).toEqual([root!]);
+      }
+    }
+    expect(admissibleCashLedger(project([stale, correct, correct]), rows, ['p']).outcomes).toEqual([correct]);
+    const generic = { ...root!, evidence: 'other:source-a' };
+    const other = { ...generic, evidence: 'other:source-b' };
+    const pair = [generic, { ...generic, occurred: !generic.occurred }, other];
+    const raw = project(pair);
+    expect(raw.outcomes).toHaveLength(3);
+    expect(buildLedger(raw.predictions, raw.exposures, raw.outcomes).flatMap(e => e.outcome ? [e.outcome] : [])).toEqual([other]);
+    expect(admissibleCashLedger(raw, rows, ['p']).outcomes).toEqual([other]);
   });
 
   it('does not record an unexposed version or recover an unidentified prior claimant', async () => {

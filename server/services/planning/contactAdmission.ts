@@ -1,4 +1,4 @@
-import { getWorkstream, workstreamEventsMentioning, allWorkstreamEventsOfKind } from '../../repos/register.ts';
+import { getWorkstream, workstreamEventsMentioning, allWorkstreamEventsOfKind, planningAdmissionEventIds } from '../../repos/register.ts';
 import type { PlanRevision } from '../../domain/sessionPlanning.ts';
 
 export const PUBLISHED_PLAN_EVENT = 'PLANNING_FINAL';
@@ -31,7 +31,8 @@ export async function publishedGoalOpeningScope(goalId: string): Promise<{ lates
 /** An immutable publication fence for a provisional commitment. The full
  * admission still runs before insertion: its financial basis would otherwise
  * count the reservation itself. This read detects a changed publication or
- * live goal identity without reconstructing a plan or authorizing any action. */
+ * live goal identity or an intervening contract/revision/check/review/
+ * invalidation without reconstructing a plan or authorizing any action. */
 export async function spendPublicationIdentity(opportunityId: string): Promise<string> {
   const scoped = [];
   for (const goalId of await publishedOpeningGoalIds(opportunityId)) {
@@ -40,7 +41,7 @@ export async function spendPublicationIdentity(opportunityId: string): Promise<s
     if (!goal || !publications.length) throw new Error('unreadable publication identity');
     scoped.push([goalId, goal.projectId, goal.target?.projectId ?? null,
       goal.updatedAt, goal.archivedAt, goal.cancelledAt, goal.pausedAt,
-      publications.map((event) => event.id)]);
+      publications.map((event) => event.id), await planningAdmissionEventIds(goalId)]);
   }
   return JSON.stringify(scoped);
 }

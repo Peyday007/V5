@@ -355,6 +355,18 @@ export async function allWorkstreamEventsOfKind(workstreamId: string, kind: stri
   return rows.map(mapEvent);
 }
 
+/** Immutable planning transitions that can withdraw the permission conveyed
+ * by the last publication. Capture them together (one statement) without
+ * fetching mutable financial state or any event payload. Scope is one goal. */
+export async function planningAdmissionEventIds(workstreamId: string): Promise<string[]> {
+  const rows = await getDb().all<Pick<WorkstreamEventRow, 'id'>>(
+    `SELECT id FROM workstream_events WHERE workstream_id = ? AND kind IN
+      ('PLANNING_CONTRACT', 'PLANNING_REVISION', 'PLANNING_CHECK', 'PLANNING_REVIEW', 'PLANNING_INVALIDATED')
+      ORDER BY id`, [workstreamId],
+  );
+  return rows.map((row) => row.id);
+}
+
 /** All matching immutable events, not a newest-N window. Text prefilters
  * candidates only; the planning owner must check exact structured membership.
  * Opportunity IDs are globally unique, so history survives project reassignment

@@ -1,0 +1,64 @@
+--- a/server/services/quant/forecast.ts
++++ b/server/services/quant/forecast.ts
+@@ -193,6 +193,52 @@
+ }
+ 
+ /**
++ * What makes an outcome one observation: the version it judges and the production row it was measured from.
++ * A version stays current across every deal that ends while the forecast is unchanged, so each of those deals
++ * is its own draw of the figure the version's range describes — keyed per version alone, all but the first
++ * would be dropped and calibration would count revisions instead of comparable opportunities.
++ */
++export function outcomeKey(o: Pick<OutcomeRow, 'predictionId' | 'evidence'>): string {
++  return `${o.predictionId}\u0000${o.evidence ?? ''}`;
++}
++
++/** A retry with identical outcome payload/actual clock is one observation.
++ * A competing amount, boolean, cause or clock for the same receipt is not.
++ */
++export function sameOutcome(a: OutcomeRow, b: OutcomeRow): boolean {
++  const at = typeof a.observedAt === 'string' ? Date.parse(a.observedAt) : NaN;
++  const causes = (row: OutcomeRow) => row.observedCauses === undefined ? [] :
++    Array.isArray(row.observedCauses) && row.observedCauses.every(cause => (MISS_CAUSES as readonly string[]).includes(cause))
++      ? [...row.observedCauses].sort() : null;
++  const ac = causes(a);
++  const bc = causes(b);
++  return Number.isFinite(at) && typeof b.observedAt === 'string' && at === Date.parse(b.observedAt) &&
++    a.predictionId === b.predictionId && (a.evidence ?? '') === (b.evidence ?? '') &&
++    typeof a.occurred === 'boolean' && a.occurred === b.occurred &&
++    (a.realized === undefined || Number.isFinite(a.realized)) && a.realized === b.realized &&
++    ac !== null && bc !== null && JSON.stringify(ac) === JSON.stringify(bc);
++}
++
++/** Only unambiguous receipts count. Source-bound cash admission may separately
++ * reconcile an original row against its actual terminal evidence; generic
++ * assessment must never select the first of competing immutable witnesses.
++ */
++export function unambiguousOutcomes(rows: readonly OutcomeRow[]): OutcomeRow[] {
++  const byKey = new Map<string, OutcomeRow>();
++  const bad = new Set<string>();
++  for (const row of rows) {
++    const key = outcomeKey(row);
++    if (bad.has(key)) continue;
++    const held = byKey.get(key);
++    if (!sameOutcome(row, row) || (held && !sameOutcome(held, row))) {
++      byKey.delete(key);
++      bad.add(key);
++    } else if (!held) byKey.set(key, row);
++  }
++  return [...byKey.values()];
++}
++
++/**
+  * Joins the three ledgers by the version exposed; an outcome with no such version is dropped, not guessed.
+  * One entry per observation: a version resolved by several measured rows (every deal that ended while it was
+  * current) is one entry per row, in the order observed, and a version nothing has resolved yet is one entry
+@@ -205,7 +251,7 @@
+ ): LedgerEntry[] {
+   const exposureOf = new Map(exposures.map((e) => [e.predictionId, e]));
+   const outcomesOf = new Map<string, OutcomeRow[]>();
+-  for (const o of outcomes) outcomesOf.set(o.predictionId, [...(outcomesOf.get(o.predictionId) ?? []), o]);
++  for (const o of unambiguousOutcomes(outcomes)) outcomesOf.set(o.predictionId, [...(outcomesOf.get(o.predictionId) ?? []), o]);
+   return [...unambiguousPredictions(predictions).values()].flatMap((prediction): LedgerEntry[] => {
+     const exposure = exposureOf.get(prediction.id) ?? null;
+     const resolved = [...(outcomesOf.get(prediction.id) ?? [])].sort((a, b) => a.observedAt.localeCompare(b.observedAt));

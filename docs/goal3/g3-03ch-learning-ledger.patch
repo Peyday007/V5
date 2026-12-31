@@ -1,0 +1,91 @@
+--- a/server/services/quant/ledger.ts
++++ b/server/services/quant/ledger.ts
+@@ -29,7 +29,7 @@
+ import { getCashMode } from '../../repos/cashMode.ts';
+ import type { CashOutcome } from '../../domain/cashJourney.ts';
+ import { asReason, type OutcomeReason } from '../../domain/cashOutcomeReasons.ts';
+-import { samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
++import { outcomeKey, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
+ 
+ export const LEDGER_EVENTS = {
+   PREDICTION: 'FORECAST_PREDICTION',
+@@ -87,15 +87,7 @@
+   });
+ }
+ 
+-/**
+- * What makes an outcome one observation: the version it judges and the production row it was measured from.
+- * A version stays current across every deal that ends while the forecast is unchanged, so each of those deals
+- * is its own draw of the figure the version's range describes — keyed per version alone, all but the first
+- * would be dropped and calibration would count revisions instead of comparable opportunities.
+- */
+-export function outcomeKey(o: Pick<OutcomeRow, 'predictionId' | 'evidence'>): string {
+-  return `${o.predictionId}\u0000${o.evidence ?? ''}`;
+-}
++export { outcomeKey } from './forecast.ts';
+ 
+ /** One immutable exposure per version. A retry of the same witnessed instant
+  * and amount is harmless; competing clocks/amounts cannot establish exposure.
+@@ -124,7 +116,7 @@
+ } {
+   const predictions = new Map<string, PredictionRow[]>();
+   const exposures: ExposureRow[] = [];
+-  const outcomes = new Map<string, OutcomeRow>();
++  const outcomes = new Map<string, OutcomeRow[]>();
+   for (const r of rows) {
+     let parsed: { ledger?: string; row?: unknown };
+     try {
+@@ -146,17 +138,20 @@
+       if (typeof e.predictionId === 'string') exposures.push(e);
+     } else if (parsed.ledger === 'OUTCOME') {
+       const o = parsed.row as OutcomeRow;
+-      // An outcome is recorded once per version and measured row (`outcomeKey`): the first stands, a later one
+-      // never overwrites it. A version resolves every deal that ended under it, not only the first.
++      // The same immutable outcome is one receipt. Do not erase competing
++      // payloads at read time: that makes the result depend on event order and
++      // bypasses source-bound correction/admission below.
+       if (typeof o.predictionId !== 'string') continue;
+       const key = outcomeKey(o);
+-      if (!outcomes.has(key)) outcomes.set(key, o);
++      const witnesses = outcomes.get(key) ?? [];
++      if (!witnesses.some(row => sameOutcome(row, o))) witnesses.push(o);
++      outcomes.set(key, witnesses);
+     }
+   }
+   // Rows written in the same millisecond tie on `at` and the row id is random, so the order is the claim's own:
+   // when it was made, then which claim, then which version.
+   const ordered = [...predictions.values()].flat().sort((a, b) => String(a.madeAt).localeCompare(String(b.madeAt)) || a.claimId.localeCompare(b.claimId) || a.version - b.version);
+-  return { predictions: ordered, exposures: [...uniqueExposures(exposures).values()], outcomes: [...outcomes.values()] };
++  return { predictions: ordered, exposures: [...uniqueExposures(exposures).values()], outcomes: [...outcomes.values()].flat() };
+ }
+ 
+ /** Rows fetched per round trip. A page size, never a cap: the read continues until the ledger is exhausted. */
+@@ -748,7 +743,7 @@
+ }
+ 
+ function matchesCashDraw(row: OutcomeRow, draw: CashDraw): boolean {
+-  return row.predictionId === draw.prediction.id && row.observedAt === draw.endedAt &&
++  return row.predictionId === draw.prediction.id && Date.parse(row.observedAt) === Date.parse(draw.endedAt) &&
+     row.realized === draw.realized && row.occurred === draw.occurred &&
+     (Array.isArray(row.observedCauses) || row.observedCauses === undefined) &&
+     JSON.stringify([...(row.observedCauses ?? [])].sort()) === JSON.stringify(observedCausesOf(draw.prediction, draw.signals).sort());
+@@ -807,8 +802,8 @@
+       if (corrections.length && corrections.every(row => row.evidence === correctedCashTag(draw) && matchesCashDraw(row, draw))) admitted.add(corrections[0]!);
+     }
+   }
+-  return { ...ledger, outcomes: ledger.outcomes.filter(row =>
+-    typeof row.evidence !== 'string' || !row.evidence.startsWith('cash_outcomes:') || admitted.delete(row)) };
++  return { ...ledger, outcomes: unambiguousOutcomes(ledger.outcomes.filter(row =>
++    typeof row.evidence !== 'string' || !row.evidence.startsWith('cash_outcomes:') || admitted.delete(row))) };
+ }
+ 
+ /** Direct assessment uses the same admission; ordinary refresh supplies its existing measured read instead. */
+@@ -818,7 +813,7 @@
+ ): ReturnType<typeof readLedger> {
+   const ledger = await read();
+   const tagged = new Set(ledger.outcomes.filter(o => typeof o.evidence === 'string' && o.evidence.startsWith('cash_outcomes:')).map(o => o.predictionId));
+-  if (!tagged.size) return ledger;
++  if (!tagged.size) return { ...ledger, outcomes: unambiguousOutcomes(ledger.outcomes) };
+   const projects = projectId !== null ? [projectId] : [...new Set(ledger.predictions.filter(p => tagged.has(p.id)).map(p => projectOfClaim(p.claimId)).filter((id): id is string => id !== null))];
+   // A failed source read contributes no admissible draw; do not substitute the old ledger figure.
+   const measured = (await Promise.all(projects.map(id => outcomesFor({ projectId: id }).catch(() => [])))).flat();

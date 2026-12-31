@@ -1,0 +1,157 @@
+{
+  "classification": "CONTROLLED native liveAuthority SQL and pure judgeAction; no actual authority or effect",
+  "passed": 3,
+  "total": 15,
+  "checks": [
+    {
+      "name": "canonical current",
+      "pass": true
+    },
+    {
+      "name": "expired offset later lexically",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "future offset earlier lexically",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "live offset starts later lexically",
+      "pass": false,
+      "actual": [
+        null,
+        false
+      ],
+      "expected": [
+        "g",
+        true
+      ]
+    },
+    {
+      "name": "live offset expiry earlier lexically",
+      "pass": false,
+      "actual": [
+        null,
+        false
+      ],
+      "expected": [
+        "g",
+        true
+      ]
+    },
+    {
+      "name": "equivalent expiry instant",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "equivalent start instant",
+      "pass": false,
+      "actual": [
+        null,
+        false
+      ],
+      "expected": [
+        "g",
+        true
+      ]
+    },
+    {
+      "name": "invalid date normalized silently",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "invalid expiry",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "empty expiry",
+      "pass": false,
+      "actual": [
+        "g",
+        false
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "naive local time",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "date-only legacy start",
+      "pass": true
+    },
+    {
+      "name": "canonical expired",
+      "pass": true
+    },
+    {
+      "name": "unreadable current clock",
+      "pass": false,
+      "actual": [
+        "g",
+        true
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "name": "newest actual creation clock selects current authority",
+      "pass": false,
+      "actual": "old",
+      "expected": "new"
+    }
+  ]
+}
