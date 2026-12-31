@@ -1,0 +1,67 @@
+--- a/tests/program-ea512f54-model-learning-d0-p1-outcomes.test.ts
++++ b/tests/program-ea512f54-model-learning-d0-p1-outcomes.test.ts
+@@ -9,9 +9,10 @@
+   readLedger,
+   realizedDealsFrom,
+   recordCashOutcomes,
++  recordOutcome,
+ } from '../server/services/quant/ledger.ts';
+ import type { CashOutcome } from '../server/domain/cashJourney.ts';
+-import { MIN_CALIBRATION_SAMPLE, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
++import { MIN_CALIBRATION_SAMPLE, buildLedger, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
+ import { assessModelLearning } from '../server/services/quant/learning.ts';
+ 
+ /*
+@@ -312,6 +313,52 @@
+     expect(await write({ ...valid, outcomes: good })).toEqual([]);
+   });
+ 
++  it('holds conflicting immutable prediction versions without falling back or losing history', async () => {
++    const rows = revisedTerminalRows().slice(0, 3).map(row => ({ ...row, createdAt: '2026-12-29T10:00:02.000Z' }));
++    const l = ledger();
++    const v1 = { ...l.predictions[0]!, madeAt: '2026-12-29T09:00:00.000Z' };
++    const v2 = { ...v1, id: claimId + '@v2', version: 2, madeAt: '2026-12-29T09:30:00.000Z' };
++    const exposures = [v1, v2].map(p => ({ predictionId: p.id, exposedAt: p.madeAt, atRiskCents: 50 }));
++    const cutoff = '2026-12-29T10:00:00.000Z';
++    const wrap = (kind: string, row: object) => ({ measures: JSON.stringify({ ledger: kind, row }) });
++    const project = (predictions: PredictionRow[], outcomes: OutcomeRow[] = []) => ledgerFromRows([
++      ...predictions.map(p => wrap('PREDICTION', p)),
++      ...exposures.map(e => wrap('EXPOSURE', e)),
++      ...outcomes.map(o => wrap('OUTCOME', o)),
++    ]);
++    const write = (raw: ReturnType<typeof ledgerFromRows>) =>
++      recordCashOutcomes('p', rows, { ...l.deps, read: async () => raw } as never);
++    const good = await write(project([v1, v2, { ...v2, madeAt: '2026-12-29T04:30:00-05:00' }]));
++    expect(good).toHaveLength(1);
++    expect(good[0]!.predictionId).toBe(v2.id);
++    const conflicting = [
++      { ...v2, outcome: 'contribution (range 200..250)' },
++      { ...v2, assumptions: ['changed economics'] },
++      { ...v2, madeAt: '2026-12-29T09:31:00Z' },
++      { ...v2, id: v2.id + '-alias' },
++      { ...v2, claimId: 'foreign' },
++    ];
++    for (const other of conflicting) {
++      for (const pair of [[v2, other], [other, v2], [v2, other, v2]]) {
++        const raw = project([v1, ...pair], good);
++        expect(raw.predictions).toHaveLength(3);
++        expect(raw.outcomes).toEqual(good);
++        expect(versionAt(raw.predictions, claimId, cutoff)).toBeNull();
++        expect(admissibleCashLedger(raw, rows, ['p']).outcomes).toEqual([]);
++        expect(await write(project([v1, ...pair]))).toEqual([]);
++        expect(await write(project([v1, ...pair], [{ ...good[0]!, occurred: !good[0]!.occurred }]))).toEqual([]);
++        expect(await write({ predictions: [v1, ...pair], exposures, outcomes: [] })).toEqual([]);
++        expect(buildLedger(pair, exposures, good)).toEqual([]);
++        await expect(recordOutcome(v2.id, true, {}, { ...l.deps, read: async () => raw } as never)).rejects.toThrow();
++      }
++    }
++    expect(buildLedger([v2, { ...v2 }], exposures, good)).toHaveLength(1);
++    const future = { ...v2, madeAt: '2026-12-29T10:00:03Z' };
++    expect(versionAt([v1, future, { ...future, outcome: 'future contradiction' }], claimId, cutoff)).toEqual(v1);
++    const later = { ...v2, id: claimId + '@v3', version: 3, madeAt: '2026-12-29T09:59:59Z' };
++    expect(versionAt([v1, v2, conflicting[0]!, later], claimId, cutoff)).toEqual(later);
++  });
++
+   it('never attributes a later or foreign refund to the first end, or records a corrected prior draw twice', async () => {
+     const rows = revisedTerminalRows();
+     const l = ledger();

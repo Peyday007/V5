@@ -1,0 +1,82 @@
+--- a/server/services/quant/ledger.ts
++++ b/server/services/quant/ledger.ts
+@@ -29,7 +29,7 @@
+ import { getCashMode } from '../../repos/cashMode.ts';
+ import type { CashOutcome } from '../../domain/cashJourney.ts';
+ import { asReason, type OutcomeReason } from '../../domain/cashOutcomeReasons.ts';
+-import { versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
++import { samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
+ 
+ export const LEDGER_EVENTS = {
+   PREDICTION: 'FORECAST_PREDICTION',
+@@ -122,7 +122,7 @@
+   exposures: ExposureRow[];
+   outcomes: OutcomeRow[];
+ } {
+-  const predictions = new Map<string, PredictionRow>();
++  const predictions = new Map<string, PredictionRow[]>();
+   const exposures: ExposureRow[] = [];
+   const outcomes = new Map<string, OutcomeRow>();
+   for (const r of rows) {
+@@ -135,7 +135,12 @@
+     if (!parsed.row || typeof parsed.row !== 'object') continue;
+     if (parsed.ledger === 'PREDICTION') {
+       const p = parsed.row as PredictionRow;
+-      if (typeof p.id === 'string' && !predictions.has(p.id)) predictions.set(p.id, p);
++      if (typeof p.id !== 'string' || typeof p.claimId !== 'string') continue;
++      const witnesses = predictions.get(p.id) ?? [];
++      // Keep competing immutable payloads available to temporal selection;
++      // deleting a conflict would silently resurrect the preceding version.
++      if (!witnesses.some(witness => samePrediction(witness, p))) witnesses.push(p);
++      predictions.set(p.id, witnesses);
+     } else if (parsed.ledger === 'EXPOSURE') {
+       const e = parsed.row as ExposureRow;
+       if (typeof e.predictionId === 'string') exposures.push(e);
+@@ -150,7 +155,7 @@
+   }
+   // Rows written in the same millisecond tie on `at` and the row id is random, so the order is the claim's own:
+   // when it was made, then which claim, then which version.
+-  const ordered = [...predictions.values()].sort((a, b) => a.madeAt.localeCompare(b.madeAt) || a.claimId.localeCompare(b.claimId) || a.version - b.version);
++  const ordered = [...predictions.values()].flat().sort((a, b) => String(a.madeAt).localeCompare(String(b.madeAt)) || a.claimId.localeCompare(b.claimId) || a.version - b.version);
+   return { predictions: ordered, exposures: [...uniqueExposures(exposures).values()], outcomes: [...outcomes.values()] };
+ }
+ 
+@@ -297,8 +302,8 @@
+   deps: LedgerDeps & { evidence?: string; realized?: number } = {},
+ ): Promise<OutcomeRow> {
+   const ledger = await defaultRead(deps, predictionId)();
+-  const prediction = ledger.predictions.find((p) => p.id === predictionId);
+-  if (!prediction) throw new Error(`no prediction ${predictionId} is on the ledger: an outcome is recorded against a version that exists`);
++  const prediction = unambiguousPredictions(ledger.predictions).get(predictionId);
++  if (!prediction) throw new Error(`no prediction ${predictionId} is unambiguously on the ledger: an outcome is recorded against a version that exists`);
+   const key = outcomeKey({ predictionId, ...(deps.evidence ? { evidence: deps.evidence } : {}) });
+   if (ledger.outcomes.some((o) => outcomeKey(o) === key)) {
+     throw new Error(`an outcome is already recorded for ${predictionId}${deps.evidence ? ` from ${deps.evidence}` : ''}; it is not overwritten`);
+@@ -349,6 +354,7 @@
+   // Read once: the latest version of each claim decides whether this forecast revises it or repeats it.
+   const before = await (deps.read ?? (() => readLedger(projectId)))();
+   const latest = new Map<string, PredictionRow>();
++  const unambiguous = unambiguousPredictions(before.predictions);
+   for (const p of before.predictions) {
+     const held = latest.get(p.claimId);
+     if (!held || p.version > held.version) latest.set(p.claimId, p);
+@@ -367,7 +373,7 @@
+     };
+     // A forecast recomputed from unchanged rows states the same claim: it is not a new version.
+     const held = latest.get(input.claimId);
+-    if (held && statesSame(held, input)) continue;
++    if (held && unambiguous.has(held.id) && statesSame(held, input)) continue;
+     written.push(await recordPrediction(input, { ...deps, projectId, read: async () => before }));
+   }
+   return written;
+@@ -772,8 +778,9 @@
+  */
+ function recoverableCashHistory(draw: CashDraw, old: readonly OutcomeRow[], predictions: readonly PredictionRow[]): boolean {
+   const predecessors = old.filter(row => !row.evidence?.endsWith('#corrected'));
++  const known = unambiguousPredictions(predictions);
+   return predecessors.length > 0 &&
+-    predecessors.every(row => predictions.some(p => p.id === row.predictionId && p.claimId === draw.prediction.claimId)) &&
++    predecessors.every(row => known.has(row.predictionId) && known.get(row.predictionId)?.claimId === draw.prediction.claimId) &&
+     !predecessors.some(row => row.evidence === draw.tag && matchesCashDraw(row, draw));
+ }
+ 

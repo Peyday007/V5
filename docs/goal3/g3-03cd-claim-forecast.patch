@@ -1,0 +1,66 @@
+--- a/server/services/quant/forecast.ts
++++ b/server/services/quant/forecast.ts
+@@ -136,6 +136,43 @@
+   return (rows - 1) / (rows + 1);
+ }
+ 
++/** Immutable prediction evidence: equal retry payloads and the same actual
++ * clock instant are one witness. Competing ids for the same claim version,
++ * or one id with competing fields, are not interchangeable evidence.
++ */
++export function samePrediction(a: PredictionRow, b: PredictionRow): boolean {
++  const clock = typeof a.madeAt === 'string' ? Date.parse(a.madeAt) : NaN;
++  return Number.isFinite(clock) && typeof b.madeAt === 'string' && clock === Date.parse(b.madeAt) &&
++    a.id === b.id && a.claimId === b.claimId && a.version === b.version &&
++    a.outcome === b.outcome && a.horizonDays === b.horizonDays && a.population === b.population &&
++    a.probability === b.probability && a.comparableKey === b.comparableKey &&
++    Array.isArray(a.data) && Array.isArray(b.data) && JSON.stringify(a.data) === JSON.stringify(b.data) &&
++    Array.isArray(a.assumptions) && Array.isArray(b.assumptions) && JSON.stringify(a.assumptions) === JSON.stringify(b.assumptions);
++}
++
++/** Unambiguous versions only. Retain competing witnesses on the raw ledger;
++ * every claim/version and id must name one immutable payload.
++ */
++export function unambiguousPredictions(rows: readonly PredictionRow[]): Map<string, PredictionRow> {
++  const byId = new Map<string, PredictionRow>();
++  const byVersion = new Map<string, PredictionRow>();
++  const badIds = new Set<string>();
++  const badVersions = new Set<string>();
++  for (const row of rows) {
++    const key = JSON.stringify([row.claimId, row.version]);
++    const existingId = byId.get(row.id);
++    const existingVersion = byVersion.get(key);
++    if (!samePrediction(row, row) || (existingId && !samePrediction(existingId, row))) badIds.add(row.id);
++    if (existingVersion && !samePrediction(existingVersion, row)) badVersions.add(key);
++    if (!existingId) byId.set(row.id, row);
++    if (!existingVersion) byVersion.set(key, row);
++  }
++  for (const row of rows) {
++    if (badIds.has(row.id) || badVersions.has(JSON.stringify([row.claimId, row.version]))) byId.delete(row.id);
++  }
++  return byId;
++}
++
+ /** The version of each claim that was current at `at`: the latest made on or before it.
+  * Compare instants rather than timestamp spellings (legacy offset/precision). An
+  * unreadable clock on this claim cannot establish which version was current. */
+@@ -150,7 +187,9 @@
+     if (made > cutoff) continue;
+     if (!found || p.version > found.version) found = p;
+   }
+-  return found;
++  // Resolve the selected version against all its witnesses, including a
++  // contradictory clock beyond the cutoff. Never fall back to its predecessor.
++  return found ? unambiguousPredictions(predictions).get(found.id) ?? null : null;
+ }
+ 
+ /**
+@@ -167,7 +206,7 @@
+   const exposureOf = new Map(exposures.map((e) => [e.predictionId, e]));
+   const outcomesOf = new Map<string, OutcomeRow[]>();
+   for (const o of outcomes) outcomesOf.set(o.predictionId, [...(outcomesOf.get(o.predictionId) ?? []), o]);
+-  return predictions.flatMap((prediction): LedgerEntry[] => {
++  return [...unambiguousPredictions(predictions).values()].flatMap((prediction): LedgerEntry[] => {
+     const exposure = exposureOf.get(prediction.id) ?? null;
+     const resolved = [...(outcomesOf.get(prediction.id) ?? [])].sort((a, b) => a.observedAt.localeCompare(b.observedAt));
+     return resolved.length === 0 ? [{ prediction, exposure, outcome: null }] : resolved.map((outcome) => ({ prediction, exposure, outcome }));
