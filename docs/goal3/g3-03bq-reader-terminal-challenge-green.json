@@ -1,0 +1,53 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_TERMINAL_REVISION_CUTOFF_CHALLENGE",
+  "head": "c0ed3375c692a49960a612f70ea861bd5a81017f",
+  "sources": {
+    "learning": "a12245b5d2d862ec397a810d2d85bac4af6436e3",
+    "domain": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "actions": "1f29b76ec63ee8e193de04a2361e778e08a8047c",
+    "effects": "88401f9e5235578f8836a412023008ae6cf615dd",
+    "cashMode": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e",
+    "outreach": "9baf70da6ddb31833ee8a45975aa39aa93eacdec",
+    "perform": "3f509d200018a092bed70a3e0ea13eba482994e6"
+  },
+  "actualMarketEvidence": false,
+  "passed": 8,
+  "failed": 0,
+  "total": 8,
+  "cases": [
+    {
+      "name": "initial false",
+      "pass": true
+    },
+    {
+      "name": "later acceptance false",
+      "pass": true
+    },
+    {
+      "name": "refund/new snapshot false",
+      "pass": true
+    },
+    {
+      "name": "repeat false",
+      "pass": true
+    },
+    {
+      "name": "initial true",
+      "pass": true
+    },
+    {
+      "name": "later acceptance true",
+      "pass": true
+    },
+    {
+      "name": "refund/new snapshot true",
+      "pass": true
+    },
+    {
+      "name": "repeat true",
+      "pass": true
+    }
+  ],
+  "details": []
+}

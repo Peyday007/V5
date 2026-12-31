@@ -1,0 +1,231 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_TERMINAL_SCOPE",
+  "head": "c0ed3375c692a49960a612f70ea861bd5a81017f",
+  "sources": {
+    "learning": "2564b65c3de6eeb19f08a044ab11c9be956cd65b",
+    "domain": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "actions": "1f29b76ec63ee8e193de04a2361e778e08a8047c",
+    "effects": "eb529cd69884e339dfdf39d11c4947ad558d4840",
+    "cashMode": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e",
+    "outreach": "9baf70da6ddb31833ee8a45975aa39aa93eacdec",
+    "perform": "73765b4607733aa532a3c6595c1db18d5b2b54ee"
+  },
+  "actualMarketEvidence": false,
+  "passed": 15,
+  "failed": 30,
+  "total": 45,
+  "cases": [
+    {
+      "name": "single first terminal triplet",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   'service',\n-   'email'\n  ]\n"
+    },
+    {
+      "name": "single first terminal lesson",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 120\n"
+    },
+    {
+      "name": "single idempotent",
+      "pass": true
+    },
+    {
+      "name": "same first terminal triplet",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   'service',\n-   'email'\n  ]\n"
+    },
+    {
+      "name": "same first terminal lesson",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n0 !== 120\n"
+    },
+    {
+      "name": "same idempotent",
+      "pass": true
+    },
+    {
+      "name": "conflict first terminal triplet",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "conflict first terminal lesson",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "conflict idempotent",
+      "pass": true
+    },
+    {
+      "name": "absent first terminal triplet",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "absent first terminal lesson",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "absent idempotent",
+      "pass": true
+    },
+    {
+      "name": "unknown first terminal triplet",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "unknown first terminal lesson",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "unknown idempotent",
+      "pass": true
+    },
+    {
+      "name": "mixed first terminal triplet",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "mixed first terminal lesson",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    },
+    {
+      "name": "mixed idempotent",
+      "pass": true
+    },
+    {
+      "name": "legacy false price false",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120,\n+   false\n-   0,\n-   0,\n-   true\n  ]\n"
+    },
+    {
+      "name": "legacy true price false",
+      "pass": true
+    },
+    {
+      "name": "legacy false price true",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120,\n+   false\n-   0,\n-   0,\n-   true\n  ]\n"
+    },
+    {
+      "name": "legacy true price true",
+      "pass": true
+    },
+    {
+      "name": "native money false",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   'service',\n-   'email'\n  ]\n"
+    },
+    {
+      "name": "native lessons false",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n    1,\n+   0\n-   120\n  ]\n"
+    },
+    {
+      "name": "native retry false",
+      "pass": true
+    },
+    {
+      "name": "native money true",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "native lessons true",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n    0,\n-   0\n  ]\n"
+    },
+    {
+      "name": "native retry true",
+      "pass": true
+    },
+    {
+      "name": "missing raw unassigned",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "missing no false credit",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120\n-   0,\n-   0\n  ]\n"
+    },
+    {
+      "name": "missing retry",
+      "pass": true
+    },
+    {
+      "name": "missing hold legacy wrong scope",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120,\n+   false\n-   0,\n-   0,\n-   true\n  ]\n"
+    },
+    {
+      "name": "otherCurrency raw unassigned",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "otherCurrency no false credit",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120\n-   0,\n-   0\n  ]\n"
+    },
+    {
+      "name": "otherCurrency retry",
+      "pass": true
+    },
+    {
+      "name": "otherCurrency hold legacy wrong scope",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120,\n+   false\n-   0,\n-   0,\n-   true\n  ]\n"
+    },
+    {
+      "name": "noReceipt raw unassigned",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'retail',\n+   'direct'\n-   null,\n-   null\n  ]\n"
+    },
+    {
+      "name": "noReceipt no false credit",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120\n-   0,\n-   0\n  ]\n"
+    },
+    {
+      "name": "noReceipt retry",
+      "pass": true
+    },
+    {
+      "name": "noReceipt hold legacy wrong scope",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   1,\n+   120,\n+   false\n-   0,\n-   0,\n-   true\n  ]\n"
+    },
+    {
+      "name": "later reader time",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n\n120 !== 0\n"
+    },
+    {
+      "name": "future writer time",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   'email'\n-   null\n  ]\n"
+    },
+    {
+      "name": "future reader time",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n\n120 !== 0\n"
+    },
+    {
+      "name": "earlier writer time",
+      "pass": true
+    },
+    {
+      "name": "earlier reader time",
+      "pass": true
+    }
+  ],
+  "details": []
+}

@@ -1,0 +1,109 @@
+{
+  "sources": [
+    {
+      "path": "g3bq-writer-owned/effects.ts",
+      "blob": "88401f9e5235578f8836a412023008ae6cf615dd"
+    },
+    {
+      "path": "g3bq-writer-owned/perform.ts",
+      "blob": "3f509d200018a092bed70a3e0ea13eba482994e6"
+    },
+    {
+      "path": "g3az-observation-readonly/cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    },
+    {
+      "path": "g3bm-offer-owned/outreach.ts.before.ts",
+      "blob": "9baf70da6ddb31833ee8a45975aa39aa93eacdec"
+    }
+  ],
+  "classification": "CONTROLLED exact native source slices, SQLite, mock effect only",
+  "passed": 21,
+  "total": 21,
+  "checks": [
+    {
+      "name": "native perform -> durable intent",
+      "pass": true
+    },
+    {
+      "name": "read original scope",
+      "pass": true
+    },
+    {
+      "name": "replay original no new event",
+      "pass": true
+    },
+    {
+      "name": "no repeated mock effect",
+      "pass": true
+    },
+    {
+      "name": "discordant retry",
+      "pass": true
+    },
+    {
+      "name": "foreign project excluded",
+      "pass": true
+    },
+    {
+      "name": "legacy held",
+      "pass": true
+    },
+    {
+      "name": "contradictory correlation held",
+      "pass": true
+    },
+    {
+      "name": "later intent held",
+      "pass": true
+    },
+    {
+      "name": "unrelated absent",
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff held",
+      "pass": true
+    },
+    {
+      "name": "exact original terms seal",
+      "pass": true
+    },
+    {
+      "name": "conflicting retry sealed separately",
+      "pass": true
+    },
+    {
+      "name": "legacy missing field",
+      "pass": true
+    },
+    {
+      "name": "explicit null held",
+      "pass": true
+    },
+    {
+      "name": "wrong digest held",
+      "pass": true
+    },
+    {
+      "name": "wrong cents held",
+      "pass": true
+    },
+    {
+      "name": "wrong currency held",
+      "pass": true
+    },
+    {
+      "name": "tampered payload held",
+      "pass": true
+    },
+    {
+      "name": "duplicate price lines held",
+      "pass": true
+    },
+    {
+      "name": "large cent rounding held",
+      "pass": true
+    }
+  ]
+}

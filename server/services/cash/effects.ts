@@ -53,6 +53,7 @@
  * it back. It identifies; it never authorizes: the opportunity is re-read and
  * re-authorized by whoever acts on it.
  */
+import { createHash } from 'node:crypto';
 import { listAdapters, type EffectAdapter } from '../effects/adapter.ts';
 import { findExternalOperation, runExternalEffect, type ExternalOutcome } from '../effects/external.ts';
 import type { OperationNamespace } from '../effects/engine.ts';
@@ -411,6 +412,48 @@ export async function contactOfferVersions(
       ? detail.subjectRef : null);
 }
 
+/** Original numeric terms bound to the actual prepared contact message. */
+export interface ContactOfferSeal {
+  amountCents: number;
+  currency: string;
+  messageDigest: string;
+}
+function contactOfferFrom(raw: unknown, subject: unknown): ContactOfferSeal | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.amountCents !== 'number' || !Number.isSafeInteger(value.amountCents) || value.amountCents <= 0 ||
+      typeof value.currency !== 'string' || !/^[A-Z]{3}$/.test(value.currency) ||
+      typeof value.messageDigest !== 'string' || !/^offer-[0-9a-f]{16}$/.test(value.messageDigest) ||
+      value.messageDigest !== subject) return null;
+  return { amountCents: value.amountCents, currency: value.currency, messageDigest: value.messageDigest };
+}
+/** Validate exact provider payload without recording its recipient or text. */
+function preparedContactOffer(input: CommercialEffectRequest): ContactOfferSeal | null {
+  const seal = contactOfferFrom(input.contactOffer, input.subjectRef);
+  if (!seal) return null;
+  const { to, subject, text, offerVersion } = input.payload;
+  if (typeof to !== 'string' || typeof subject !== 'string' || typeof text !== 'string' ||
+      offerVersion !== seal.messageDigest) return null;
+  const digest = 'offer-' + createHash('sha256').update([to, subject, text].join('\n'), 'utf8').digest('hex').slice(0, 16);
+  if (digest !== seal.messageDigest) return null;
+  // Do not trust rounded large numbers or ambiguous price declarations.
+  const exact = Math.floor(seal.amountCents / 100) + '.' + String(seal.amountCents % 100).padStart(2, '0');
+  const prices = text.split('\n').filter(line => line.startsWith('Price:'));
+  return prices.length === 1 && prices[0] === 'Price: ' + exact + ' ' + seal.currency ? seal : null;
+}
+export async function contactOfferSeals(
+  projectId: string, opportunityId: string, occurrence: string, contactAt: string,
+): Promise<({kind: 'LEGACY'; messageDigest: string} | ({kind:'SEALED'} & ContactOfferSeal) | null)[]> {
+  return (await contactIntentDetails(projectId, opportunityId, occurrence, contactAt)).map(detail => {
+    if (!detail || typeof detail.subjectRef !== 'string' || !/^offer-[0-9a-f]{16}$/.test(detail.subjectRef)) return null;
+    // Absent is legacy; explicit null or malformed current terms cannot
+    // regain credibility from today's mutable card.
+    if (!Object.prototype.hasOwnProperty.call(detail, 'contactOffer')) return { kind: 'LEGACY', messageDigest: detail.subjectRef };
+    const seal = contactOfferFrom(detail.contactOffer, detail.subjectRef);
+    return seal ? { kind: 'SEALED', ...seal } : null;
+  });
+}
+
 /** The exact mechanism/channel pair used when a native contact was prepared. */
 export interface ContactLearningScope {
   mechanism: string;
@@ -530,6 +573,7 @@ export interface CommercialEffectRequest {
   terms?: PaymentTerms | null;
   /** Scope from the same checked card as the prepared contact payload. */
   contactScope?: { mechanism: string | null; channel: string | null } | null;
+  contactOffer?: ContactOfferSeal | null;
 }
 
 /**
@@ -586,6 +630,7 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
           // the payload; legacy calls without its checked card stay unknown.
           contactScope: input.contactScope?.channel === input.payload.channel
             ? contactScopeFrom(input.contactScope) : null,
+          contactOffer: preparedContactOffer(input),
         } : {}),
       },
     });

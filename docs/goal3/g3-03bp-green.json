@@ -1,0 +1,201 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_TERMINAL_SCOPE",
+  "head": "c0ed3375c692a49960a612f70ea861bd5a81017f",
+  "sources": {
+    "learning": "7c75b950d3a500e84d2e56bfe4ae430c1e5dbfb8",
+    "domain": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "actions": "1f29b76ec63ee8e193de04a2361e778e08a8047c",
+    "effects": "eb529cd69884e339dfdf39d11c4947ad558d4840",
+    "cashMode": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e",
+    "outreach": "9baf70da6ddb31833ee8a45975aa39aa93eacdec",
+    "perform": "73765b4607733aa532a3c6595c1db18d5b2b54ee"
+  },
+  "actualMarketEvidence": false,
+  "passed": 45,
+  "failed": 0,
+  "total": 45,
+  "cases": [
+    {
+      "name": "single first terminal triplet",
+      "pass": true
+    },
+    {
+      "name": "single first terminal lesson",
+      "pass": true
+    },
+    {
+      "name": "single idempotent",
+      "pass": true
+    },
+    {
+      "name": "same first terminal triplet",
+      "pass": true
+    },
+    {
+      "name": "same first terminal lesson",
+      "pass": true
+    },
+    {
+      "name": "same idempotent",
+      "pass": true
+    },
+    {
+      "name": "conflict first terminal triplet",
+      "pass": true
+    },
+    {
+      "name": "conflict first terminal lesson",
+      "pass": true
+    },
+    {
+      "name": "conflict idempotent",
+      "pass": true
+    },
+    {
+      "name": "absent first terminal triplet",
+      "pass": true
+    },
+    {
+      "name": "absent first terminal lesson",
+      "pass": true
+    },
+    {
+      "name": "absent idempotent",
+      "pass": true
+    },
+    {
+      "name": "unknown first terminal triplet",
+      "pass": true
+    },
+    {
+      "name": "unknown first terminal lesson",
+      "pass": true
+    },
+    {
+      "name": "unknown idempotent",
+      "pass": true
+    },
+    {
+      "name": "mixed first terminal triplet",
+      "pass": true
+    },
+    {
+      "name": "mixed first terminal lesson",
+      "pass": true
+    },
+    {
+      "name": "mixed idempotent",
+      "pass": true
+    },
+    {
+      "name": "legacy false price false",
+      "pass": true
+    },
+    {
+      "name": "legacy true price false",
+      "pass": true
+    },
+    {
+      "name": "legacy false price true",
+      "pass": true
+    },
+    {
+      "name": "legacy true price true",
+      "pass": true
+    },
+    {
+      "name": "native money false",
+      "pass": true
+    },
+    {
+      "name": "native lessons false",
+      "pass": true
+    },
+    {
+      "name": "native retry false",
+      "pass": true
+    },
+    {
+      "name": "native money true",
+      "pass": true
+    },
+    {
+      "name": "native lessons true",
+      "pass": true
+    },
+    {
+      "name": "native retry true",
+      "pass": true
+    },
+    {
+      "name": "missing raw unassigned",
+      "pass": true
+    },
+    {
+      "name": "missing no false credit",
+      "pass": true
+    },
+    {
+      "name": "missing retry",
+      "pass": true
+    },
+    {
+      "name": "missing hold legacy wrong scope",
+      "pass": true
+    },
+    {
+      "name": "otherCurrency raw unassigned",
+      "pass": true
+    },
+    {
+      "name": "otherCurrency no false credit",
+      "pass": true
+    },
+    {
+      "name": "otherCurrency retry",
+      "pass": true
+    },
+    {
+      "name": "otherCurrency hold legacy wrong scope",
+      "pass": true
+    },
+    {
+      "name": "noReceipt raw unassigned",
+      "pass": true
+    },
+    {
+      "name": "noReceipt no false credit",
+      "pass": true
+    },
+    {
+      "name": "noReceipt retry",
+      "pass": true
+    },
+    {
+      "name": "noReceipt hold legacy wrong scope",
+      "pass": true
+    },
+    {
+      "name": "later reader time",
+      "pass": true
+    },
+    {
+      "name": "future writer time",
+      "pass": true
+    },
+    {
+      "name": "future reader time",
+      "pass": true
+    },
+    {
+      "name": "earlier writer time",
+      "pass": true
+    },
+    {
+      "name": "earlier reader time",
+      "pass": true
+    }
+  ],
+  "details": []
+}

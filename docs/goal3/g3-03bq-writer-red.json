@@ -1,0 +1,149 @@
+{
+  "sources": [
+    {
+      "path": "g3bq-writer-owned/effects.before.ts",
+      "blob": "eb529cd69884e339dfdf39d11c4947ad558d4840"
+    },
+    {
+      "path": "g3bq-writer-owned/perform.before.ts",
+      "blob": "73765b4607733aa532a3c6595c1db18d5b2b54ee"
+    },
+    {
+      "path": "g3az-observation-readonly/cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    },
+    {
+      "path": "g3bm-offer-owned/outreach.ts.before.ts",
+      "blob": "9baf70da6ddb31833ee8a45975aa39aa93eacdec"
+    }
+  ],
+  "classification": "CONTROLLED exact native source slices, SQLite, mock effect only",
+  "passed": 11,
+  "total": 21,
+  "checks": [
+    {
+      "name": "native perform -> durable intent",
+      "pass": true
+    },
+    {
+      "name": "read original scope",
+      "pass": true
+    },
+    {
+      "name": "replay original no new event",
+      "pass": true
+    },
+    {
+      "name": "no repeated mock effect",
+      "pass": true
+    },
+    {
+      "name": "discordant retry",
+      "pass": true
+    },
+    {
+      "name": "foreign project excluded",
+      "pass": true
+    },
+    {
+      "name": "legacy held",
+      "pass": true
+    },
+    {
+      "name": "contradictory correlation held",
+      "pass": true
+    },
+    {
+      "name": "later intent held",
+      "pass": true
+    },
+    {
+      "name": "unrelated absent",
+      "pass": true
+    },
+    {
+      "name": "invalid cutoff held",
+      "pass": true
+    },
+    {
+      "name": "exact original terms seal",
+      "pass": false,
+      "expected": {
+        "amountCents": 1999,
+        "currency": "USD",
+        "messageDigest": "offer-b932d4ddf1b74c3f"
+      }
+    },
+    {
+      "name": "conflicting retry sealed separately",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        {
+          "kind": "SEALED",
+          "amountCents": 1999,
+          "currency": "USD",
+          "messageDigest": "offer-b932d4ddf1b74c3f"
+        },
+        {
+          "kind": "SEALED",
+          "amountCents": 2999,
+          "currency": "EUR",
+          "messageDigest": "offer-e5653fa1e5dafc1b"
+        }
+      ]
+    },
+    {
+      "name": "legacy missing field",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        {
+          "kind": "LEGACY",
+          "messageDigest": "offer-b932d4ddf1b74c3f"
+        }
+      ]
+    },
+    {
+      "name": "explicit null held",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "wrong digest held",
+      "pass": false,
+      "actual": [],
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "wrong cents held",
+      "pass": false,
+      "expected": null
+    },
+    {
+      "name": "wrong currency held",
+      "pass": false,
+      "expected": null
+    },
+    {
+      "name": "tampered payload held",
+      "pass": false,
+      "expected": null
+    },
+    {
+      "name": "duplicate price lines held",
+      "pass": false,
+      "expected": null
+    },
+    {
+      "name": "large cent rounding held",
+      "pass": false,
+      "expected": null
+    }
+  ]
+}

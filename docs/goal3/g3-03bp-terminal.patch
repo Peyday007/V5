@@ -1,0 +1,97 @@
+--- a/server/services/cash/journey/learning.ts
++++ b/server/services/cash/journey/learning.ts
+@@ -418,10 +418,12 @@
+   }
+ 
++  const acquisition = new Set<string>();
+   for (const agreement of position.agreements) {
+     // An already-released genuine acceptance remains a historical observation;
+     // a held source or wrong currency does not become acceptance by repetition.
+-    if (agreement.currency === currency && evidencedAgreement(agreement, base, position.observations)) {
++    if (Date.parse(agreement.createdAt) <= Date.parse(asOf) && agreement.currency === currency && evidencedAgreement(agreement, base, position.observations)) {
+       const identified = agreementLearningContact(agreement, contacts, position.observations);
+       const scope = agreementLearningScope(agreement, contacts, position.observations, contactScope);
++      acquisition.add(learningScopeKey(scope ?? { mechanism: null, channel: null }));
+       if (scope) await write('ACCEPTED_PRICE', agreement.id, { cents: agreement.amountCents }, `agreement ${agreement.id}`, scope);
+       if (identified && scope) {
+@@ -470,5 +472,5 @@
+     const attribution = chain.latest?.snapshot ?? (legacy.length
+       ? legacyScopes.size === 1 ? legacy[0]! : { mechanism: null, channel: null }
+-      : { mechanism: opportunity.mechanism, channel: opportunity.reachableChannel });
++      : uniqueLearningScope(acquisition) ?? { mechanism: null, channel: null });
+     const snapshot = await terminalSnapshot(opportunity, currency, position, asOf, ending, attribution);
+     if (!Number.isSafeInteger(snapshot.costCents) || snapshot.costCents < 0 ||
+@@ -553,4 +555,5 @@
+   const moneyByOpportunity = new Map<string, CashOutcome[]>();
+   for (const row of financial) moneyByOpportunity.set(row.opportunityId, [...(moneyByOpportunity.get(row.opportunityId) ?? []), row]);
++  const firstTerminal = new Map<string, number>();
+   const currentMoney: CashOutcome[] = [];
+   const snapshots = new Map<string, EconomicSnapshot>();
+@@ -567,4 +570,14 @@
+     const current = chain.row ?? legacyContribution(history, currency);
+     if (current) {
++      // A later sale cannot establish the source of an earlier contribution.
++      // Revisions and refunds do not move the acquisition cutoff forward.
++      let cutoff = Infinity;
++      for (const row of history) {
++        if (row.kind !== 'REALIZED_CONTRIBUTION') continue;
++        cutoff = Math.min(cutoff, Date.parse(row.createdAt));
++        // economicChain validated all versioned bases above.
++        if (isVersionedEconomicOutcome(row)) cutoff = Math.min(cutoff, Date.parse(JSON.parse(row.basis).asOf));
++      }
++      firstTerminal.set(current.opportunityId, cutoff);
+       currentMoney.push(current);
+       if (chain.latest) snapshots.set(current.opportunityId, chain.latest.snapshot);
+@@ -614,5 +627,6 @@
+   for (const key of held.keys()) if (!groups.has(key)) groups.set(key, []);
+   const observedContacts = new Map<string, { actionIds: Set<string>; answers: Set<string>; contacts: LearningContact[]; observations: CashObservation[] }>();
+-  for (const opportunityId of new Set(rows.filter((row) => row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE' || row.kind === 'ACCEPTED_PRICE').map((row) => row.opportunityId))) {
++  const moneyIds = new Set(usableMoney.map(row => row.opportunityId));
++  for (const opportunityId of new Set(rows.filter((row) => moneyIds.has(row.opportunityId) || row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE' || row.kind === 'ACCEPTED_PRICE').map((row) => row.opportunityId))) {
+     const contacts = (await actionsFor(opportunityId)).filter((a) => a.projectId === projectId && a.opportunityId === opportunityId && a.action === 'CONTACT_BUYER');
+     const observations = (await observationsFor(opportunityId)).filter((o) => o.projectId === projectId && o.opportunityId === opportunityId);
+@@ -682,16 +696,25 @@
+   // Do not delete old rows or count an unverifiable price as a commercial fact.
+   const acceptedKeys = new Map<string, CashAgreement>();
+-  for (const opportunityId of new Set(rows.filter(row => row.kind === 'ACCEPTED_PRICE').map(row => row.opportunityId))) {
+-    const observations = observedContacts.get(opportunityId)?.observations ?? [];
++  const acquisitionByDeal = new Map<string, Set<string>>();
++  const withAcceptance = new Set(rows.filter(row => row.kind === 'ACCEPTED_PRICE').map(row => row.opportunityId));
++  for (const [opportunityId, history] of observedContacts) {
++    if (!moneyIds.has(opportunityId) && !withAcceptance.has(opportunityId)) continue;
++    const { observations } = history;
+     const agreements = await agreementsFor(opportunityId, projectId);
+     for (const agreement of agreements) {
+       if (!evidencedAgreement(agreement, { projectId, opportunityId }, observations)) continue;
++      // A terminal receipt may predate the first accepted-price outcome.
++      const scope = agreementLearningScope(agreement, history.contacts, observations,
++        contact => contactScopes.get(JSON.stringify([opportunityId, contact.id])) ?? null);
++      if (Date.parse(agreement.createdAt) <= (firstTerminal.get(opportunityId) ?? -Infinity)) {
++        const group = JSON.stringify([opportunityId, agreement.currency]);
++        const scopes = acquisitionByDeal.get(group) ?? new Set<string>();
++        scopes.add(learningScopeKey(scope ?? { mechanism: null, channel: null }));
++        acquisitionByDeal.set(group, scopes);
++      }
+       const key = `outcome:${opportunityId}:ACCEPTED_PRICE:${agreement.id}`;
+       const row = rows.find(row => row.projectId === projectId && row.opportunityId === opportunityId &&
+         row.kind === 'ACCEPTED_PRICE' && row.requestKey === key && row.basis === `agreement ${agreement.id}`);
+       if (!row || row.currency !== agreement.currency || row.valueCents !== agreement.amountCents) continue;
+-      const history = observedContacts.get(opportunityId);
+-      const scope = history && agreementLearningScope(agreement, history.contacts, history.observations,
+-        contact => contactScopes.get(JSON.stringify([opportunityId, contact.id])) ?? null);
+       // A legacy row could have been stamped after a card edit. Keep its raw
+       // fact, but never count an unknown or contradicted acquisition scope.
+@@ -745,5 +768,12 @@
+       failures.set(reason, (failures.get(reason) ?? 0) + 1);
+     }
+-    const completed = of('REALIZED_CONTRIBUTION');
++    // Keep raw history, but hold a contradicted or unresolved acquisition.
++    const completed = of('REALIZED_CONTRIBUTION').filter(row => {
++      const evidence = acquisitionByDeal.get(JSON.stringify([row.opportunityId, row.currency]));
++      if (row.mechanism === null && row.channel === null && observedContacts.get(row.opportunityId)?.contacts.length === 0) return true;
++      if (evidence && uniqueLearningScope(evidence) && evidence.has(learningScopeKey(row))) return true;
++      hold([row]);
++      return false;
++    });
+     // Historic result/price rows identify activity, not exposed unique buyers.
+     // Deduplicate by deal + contact and recompute actual response diagnostics

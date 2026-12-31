@@ -1,0 +1,498 @@
+{
+  "kind": "CONTROLLED_NATIVE_SQLITE_ORIGINAL_NUMERIC_OFFER_SEAL",
+  "head": "c0ed3375c692a49960a612f70ea861bd5a81017f",
+  "sources": {
+    "learning": "2564b65c3de6eeb19f08a044ab11c9be956cd65b",
+    "domain": "a6b01795fae8c963f01b781781b540ef7b4a5c97",
+    "journey": "da25caf3c28411138619257bfedc644d1203893e",
+    "actions": "1f29b76ec63ee8e193de04a2361e778e08a8047c",
+    "effects": "eb529cd69884e339dfdf39d11c4947ad558d4840",
+    "cashMode": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e",
+    "outreach": "9baf70da6ddb31833ee8a45975aa39aa93eacdec",
+    "perform": "73765b4607733aa532a3c6595c1db18d5b2b54ee"
+  },
+  "actualMarketEvidence": false,
+  "passed": 85,
+  "failed": 15,
+  "total": 100,
+  "cases": [
+    {
+      "name": "late reply correction preserves old receipt",
+      "pass": true
+    },
+    {
+      "name": "late immutable old channel keeps valid contact and reply",
+      "pass": true
+    },
+    {
+      "name": "new mutable channel receives no unproved reply count",
+      "pass": true
+    },
+    {
+      "name": "same receipt replay and lesson idempotent",
+      "pass": true
+    },
+    {
+      "name": "reading hold preserves immutable historic rows",
+      "pass": true
+    },
+    {
+      "name": "same-scope late response corrects old silence: one action/sample",
+      "pass": true
+    },
+    {
+      "name": "card edit alone cannot rewrite immutable contact scope",
+      "pass": true
+    },
+    {
+      "name": "same-scope conflicting response/delivery failure holds answer",
+      "pass": true
+    },
+    {
+      "name": "same time opposite IDs do not break attribution tie",
+      "pass": true
+    },
+    {
+      "name": "valid unrelated contact survives in held group",
+      "pass": true
+    },
+    {
+      "name": "foreign action and outcome cannot poison scope",
+      "pass": true
+    },
+    {
+      "name": "same-scope historical price ratio and contact preserved",
+      "pass": true
+    },
+    {
+      "name": "held contact cannot supply scoped offered-price statistic",
+      "pass": true
+    },
+    {
+      "name": "different contact IDs in one opening may have distinct scopes",
+      "pass": true
+    },
+    {
+      "name": "status-only agreement cannot create acceptance or elapsed-time learning",
+      "pass": true
+    },
+    {
+      "name": "legacy status-only acceptance row is retained but cannot count or price a purchase",
+      "pass": true
+    },
+    {
+      "name": "counter mismatch held but genuine written agreement retained",
+      "pass": true
+    },
+    {
+      "name": "release does not retrospectively deny genuine acceptance",
+      "pass": true
+    },
+    {
+      "name": "unlinked agreement after two distinct offers cannot select arbitrary price or first contact timing",
+      "pass": true
+    },
+    {
+      "name": "agreement and offer different currencies cannot produce price ratio",
+      "pass": true
+    },
+    {
+      "name": "linked acceptance before follow-up reuses exact earlier offered price",
+      "pass": true
+    },
+    {
+      "name": "later contact cannot scope earlier accepted terms and duration is not clamped to zero",
+      "pass": true
+    },
+    {
+      "name": "explicit acceptance amount disagreement cannot create learned agreement",
+      "pass": true
+    },
+    {
+      "name": "legacy contradictory accepted-price history held without deletion",
+      "pass": true
+    },
+    {
+      "name": "explicit accepted currency mismatch cannot count or price agreement",
+      "pass": true
+    },
+    {
+      "name": "later observation cannot establish earlier agreement acceptance",
+      "pass": true
+    },
+    {
+      "name": "valid delayed receipt matches independent observed chronology and terms",
+      "pass": true
+    },
+    {
+      "name": "valid delayed receipt remains idempotent",
+      "pass": true
+    },
+    {
+      "name": "malformed linked observation chronology cannot certify a historical agreement",
+      "pass": true
+    },
+    {
+      "name": "delayed acceptance retains original offer mechanism/channel, not mutable card",
+      "pass": true
+    },
+    {
+      "name": "all delayed scalar outcomes use original scope",
+      "pass": true
+    },
+    {
+      "name": "immutable original offer row preserved and replay idempotent",
+      "pass": true
+    },
+    {
+      "name": "delayed replay does not duplicate rows",
+      "pass": true
+    },
+    {
+      "name": "legacy wrong-scope acceptance held; old contact and raw rows preserved",
+      "pass": true
+    },
+    {
+      "name": "first result with no historical scope never assigns current card",
+      "pass": true
+    },
+    {
+      "name": "first acceptance with no scope never assigns current card or timing",
+      "pass": true
+    },
+    {
+      "name": "first scope hold preserves original action, receipt, agreement",
+      "pass": true
+    },
+    {
+      "name": "no false immutable scope row is manufactured",
+      "pass": true
+    },
+    {
+      "name": "unscoped replay after further card edits is a no-op",
+      "pass": true
+    },
+    {
+      "name": "raw source remains unchanged after unscoped replay",
+      "pass": true
+    },
+    {
+      "name": "no scoped rows on retry",
+      "pass": true
+    },
+    {
+      "name": "legacy acceptance with no separately known contact scope remains held",
+      "pass": true
+    },
+    {
+      "name": "legacy hold is read-only",
+      "pass": true
+    },
+    {
+      "name": "new unlinked acceptance across two scopes is not credited to current card",
+      "pass": true
+    },
+    {
+      "name": "cross-scope hold writes no attributed agreement or time rows",
+      "pass": true
+    },
+    {
+      "name": "legacy unlinked acceptance credited to either contradictory scope is held",
+      "pass": true
+    },
+    {
+      "name": "cross-scope independent historical offers survive",
+      "pass": true
+    },
+    {
+      "name": "cross-scope historical hold preserves rows",
+      "pass": true
+    },
+    {
+      "name": "unlinked acceptance with all preceding contacts known same scope retains scoped count without inferred price/time",
+      "pass": true
+    },
+    {
+      "name": "one scope-known contact cannot speak for another scope-unknown possible contact",
+      "pass": true
+    },
+    {
+      "name": "legacy acceptance in the known scope still held if another possible contact lacks scope",
+      "pass": true
+    },
+    {
+      "name": "native original seal scopes first result and accepted agreement after card change",
+      "pass": true
+    },
+    {
+      "name": "first native outcome immutable old scope only",
+      "pass": true
+    },
+    {
+      "name": "native first result idempotent replay",
+      "pass": true
+    },
+    {
+      "name": "contradictory native retry scopes held before first attribution",
+      "pass": true
+    },
+    {
+      "name": "native retry conflict holds even previously attributed legacy count",
+      "pass": true
+    },
+    {
+      "name": "malformed native scope held before first result",
+      "pass": true
+    },
+    {
+      "name": "malformed native scope holds prior attribution",
+      "pass": true
+    },
+    {
+      "name": "native intent without confirmed action does not create outcome",
+      "pass": true
+    },
+    {
+      "name": "manual coincident suffix cannot acquire native intent scope",
+      "pass": true
+    },
+    {
+      "name": "foreign intent cannot originate local scope",
+      "pass": true
+    },
+    {
+      "name": "legacy unsealed native intent held",
+      "pass": true
+    },
+    {
+      "name": "original seal disagreement with immutable prior scope does not invent a new reading",
+      "pass": true
+    },
+    {
+      "name": "post-action seal cannot prove earlier send scope",
+      "pass": true
+    },
+    {
+      "name": "exact native scoped intent proves one sent offer and price ratio",
+      "pass": true
+    },
+    {
+      "name": "native price receipt replay idempotent",
+      "pass": true
+    },
+    {
+      "name": "legacy manual suffix cannot borrow native offer",
+      "pass": true
+    },
+    {
+      "name": "false native offer claim raw preserved but ratio held and genuine result survives",
+      "pass": true
+    },
+    {
+      "name": "foreign same-opportunity occurrence cannot prove local offered price",
+      "pass": true
+    },
+    {
+      "name": "historical foreign offer claim cannot make accepted/offer ratio",
+      "pass": true
+    },
+    {
+      "name": "foreign conflicting intent cannot veto genuine native offer proof",
+      "pass": true
+    },
+    {
+      "name": "conflicting in-scope retry digests do not prove price",
+      "pass": true
+    },
+    {
+      "name": "wrong correlation does not prove exact scoped offer",
+      "pass": true
+    },
+    {
+      "name": "later offer seal cannot establish earlier send",
+      "pass": true
+    },
+    {
+      "name": "native composed USD price cannot be recorded as EUR",
+      "pass": true
+    },
+    {
+      "name": "changed price after send is held",
+      "pass": true
+    },
+    {
+      "name": "historical native claim valid digest but currency contradicts unchanged original text must not count ratio",
+      "pass": true
+    },
+    {
+      "name": "historical native claim valid digest but amount contradicts unchanged original text must not count ratio",
+      "pass": true
+    },
+    {
+      "name": "historical native amount cannot be re-proved after card changes; preserve raw receipt and actual acceptance",
+      "pass": true
+    },
+    {
+      "name": "valid original seal writes delayed old price and ratio after changed buyer offer",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   0,\n+   undefined,\n+   undefined,\n+   undefined,\n    1,\n-   100,\n-   'USD',\n-   'test@example.invalid',\n    1,\n+   null\n-   1,\n-   12000\n  ]\n"
+    },
+    {
+      "name": "edited cohort receives no historic ratio",
+      "pass": true
+    },
+    {
+      "name": "sealed delayed receipt is idempotent",
+      "pass": true
+    },
+    {
+      "name": "original immutable sealed USD ratio survives card currency and amount edit",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\nnull !== 12000\n"
+    },
+    {
+      "name": "same exact sealed retries preserve original numeric terms without card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   0,\n+   undefined,\n+   null\n-   1,\n-   100,\n-   12000\n  ]\n"
+    },
+    {
+      "name": "explicit invalid null does not fall back to current correct-looking card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "malformed missing numeric does not fall back to current correct-looking card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "nonpositive cents does not fall back to current correct-looking card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "fractional cents does not fall back to current correct-looking card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "unsafe cents does not fall back to current correct-looking card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "empty currency does not fall back to current correct-looking card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "wrong digest does not fall back to current correct-looking card",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "retry amount holds numeric only while actual agreement stays",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "retry currency holds numeric only while actual agreement stays",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "retry mixed-unsealed holds numeric only while actual agreement stays",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   0,\n    1,\n    1,\n+   1,\n+   12000\n-   null\n  ]\n"
+    },
+    {
+      "name": "sealed historical wrong amount holds ratio without rewriting row",
+      "pass": true
+    },
+    {
+      "name": "sealed historical wrong currency holds ratio without rewriting row",
+      "pass": true
+    },
+    {
+      "name": "foreign same occurrence cannot poison original sealed price",
+      "pass": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   0,\n+   undefined,\n+   null\n-   1,\n-   100,\n-   12000\n  ]\n"
+    },
+    {
+      "name": "late original-seeming numeric seal cannot prove prior contact",
+      "pass": true
+    },
+    {
+      "name": "unconfirmed contact cannot establish sealed price",
+      "pass": true
+    },
+    {
+      "name": "legacy digest cannot verify amount whose composed decimal is not exact cents",
+      "pass": false,
+      "error": "Expected values to be strictly equal:\n\n1 !== 0\n"
+    }
+  ],
+  "details": [
+    {
+      "case": "late source and changed channel",
+      "written": 1,
+      "lessons": [
+        {
+          "mechanism": "service",
+          "channel": "email",
+          "contacts": 1,
+          "answered": 1,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        }
+      ]
+    },
+    {
+      "case": "first event after mutable card edit",
+      "written": 0,
+      "lessons": []
+    },
+    {
+      "case": "two possible contacts, different historical scopes",
+      "lessons": [
+        {
+          "mechanism": "retail",
+          "channel": "direct",
+          "contacts": 1,
+          "answered": 0,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        },
+        {
+          "mechanism": "service",
+          "channel": "email",
+          "contacts": 1,
+          "answered": 0,
+          "agreements": 0,
+          "medianTimeToAgreementMs": null,
+          "medianAcceptedOverOfferedBp": null,
+          "completed": 0,
+          "realizedContributionCents": 0,
+          "economicReadingHeld": false,
+          "currency": null,
+          "failures": [],
+          "anecdote": true
+        }
+      ]
+    }
+  ]
+}
