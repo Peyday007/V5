@@ -345,6 +345,62 @@ async function confirmedContactOnRecord(
 }
 
 
+
+function paymentActionMatches(
+  row: CashAction | undefined, projectId: string, opportunityId: string, occurrence: string,
+  receiptRef: string, grant?: string,
+): row is CashAction {
+  return !!row && row.projectId === projectId && row.opportunityId === opportunityId &&
+    row.requestKey === actionKey(opportunityId, 'ACCEPT_PAYMENT', occurrence) &&
+    row.action === 'ACCEPT_PAYMENT' && row.performedBy === 'BRAIN' && row.reference === receiptRef &&
+    !!row.authorityId.trim() && (grant === undefined || row.authorityId === grant);
+}
+
+async function paymentActionWitness(
+  row: CashAction | undefined, projectId: string, opportunityId: string, occurrence: string,
+  operation: IdempotencyOperation, receiptRef: string, grant?: string,
+): Promise<boolean> {
+  if (!paymentActionMatches(row, projectId, opportunityId, occurrence, receiptRef, grant) ||
+      operation.projectId !== projectId || operation.state !== 'SUCCEEDED' || operation.resultRef !== receiptRef) return false;
+  const events = (await cashEventsOfKind(opportunityId, 'CASH_ACTION_RECORDED')).filter(event =>
+    event.projectId === projectId && event.opportunityId === opportunityId && event.detail.actionId === row.id);
+  return events.every(event => event.detail.reference === receiptRef && event.detail.authorityId === row.authorityId &&
+    (!Object.prototype.hasOwnProperty.call(event.detail, 'operationId') || event.detail.operationId === operation.id));
+}
+
+async function confirmedPaymentOnRecord(projectId: string, opportunityId: string, one: CommercialOperation): Promise<boolean> {
+  const { operation, occurrence } = one;
+  if (!operation.resultRef) return false;
+  const row = (await actionsFor(opportunityId)).find(action => action.projectId === projectId &&
+    action.requestKey === actionKey(opportunityId, 'ACCEPT_PAYMENT', occurrence));
+  let grant: string | undefined;
+  try {
+    grant = operation.correlationId
+      ? (await intentFor(opportunityId, operation.correlationId, projectId, occurrence, 'ACCEPT_PAYMENT'))?.authorityId
+      : undefined;
+  } catch { return false; }
+  return await paymentActionWitness(row, projectId, opportunityId, occurrence, operation, operation.resultRef, grant) &&
+    await confirmedPaymentOnLedger(projectId, opportunityId, one);
+}
+
+async function paymentAttributionConflict(
+  opportunity: CashOpportunity, operation: IdempotencyOperation, receiptRef: string,
+): Promise<{ result: EffectResult; created: boolean }> {
+  await raiseNeed({
+    projectId: opportunity.projectId,
+    opportunityId: opportunity.id,
+    actorRef: BRAIN,
+    blockedAction: `Reconcile the confirmed payment for "${opportunity.title}"`,
+    whyItMatters: 'The confirmed provider receipt conflicts with its recorded action, grant or ledger attribution. It is not a second payment and cannot certify this opening.',
+    recommendedPath: 'Check the original provider receipt and ledger attribution without rewriting history.',
+    setupEffort: 'A few minutes of checking.',
+    nextStep: 'Reconcile the exact payment attribution and amount.',
+    completionCondition: 'The conflicting payment attribution has been independently reconciled.',
+    requestKey: `effect-payment-attribution-conflict:${opportunity.id}:${operation.id}`,
+  });
+  return { result: { kind: 'PERFORMED_NOT_RECORDED', receiptRef, reason: 'The confirmed payment attribution conflicts with the record.' }, created: false };
+}
+
 /** A reference is unique in the project's ledger, not interchangeable across openings. */
 function paymentReceiptMatches(
   row: CashMoneyEntry | null, projectId: string, opportunityId: string,
@@ -376,7 +432,7 @@ async function recordedPaymentAmount(
         !Number.isSafeInteger(amount) || amount <= 0)) throw new Error('Conflicting recorded payment amount.');
     if (amounts.length) return amounts[0] as number;
   }
-  return operation.correlationId ? (await intentFor(opportunityId, operation.correlationId))?.amountCents ?? null : null;
+  return operation.correlationId ? (await intentFor(opportunityId, operation.correlationId, projectId, occurrence, 'ACCEPT_PAYMENT'))?.amountCents ?? null : null;
 }
 
 async function confirmedPaymentOnLedger(
@@ -446,11 +502,11 @@ export async function recordConfirmedEffect(input: {
   let intent: Awaited<ReturnType<typeof intentFor>> = null;
   let conflictingIntent = false;
   if (operation.correlationId) {
-    if (action === 'CONTACT_BUYER') {
+    if (action === 'CONTACT_BUYER' || action === 'ACCEPT_PAYMENT') {
       // A confirmed provider fact is not authority to assign an ambiguous
       // historical send to today's grant. Preserve its reference on a need.
       try {
-        intent = await intentFor(opportunity.id, operation.correlationId, opportunity.projectId, occurrence);
+        intent = await intentFor(opportunity.id, operation.correlationId, opportunity.projectId, occurrence, action);
       } catch {
         conflictingIntent = true;
       }
@@ -473,7 +529,13 @@ export async function recordConfirmedEffect(input: {
   const conflictingAction = !!priorContact && !await contactOperationWitness(
     priorContact, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, intent?.authorityId,
   );
-  let authorityId = intent?.authorityId ?? (!conflictingAction ? priorContact?.authorityId : null) ?? null;
+  const priorPayment = action === 'ACCEPT_PAYMENT'
+    ? (await actionsFor(opportunity.id)).find(one => one.projectId === opportunity.projectId && one.requestKey === requestKey)
+    : undefined;
+  if (action === 'ACCEPT_PAYMENT' && (conflictingIntent || (priorPayment && !await paymentActionWitness(
+    priorPayment, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, intent?.authorityId,
+  )))) return paymentAttributionConflict(opportunity, operation, receiptRef);
+  let authorityId = intent?.authorityId ?? (!conflictingAction ? priorContact?.authorityId : null) ?? priorPayment?.authorityId ?? null;
   if (!authorityId && !conflictingIntent && !conflictingAction) {
     const decision = await checkCommercialAuthority({ projectId: opportunity.projectId, action, ...actionContext({ principal: BRAIN }) });
     authorityId = decision.ok && decision.authority ? decision.authority.id : null;
@@ -527,21 +589,7 @@ export async function recordConfirmedEffect(input: {
    */
   if (action === 'ACCEPT_PAYMENT') {
     const mode = await getCashMode(opportunity.projectId);
-    const paymentConflict = async (): Promise<{ result: EffectResult; created: boolean }> => {
-      await raiseNeed({
-        projectId: opportunity.projectId,
-        opportunityId: opportunity.id,
-        actorRef: BRAIN,
-        blockedAction: `Reconcile the confirmed payment for "${opportunity.title}"`,
-        whyItMatters: 'The confirmed provider receipt conflicts with its recorded opening, currency or amount. It is not a second payment and cannot certify this opening.',
-        recommendedPath: 'Check the original provider receipt and ledger attribution without rewriting history.',
-        setupEffort: 'A few minutes of checking.',
-        nextStep: 'Reconcile the exact payment attribution and amount.',
-        completionCondition: 'The conflicting payment attribution has been independently reconciled.',
-        requestKey: `effect-payment-attribution-conflict:${opportunity.id}:${operation.id}`,
-      });
-      return { result: { kind: 'PERFORMED_NOT_RECORDED', receiptRef, reason: 'The confirmed payment attribution conflicts with the ledger.' }, created: false };
-    };
+    const paymentConflict = () => paymentAttributionConflict(opportunity, operation, receiptRef);
     if (operation.state !== 'SUCCEEDED' || operation.resultRef !== receiptRef || !receiptRef ||
         (mode && mode.currency !== opportunity.currency)) return paymentConflict();
     let amount: number | null;
@@ -609,7 +657,8 @@ export async function recordConfirmedEffect(input: {
     }
   }
 
-  const already = action === 'CONTACT_BUYER' ? !!priorContact : (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
+  const already = action === 'CONTACT_BUYER' ? !!priorContact : action === 'ACCEPT_PAYMENT' ? !!priorPayment
+    : (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
   if (!already) {
     // A confirmed external contact already happened. Persist that fact with
     // the original grant first; beginning execution is a separate current
@@ -641,6 +690,11 @@ export async function recordConfirmedEffect(input: {
       ) || (!written.created && !await contactOperationWitness(
         written.action, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, authorityId,
       )))) return unattributed(true);
+      if (action === 'ACCEPT_PAYMENT' && (!paymentActionMatches(
+        written.action, opportunity.projectId, opportunity.id, occurrence, receiptRef, authorityId,
+      ) || (!written.created && !await paymentActionWitness(
+        written.action, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, authorityId,
+      )))) return paymentAttributionConflict(opportunity, operation, receiptRef);
       if (written.created) {
         created = true;
         await recordCashEvent({
@@ -939,9 +993,11 @@ export async function reconcileConfirmedEffects(projectId: string): Promise<Reco
     const { operation } = one;
     if (operation.state !== 'SUCCEEDED' || !operation.resultRef) continue;
     const receiptRef = operation.resultRef;
-    const recorded = (await actionsFor(one.opportunityId)).some(
-      (action) => action.requestKey === actionKey(one.opportunityId, one.action, one.occurrence),
-    );
+    const recorded = one.action === 'ACCEPT_PAYMENT'
+      ? await confirmedPaymentOnRecord(projectId, one.opportunityId, one)
+      : (await actionsFor(one.opportunityId)).some(
+        (action) => action.requestKey === actionKey(one.opportunityId, one.action, one.occurrence),
+      );
     // A payment is on the ledger once its provider reference is, under
     // whichever key a person or Brain wrote it — one reference is one entry.
     const paid =
@@ -1273,9 +1329,8 @@ export async function sendGate(
     if (operation.state === 'SUCCEEDED') {
       const onRecord = action === 'CONTACT_BUYER'
         ? await confirmedContactOnRecord(opportunity.projectId, opportunity.id, one, actions, attempts)
-        : recorded.has(actionKey(opportunity.id, action, one.occurrence)) &&
-        (action !== 'ACCEPT_PAYMENT' ||
-          await confirmedPaymentOnLedger(opportunity.projectId, opportunity.id, one));
+        : action === 'ACCEPT_PAYMENT' ? await confirmedPaymentOnRecord(opportunity.projectId, opportunity.id, one)
+        : recorded.has(actionKey(opportunity.id, action, one.occurrence));
       if (!onRecord && !sameKey) {
         return refuse(
           `${doing} already happened (reference ${operation.resultRef ?? 'none'}) and Brain is ` +
@@ -1918,9 +1973,8 @@ export async function effectAttemptsFor(
   for (const one of attempts) {
     const recorded = one.action === 'CONTACT_BUYER'
       ? await confirmedContactOnRecord(projectId, opportunityId, one, actions, attempts)
-      : keys.has(actionKey(opportunityId, one.action, one.occurrence)) &&
-      (one.action !== 'ACCEPT_PAYMENT' ||
-        await confirmedPaymentOnLedger(projectId, opportunityId, one));
+      : one.action === 'ACCEPT_PAYMENT' ? await confirmedPaymentOnRecord(projectId, opportunityId, one)
+      : keys.has(actionKey(opportunityId, one.action, one.occurrence));
     views.push(toView(one, recorded));
   }
   return views;

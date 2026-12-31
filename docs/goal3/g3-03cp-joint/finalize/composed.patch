@@ -1,0 +1,41 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2192,6 +2192,13 @@
+   const unreadable = 'the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority';
+   if (!current || revision.contractDigest !== current.digest) return 'the revision was built on a superseded contract';
+   try {
++    const recorded = (await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.revision)).filter(({ detail }) =>
++      (detail['revision'] as PlanRevision | undefined)?.revisionId === revision.revisionId);
++    if (recorded.length !== 1) return unreadable;
++    const detail = recorded[0]!.detail;
++    const saved = detail['revision'] as PlanRevision;
++    if (saved.digest !== revision.digest || saved.contractDigest !== revision.contractDigest) return unreadable;
++    // Read the generation chain after the revision binding, so finalization's last eligibility read is authority.
+     const history = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.contract);
+     const epochs = new Map<number, { contract: GoalContract; previous?: unknown; introduced: boolean }>();
+     for (const { detail } of history) {
+@@ -2218,12 +2225,6 @@
+       previous = entry.contract.digest;
+     }
+     if (previous !== current.digest || canonicalJson(epochs.get(current.version)?.contract) !== canonicalJson(current)) return unreadable;
+-    const recorded = (await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.revision)).filter(({ detail }) =>
+-      (detail['revision'] as PlanRevision | undefined)?.revisionId === revision.revisionId);
+-    if (recorded.length !== 1) return unreadable;
+-    const detail = recorded[0]!.detail;
+-    const saved = detail['revision'] as PlanRevision;
+-    if (saved.digest !== revision.digest || saved.contractDigest !== revision.contractDigest) return unreadable;
+     if (Object.prototype.hasOwnProperty.call(detail, 'contractVersion')) {
+       const version = detail['contractVersion'];
+       if (typeof version !== 'number' || !Number.isSafeInteger(version) || epochs.get(version)?.contract.digest !== revision.contractDigest) return unreadable;
+@@ -2604,6 +2605,11 @@
+       .catch(() => ['the saved evidence basis could not be reread during finalization']);
+     if (lateDrift.length) return { published: false as const, blockers: lateDrift, intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };
+   }
++  // Completion/referee/qualification reads can outlive the generation they evaluated. Recheck the captured
++  // generation against the complete scoped contract chain after those awaits, for experiments and qualifying plans.
++  // This is a last pre-append read, not transactional serialization with a concurrent contract writer.
++  const lateEpochProblem = await revisionContractEpochProblem(input.goalId, rev, state.contract);
++  if (lateEpochProblem) return { published: false as const, blockers: [`contract authority changed or could not be verified before publication: ${lateEpochProblem}`], intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };
+   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
+   // Completion is announced only from the exact persisted qualifying revision, not a generic goal reading.
+   if (qualification.qualifies) await import('../goals/planReady.ts').then((m) => m.notifyPublishedPlanReady(input.goalId)).catch((error: unknown) => console.warn(`plan-ready notice: ${String((error as Error)?.message ?? error)}`));

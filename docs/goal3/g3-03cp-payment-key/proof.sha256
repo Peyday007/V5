@@ -1,0 +1,11 @@
+bb75bc0cf678420c78c905dee5bd4afb9f24f23e9bb1a0aee231f51df0e6b552  g3-03cp-payment-key-owned/perform.patch
+6a559aa7da137ae8fd573d62fdae48b5b02f403105c49042293288beb19c0c64  g3-03cp-payment-key-owned/effects.patch
+177c748ce835bd338b51f131fdbe2f58a3c1c775d722962554a4c2365fa9163f  g3-03cp-payment-key-owned/replay.cjs
+1133763a993bb54846595d5b8b2609bc30a56da91707609467cff21018432bed  g3-03cp-payment-key-owned/red.json
+baeb02d05d137a9fa7e09fae253b56b963d3a31e6e5f771cdfeb6b59caf0a389  g3-03cp-payment-key-owned/green.json
+2a6b03aca4b639462078a4e6b7b9ec3570c593113591e40cf0e2bfecdd4d3f7c  g3-03cp-payment-key-owned/contact-green.json
+4249d3857a7f85c1f51aa94b80dc04081c8250311ea0401e19fac6ba167ac792  g3-03cp-payment-key-owned/perform-before.ts
+589e415437b1e874bdabb6d3301a77e5f1aeba57bf7697c141053e3d91e5876e  g3-03cp-payment-key-owned/perform-after.ts
+259da00bb98f807f3b921bac8e234c25733c50da211e86de6bcec6258f11e557  g3-03cp-payment-key-owned/effects-before.ts
+5ce0ac0be15e24de694f981a64870f207d376a1e889a9a45ed7a64957c477bec  g3-03cp-payment-key-owned/effects-after.ts
+4a1aef1455970d766682b7c3099fbbe4877a1aee7b1fc15aeda80f9be4e8d565  g3-03cp-payment-key-owned/MANIFEST.md

@@ -1,0 +1,17 @@
+--- a/server/services/cash/effects.ts
++++ b/server/services/cash/effects.ts
+@@ -521,11 +521,12 @@
+   correlationId: string,
+   contactProjectId?: string,
+   contactOccurrence?: string,
++  scopedAction: PerformableAction = 'CONTACT_BUYER',
+ ): Promise<EffectIntent | null> {
+-  // The scoped form is used for confirmed native contact attribution. Keep
++  // The scoped form is used for confirmed native contact/payment attribution. Keep
+   // the original generic reader for noncontact effects and old callers.
+   const expected = contactProjectId === undefined ? null : parseCorrelation(correlationId);
+-  if (contactProjectId !== undefined && (!expected || expected.action !== 'CONTACT_BUYER' || expected.opportunityId !== opportunityId || expected.occurrence !== contactOccurrence)) {
++  if (contactProjectId !== undefined && (!expected || expected.action !== scopedAction || expected.opportunityId !== opportunityId || expected.occurrence !== contactOccurrence)) {
+     throw new Error('Unattributable contact intent.');
+   }
+   let found: EffectIntent | null = null;
