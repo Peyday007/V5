@@ -1,0 +1,34 @@
+--- a/tests/program-ea512f54-model-learning-d0-p1-outcomes.test.ts
++++ b/tests/program-ea512f54-model-learning-d0-p1-outcomes.test.ts
+@@ -250,6 +250,31 @@
+     expect(versionAt([held.predictions[0]!, { ...invalid, claimId: 'foreign' }], claimId, cutoff)).toEqual(held.predictions[0]);
+   });
+ 
++  it('rejects exposure before its forecast was made at both write and learning-read boundaries', async () => {
++    const rows = revisedTerminalRows().slice(0, 3).map(row => ({ ...row, createdAt: '2026-12-29T10:00:02.000Z' }));
++    const l = ledger();
++    l.predictions.splice(1);
++    l.exposures.splice(1);
++    l.predictions[0]!.madeAt = '2026-12-29T09:00:00.000Z';
++    l.exposures[0]!.exposedAt = '2026-12-29T04:00:00.000-05:00';
++    const good = await recordCashOutcomes('p', rows, l.deps as never);
++    expect(good).toHaveLength(1);
++    expect(good[0]).toMatchObject({ predictionId: l.predictions[0]!.id, realized: 100 });
++    l.outcomes.push(...good);
++
++    // This offset spells a time later than madeAt, but is actually 1 ms before it.
++    l.exposures[0]!.exposedAt = '2026-12-29T10:59:59.999+02:00';
++    expect(admissibleCashLedger(l, rows, ['p']).outcomes).toEqual([]);
++    expect(assessModelLearning(admissibleCashLedger(l, rows, ['p'])).ledger.every(e => e.outcome === null)).toBe(true);
++    expect(l.outcomes).toEqual(good);
++    expect(await recordCashOutcomes('p', rows, { ...l.deps, read: async () => ({ ...l, outcomes: [] }) } as never)).toEqual([]);
++    expect(await recordCashOutcomes('p', rows, { ...l.deps, read: async () => ({ ...l, outcomes: [{ ...good[0]!, occurred: !good[0]!.occurred }] }) } as never)).toEqual([]);
++
++    l.exposures[0]!.exposedAt = '2026-12-29T09:59:59.999Z';
++    expect(admissibleCashLedger(l, rows, ['p']).outcomes).toEqual(good);
++    expect(await recordCashOutcomes('p', rows, l.deps as never)).toEqual([]);
++  });
++
+   it('never attributes a later or foreign refund to the first end, or records a corrected prior draw twice', async () => {
+     const rows = revisedTerminalRows();
+     const l = ledger();

@@ -905,12 +905,21 @@ export async function setEmergencyStop(input: {
 
 /** Whether the project's newest stop-control row says risky mutations are paused. */
 export async function emergencyStopOn(projectId: string): Promise<boolean> {
-  const stops = await cashEventsOfKindInProject(projectId, EMERGENCY_STOP_KIND);
-  const last = stops[stops.length - 1];
-  if (!last) return false;
-  const resumes = await cashEventsOfKindInProject(projectId, EMERGENCY_RESUME_KIND);
-  const resumed = resumes[resumes.length - 1];
-  return !resumed || resumed.createdAt <= last.createdAt;
+  // Two separate SELECTs could combine an old stop with a newly committed
+  // delayed resume while missing a newer stop. Read the pair in one statement.
+  const controls = await cashEventsOfKindInProject(projectId, [EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND]);
+  let stopped = -Infinity;
+  let resumed = -Infinity;
+  for (const control of controls) {
+    const at = Date.parse(control.createdAt);
+    // No unreadable control may authorize a new risky mutation. Equal
+    // instants, even in different timestamp spellings, remain stopped.
+    if (!Number.isFinite(at)) return true;
+    if (control.kind === EMERGENCY_STOP_KIND) stopped = Math.max(stopped, at);
+    else if (control.kind === EMERGENCY_RESUME_KIND) resumed = Math.max(resumed, at);
+    else return true;
+  }
+  return stopped !== -Infinity && resumed <= stopped;
 }
 
 /** Revoked: nothing is in force and the newest grant ended by revocation, not by a later grant or by time. */

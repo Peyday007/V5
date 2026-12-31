@@ -321,6 +321,9 @@ export async function commit(input: {
   /** Additional goal-specific refusal, evaluated after new insert with the
    * same lock and rollback semantics, never on an equivalent replay. */
   goalLimitAfter?: () => Promise<string | null>;
+  /** Final read-only authority check for a new provisional commitment.
+   * Runs after the budget/evidence reads and grant fence; replay never reaches it. */
+  authorityAdmissionAfter?: () => Promise<string | null>;
   at?: string;
 }): Promise<CommitOutcome> {
   const authority = await getAuthority(input.authorityId);
@@ -546,6 +549,10 @@ export async function commit(input: {
           'The original commercial grant changed, expired or was withdrawn before the new commitment was admitted.',
           'AUTHORITY_CHANGED',
         );
+      }
+      if (input.authorityAdmissionAfter) {
+        const refusal = await input.authorityAdmissionAfter();
+        if (refusal !== null) throw new CommitRefused(refusal, 'AUTHORITY_CHANGED');
       }
       return {
         ok: true,

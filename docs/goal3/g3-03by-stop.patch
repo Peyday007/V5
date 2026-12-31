@@ -1,0 +1,57 @@
+diff --git a/server/repos/cashMode.ts b/server/repos/cashMode.ts
+index 60a869a..86679bb 100644
+--- a/server/repos/cashMode.ts
++++ b/server/repos/cashMode.ts
+@@ -303,13 +303,16 @@ export async function listCashEventsFor(
+   return rows.map(mapEvent);
+ }
+ 
+-/** Every event of one kind in a project, oldest first and unbounded. */
+-export async function cashEventsOfKindInProject(projectId: string, kind: string): Promise<CashEvent[]> {
++/** Every event of the requested kind(s) in a project, oldest first and unbounded.
++ * Related kinds can be read in one database statement, rather than torn snapshots. */
++export async function cashEventsOfKindInProject(projectId: string, kind: string | readonly string[]): Promise<CashEvent[]> {
++  const kinds = typeof kind === 'string' ? [kind] : kind;
++  if (kinds.length === 0) return [];
+   const rows = await getDb().all<CashEventRow>(
+     `SELECT * FROM cash_events
+-      WHERE project_id = ? AND kind = ?
++      WHERE project_id = ? AND ${typeof kind === 'string' ? 'kind = ?' : 'kind IN (' + kinds.map(() => '?').join(', ') + ')'}
+       ORDER BY created_at, id`,
+-    [projectId, kind],
++    [projectId, ...kinds],
+   );
+   return rows.map(mapEvent);
+ }
+diff --git a/server/services/cash/authority.ts b/server/services/cash/authority.ts
+index 47559a2..b82ead6 100644
+--- a/server/services/cash/authority.ts
++++ b/server/services/cash/authority.ts
+@@ -905,12 +905,21 @@ export async function setEmergencyStop(input: {
+ 
+ /** Whether the project's newest stop-control row says risky mutations are paused. */
+ export async function emergencyStopOn(projectId: string): Promise<boolean> {
+-  const stops = await cashEventsOfKindInProject(projectId, EMERGENCY_STOP_KIND);
+-  const last = stops[stops.length - 1];
+-  if (!last) return false;
+-  const resumes = await cashEventsOfKindInProject(projectId, EMERGENCY_RESUME_KIND);
+-  const resumed = resumes[resumes.length - 1];
+-  return !resumed || resumed.createdAt <= last.createdAt;
++  // Two separate SELECTs could combine an old stop with a newly committed
++  // delayed resume while missing a newer stop. Read the pair in one statement.
++  const controls = await cashEventsOfKindInProject(projectId, [EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND]);
++  let stopped = -Infinity;
++  let resumed = -Infinity;
++  for (const control of controls) {
++    const at = Date.parse(control.createdAt);
++    // No unreadable control may authorize a new risky mutation. Equal
++    // instants, even in different timestamp spellings, remain stopped.
++    if (!Number.isFinite(at)) return true;
++    if (control.kind === EMERGENCY_STOP_KIND) stopped = Math.max(stopped, at);
++    else if (control.kind === EMERGENCY_RESUME_KIND) resumed = Math.max(resumed, at);
++    else return true;
++  }
++  return stopped !== -Infinity && resumed <= stopped;
+ }
+ 
+ /** Revoked: nothing is in force and the newest grant ended by revocation, not by a later grant or by time. */

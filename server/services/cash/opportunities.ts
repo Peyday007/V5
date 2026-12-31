@@ -67,6 +67,7 @@ import {
   COMMERCIAL_ACTIONS,
   actionContext,
   checkCommercialAuthority,
+  emergencyStopOn,
   isCommercialAction,
 } from './authority.ts';
 import { evidenceCard } from './card.ts';
@@ -1391,6 +1392,28 @@ export async function commitSpend(input: {
           currency: decision.authority!.currency,
         })
       ).deployableCents,
+    // New reservations must still be authorized after budget/evidence reads;
+    // this also covers a reservation without an opening. The repository calls
+    // this only on a provisional new hold, before transaction commit.
+    authorityAdmissionAfter: async () => {
+      try {
+        const current = await checkCommercialAuthority({
+          projectId: input.projectId, action: input.action,
+          ...actionContext({ principal: input.actorRef }),
+        }, { record: false });
+        if (!current.ok || current.authority?.id !== decision.authority!.id) {
+          return 'The original commercial grant is no longer current for this commitment; make a new authorized decision.';
+        }
+        // A stop can have arrived while the preceding authority judgment was
+        // reading its grant and obligations. Check it last, without a write.
+        if (await emergencyStopOn(input.projectId)) {
+          return 'An emergency stop now holds new commitments.';
+        }
+        return null;
+      } catch {
+        return 'The current authority for this new commitment could not be rechecked.';
+      }
+    },
     ...(input.opportunityId ? { goalAdmissionBefore: async () => {
       const scoped = await getOpportunity(input.opportunityId!);
       if (!scoped || scoped.projectId !== input.projectId) return 'The linked opening could not be rechecked for this commitment.';

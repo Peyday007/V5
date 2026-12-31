@@ -1,0 +1,121 @@
+{
+  "classification": "CONTROLLED exact native advanceWithinAuthority/sendGate/runExternalEffect/repository operation+attempt+cash-event SQLite source slices, no real provider, mocked plan, authority grants, preparation and ancillary gates; injected stop at exact markAttemptSent boundary",
+  "sources": [
+    {
+      "path": "g3bv-retry-owned/operate.after.ts",
+      "blob": "7adc650a426677e0e1a8a58009c1d4c9405cce4f"
+    },
+    {
+      "path": "g3bv-retry-owned/idempotency.ts",
+      "blob": "a6e9c81fd02697b90b9d37765c1770d6d6990fd4"
+    },
+    {
+      "path": "g3br-action-readonly/external.ts",
+      "blob": "28220959dcc0f91092c392f16adbf4993834415f"
+    },
+    {
+      "path": "g3bs-root-owned/effects.ts",
+      "blob": "68e34a62a509da00b7ee5752c1fdde0546da9463"
+    },
+    {
+      "path": "g3bq-writer-owned/perform.ts",
+      "blob": "3f509d200018a092bed70a3e0ea13eba482994e6"
+    },
+    {
+      "path": "g3by-root-owned/authority.ts",
+      "blob": "b82ead6a7fd10e8f0c8007ac8b252e78a5fd588e"
+    },
+    {
+      "path": "g3by-root-owned/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    }
+  ],
+  "passed": 21,
+  "total": 21,
+  "checks": [
+    {
+      "name": "late stop closes exact attempt before provider invocation",
+      "pass": true
+    },
+    {
+      "name": "resumed late stop reuses same occurrence and operation, exactly one mock send",
+      "pass": true
+    },
+    {
+      "name": "early hold zero attempt remains resumable",
+      "pass": true
+    },
+    {
+      "name": "active stop holds both provider and downstream invocation",
+      "pass": true
+    },
+    {
+      "name": "fresh plan hold still blocks resumed send",
+      "pass": true
+    },
+    {
+      "name": "replacement grant cannot borrow earlier intent",
+      "pass": true
+    },
+    {
+      "name": "repeated late stop persists second unsent row, no provider",
+      "pass": true
+    },
+    {
+      "name": "provider rejection NOT_AUTHORIZED remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "prior possibly-sent row remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "confirmed receipt contradiction remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "missing row remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "unclosed intent remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "wrong correlation remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "bad attempt number remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "unproved closure detail remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "backwards clock remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "other failure category remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "terminal failure new key remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "zero count contradictory history remains blocked at automatic gate",
+      "pass": true
+    },
+    {
+      "name": "unavailable attempt ledger fails closed",
+      "pass": true
+    },
+    {
+      "name": "confirmed contact history not resent on following pass",
+      "pass": true
+    }
+  ]
+}

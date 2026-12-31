@@ -698,9 +698,14 @@ function cashDraws(
       if (!knownThrough) continue;
       const cutoff = Date.parse(knownThrough);
       const version = versionAt(ledger.predictions, `cash:${projectId}:${deal.currency}:${figure}`, knownThrough);
-      if (!version || !Number.isFinite(cutoff) || !(Date.parse(version.madeAt) <= cutoff)) continue;
+      if (!version) continue;
+      const made = Date.parse(version.madeAt);
       const exposed = exposedAt.get(version.id);
-      if (!exposed || !(Date.parse(exposed) <= cutoff)) continue;
+      const exposedClock = typeof exposed === 'string' ? Date.parse(exposed) : NaN;
+      // Exposure cannot support a forecast that did not yet exist. Certify the
+      // whole ordered interval before admitting a new or historical draw.
+      if (!Number.isFinite(cutoff) || !Number.isFinite(made) ||
+          !Number.isFinite(exposedClock) || made > exposedClock || exposedClock > cutoff) continue;
       const range = claimedRange(version);
       if (!range) continue;
       const horizonEnd = version.horizonDays === null ? null : Date.parse(version.madeAt) + version.horizonDays * 86_400_000;

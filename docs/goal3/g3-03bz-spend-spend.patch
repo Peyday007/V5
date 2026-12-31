@@ -1,0 +1,66 @@
+diff --git a/server/services/cash/opportunities.ts b/server/services/cash/opportunities.ts
+index 8cecb49..402776a 100644
+--- a/server/services/cash/opportunities.ts
++++ b/server/services/cash/opportunities.ts
+@@ -67,6 +67,7 @@ import {
+   COMMERCIAL_ACTIONS,
+   actionContext,
+   checkCommercialAuthority,
++  emergencyStopOn,
+   isCommercialAction,
+ } from './authority.ts';
+ import { evidenceCard } from './card.ts';
+@@ -1391,6 +1392,28 @@ export async function commitSpend(input: {
+           currency: decision.authority!.currency,
+         })
+       ).deployableCents,
++    // New reservations must still be authorized after budget/evidence reads;
++    // this also covers a reservation without an opening. The repository calls
++    // this only on a provisional new hold, before transaction commit.
++    authorityAdmissionAfter: async () => {
++      try {
++        const current = await checkCommercialAuthority({
++          projectId: input.projectId, action: input.action,
++          ...actionContext({ principal: input.actorRef }),
++        }, { record: false });
++        if (!current.ok || current.authority?.id !== decision.authority!.id) {
++          return 'The original commercial grant is no longer current for this commitment; make a new authorized decision.';
++        }
++        // A stop can have arrived while the preceding authority judgment was
++        // reading its grant and obligations. Check it last, without a write.
++        if (await emergencyStopOn(input.projectId)) {
++          return 'An emergency stop now holds new commitments.';
++        }
++        return null;
++      } catch {
++        return 'The current authority for this new commitment could not be rechecked.';
++      }
++    },
+     ...(input.opportunityId ? { goalAdmissionBefore: async () => {
+       const scoped = await getOpportunity(input.opportunityId!);
+       if (!scoped || scoped.projectId !== input.projectId) return 'The linked opening could not be rechecked for this commitment.';
+diff --git a/server/repos/cashAuthority.ts b/server/repos/cashAuthority.ts
+index 738b899..e1c8c4d 100644
+--- a/server/repos/cashAuthority.ts
++++ b/server/repos/cashAuthority.ts
+@@ -321,6 +321,9 @@ export async function commit(input: {
+   /** Additional goal-specific refusal, evaluated after new insert with the
+    * same lock and rollback semantics, never on an equivalent replay. */
+   goalLimitAfter?: () => Promise<string | null>;
++  /** Final read-only authority check for a new provisional commitment.
++   * Runs after the budget/evidence reads and grant fence; replay never reaches it. */
++  authorityAdmissionAfter?: () => Promise<string | null>;
+   at?: string;
+ }): Promise<CommitOutcome> {
+   const authority = await getAuthority(input.authorityId);
+@@ -547,6 +550,10 @@ export async function commit(input: {
+           'AUTHORITY_CHANGED',
+         );
+       }
++      if (input.authorityAdmissionAfter) {
++        const refusal = await input.authorityAdmissionAfter();
++        if (refusal !== null) throw new CommitRefused(refusal, 'AUTHORITY_CHANGED');
++      }
+       return {
+         ok: true,
+         commitment: mine ? mapCommitment(mine) : null,

@@ -1,0 +1,191 @@
+{
+  "classification": "CONTROLLED exact native commitSpend + cashAuthority.commit SQL and SQLite rollback, independent controlled SQLite emergency-stop writer/read, mocked external readers; no real spending. Same-transaction check only, not proof of PG serialization.",
+  "sources": [
+    {
+      "path": "g3by-spend-owned/opportunities.before.ts",
+      "blob": "8cecb49bde0e291b45068d648bcd4a0e2f6a1ab2"
+    },
+    {
+      "path": "g3by-spend-owned/cashAuthority.ts",
+      "blob": "738b89983666beace6fa31ac85ac0c96bc312967"
+    },
+    {
+      "path": "g3by-spend-owned/authority.ts",
+      "blob": "47559a2e8e719aa150ce4f5174d0a51220ca2fa5"
+    },
+    {
+      "path": "g3br-action-readonly/cashMode.ts",
+      "blob": "60a869aaed3dd1eaff077cbc6bcd2f92818cab6e"
+    }
+  ],
+  "passed": 9,
+  "total": 17,
+  "checks": [
+    {
+      "name": "linked stop during cash-position await leaves no hold, event or uncaught error",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        false,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "unlinked stop during cash-position await leaves no hold, event or uncaught error",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        false,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "linked stop during goal-limit await leaves no hold, event or uncaught error",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        false,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "unlinked stop during final authority judgment leaves no hold, event or uncaught error",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        false,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "linked stop during final authority judgment leaves no hold, event or uncaught error",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        false,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "late stop reader failure leaves no hold, event or uncaught error",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        false,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "late replacement grant leaves no hold, event or uncaught error",
+      "pass": false,
+      "actual": [
+        true,
+        false,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        false,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "initial stop leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "current stale plan leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "over capital leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "goal limit leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "linked fresh keeps one authorized hold/event",
+      "pass": true
+    },
+    {
+      "name": "unlinked fresh keeps one authorized hold/event",
+      "pass": true
+    },
+    {
+      "name": "later authorized resume retries same key after rollback",
+      "pass": false,
+      "actual": [
+        true,
+        true,
+        1,
+        1,
+        1
+      ],
+      "expected": [
+        false,
+        true,
+        1,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "equivalent replay never reads cash/plan/limit again or appends event",
+      "pass": true
+    },
+    {
+      "name": "equivalent unlinked replay never reads cash again or appends event",
+      "pass": true
+    },
+    {
+      "name": "different payload same key remains refused",
+      "pass": true
+    }
+  ]
+}

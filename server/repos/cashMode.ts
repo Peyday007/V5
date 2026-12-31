@@ -303,13 +303,16 @@ export async function listCashEventsFor(
   return rows.map(mapEvent);
 }
 
-/** Every event of one kind in a project, oldest first and unbounded. */
-export async function cashEventsOfKindInProject(projectId: string, kind: string): Promise<CashEvent[]> {
+/** Every event of the requested kind(s) in a project, oldest first and unbounded.
+ * Related kinds can be read in one database statement, rather than torn snapshots. */
+export async function cashEventsOfKindInProject(projectId: string, kind: string | readonly string[]): Promise<CashEvent[]> {
+  const kinds = typeof kind === 'string' ? [kind] : kind;
+  if (kinds.length === 0) return [];
   const rows = await getDb().all<CashEventRow>(
     `SELECT * FROM cash_events
-      WHERE project_id = ? AND kind = ?
+      WHERE project_id = ? AND ${typeof kind === 'string' ? 'kind = ?' : 'kind IN (' + kinds.map(() => '?').join(', ') + ')'}
       ORDER BY created_at, id`,
-    [projectId, kind],
+    [projectId, ...kinds],
   );
   return rows.map(mapEvent);
 }
