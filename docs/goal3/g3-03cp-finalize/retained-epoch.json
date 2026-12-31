@@ -1,0 +1,1419 @@
+{
+  "classification": "Exact native SqliteAdapter + current openDriver + serializeCash cash lock SQL and nested transaction (controlled separate planning/stop/finance databases; not shared PG stop order). CONTROLLED local exact-source G3 commitSpend, cashAuthority commit SQL/audit SQLite rollback, native register event writer/read + establishContract, digest/changes, planningState/planBasis/basisChanges, spendPublicationIdentity and publishedPlanSpendHold. Controlled goal, contract interpretation, intent/referee, qualification, capability, commercial authority and treasury serialization adapter; not actual reviewer/market/PG/effect proof. Prior fixture STOP_CONTROL pass-through, distinct native supervisor PG proof not rerun.",
+  "sources": [
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/cash/opportunities.ts",
+      "blob": "71ee79a9ee97702645d49a56f9dc05f666bb26ba"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/cash/authority.ts",
+      "blob": "8d3818cb5cff2c7824857974f138e1119d8a833d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/planning/contactAdmission.ts",
+      "blob": "a800769b4ece9463911855afb8e363fecba396d9"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/register.ts",
+      "blob": "613fac1cc57a99ef7e84ef467ad0a1d0e8003c4a"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/planning/sessionPlanning.ts",
+      "blob": "66b8b63cad8b181c1a52817d3fc713d6bbe99c99"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/scenario/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/domain/sessionPlanning.ts",
+      "blob": "92499a7628431631198168eb50b347d222e38131"
+    }
+  ],
+  "passed": 40,
+  "total": 40,
+  "checks": [
+    {
+      "name": "stable baseline initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "stable baseline first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "stable baseline outcome",
+      "pass": true
+    },
+    {
+      "name": "same-version equivalent restatement remains legitimate initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "same-version equivalent restatement remains legitimate first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "same-version equivalent restatement remains legitimate outcome",
+      "pass": true
+    },
+    {
+      "name": "same-version equivalent restatements over 500 remain legitimate initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "same-version equivalent restatements over 500 remain legitimate first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "same-version equivalent restatements over 500 remain legitimate outcome",
+      "pass": true
+    },
+    {
+      "name": "same-version equivalent restatements over 500 remain legitimate actual contract rows exceed display cap",
+      "pass": true
+    },
+    {
+      "name": "malformed historical generation behind latest valid contract initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "malformed historical generation behind latest valid contract first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "malformed historical generation behind latest valid contract outcome",
+      "pass": true
+    },
+    {
+      "name": "conflicting historical generation behind latest valid contract initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "conflicting historical generation behind latest valid contract first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "conflicting historical generation behind latest valid contract outcome",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A hidden by over 500 same-generation restatements initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A hidden by over 500 same-generation restatements first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A hidden by over 500 same-generation restatements outcome",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A hidden by over 500 same-generation restatements actual native chain restored digest with no surviving rev-1 invalidation",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A hidden by over 500 same-generation restatements actual contract rows exceed display cap",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A with absent invalidation and fresh stamped revision initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A with absent invalidation and fresh stamped revision first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A with absent invalidation and fresh stamped revision outcome",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A with absent invalidation and fresh stamped revision actual native chain restored digest with no surviving rev-1 invalidation",
+      "pass": true
+    },
+    {
+      "name": "legacy torn A-B-A with absent invalidation and fresh stamped revision replacement fresh checks on same key, idempotent one hold/audit",
+      "pass": true
+    },
+    {
+      "name": "direct explicit invalidation initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "direct explicit invalidation first transaction atomically wrote expected row counts",
+      "pass": true
+    },
+    {
+      "name": "direct explicit invalidation outcome",
+      "pass": true
+    },
+    {
+      "name": "interrupted invalidation append then same terms requested initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "interrupted invalidation append then same terms requested actual interrupted writer and exact digest restored",
+      "pass": true
+    },
+    {
+      "name": "interrupted invalidation append then same terms requested no externally visible changed authority without durably invalidating old revision",
+      "pass": true
+    },
+    {
+      "name": "interrupted invalidation append then same terms requested first transaction atomically wrote expected rows",
+      "pass": true
+    },
+    {
+      "name": "interrupted invalidation append then same terms requested stale admission held or unchanged contract stable and replayed",
+      "pass": true
+    },
+    {
+      "name": "interrupted contract publication append then same terms requested initial publication is current",
+      "pass": true
+    },
+    {
+      "name": "interrupted contract publication append then same terms requested actual interrupted writer and exact digest restored",
+      "pass": true
+    },
+    {
+      "name": "interrupted contract publication append then same terms requested no externally visible changed authority without durably invalidating old revision",
+      "pass": true
+    },
+    {
+      "name": "interrupted contract publication append then same terms requested first transaction atomically wrote expected rows",
+      "pass": true
+    },
+    {
+      "name": "interrupted contract publication append then same terms requested stale admission held or unchanged contract stable and replayed",
+      "pass": true
+    },
+    {
+      "name": "interrupted contract publication append then same terms requested replacement fresh checks on same key, idempotent one hold/audit",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "name": "stable baseline",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the actual project cash, goal-scoped financial commitments, or target proof basis changed since the plan was checked"
+      ],
+      "first": {
+        "ok": true,
+        "value": {
+          "id": "ccm-1",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "Committed."
+      },
+      "firstRows": 1,
+      "firstEvents": 1,
+      "second": {
+        "ok": true,
+        "value": {
+          "id": "ccm-1",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "This commitment already existed."
+      },
+      "secondRows": 1,
+      "secondEvents": 1,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 1,
+      "finalEvents": 1,
+      "contractHistory": 1,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "same-version equivalent restatement remains legitimate",
+      "beforeFinal": "rev-1",
+      "afterFinal": "rev-1",
+      "afterStale": [],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": true,
+        "value": {
+          "id": "ccm-3",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "Committed."
+      },
+      "secondRows": 1,
+      "secondEvents": 1,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 1,
+      "finalEvents": 1,
+      "contractHistory": 2,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "v2": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": false,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "same-version equivalent restatements over 500 remain legitimate",
+      "beforeFinal": "rev-1",
+      "afterFinal": "rev-1",
+      "afterStale": [],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": true,
+        "value": {
+          "id": "ccm-3",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "Committed."
+      },
+      "secondRows": 1,
+      "secondEvents": 1,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 1,
+      "finalEvents": 1,
+      "contractHistory": 503,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "v2": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": false,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "malformed historical generation behind latest valid contract",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority"
+      ],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": false,
+        "reason": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority. Re-plan and recheck first."
+      },
+      "secondRows": 0,
+      "secondEvents": 0,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 0,
+      "finalEvents": 0,
+      "contractHistory": 3,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "conflicting historical generation behind latest valid contract",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority"
+      ],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": false,
+        "reason": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority. Re-plan and recheck first."
+      },
+      "secondRows": 0,
+      "secondEvents": 0,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 0,
+      "finalEvents": 0,
+      "contractHistory": 3,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "legacy torn A-B-A hidden by over 500 same-generation restatements",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the legacy revision does not bind the restored contract generation; resubmit it"
+      ],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": false,
+        "reason": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the legacy revision does not bind the restored contract generation; resubmit it. Re-plan and recheck first."
+      },
+      "secondRows": 0,
+      "secondEvents": 0,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 0,
+      "finalEvents": 0,
+      "contractHistory": 504,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "v2": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 1000,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 2,
+          "digest": "7f7cce18c247d04198e74316",
+          "changes": [
+            {
+              "term": "preProofSpendCapCents",
+              "from": 500,
+              "to": 1000,
+              "why": "controlled changed term"
+            }
+          ]
+        },
+        "changed": true,
+        "invalidated": [
+          "rev-1"
+        ],
+        "intent": null
+      },
+      "v3": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 3,
+          "digest": "c14ccca8696d92ae17935fcc",
+          "changes": [
+            {
+              "term": "preProofSpendCapCents",
+              "from": 1000,
+              "to": 500,
+              "why": "controlled changed term"
+            }
+          ]
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "legacy torn A-B-A with absent invalidation and fresh stamped revision",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the legacy revision does not bind the restored contract generation; resubmit it"
+      ],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": false,
+        "reason": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the legacy revision does not bind the restored contract generation; resubmit it. Re-plan and recheck first."
+      },
+      "secondRows": 0,
+      "secondEvents": 0,
+      "third": {
+        "ok": true,
+        "value": {
+          "id": "ccm-4",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "Committed."
+      },
+      "replay": {
+        "ok": true,
+        "value": {
+          "id": "ccm-4",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "This commitment already existed."
+      },
+      "replacementFinal": "rev-2",
+      "finalRows": 1,
+      "finalEvents": 1,
+      "contractHistory": 3,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "v2": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 1000,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 2,
+          "digest": "7f7cce18c247d04198e74316",
+          "changes": [
+            {
+              "term": "preProofSpendCapCents",
+              "from": 500,
+              "to": 1000,
+              "why": "controlled changed term"
+            }
+          ]
+        },
+        "changed": true,
+        "invalidated": [
+          "rev-1"
+        ],
+        "intent": null
+      },
+      "v3": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 3,
+          "digest": "c14ccca8696d92ae17935fcc",
+          "changes": [
+            {
+              "term": "preProofSpendCapCents",
+              "from": 1000,
+              "to": 500,
+              "why": "controlled changed term"
+            }
+          ]
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "direct explicit invalidation",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the published revision was invalidated or its invalidation history is unreadable"
+      ],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": false,
+        "reason": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published revision was invalidated or its invalidation history is unreadable. Re-plan and recheck first."
+      },
+      "secondRows": 0,
+      "secondEvents": 0,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 0,
+      "finalEvents": 0,
+      "contractHistory": 1,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 1,
+      "cappedHistory": 1,
+      "cappedRev1": true,
+      "allRev1": true
+    },
+    {
+      "name": "interrupted invalidation append then same terms requested",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the actual project cash, goal-scoped financial commitments, or target proof basis changed since the plan was checked"
+      ],
+      "first": {
+        "ok": true,
+        "value": {
+          "id": "ccm-1",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "Committed."
+      },
+      "firstRows": 1,
+      "firstEvents": 1,
+      "second": {
+        "ok": true,
+        "value": {
+          "id": "ccm-1",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "This commitment already existed."
+      },
+      "secondRows": 1,
+      "secondEvents": 1,
+      "third": null,
+      "replay": null,
+      "replacementFinal": null,
+      "finalRows": 1,
+      "finalEvents": 1,
+      "contractHistory": 1,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "v2": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "writeInterrupted": true
+      },
+      "v3": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": false,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 0,
+      "cappedHistory": 0,
+      "cappedRev1": false,
+      "allRev1": false
+    },
+    {
+      "name": "interrupted contract publication append then same terms requested",
+      "beforeFinal": "rev-1",
+      "afterFinal": null,
+      "afterStale": [
+        "the published revision was invalidated or its invalidation history is unreadable"
+      ],
+      "first": {
+        "ok": false,
+        "reason": "The linked published plan or live goal changed before the commitment was admitted; recheck it."
+      },
+      "firstRows": 0,
+      "firstEvents": 0,
+      "second": {
+        "ok": false,
+        "reason": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published revision was invalidated or its invalidation history is unreadable. Re-plan and recheck first."
+      },
+      "secondRows": 0,
+      "secondEvents": 0,
+      "third": {
+        "ok": true,
+        "value": {
+          "id": "ccm-4",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "Committed."
+      },
+      "replay": {
+        "ok": true,
+        "value": {
+          "id": "ccm-4",
+          "authorityId": "g",
+          "projectId": "p",
+          "opportunityId": "o",
+          "amountCents": 100,
+          "currency": "USD",
+          "purpose": "controlled obstacle",
+          "expectedResult": "controlled evidence",
+          "stopCondition": "controlled cap",
+          "idempotencyKey": "key",
+          "state": "HELD",
+          "spentCents": null,
+          "settledAt": null,
+          "releasedAt": null,
+          "releaseReason": null,
+          "createdBy": "CONTROLLED",
+          "createdAt": "2026-12-31T08:00:00.000Z",
+          "updatedAt": "2026-12-31T08:00:00.000Z"
+        },
+        "message": "This commitment already existed."
+      },
+      "replacementFinal": "rev-2",
+      "finalRows": 1,
+      "finalEvents": 1,
+      "contractHistory": 1,
+      "v1": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": true,
+        "invalidated": [],
+        "intent": null
+      },
+      "v2": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "writeInterrupted": true
+      },
+      "v3": {
+        "contract": {
+          "goalId": "goal",
+          "words": "controlled original owner outcome",
+          "source": {
+            "kind": "OWNER_MESSAGE",
+            "ref": "controlled-message",
+            "at": "2026-12-31T07:00:00.000Z"
+          },
+          "terms": {
+            "targetCents": 1000,
+            "currency": "USD",
+            "metric": "CASH",
+            "windowDays": 14,
+            "totalSpendCapCents": 5000,
+            "preProofSpendCapCents": 500,
+            "exposureCapCents": 5000,
+            "proofCondition": null,
+            "ownerHoursPerWeek": 5,
+            "ownerPhysicalWork": "FORBIDDEN",
+            "exclusions": [],
+            "evidenceExclusions": []
+          },
+          "explanations": {
+            "preProofSpendCapCents": "controlled changed term"
+          },
+          "version": 1,
+          "digest": "c14ccca8696d92ae17935fcc"
+        },
+        "changed": false,
+        "invalidated": [],
+        "intent": null
+      },
+      "history": 1,
+      "cappedHistory": 1,
+      "cappedRev1": true,
+      "allRev1": true
+    }
+  ]
+}

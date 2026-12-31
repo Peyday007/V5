@@ -1,0 +1,763 @@
+{
+  "classification": "CONTROLLED native exact finalizePlan, native revision event-append statement, native domain financialQualification, actual register SQLite events, planBasis/basisChanges, currentContract, establishContract, revisionContractEpochProblem, independent-role review events as controlled inputs; no authentic review or real business effects. Referee, reviewProblem, continuation and artifact-binding calls are controlled boundary doubles; qualified fixture is not opportunity certification.",
+  "sources": [
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/cash/opportunities.ts",
+      "blob": "71ee79a9ee97702645d49a56f9dc05f666bb26ba"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/cash/authority.ts",
+      "blob": "8d3818cb5cff2c7824857974f138e1119d8a833d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/planning/contactAdmission.ts",
+      "blob": "a800769b4ece9463911855afb8e363fecba396d9"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/register.ts",
+      "blob": "613fac1cc57a99ef7e84ef467ad0a1d0e8003c4a"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/planning/sessionPlanning.ts",
+      "blob": "66b8b63cad8b181c1a52817d3fc713d6bbe99c99"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/scenario/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cp-finalize-epoch-owned/after/server/domain/sessionPlanning.ts",
+      "blob": "92499a7628431631198168eb50b347d222e38131"
+    }
+  ],
+  "passed": 16,
+  "total": 16,
+  "checks": [
+    {
+      "name": "conditional stable initial valid generation",
+      "pass": true
+    },
+    {
+      "name": "conditional stable exact generation and digest",
+      "pass": true
+    },
+    {
+      "name": "conditional stable result, final rows, continuation, artifact binding",
+      "pass": true
+    },
+    {
+      "name": "conditional A-B-A during last probability read initial valid generation",
+      "pass": true
+    },
+    {
+      "name": "conditional A-B-A during last probability read exact generation and digest",
+      "pass": true
+    },
+    {
+      "name": "conditional A-B-A during last probability read result, final rows, continuation, artifact binding",
+      "pass": true
+    },
+    {
+      "name": "conditional A-B-A during last probability read old final history not appended and current generation holds old revision",
+      "pass": true
+    },
+    {
+      "name": "conditional A-B-A during last probability read fresh checked current generation publishes once",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable initial valid generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable exact generation and digest",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable result, final rows, continuation, artifact binding",
+      "pass": true
+    },
+    {
+      "name": "qualifying A-B-A during last probability read initial valid generation",
+      "pass": true
+    },
+    {
+      "name": "qualifying A-B-A during last probability read exact generation and digest",
+      "pass": true
+    },
+    {
+      "name": "qualifying A-B-A during last probability read result, final rows, continuation, artifact binding",
+      "pass": true
+    },
+    {
+      "name": "qualifying A-B-A during last probability read old final history not appended and current generation holds old revision",
+      "pass": true
+    },
+    {
+      "name": "qualifying A-B-A during last probability read fresh checked current generation publishes once",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "name": "conditional stable",
+      "qualifies": false,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": "controlled read"
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": []
+    },
+    {
+      "name": "conditional A-B-A during last probability read",
+      "qualifies": false,
+      "transitioned": true,
+      "initialGeneration": 1,
+      "currentGeneration": 3,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": "the revision was built on a superseded contract generation; resubmit it",
+      "result": {
+        "published": false,
+        "blockers": [
+          "contract authority changed or could not be verified before publication: the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority"
+        ],
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "verdict": "PASS",
+          "structural": "CONTROLLED"
+        }
+      },
+      "firstRows": 0,
+      "firstContinue": 0,
+      "firstBinds": 0,
+      "currentFinal": null,
+      "staleFinal": null,
+      "fresh": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-2",
+          "digest": "digest-rev-2",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-2",
+            "digest": "digest-rev-2",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-2",
+            "revisionDigest": "digest-rev-2",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:10.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": "controlled read"
+      },
+      "freshFinal": "rev-2",
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 5,
+      "transitions": [
+        {
+          "contract": {
+            "goalId": "goal",
+            "words": "controlled original owner outcome",
+            "source": {
+              "kind": "OWNER_MESSAGE",
+              "ref": "controlled-message",
+              "at": "2026-12-31T07:00:00.000Z"
+            },
+            "terms": {
+              "targetCents": 1000,
+              "currency": "USD",
+              "metric": "CASH",
+              "windowDays": 14,
+              "totalSpendCapCents": 5000,
+              "preProofSpendCapCents": 1000,
+              "exposureCapCents": 5000,
+              "proofCondition": null,
+              "ownerHoursPerWeek": 5,
+              "ownerPhysicalWork": "FORBIDDEN",
+              "exclusions": [],
+              "evidenceExclusions": []
+            },
+            "explanations": {
+              "preProofSpendCapCents": "controlled changed term"
+            },
+            "version": 2,
+            "digest": "7f7cce18c247d04198e74316",
+            "changes": [
+              {
+                "term": "preProofSpendCapCents",
+                "from": 500,
+                "to": 1000,
+                "why": "controlled changed term"
+              }
+            ]
+          },
+          "changed": true,
+          "invalidated": [
+            "rev-1"
+          ],
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1",
+            "verdict": "PASS",
+            "violations": []
+          }
+        },
+        {
+          "contract": {
+            "goalId": "goal",
+            "words": "controlled original owner outcome",
+            "source": {
+              "kind": "OWNER_MESSAGE",
+              "ref": "controlled-message",
+              "at": "2026-12-31T07:00:00.000Z"
+            },
+            "terms": {
+              "targetCents": 1000,
+              "currency": "USD",
+              "metric": "CASH",
+              "windowDays": 14,
+              "totalSpendCapCents": 5000,
+              "preProofSpendCapCents": 500,
+              "exposureCapCents": 5000,
+              "proofCondition": null,
+              "ownerHoursPerWeek": 5,
+              "ownerPhysicalWork": "FORBIDDEN",
+              "exclusions": [],
+              "evidenceExclusions": []
+            },
+            "explanations": {
+              "preProofSpendCapCents": "controlled changed term"
+            },
+            "version": 3,
+            "digest": "c14ccca8696d92ae17935fcc",
+            "changes": [
+              {
+                "term": "preProofSpendCapCents",
+                "from": 1000,
+                "to": 500,
+                "why": "controlled changed term"
+              }
+            ]
+          },
+          "changed": true,
+          "invalidated": [],
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1",
+            "verdict": "PASS",
+            "violations": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "qualifying stable",
+      "qualifies": true,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": "controlled read"
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": []
+    },
+    {
+      "name": "qualifying A-B-A during last probability read",
+      "qualifies": true,
+      "transitioned": true,
+      "initialGeneration": 1,
+      "currentGeneration": 3,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": "the revision was built on a superseded contract generation; resubmit it",
+      "result": {
+        "published": false,
+        "blockers": [
+          "contract authority changed or could not be verified before publication: the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority"
+        ],
+        "intent": {
+          "intentId": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "verdict": "PASS",
+          "structural": "CONTROLLED"
+        }
+      },
+      "firstRows": 0,
+      "firstContinue": 0,
+      "firstBinds": 0,
+      "currentFinal": null,
+      "staleFinal": null,
+      "fresh": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-2",
+          "digest": "digest-rev-2",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-2",
+            "digest": "digest-rev-2",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-2",
+            "revisionDigest": "digest-rev-2",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:10.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": "controlled read"
+      },
+      "freshFinal": "rev-2",
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 5,
+      "transitions": [
+        {
+          "contract": {
+            "goalId": "goal",
+            "words": "controlled original owner outcome",
+            "source": {
+              "kind": "OWNER_MESSAGE",
+              "ref": "controlled-message",
+              "at": "2026-12-31T07:00:00.000Z"
+            },
+            "terms": {
+              "targetCents": 1000,
+              "currency": "USD",
+              "metric": "CASH",
+              "windowDays": 14,
+              "totalSpendCapCents": 5000,
+              "preProofSpendCapCents": 1000,
+              "exposureCapCents": 5000,
+              "proofCondition": null,
+              "ownerHoursPerWeek": 5,
+              "ownerPhysicalWork": "FORBIDDEN",
+              "exclusions": [],
+              "evidenceExclusions": []
+            },
+            "explanations": {
+              "preProofSpendCapCents": "controlled changed term"
+            },
+            "version": 2,
+            "digest": "7f7cce18c247d04198e74316",
+            "changes": [
+              {
+                "term": "preProofSpendCapCents",
+                "from": 500,
+                "to": 1000,
+                "why": "controlled changed term"
+              }
+            ]
+          },
+          "changed": true,
+          "invalidated": [
+            "rev-1"
+          ],
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1",
+            "verdict": "PASS",
+            "violations": []
+          }
+        },
+        {
+          "contract": {
+            "goalId": "goal",
+            "words": "controlled original owner outcome",
+            "source": {
+              "kind": "OWNER_MESSAGE",
+              "ref": "controlled-message",
+              "at": "2026-12-31T07:00:00.000Z"
+            },
+            "terms": {
+              "targetCents": 1000,
+              "currency": "USD",
+              "metric": "CASH",
+              "windowDays": 14,
+              "totalSpendCapCents": 5000,
+              "preProofSpendCapCents": 500,
+              "exposureCapCents": 5000,
+              "proofCondition": null,
+              "ownerHoursPerWeek": 5,
+              "ownerPhysicalWork": "FORBIDDEN",
+              "exclusions": [],
+              "evidenceExclusions": []
+            },
+            "explanations": {
+              "preProofSpendCapCents": "controlled changed term"
+            },
+            "version": 3,
+            "digest": "c14ccca8696d92ae17935fcc",
+            "changes": [
+              {
+                "term": "preProofSpendCapCents",
+                "from": 1000,
+                "to": 500,
+                "why": "controlled changed term"
+              }
+            ]
+          },
+          "changed": true,
+          "invalidated": [],
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1",
+            "verdict": "PASS",
+            "violations": []
+          }
+        }
+      ]
+    }
+  ]
+}
