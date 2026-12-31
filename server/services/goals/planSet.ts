@@ -262,6 +262,7 @@ export interface PlanSet {
    * candidate's in its place (`composeGoalReadings`).
    */
   collections: { observed: number; modelledP50: number; modelledOf: string | null };
+  observedReconciliation?: { projectObserved: number; planObserved: number; adjustment: number; basis: string };
   confidence: PublishedConfidence;
   /** The goal's breadth requirement, when it states one, and whether accepted distinct plans meet it. */
   breadth: { required: number | null; met: boolean | null };
@@ -861,7 +862,7 @@ export function rebuildAfter(candidates: readonly PlanCandidate[], change: PlanC
 export function renderPlanSet(s: PlanSet): string[] {
   const lines = [
     `${s.distinct} distinct plan(s) from ${s.candidates} candidate(s): ${s.accepted} accepted, ${s.provisional} provisional.`,
-    `Attempts — researched ${s.attempts.researched}, authorized ${s.attempts.authorized}, executed ${s.attempts.executed}. Collections — observed ${Math.round(s.collections.observed)}, modelled median ${Math.round(s.collections.modelledP50)}.`,
+    `Attempts — researched ${s.attempts.researched}, authorized ${s.attempts.authorized}, executed ${s.attempts.executed}. Collections — ${s.observedReconciliation ? `plan-view observed ${Math.round(s.collections.observed)}, project metric observed ${Math.round(s.observedReconciliation.projectObserved)}, signed adjustment ${Math.round(s.observedReconciliation.adjustment)} (not unassigned receipts)` : `observed ${Math.round(s.collections.observed)}`}, modelled median ${Math.round(s.collections.modelledP50)}.`,
     `Confidence: ${s.confidence.withheld ? s.confidence.reason : String(s.confidence.value)}.`,
   ];
   for (const c of s.collapses.slice(0, 5)) lines.push(`Folded ${c.folded} into ${c.kept} (${c.why}): ${c.detail}.`);

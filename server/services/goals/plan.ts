@@ -610,12 +610,11 @@ export interface GoalPlanSet extends PlanSet {
   /** The change the rebuild answers, and why that one. Null when no candidate depends on anything that can fail. */
   rebuild: (Rebuild & { why: string }) | null;
   /**
-   * Observed money the goal holds that no opening's ledger rows name, major
-   * units: counted toward the target, never credited to a plan. With
-   * `collections.observed` it adds up to the cash the objective reads as held,
-   * so the two readings agree about observed money for one goal.
+   * Legacy positive-only presentation residual; not proof of unassigned cash.
+   * See observedReconciliation for the authoritative signed comparison.
    */
   unattributedObserved: number;
+  observedReconciliation?: NonNullable<PlanSet['observedReconciliation']>;
 }
 
 /** What one opening's own ledger rows show since the goal's target was set: observed money and whether a sale was executed. */
@@ -3074,12 +3073,14 @@ export function composeGoalReadings(input: {
           : `the leading plan's own ${change.kind === 'CHANNEL_FAILED' ? 'channel' : 'supplier'} “${change.kind === 'CHANNEL_FAILED' ? change.channel : change.supplier}” is its single point of failure`,
       }
     : null;
-  const unattributedObserved = Math.max(0, Math.round((held - set.collections.observed) * 100) / 100);
+  const adjustment = Math.round((held - set.collections.observed) * 100) / 100;
+  const unattributedObserved = Math.max(0, adjustment);
+  const observedReconciliation = { projectObserved: held, planObserved: set.collections.observed, adjustment, basis: 'signed project metric minus presented plan views; may include costs, refunds, folded or omitted openings, unassigned entries and metric netting, not a measured unassigned receipt' };
   // One reading, one modelled figure: the plan the acceptance adopted, when it has a median (P5).
   const adopted = input.acceptance?.candidate ?? null;
   const collections =
     adopted && adopted.settledP50 !== null ? { ...set.collections, modelledP50: adopted.settledP50, modelledOf: adopted.label.slice(0, 200) } : set.collections;
-  return { timelines, objective: objectiveReading, planSet: { ...set, collections, rebuild, unattributedObserved } };
+  return { timelines, objective: objectiveReading, planSet: { ...set, collections, rebuild, unattributedObserved, observedReconciliation } };
 }
 
 /** Compact readings stored on a persisted reading's forecast, so the production record shows them (GOAL-13-6, GOAL-18-4, GOAL-23). */
@@ -3148,6 +3149,7 @@ export function readingsSummary(reading: Pick<PlanReading, 'timelines' | 'object
           attempts: s.attempts,
           collections: s.collections,
           unattributedObserved: s.unattributedObserved,
+          observedReconciliation: s.observedReconciliation,
           confidence: s.confidence,
           plans: s.plans.slice(0, 12).map((p) => ({ id: p.id, source: p.source, signature: p.signature, acceptance: p.acceptance, gaps: p.gaps.map((g) => g.field) })),
           rebuild: s.rebuild ? { change: s.rebuild.change, why: s.rebuild.why, removed: s.rebuild.removed.length, reconstructed: s.rebuild.reconstructed.length, surviving: s.rebuild.surviving.length } : null,
