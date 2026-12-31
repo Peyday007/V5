@@ -909,18 +909,23 @@ export async function emergencyStopOn(projectId: string): Promise<boolean> {
   // Two separate SELECTs could combine an old stop with a newly committed
   // delayed resume while missing a newer stop. Read the pair in one statement.
   const controls = await cashEventsOfKindInProject(projectId, [EMERGENCY_STOP_KIND, EMERGENCY_RESUME_KIND]);
-  let stopped = -Infinity;
-  let resumed = -Infinity;
+  let stopped: string | null = null;
+  let resumed: string | null = null;
+  // Use the same exact, timezone-explicit calendar/instant comparison as
+  // cash grant admission, rather than Date.parse's millisecond truncation.
+  const atOrAfter = (start: string, at: string) =>
+    cashAuthorityTimeState({ startsAt: start, expiresAt: null }, at) === 'LIVE';
   for (const control of controls) {
-    const at = Date.parse(control.createdAt);
-    // No unreadable control may authorize a new risky mutation. Equal
-    // instants, even in different timestamp spellings, remain stopped.
-    if (!Number.isFinite(at)) return true;
-    if (control.kind === EMERGENCY_STOP_KIND) stopped = Math.max(stopped, at);
-    else if (control.kind === EMERGENCY_RESUME_KIND) resumed = Math.max(resumed, at);
-    else return true;
+    const at = control.createdAt;
+    if (!atOrAfter(at, at)) return true;
+    if (control.kind === EMERGENCY_STOP_KIND) {
+      if (stopped === null || atOrAfter(stopped, at)) stopped = at;
+    } else if (control.kind === EMERGENCY_RESUME_KIND) {
+      if (resumed === null || atOrAfter(resumed, at)) resumed = at;
+    } else return true;
   }
-  return stopped !== -Infinity && resumed <= stopped;
+  // Equal instants, even in different timestamp spellings, remain stopped.
+  return stopped !== null && (resumed === null || atOrAfter(resumed, stopped));
 }
 
 /** Revoked: nothing is in force and the newest grant ended by revocation, not by a later grant or by time. */

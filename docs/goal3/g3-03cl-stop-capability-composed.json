@@ -1,0 +1,329 @@
+{
+  "classification": "CONTROLLED exact native prepare/outreach/sendCommercialEffect/runExternalEffect/stop reader and writer/opportunity SELECT and SQLite, native usableAdapter; controlled opportunity row mapper, operation persistence, adapter register list/health/IO and ADDRESS validator doubles; no actual provider",
+  "sources": [
+    {
+      "path": "g3-03cl-capability-owned/effects.ts",
+      "blob": "93fa1630dddfb5bfa1b1327bb9746d4e146e1080"
+    },
+    {
+      "path": "g3-03ck-pg-owned/external.ts",
+      "blob": "a1bbea01f1336e0e75a19f96119793031bde27f0"
+    },
+    {
+      "path": "g3-03cl-stop-owned/authority-after.ts",
+      "blob": "6f3a0acd400c94903d5e0f2061377b8d1bf74e5c"
+    },
+    {
+      "path": "g3-03ck-pg-owned/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "g3-03ck-pg-owned/perform.ts",
+      "blob": "dfb13052655804dcccec9112ece5861bedc96dfd"
+    },
+    {
+      "path": "g3-03ck-pg-owned/outreach.ts",
+      "blob": "9baf70da6ddb31833ee8a45975aa39aa93eacdec"
+    },
+    {
+      "path": "g3-03ck-pg-owned/cashPortfolio.ts",
+      "blob": "519dfeec5c1da9f6778db6c9b689258dbf6b0a01"
+    },
+    {
+      "path": "g3-03cj-clock-owned/after/server/repos/cashAuthority.ts",
+      "blob": "78ac48273467e8537612201e8e250939d5ce8adf"
+    }
+  ],
+  "passed": 72,
+  "total": 72,
+  "checks": [
+    {
+      "name": "actual stop row active with standing grant",
+      "pass": true
+    },
+    {
+      "name": "stop after original authorization: zero new provider calls",
+      "pass": true
+    },
+    {
+      "name": "initial stop: no contact intent",
+      "pass": true
+    },
+    {
+      "name": "initial stop: no attempt",
+      "pass": true
+    },
+    {
+      "name": "initial stop is releasable, not provider rejection",
+      "pass": true
+    },
+    {
+      "name": "stop after markAttemptSent persisted: zero provider invocations",
+      "pass": true
+    },
+    {
+      "name": "late stop retains one original contact intent",
+      "pass": true
+    },
+    {
+      "name": "late stop closed as unsent intent, not uncertain provider send",
+      "pass": true
+    },
+    {
+      "name": "late stop is recoverable",
+      "pass": true
+    },
+    {
+      "name": "stop with prior possibly-sent operation: reconcile not resend",
+      "pass": true
+    },
+    {
+      "name": "prior send record retained",
+      "pass": true
+    },
+    {
+      "name": "native same-clock stop/resume ties are stopped",
+      "pass": true
+    },
+    {
+      "name": "same-clock tie prevents contact",
+      "pass": true
+    },
+    {
+      "name": "later authorized resume positive control",
+      "pass": true
+    },
+    {
+      "name": "other-project stop not borrowed",
+      "pass": true
+    },
+    {
+      "name": "stop reader unavailable fail closed",
+      "pass": true
+    },
+    {
+      "name": "unavailable stop reader creates no contact intent",
+      "pass": true
+    },
+    {
+      "name": "confirmed replay stays readable during stop, no new IO",
+      "pass": true
+    },
+    {
+      "name": "uncertain attempt reconcile during stop without new IO",
+      "pass": true
+    },
+    {
+      "name": "existing late grant replacement stays held",
+      "pass": true
+    },
+    {
+      "name": "existing late plan invalidation stays held",
+      "pass": true
+    },
+    {
+      "name": "no stop positive control",
+      "pass": true
+    },
+    {
+      "name": "split-read race reached exact boundary",
+      "pass": true
+    },
+    {
+      "name": "concurrent delayed resume cannot erase newer stop",
+      "pass": true
+    },
+    {
+      "name": "earlier offset resume does not lift stop",
+      "pass": true
+    },
+    {
+      "name": "later offset resume lifts stop",
+      "pass": true
+    },
+    {
+      "name": "equal instant offset still stopped",
+      "pass": true
+    },
+    {
+      "name": "unreadable resume never clears stop",
+      "pass": true
+    },
+    {
+      "name": "precise later resume at native effect boundary",
+      "pass": true
+    },
+    {
+      "name": "precise older resume at native effect boundary",
+      "pass": true
+    },
+    {
+      "name": "precise offset tie at native effect boundary",
+      "pass": true
+    },
+    {
+      "name": "invalid calendar resume at native effect boundary",
+      "pass": true
+    },
+    {
+      "name": "timezone absent resume at native effect boundary",
+      "pass": true
+    },
+    {
+      "name": "one snapshot query per admission/read, no extra scan",
+      "pass": true
+    },
+    {
+      "name": "late state change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late recipient/channel change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late payer change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late scope change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late price change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late currency change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late changed exposure change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late loss change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late identity/project change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late mechanism change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late duplicate change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "late delivery change: never invoke adapter and recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "native prepare before late profitable exposure revision: hold before intent",
+      "pass": true
+    },
+    {
+      "name": "native prepare before price revision: hold before intent",
+      "pass": true
+    },
+    {
+      "name": "missing card after prepare is unsent",
+      "pass": true
+    },
+    {
+      "name": "card read unavailable holds before sending",
+      "pass": true
+    },
+    {
+      "name": "unchanged content and updatedAt-only bookkeeping is admissible",
+      "pass": true
+    },
+    {
+      "name": "legacy exact message baseline remains admissible",
+      "pass": true
+    },
+    {
+      "name": "legacy first-read bound against late exposure change",
+      "pass": true
+    },
+    {
+      "name": "legacy stale message held before first intent",
+      "pass": true
+    },
+    {
+      "name": "unreadable card does not suppress confirmed replay",
+      "pass": true
+    },
+    {
+      "name": "unreadable card does not prevent uncertain reconciliation",
+      "pass": true
+    },
+    {
+      "name": "slow final authorization less than send timeout left: no provider; conservative SENT awaits recovery",
+      "pass": true
+    },
+    {
+      "name": "slow final authorization exactly send timeout left: no provider; conservative SENT awaits recovery",
+      "pass": true
+    },
+    {
+      "name": "slow final authorization already past lease: no provider; conservative SENT awaits recovery",
+      "pass": true
+    },
+    {
+      "name": "slow final authorization unreadable final gate clock: no provider; conservative SENT awaits recovery",
+      "pass": true
+    },
+    {
+      "name": "slow final authorization with more than full send timeout remaining remains admissible",
+      "pass": true
+    },
+    {
+      "name": "known current hold near lease end remains unsent and releasable; timeout budget is not required to reject",
+      "pass": true
+    },
+    {
+      "name": "known current hold at expired lease must not rewrite recoverer-owned attempt",
+      "pass": true
+    },
+    {
+      "name": "after final attempt marker unusable configuration: no adapter call, preserve recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "after reserve unusable configuration: no intent, no provider invocation",
+      "pass": true
+    },
+    {
+      "name": "after final attempt marker replaced registered adapter: no adapter call, preserve recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "after reserve replaced registered adapter: no intent, no provider invocation",
+      "pass": true
+    },
+    {
+      "name": "after final attempt marker removed registered adapter: no adapter call, preserve recoverable unsent attempt",
+      "pass": true
+    },
+    {
+      "name": "after reserve removed registered adapter: no intent, no provider invocation",
+      "pass": true
+    },
+    {
+      "name": "confirmed replay after capability loss still readable, no new IO",
+      "pass": true
+    },
+    {
+      "name": "uncertain recovery after capability loss still reconciles through original adapter",
+      "pass": true
+    },
+    {
+      "name": "held new send preserves prior possibly-sent evidence and reconciles",
+      "pass": true
+    }
+  ]
+}

@@ -695,6 +695,10 @@ export async function sendCommercialEffect(input: CommercialEffectRequest): Prom
     // last check before provider IO; a replay/reconciliation never sends.
     const { emergencyStopOn } = await import('./authority.ts');
     if (await emergencyStopOn(input.projectId)) return 'Emergency stop is on; no new buyer contact is authorized.';
+    // The provider was selected before the awaited operation/authority reads.
+    // Re-read its usable registration last; never send through a stale or
+    // newly unusable adapter, nor silently select a different one mid-attempt.
+    if (usableAdapter(namespace) !== adapter) return 'The checked contact provider is no longer available; prepare the current capability again.';
     return null;
   };
   // Contacts write intent only when the initial dependency gate permits a new
