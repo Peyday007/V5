@@ -1,0 +1,11 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2240,7 +2240,7 @@
+ export async function planningState(goalId: string, options: { resumePending?: boolean } = {}) {
+   const contract = await currentContract(goalId);
+   const revs = await revisions(goalId);
+-  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => ({ ...(e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis }), checkId: e.id }));
++  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => ({ ...(e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis }), checkId: e.id, checkedAt: e.createdAt }));
+   const reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...(e.detail['review'] as PlanReview), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
+   const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
+   const current = revs[revs.length - 1] ?? null;

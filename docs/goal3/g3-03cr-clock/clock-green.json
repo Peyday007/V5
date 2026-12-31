@@ -1,0 +1,2251 @@
+{
+  "classification": "CONTROLLED exact native finalizePlan, planningState, planningContinuation, continuePlanning, continuation policy and register; native SQLite reads/transactions with controlled queue/bin/fidelity/financial roles and no real external effects, no PG or actual market outcomes.",
+  "sources": [
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/services/cash/opportunities.ts",
+      "blob": "71ee79a9ee97702645d49a56f9dc05f666bb26ba"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/services/cash/authority.ts",
+      "blob": "8d3818cb5cff2c7824857974f138e1119d8a833d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/repos/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/services/planning/contactAdmission.ts",
+      "blob": "a800769b4ece9463911855afb8e363fecba396d9"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/repos/register.ts",
+      "blob": "447a9410eacee010b442f561dcd49dcd017a86f6"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/services/planning/sessionPlanning.ts",
+      "blob": "22c47eae138415ef5e498e86fd2140df3c86ab2b"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/services/scenario/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    },
+    {
+      "path": "/workspace/scratch/a7b973be068c/g3-03cr-continue-owned/combined/server/domain/sessionPlanning.ts",
+      "blob": "92499a7628431631198168eb50b347d222e38131"
+    }
+  ],
+  "passed": 32,
+  "total": 32,
+  "checks": [
+    {
+      "name": "conditional stable after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "conditional stable after actual native FINAL unrelated/stable retains valid final",
+      "pass": true
+    },
+    {
+      "name": "conditional target after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "conditional target after actual native FINAL withdrawal committed after FINAL; current reader stale",
+      "pass": true
+    },
+    {
+      "name": "conditional target after actual native FINAL actual continuation queues scoped REPLAN_STALE",
+      "pass": true
+    },
+    {
+      "name": "conditional target after actual native FINAL result does not present withdrawn plan current",
+      "pass": true
+    },
+    {
+      "name": "conditional target after actual native FINAL fresh replacement current",
+      "pass": true
+    },
+    {
+      "name": "conditional unrelated after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "conditional unrelated after actual native FINAL unrelated/stable retains valid final",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign after actual native FINAL unrelated/stable retains valid final",
+      "pass": true
+    },
+    {
+      "name": "conditional after-continuation after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "conditional after-continuation after actual native FINAL correction cancels obsolete stop and keys one replan",
+      "pass": true
+    },
+    {
+      "name": "conditional after-continuation after actual native FINAL stale or unreadable postcontinuation current receipt held",
+      "pass": true
+    },
+    {
+      "name": "conditional unreadable-after after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "conditional unreadable-after after actual native FINAL stale or unreadable postcontinuation current receipt held",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable after actual native FINAL unrelated/stable retains valid final",
+      "pass": true
+    },
+    {
+      "name": "qualifying target after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "qualifying target after actual native FINAL withdrawal committed after FINAL; current reader stale",
+      "pass": true
+    },
+    {
+      "name": "qualifying target after actual native FINAL actual continuation queues scoped REPLAN_STALE",
+      "pass": true
+    },
+    {
+      "name": "qualifying target after actual native FINAL result does not present withdrawn plan current",
+      "pass": true
+    },
+    {
+      "name": "qualifying target after actual native FINAL fresh replacement current",
+      "pass": true
+    },
+    {
+      "name": "qualifying unrelated after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "qualifying unrelated after actual native FINAL unrelated/stable retains valid final",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign after actual native FINAL unrelated/stable retains valid final",
+      "pass": true
+    },
+    {
+      "name": "qualifying after-continuation after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "qualifying after-continuation after actual native FINAL correction cancels obsolete stop and keys one replan",
+      "pass": true
+    },
+    {
+      "name": "qualifying after-continuation after actual native FINAL stale or unreadable postcontinuation current receipt held",
+      "pass": true
+    },
+    {
+      "name": "qualifying unreadable-after after actual native FINAL durable FINAL once + actual continuation ran",
+      "pass": true
+    },
+    {
+      "name": "qualifying unreadable-after after actual native FINAL stale or unreadable postcontinuation current receipt held",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "name": "conditional stable after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": false,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment); the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:d4d31c30402ffea5:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-1",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment): 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "stop-review item q-1 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "d4d31c30402ffea5",
+          "stopRound": 0
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": false,
+      "fenceWitness": null,
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 0
+    },
+    {
+      "name": "conditional target after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_CONTINUE",
+          "state": "QUEUED",
+          "correlation_id": "plan-continue:goal:dc0ae248c879153c:intent-1",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "actions": [
+              {
+                "key": "replan:rev-1:24b252a38735947fb7404ae1",
+                "kind": "REPLAN_STALE",
+                "subject": "rev-1",
+                "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable"
+              }
+            ],
+            "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Continue planning: 1 action(s) on goal goal",
+          "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+          "independentOf": null,
+          "rationale": "A finding, a review or a publication is a point in the work, never its end: the work it leaves is queued here.",
+          "outputs": [
+            "one brain_planning_submit_revision (or a route or research record) that addresses the listed actions"
+          ],
+          "authorizedActions": [
+            "claim the bin's one item with brain_bin_next_item",
+            "read the goal's planning state and context",
+            "admit routes, run Brain's planner, submit research and a revision for this goal",
+            "complete the item and the bin"
+          ],
+          "prohibitedActions": [
+            "changing the goal or its terms",
+            "spending, contacting anyone, or any external effect",
+            "reviewing or certifying the plan"
+          ]
+        }
+      ],
+      "qualifies": false,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": "the revision was explicitly invalidated; submit a fresh checked revision",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "blockers": [
+          "the revision was explicitly invalidated; submit a fresh checked revision",
+          "the published revision was invalidated or its invalidation history is unreadable"
+        ],
+        "continuation": {
+          "stopKey": null,
+          "stopRound": 0,
+          "status": "ACTIVE",
+          "continues": true,
+          "reason": "1 useful action(s) remain after a published plan that has gone stale: replan_stale",
+          "actions": [
+            {
+              "key": "replan:rev-1:24b252a38735947fb7404ae1",
+              "kind": "REPLAN_STALE",
+              "subject": "rev-1",
+              "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable",
+              "why": "the plan or check is stale; queued as q-1",
+              "state": "IN_PROGRESS",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "q-1 completes"
+              }
+            }
+          ],
+          "resumeWhen": []
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": null,
+      "staleFinal": "rev-1",
+      "fresh": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-2",
+          "digest": "digest-rev-2",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-2",
+            "digest": "digest-rev-2",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-2",
+            "revisionDigest": "digest-rev-2",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:11.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment); the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:9bde2e7de8c91507:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-2",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment): 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-2",
+                "resumeWhen": "stop-review item q-2 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "9bde2e7de8c91507",
+          "stopRound": 0
+        }
+      },
+      "freshFinal": "rev-2",
+      "finalRows": 2,
+      "continueCalls": 2,
+      "finalBinds": 2,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": true,
+      "fenceWitness": {
+        "beforeAppend": true,
+        "targetGoal": "goal",
+        "revisions": [
+          "rev-1"
+        ],
+        "writerCommittedBeforeFinal": false
+      },
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION",
+        "PLANNING_CONTINUATION",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 1
+    },
+    {
+      "name": "conditional unrelated after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": false,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment); the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:d4d31c30402ffea5:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-1",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment): 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "stop-review item q-1 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "d4d31c30402ffea5",
+          "stopRound": 0
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": true,
+      "fenceWitness": {
+        "beforeAppend": true,
+        "targetGoal": "goal",
+        "revisions": [
+          "other-revision"
+        ],
+        "writerCommittedBeforeFinal": false
+      },
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 1
+    },
+    {
+      "name": "conditional foreign after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": false,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment); the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:d4d31c30402ffea5:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-1",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published CONDITIONAL revision that does not satisfy the goal (an experiment): 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "stop-review item q-1 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "d4d31c30402ffea5",
+          "stopRound": 0
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": true,
+      "fenceWitness": {
+        "beforeAppend": true,
+        "targetGoal": "foreign-goal",
+        "revisions": [
+          "rev-1"
+        ],
+        "writerCommittedBeforeFinal": false
+      },
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 0
+    },
+    {
+      "name": "conditional after-continuation after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "CANCELLED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        },
+        {
+          "id": "q-2",
+          "project_id": "p",
+          "work_type": "PLAN_CONTINUE",
+          "state": "QUEUED",
+          "correlation_id": "plan-continue:goal:dc0ae248c879153c:intent-1",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "actions": [
+              {
+                "key": "replan:rev-1:24b252a38735947fb7404ae1",
+                "kind": "REPLAN_STALE",
+                "subject": "rev-1",
+                "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable"
+              }
+            ],
+            "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        },
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Continue planning: 1 action(s) on goal goal",
+          "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+          "independentOf": null,
+          "rationale": "A finding, a review or a publication is a point in the work, never its end: the work it leaves is queued here.",
+          "outputs": [
+            "one brain_planning_submit_revision (or a route or research record) that addresses the listed actions"
+          ],
+          "authorizedActions": [
+            "claim the bin's one item with brain_bin_next_item",
+            "read the goal's planning state and context",
+            "admit routes, run Brain's planner, submit research and a revision for this goal",
+            "complete the item and the bin"
+          ],
+          "prohibitedActions": [
+            "changing the goal or its terms",
+            "spending, contacting anyone, or any external effect",
+            "reviewing or certifying the plan"
+          ]
+        }
+      ],
+      "qualifies": false,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": "the revision was explicitly invalidated; submit a fresh checked revision",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "blockers": [
+          "the revision was explicitly invalidated; submit a fresh checked revision",
+          "the published revision was invalidated or its invalidation history is unreadable"
+        ],
+        "continuation": {
+          "stopKey": null,
+          "stopRound": 0,
+          "status": "ACTIVE",
+          "continues": true,
+          "reason": "1 useful action(s) remain after a published plan that has gone stale: replan_stale",
+          "actions": [
+            {
+              "key": "replan:rev-1:24b252a38735947fb7404ae1",
+              "kind": "REPLAN_STALE",
+              "subject": "rev-1",
+              "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable",
+              "why": "the plan or check is stale; queued as q-2",
+              "state": "IN_PROGRESS",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-2",
+                "resumeWhen": "q-2 completes"
+              }
+            }
+          ],
+          "resumeWhen": []
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 2,
+      "firstBinds": 1,
+      "currentFinal": null,
+      "staleFinal": "rev-1",
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 2,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": false,
+      "fenceWitness": null,
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 1
+    },
+    {
+      "name": "conditional unreadable-after after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": false,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "blockers": [
+          "current publication could not be verified after FINAL"
+        ],
+        "continuation": null
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": false,
+      "fenceWitness": null,
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 0
+    },
+    {
+      "name": "qualifying stable after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": true,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published plan that meets the goal; the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:d4d31c30402ffea5:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-1",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published plan that meets the goal: 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "stop-review item q-1 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "d4d31c30402ffea5",
+          "stopRound": 0
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": false,
+      "fenceWitness": null,
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 0
+    },
+    {
+      "name": "qualifying target after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_CONTINUE",
+          "state": "QUEUED",
+          "correlation_id": "plan-continue:goal:dc0ae248c879153c:intent-1",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "actions": [
+              {
+                "key": "replan:rev-1:24b252a38735947fb7404ae1",
+                "kind": "REPLAN_STALE",
+                "subject": "rev-1",
+                "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable"
+              }
+            ],
+            "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Continue planning: 1 action(s) on goal goal",
+          "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+          "independentOf": null,
+          "rationale": "A finding, a review or a publication is a point in the work, never its end: the work it leaves is queued here.",
+          "outputs": [
+            "one brain_planning_submit_revision (or a route or research record) that addresses the listed actions"
+          ],
+          "authorizedActions": [
+            "claim the bin's one item with brain_bin_next_item",
+            "read the goal's planning state and context",
+            "admit routes, run Brain's planner, submit research and a revision for this goal",
+            "complete the item and the bin"
+          ],
+          "prohibitedActions": [
+            "changing the goal or its terms",
+            "spending, contacting anyone, or any external effect",
+            "reviewing or certifying the plan"
+          ]
+        }
+      ],
+      "qualifies": true,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": "the revision was explicitly invalidated; submit a fresh checked revision",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "blockers": [
+          "the revision was explicitly invalidated; submit a fresh checked revision",
+          "the published revision was invalidated or its invalidation history is unreadable"
+        ],
+        "continuation": {
+          "stopKey": null,
+          "stopRound": 0,
+          "status": "ACTIVE",
+          "continues": true,
+          "reason": "1 useful action(s) remain after a published plan that has gone stale: replan_stale",
+          "actions": [
+            {
+              "key": "replan:rev-1:24b252a38735947fb7404ae1",
+              "kind": "REPLAN_STALE",
+              "subject": "rev-1",
+              "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable",
+              "why": "the plan or check is stale; queued as q-1",
+              "state": "IN_PROGRESS",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "q-1 completes"
+              }
+            }
+          ],
+          "resumeWhen": []
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": null,
+      "staleFinal": "rev-1",
+      "fresh": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-2",
+          "digest": "digest-rev-2",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-2",
+            "digest": "digest-rev-2",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-2",
+            "revisionDigest": "digest-rev-2",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:11.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published plan that meets the goal; the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:9bde2e7de8c91507:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-2",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published plan that meets the goal: 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-2",
+                "resumeWhen": "stop-review item q-2 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "9bde2e7de8c91507",
+          "stopRound": 0
+        }
+      },
+      "freshFinal": "rev-2",
+      "finalRows": 2,
+      "continueCalls": 2,
+      "finalBinds": 2,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": true,
+      "fenceWitness": {
+        "beforeAppend": true,
+        "targetGoal": "goal",
+        "revisions": [
+          "rev-1"
+        ],
+        "writerCommittedBeforeFinal": false
+      },
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION",
+        "PLANNING_CONTINUATION",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 1
+    },
+    {
+      "name": "qualifying unrelated after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": true,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published plan that meets the goal; the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:d4d31c30402ffea5:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-1",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published plan that meets the goal: 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "stop-review item q-1 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "d4d31c30402ffea5",
+          "stopRound": 0
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": true,
+      "fenceWitness": {
+        "beforeAppend": true,
+        "targetGoal": "goal",
+        "revisions": [
+          "other-revision"
+        ],
+        "writerCommittedBeforeFinal": false
+      },
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 1
+    },
+    {
+      "name": "qualifying foreign after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": true,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [],
+            "steps": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "author": {
+              "kind": "BRAIN",
+              "id": "CONTROLLED"
+            },
+            "reviewer": {
+              "kind": "OWNER",
+              "id": "CONTROLLED-REVIEWER"
+            },
+            "verdict": "PASS",
+            "reasons": "controlled independent role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "continuation": {
+          "status": "STOP_PROPOSED",
+          "continues": true,
+          "reason": "nothing useful is left after a published plan that meets the goal; the stop is final only once an independent reviewer has challenged it",
+          "actions": [
+            {
+              "key": "stop:d4d31c30402ffea5:0",
+              "kind": "CHALLENGE_STOP",
+              "subject": "rev-1",
+              "resolves": "an independent reviewer confirms nothing useful is left, or names what is",
+              "state": "WAITING",
+              "why": "nothing useful is left after a published plan that meets the goal: 0 action(s) exhausted with their reasons",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-1",
+                "resumeWhen": "stop-review item q-1 is completed"
+              }
+            }
+          ],
+          "resumeWhen": [],
+          "stopKey": "d4d31c30402ffea5",
+          "stopRound": 0
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": true,
+      "fenceWitness": {
+        "beforeAppend": true,
+        "targetGoal": "foreign-goal",
+        "revisions": [
+          "rev-1"
+        ],
+        "writerCommittedBeforeFinal": false
+      },
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 0
+    },
+    {
+      "name": "qualifying after-continuation after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "CANCELLED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        },
+        {
+          "id": "q-2",
+          "project_id": "p",
+          "work_type": "PLAN_CONTINUE",
+          "state": "QUEUED",
+          "correlation_id": "plan-continue:goal:dc0ae248c879153c:intent-1",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "actions": [
+              {
+                "key": "replan:rev-1:24b252a38735947fb7404ae1",
+                "kind": "REPLAN_STALE",
+                "subject": "rev-1",
+                "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable"
+              }
+            ],
+            "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        },
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Continue planning: 1 action(s) on goal goal",
+          "instructions": "Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route (brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy's offer through other channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer's PASS for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner's words with brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and build the first revision on published evidence. Submit the revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.",
+          "independentOf": null,
+          "rationale": "A finding, a review or a publication is a point in the work, never its end: the work it leaves is queued here.",
+          "outputs": [
+            "one brain_planning_submit_revision (or a route or research record) that addresses the listed actions"
+          ],
+          "authorizedActions": [
+            "claim the bin's one item with brain_bin_next_item",
+            "read the goal's planning state and context",
+            "admit routes, run Brain's planner, submit research and a revision for this goal",
+            "complete the item and the bin"
+          ],
+          "prohibitedActions": [
+            "changing the goal or its terms",
+            "spending, contacting anyone, or any external effect",
+            "reviewing or certifying the plan"
+          ]
+        }
+      ],
+      "qualifies": true,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": "the revision was explicitly invalidated; submit a fresh checked revision",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "blockers": [
+          "the revision was explicitly invalidated; submit a fresh checked revision",
+          "the published revision was invalidated or its invalidation history is unreadable"
+        ],
+        "continuation": {
+          "stopKey": null,
+          "stopRound": 0,
+          "status": "ACTIVE",
+          "continues": true,
+          "reason": "1 useful action(s) remain after a published plan that has gone stale: replan_stale",
+          "actions": [
+            {
+              "key": "replan:rev-1:24b252a38735947fb7404ae1",
+              "kind": "REPLAN_STALE",
+              "subject": "rev-1",
+              "resolves": "plan the goal as it now stands: the revision was explicitly invalidated; submit a fresh checked revision; the published revision was invalidated or its invalidation history is unreadable",
+              "why": "the plan or check is stale; queued as q-2",
+              "state": "IN_PROGRESS",
+              "dependency": {
+                "kind": "WORK_ITEM",
+                "ref": "q-2",
+                "resumeWhen": "q-2 completes"
+              }
+            }
+          ],
+          "resumeWhen": []
+        }
+      },
+      "firstRows": 1,
+      "firstContinue": 2,
+      "firstBinds": 1,
+      "currentFinal": null,
+      "staleFinal": "rev-1",
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 2,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": false,
+      "fenceWitness": null,
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION",
+        "PLANNING_INVALIDATED",
+        "PLANNING_CONTINUATION",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 1
+    },
+    {
+      "name": "qualifying unreadable-after after actual native FINAL",
+      "queuedFirst": [
+        {
+          "id": "q-1",
+          "project_id": "p",
+          "work_type": "PLAN_REVIEW",
+          "state": "QUEUED",
+          "correlation_id": "plan-stop:goal:d4d31c30402ffea5:0",
+          "payload": {
+            "goalId": "goal",
+            "revisionId": "rev-1",
+            "stop": true,
+            "stopKey": "d4d31c30402ffea5",
+            "round": 0,
+            "authorPrincipal": "CONTROLLED",
+            "exhausted": [],
+            "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+            "ownerIntent": {
+              "intentId": "INT-PLANNING-SYSTEM",
+              "version": 1,
+              "digest": "intent-1"
+            }
+          },
+          "created_at": "2026-12-31T08:00:00.000Z"
+        }
+      ],
+      "firstBins": [
+        {
+          "goalId": "goal",
+          "projectId": "p",
+          "title": "Challenge the proposed stop of goal goal (round 1)",
+          "instructions": "Challenge a proposed stop of a goal's planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The author of the revision may not review its stop: release the item if that is you.",
+          "independentOf": "CONTROLLED",
+          "outputs": [
+            "one brain_planning_review with stop_key"
+          ]
+        }
+      ],
+      "qualifies": true,
+      "transitioned": false,
+      "initialGeneration": 1,
+      "currentGeneration": 1,
+      "restoredDigest": true,
+      "epochBefore": null,
+      "epochAfter": null,
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:00.000Z"
+        },
+        "blockers": [
+          "current publication could not be verified after FINAL"
+        ],
+        "continuation": null
+      },
+      "firstRows": 1,
+      "firstContinue": 1,
+      "firstBinds": 1,
+      "currentFinal": "rev-1",
+      "staleFinal": null,
+      "fresh": null,
+      "freshFinal": null,
+      "finalRows": 1,
+      "continueCalls": 1,
+      "finalBinds": 1,
+      "probCalls": 0,
+      "transitions": [],
+      "raced": false,
+      "fenceWitness": null,
+      "insertOrder": [
+        "PLANNING_CONTRACT",
+        "PLANNING_REVISION",
+        "PLANNING_FINAL",
+        "PLANNING_CONTINUATION"
+      ],
+      "interrupted": false,
+      "readbackFailure": false,
+      "lockFailure": false,
+      "withdrawals": 0
+    }
+  ]
+}
