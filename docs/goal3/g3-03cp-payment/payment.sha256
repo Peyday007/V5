@@ -1,0 +1,7 @@
+b10ae4fb9cd4c549a30a969703923433fea0f4030db9f06b83bb23cf8844a2bb  g3-03cp-payment-owned/payment.patch
+92488d25a187cec8c754bf522994f4cda4375c418d1bf111ae61f731704f9d64  g3-03cp-payment-owned/replay.cjs
+2b8f57b71238f472a1db233d70d639438d2fc3347f1cd9f8d05d78862b49ab89  g3-03cp-payment-owned/red.json
+dcfb413f1b6c0fc137cbcac2dc488ca3f29a5fee554eff1a4cf8a619b2e563f5  g3-03cp-payment-owned/green.json
+2a6b03aca4b639462078a4e6b7b9ec3570c593113591e40cf0e2bfecdd4d3f7c  g3-03cp-payment-owned/contact-green.json
+cc11873b7f33fd060a2e90f93fd4fd4198a89cfadb417043e7753084ba7926ff  g3-03cp-payment-owned/perform-before.ts
+4249d3857a7f85c1f51aa94b80dc04081c8250311ea0401e19fac6ba167ac792  g3-03cp-payment-owned/perform-after.ts

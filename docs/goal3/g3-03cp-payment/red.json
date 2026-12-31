@@ -1,0 +1,461 @@
+{
+  "classification": "Controlled actual native recordConfirmedEffect/reconcileConfirmedEffects/sendGate/effectAttemptsFor and actual cashLedger customerPaymentByReference/mapEntry, operationsByCorrelation, action/event SQL. Agreement and money mutation endpoints instrumented (no native real money or external call).",
+  "passed": 6,
+  "total": 22,
+  "checks": [
+    {
+      "name": "writer other opening",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "reader/send other opening",
+      "actual": {
+        "gate": true,
+        "slot": "2",
+        "status": "PERFORMED"
+      },
+      "expected": {
+        "gate": false,
+        "status": "UNRECORDED"
+      },
+      "pass": false
+    },
+    {
+      "name": "tick existing action other opening",
+      "actual": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "writer unassigned opening",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "reader/send unassigned opening",
+      "actual": {
+        "gate": true,
+        "slot": "2",
+        "status": "PERFORMED"
+      },
+      "expected": {
+        "gate": false,
+        "status": "UNRECORDED"
+      },
+      "pass": false
+    },
+    {
+      "name": "tick existing action unassigned opening",
+      "actual": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "writer other currency",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "reader/send other currency",
+      "actual": {
+        "gate": true,
+        "slot": "2",
+        "status": "PERFORMED"
+      },
+      "expected": {
+        "gate": false,
+        "status": "UNRECORDED"
+      },
+      "pass": false
+    },
+    {
+      "name": "tick existing action other currency",
+      "actual": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "writer different sent amount",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "reader/send different sent amount",
+      "actual": {
+        "gate": true,
+        "slot": "2",
+        "status": "PERFORMED"
+      },
+      "expected": {
+        "gate": false,
+        "status": "UNRECORDED"
+      },
+      "pass": false
+    },
+    {
+      "name": "tick existing action different sent amount",
+      "actual": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "verified exact payment row under alternate manual key",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "pass": true
+    },
+    {
+      "name": "exact verified alternate key clears next send",
+      "actual": {
+        "gate": true,
+        "slot": "2",
+        "status": "PERFORMED"
+      },
+      "expected": {
+        "gate": true,
+        "slot": "2",
+        "status": "PERFORMED"
+      },
+      "pass": true
+    },
+    {
+      "name": "exact verified payment tick no duplicate",
+      "actual": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "pass": true
+    },
+    {
+      "name": "legacy amount unknown exact opening remains recordable",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "pass": true
+    },
+    {
+      "name": "manual verified amount differs from intent, exact ledger and recorded operation audit permits replay",
+      "actual": {
+        "result": "RECORDED",
+        "gate": true,
+        "status": "PERFORMED",
+        "amountWitness": null
+      },
+      "expected": {
+        "result": "RECORDED",
+        "gate": true,
+        "status": "PERFORMED",
+        "amountWitness": 4600
+      },
+      "pass": false
+    },
+    {
+      "name": "exact persisted manual verified amount survives later tick",
+      "actual": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "SKIP",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "pass": true
+    },
+    {
+      "name": "manual confirmed amount conflicts with existing ledger",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "mode currency mismatch holds without writing agreement/action",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": [
+          "effect-payment-attribution-conflict:o:op"
+        ]
+      },
+      "pass": false
+    },
+    {
+      "name": "foreign project operation cannot assign local payment receipt",
+      "actual": {
+        "result": "RECORDED",
+        "actions": 1,
+        "moneyCount": 1,
+        "agreements": 1,
+        "closed": 1,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 0,
+        "needs": []
+      },
+      "pass": false
+    },
+    {
+      "name": "foreign project receipt does not falsely satisfy local ledger",
+      "actual": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 1,
+        "needs": []
+      },
+      "expected": {
+        "result": "PERFORMED_NOT_RECORDED",
+        "actions": 0,
+        "moneyCount": 1,
+        "agreements": 0,
+        "closed": 0,
+        "attemptedMoneyWrites": 1,
+        "needs": []
+      },
+      "pass": true
+    }
+  ]
+}
