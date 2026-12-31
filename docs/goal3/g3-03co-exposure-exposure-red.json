@@ -1,0 +1,447 @@
+{
+  "classification": "controlled diagnostic exact native forecast module and extracted native ledger parser, no market or independent review proof",
+  "passed": 11,
+  "total": 34,
+  "cases": [
+    {
+      "name": "direct competing clock witnesses suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct competing risk witnesses suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct third duplicate cannot revive suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct unreadable exposure clock suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct naive exposure clock suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct malformed exposure amount suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct pre-issue exposure suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct post-result exposure suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct pre-issue observations without exposure suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "direct positive single exposure",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "direct legitimate legacy no exposure remains admitted",
+      "actual": 20,
+      "expected": 20,
+      "pass": true
+    },
+    {
+      "name": "direct valid offset-equivalent retries",
+      "actual": 20,
+      "expected": 20,
+      "pass": true
+    },
+    {
+      "name": "direct unrelated conflict must not suppress scope",
+      "actual": 20,
+      "expected": 20,
+      "pass": true
+    },
+    {
+      "name": "direct disputed newer exposure cannot imply improvement",
+      "actual": "IMPROVED",
+      "expected": "NO_NEW_OBSERVATIONS",
+      "pass": false
+    },
+    {
+      "name": "direct valid later cohort remains improved",
+      "actual": "IMPROVED",
+      "expected": "IMPROVED",
+      "pass": true
+    },
+    {
+      "name": "direct preissue observation among good ones does not suppress good receipts",
+      "actual": 2,
+      "expected": 1,
+      "pass": false
+    },
+    {
+      "name": "parsed competing clock witnesses suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed competing risk witnesses suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed third duplicate cannot revive suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed unreadable exposure clock suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed naive exposure clock suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed malformed exposure amount suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed pre-issue exposure suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed post-result exposure suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed pre-issue observations without exposure suppresses calibration and resolved draws",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        0,
+        []
+      ],
+      "pass": false
+    },
+    {
+      "name": "parsed positive single exposure",
+      "actual": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "expected": [
+        20,
+        [
+          [
+            20,
+            "MISCALIBRATED"
+          ]
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "parsed legitimate legacy no exposure remains admitted",
+      "actual": 20,
+      "expected": 20,
+      "pass": true
+    },
+    {
+      "name": "parsed valid offset-equivalent retries",
+      "actual": 20,
+      "expected": 20,
+      "pass": true
+    },
+    {
+      "name": "parsed unrelated conflict must not suppress scope",
+      "actual": 20,
+      "expected": 20,
+      "pass": true
+    },
+    {
+      "name": "parsed disputed newer exposure cannot imply improvement",
+      "actual": "IMPROVED",
+      "expected": "NO_NEW_OBSERVATIONS",
+      "pass": false
+    },
+    {
+      "name": "parsed valid later cohort remains improved",
+      "actual": "IMPROVED",
+      "expected": "IMPROVED",
+      "pass": true
+    },
+    {
+      "name": "parsed preissue observation among good ones does not suppress good receipts",
+      "actual": 2,
+      "expected": 1,
+      "pass": false
+    },
+    {
+      "name": "raw retains conflicting witnesses and historical outcomes",
+      "actual": [
+        0,
+        20
+      ],
+      "expected": [
+        2,
+        20
+      ],
+      "pass": false
+    },
+    {
+      "name": "raw valid offset-equivalent retries deduplicate",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    }
+  ]
+}

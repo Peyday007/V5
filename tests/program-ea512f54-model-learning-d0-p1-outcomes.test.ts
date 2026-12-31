@@ -12,7 +12,7 @@ import {
   recordOutcome,
 } from '../server/services/quant/ledger.ts';
 import type { CashOutcome } from '../server/domain/cashJourney.ts';
-import { MIN_CALIBRATION_SAMPLE, buildLedger, compareAfterCorrection, samePrediction, sameOutcome, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
+import { MIN_CALIBRATION_SAMPLE, buildLedger, calibrate, compareAfterCorrection, samePrediction, sameOutcome, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
 import { assessModelLearning } from '../server/services/quant/learning.ts';
 import { correctionRounds } from '../server/services/quant/knowledge.ts';
 
@@ -305,8 +305,9 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     expect(good).toHaveLength(1);
     for (const witnesses of [[exposure, later], [later, exposure], [exposure, otherRisk], [exposure, later, exposure], [exposure, { ...exposure, exposedAt: 'unknown' }]]) {
       const raw = project(witnesses, good);
-      expect(raw.exposures).toEqual([]);
+      expect(raw.exposures).toHaveLength(2);
       expect(raw.outcomes).toEqual(good);
+      expect(buildLedger(raw.predictions, raw.exposures, raw.outcomes).filter(e => e.outcome)).toEqual([]);
       expect(admissibleCashLedger(raw, rows, ['p']).outcomes).toEqual([]);
       expect(await write(project(witnesses))).toEqual([]);
       expect(await write(project(witnesses, [{ ...good[0]!, occurred: !good[0]!.occurred }]))).toEqual([]);
@@ -316,6 +317,46 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     }
     expect(admissibleCashLedger({ ...valid, outcomes: good }, rows, ['p']).outcomes).toEqual(good);
     expect(await write({ ...valid, outcomes: good })).toEqual([]);
+  });
+
+  it('does not judge generic outcomes or a correction from disputed exposure witnesses, including after reading raw events', () => {
+    const held = ledger();
+    const prior = { ...held.predictions[0]!, comparableKey: 'generic', probability: .8, madeAt: '2026-12-29T09:00:00Z' };
+    const next = { ...prior, id: prior.claimId + '@v2', version: 2, madeAt: '2026-12-29T10:00:00Z' };
+    const exposure = { predictionId: prior.id, exposedAt: prior.madeAt, atRiskCents: 50 };
+    const newExposure = { ...exposure, predictionId: next.id, exposedAt: next.madeAt };
+    const before = Array.from({ length: MIN_CALIBRATION_SAMPLE }, (_, i): OutcomeRow => ({
+      predictionId: prior.id, observedAt: '2026-12-29T09:30:00Z', occurred: false, evidence: 'controlled-before-' + i,
+    }));
+    const after = Array.from({ length: MIN_CALIBRATION_SAMPLE }, (_, i): OutcomeRow => ({
+      predictionId: next.id, observedAt: '2026-12-29T10:30:00Z', occurred: i < 16, evidence: 'controlled-after-' + i,
+    }));
+    const wrap = (kind: string, row: object) => ({ measures: JSON.stringify({ ledger: kind, row }) });
+    const build = (predictions: PredictionRow[], exposures: ExposureRow[], outcomes: OutcomeRow[], raw: boolean) => {
+      if (!raw) return buildLedger(predictions, exposures, outcomes);
+      const parsed = ledgerFromRows([
+        ...predictions.map(p => wrap('PREDICTION', p)),
+        ...exposures.map(e => wrap('EXPOSURE', e)),
+        ...outcomes.map(o => wrap('OUTCOME', o)),
+      ]);
+      return buildLedger(parsed.predictions, parsed.exposures, parsed.outcomes);
+    };
+    for (const raw of [false, true]) {
+      for (const bad of [[exposure, { ...exposure, atRiskCents: 100 }, exposure],
+        [{ ...exposure, exposedAt: 'unknown' }],
+        [{ ...exposure, exposedAt: '2026-12-29T08:59:59.999999Z' }],
+        [{ ...exposure, exposedAt: '2026-12-29T09:30:00.000001Z' }],
+        [{ ...exposure, atRiskCents: -1 }]]) {
+        expect(calibrate(build([prior], bad, before, raw))).toEqual([]);
+      }
+      expect(calibrate(build([prior], [], before, raw))[0]?.n).toBe(MIN_CALIBRATION_SAMPLE); // legacy absent, not disputed
+      expect(calibrate(build([prior], [exposure, { ...exposure, exposedAt: '2026-12-29T04:00:00-05:00' }], before, raw))[0]?.n).toBe(MIN_CALIBRATION_SAMPLE);
+      expect(calibrate(build([prior], [], before.map(o => ({ ...o, observedAt: '2026-12-29T08:59:59Z' })), raw))).toEqual([]);
+      expect(compareAfterCorrection(build([prior, next], [exposure, newExposure, { ...newExposure, atRiskCents: 100 }],
+        [...before, ...after], raw), prior.comparableKey, next.madeAt).verdict).toBe('NO_NEW_OBSERVATIONS');
+      expect(compareAfterCorrection(build([prior, next], [exposure, newExposure], [...before, ...after], raw),
+        prior.comparableKey, next.madeAt).verdict).toBe('IMPROVED');
+    }
   });
 
   it('holds conflicting immutable prediction versions without falling back or losing history', async () => {

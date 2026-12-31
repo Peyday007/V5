@@ -253,6 +253,16 @@ export function unambiguousOutcomes(rows: readonly OutcomeRow[]): OutcomeRow[] {
   return [...byKey.values()];
 }
 
+/** Same actual exposure instant and risk witness. A legacy omitted risk is
+ * unknown, not zero; malformed risk or clock cannot certify an exposure. */
+export function sameExposure(a: ExposureRow, b: ExposureRow): boolean {
+  const at = forecastInstant(a.exposedAt);
+  return at !== null && at === forecastInstant(b.exposedAt) &&
+    a.predictionId === b.predictionId &&
+    (a.atRiskCents == null || (Number.isSafeInteger(a.atRiskCents) && a.atRiskCents >= 0)) &&
+    a.atRiskCents === b.atRiskCents;
+}
+
 /**
  * Joins the three ledgers by the version exposed; an outcome with no such version is dropped, not guessed.
  * One entry per observation: a version resolved by several measured rows (every deal that ended while it was
@@ -264,12 +274,27 @@ export function buildLedger(
   exposures: readonly ExposureRow[],
   outcomes: readonly OutcomeRow[],
 ): LedgerEntry[] {
-  const exposureOf = new Map(exposures.map((e) => [e.predictionId, e]));
+  // Present-but-unusable exposure evidence is distinct from a legacy outcome
+  // with no exposure row. Once disputed, a third retry cannot revive it.
+  const exposureOf = new Map<string, ExposureRow | null>();
+  for (const witness of exposures) {
+    const held = exposureOf.get(witness.predictionId);
+    if (held === null) continue;
+    exposureOf.set(witness.predictionId,
+      !sameExposure(witness, witness) || (held && !sameExposure(held, witness)) ? null : (held ?? witness));
+  }
   const outcomesOf = new Map<string, OutcomeRow[]>();
   for (const o of unambiguousOutcomes(outcomes)) outcomesOf.set(o.predictionId, [...(outcomesOf.get(o.predictionId) ?? []), o]);
   return [...unambiguousPredictions(predictions).values()].flatMap((prediction): LedgerEntry[] => {
     const exposure = exposureOf.get(prediction.id) ?? null;
-    const resolved = [...(outcomesOf.get(prediction.id) ?? [])].sort((a, b) => a.observedAt.localeCompare(b.observedAt));
+    const made = forecastInstant(prediction.madeAt);
+    const exposed = exposure ? forecastInstant(exposure.exposedAt) : made;
+    const usable = made !== null && exposed !== null && made <= exposed &&
+      !(exposureOf.has(prediction.id) && exposure === null);
+    const resolved = usable ? (outcomesOf.get(prediction.id) ?? []).filter(outcome => {
+      const seen = forecastInstant(outcome.observedAt);
+      return seen !== null && exposed <= seen;
+    }).sort((a, b) => a.observedAt.localeCompare(b.observedAt)) : [];
     return resolved.length === 0 ? [{ prediction, exposure, outcome: null }] : resolved.map((outcome) => ({ prediction, exposure, outcome }));
   });
 }

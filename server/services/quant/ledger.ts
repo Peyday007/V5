@@ -29,7 +29,7 @@ import { outcomesFor } from '../../repos/cashJourney.ts';
 import { getCashMode } from '../../repos/cashMode.ts';
 import type { CashOutcome } from '../../domain/cashJourney.ts';
 import { asReason, type OutcomeReason } from '../../domain/cashOutcomeReasons.ts';
-import { forecastInstant, outcomeKey, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
+import { forecastInstant, outcomeKey, sameExposure, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
 
 export const LEDGER_EVENTS = {
   PREDICTION: 'FORECAST_PREDICTION',
@@ -99,8 +99,7 @@ function uniqueExposures(rows: readonly ExposureRow[]): Map<string, ExposureRow>
   for (const e of rows) {
     if (typeof e.predictionId !== 'string' || ambiguous.has(e.predictionId)) continue;
     const held = exposures.get(e.predictionId);
-    const at = forecastInstant(e.exposedAt);
-    if (at === null || (held && (forecastInstant(held.exposedAt) !== at || held.atRiskCents !== e.atRiskCents))) {
+    if (!sameExposure(e, e) || (held && !sameExposure(held, e))) {
       exposures.delete(e.predictionId);
       ambiguous.add(e.predictionId);
     } else if (!held) exposures.set(e.predictionId, e);
@@ -115,7 +114,7 @@ export function ledgerFromRows(rows: readonly { measures: string | null }[]): {
   outcomes: OutcomeRow[];
 } {
   const predictions = new Map<string, PredictionRow[]>();
-  const exposures: ExposureRow[] = [];
+  const exposures = new Map<string, ExposureRow[]>();
   const outcomes = new Map<string, OutcomeRow[]>();
   for (const r of rows) {
     let parsed: { ledger?: string; row?: unknown };
@@ -135,7 +134,12 @@ export function ledgerFromRows(rows: readonly { measures: string | null }[]): {
       predictions.set(p.id, witnesses);
     } else if (parsed.ledger === 'EXPOSURE') {
       const e = parsed.row as ExposureRow;
-      if (typeof e.predictionId === 'string') exposures.push(e);
+      if (typeof e.predictionId !== 'string') continue;
+      // Keep distinct competing witnesses available to generic learning. Erasing
+      // them would look like a legacy exposure-less observation and revive it.
+      const witnesses = exposures.get(e.predictionId) ?? [];
+      if (!witnesses.some(witness => sameExposure(witness, e))) witnesses.push(e);
+      exposures.set(e.predictionId, witnesses);
     } else if (parsed.ledger === 'OUTCOME') {
       const o = parsed.row as OutcomeRow;
       // The same immutable outcome is one receipt. Do not erase competing
@@ -151,7 +155,7 @@ export function ledgerFromRows(rows: readonly { measures: string | null }[]): {
   // Rows written in the same millisecond tie on `at` and the row id is random, so the order is the claim's own:
   // when it was made, then which claim, then which version.
   const ordered = [...predictions.values()].flat().sort((a, b) => String(a.madeAt).localeCompare(String(b.madeAt)) || a.claimId.localeCompare(b.claimId) || a.version - b.version);
-  return { predictions: ordered, exposures: [...uniqueExposures(exposures).values()], outcomes: [...outcomes.values()].flat() };
+  return { predictions: ordered, exposures: [...exposures.values()].flat(), outcomes: [...outcomes.values()].flat() };
 }
 
 /** Rows fetched per round trip. A page size, never a cap: the read continues until the ledger is exhausted. */

@@ -1,0 +1,171 @@
+--- a/server/services/quant/forecast.ts
++++ b/server/services/quant/forecast.ts
+@@ -253,6 +253,16 @@
+   return [...byKey.values()];
+ }
+ 
++/** Same actual exposure instant and risk witness. A legacy omitted risk is
++ * unknown, not zero; malformed risk or clock cannot certify an exposure. */
++export function sameExposure(a: ExposureRow, b: ExposureRow): boolean {
++  const at = forecastInstant(a.exposedAt);
++  return at !== null && at === forecastInstant(b.exposedAt) &&
++    a.predictionId === b.predictionId &&
++    (a.atRiskCents == null || (Number.isSafeInteger(a.atRiskCents) && a.atRiskCents >= 0)) &&
++    a.atRiskCents === b.atRiskCents;
++}
++
+ /**
+  * Joins the three ledgers by the version exposed; an outcome with no such version is dropped, not guessed.
+  * One entry per observation: a version resolved by several measured rows (every deal that ended while it was
+@@ -264,12 +274,27 @@
+   exposures: readonly ExposureRow[],
+   outcomes: readonly OutcomeRow[],
+ ): LedgerEntry[] {
+-  const exposureOf = new Map(exposures.map((e) => [e.predictionId, e]));
++  // Present-but-unusable exposure evidence is distinct from a legacy outcome
++  // with no exposure row. Once disputed, a third retry cannot revive it.
++  const exposureOf = new Map<string, ExposureRow | null>();
++  for (const witness of exposures) {
++    const held = exposureOf.get(witness.predictionId);
++    if (held === null) continue;
++    exposureOf.set(witness.predictionId,
++      !sameExposure(witness, witness) || (held && !sameExposure(held, witness)) ? null : (held ?? witness));
++  }
+   const outcomesOf = new Map<string, OutcomeRow[]>();
+   for (const o of unambiguousOutcomes(outcomes)) outcomesOf.set(o.predictionId, [...(outcomesOf.get(o.predictionId) ?? []), o]);
+   return [...unambiguousPredictions(predictions).values()].flatMap((prediction): LedgerEntry[] => {
+     const exposure = exposureOf.get(prediction.id) ?? null;
+-    const resolved = [...(outcomesOf.get(prediction.id) ?? [])].sort((a, b) => a.observedAt.localeCompare(b.observedAt));
++    const made = forecastInstant(prediction.madeAt);
++    const exposed = exposure ? forecastInstant(exposure.exposedAt) : made;
++    const usable = made !== null && exposed !== null && made <= exposed &&
++      !(exposureOf.has(prediction.id) && exposure === null);
++    const resolved = usable ? (outcomesOf.get(prediction.id) ?? []).filter(outcome => {
++      const seen = forecastInstant(outcome.observedAt);
++      return seen !== null && exposed <= seen;
++    }).sort((a, b) => a.observedAt.localeCompare(b.observedAt)) : [];
+     return resolved.length === 0 ? [{ prediction, exposure, outcome: null }] : resolved.map((outcome) => ({ prediction, exposure, outcome }));
+   });
+ }
+--- a/server/services/quant/ledger.ts
++++ b/server/services/quant/ledger.ts
+@@ -29,7 +29,7 @@
+ import { getCashMode } from '../../repos/cashMode.ts';
+ import type { CashOutcome } from '../../domain/cashJourney.ts';
+ import { asReason, type OutcomeReason } from '../../domain/cashOutcomeReasons.ts';
+-import { forecastInstant, outcomeKey, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
++import { forecastInstant, outcomeKey, sameExposure, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
+ 
+ export const LEDGER_EVENTS = {
+   PREDICTION: 'FORECAST_PREDICTION',
+@@ -99,8 +99,7 @@
+   for (const e of rows) {
+     if (typeof e.predictionId !== 'string' || ambiguous.has(e.predictionId)) continue;
+     const held = exposures.get(e.predictionId);
+-    const at = forecastInstant(e.exposedAt);
+-    if (at === null || (held && (forecastInstant(held.exposedAt) !== at || held.atRiskCents !== e.atRiskCents))) {
++    if (!sameExposure(e, e) || (held && !sameExposure(held, e))) {
+       exposures.delete(e.predictionId);
+       ambiguous.add(e.predictionId);
+     } else if (!held) exposures.set(e.predictionId, e);
+@@ -115,7 +114,7 @@
+   outcomes: OutcomeRow[];
+ } {
+   const predictions = new Map<string, PredictionRow[]>();
+-  const exposures: ExposureRow[] = [];
++  const exposures = new Map<string, ExposureRow[]>();
+   const outcomes = new Map<string, OutcomeRow[]>();
+   for (const r of rows) {
+     let parsed: { ledger?: string; row?: unknown };
+@@ -135,7 +134,12 @@
+       predictions.set(p.id, witnesses);
+     } else if (parsed.ledger === 'EXPOSURE') {
+       const e = parsed.row as ExposureRow;
+-      if (typeof e.predictionId === 'string') exposures.push(e);
++      if (typeof e.predictionId !== 'string') continue;
++      // Keep distinct competing witnesses available to generic learning. Erasing
++      // them would look like a legacy exposure-less observation and revive it.
++      const witnesses = exposures.get(e.predictionId) ?? [];
++      if (!witnesses.some(witness => sameExposure(witness, e))) witnesses.push(e);
++      exposures.set(e.predictionId, witnesses);
+     } else if (parsed.ledger === 'OUTCOME') {
+       const o = parsed.row as OutcomeRow;
+       // The same immutable outcome is one receipt. Do not erase competing
+@@ -151,7 +155,7 @@
+   // Rows written in the same millisecond tie on `at` and the row id is random, so the order is the claim's own:
+   // when it was made, then which claim, then which version.
+   const ordered = [...predictions.values()].flat().sort((a, b) => String(a.madeAt).localeCompare(String(b.madeAt)) || a.claimId.localeCompare(b.claimId) || a.version - b.version);
+-  return { predictions: ordered, exposures: [...uniqueExposures(exposures).values()], outcomes: [...outcomes.values()].flat() };
++  return { predictions: ordered, exposures: [...exposures.values()].flat(), outcomes: [...outcomes.values()].flat() };
+ }
+ 
+ /** Rows fetched per round trip. A page size, never a cap: the read continues until the ledger is exhausted. */
+--- a/tests/program-ea512f54-model-learning-d0-p1-outcomes.test.ts
++++ b/tests/program-ea512f54-model-learning-d0-p1-outcomes.test.ts
+@@ -12,7 +12,7 @@
+   recordOutcome,
+ } from '../server/services/quant/ledger.ts';
+ import type { CashOutcome } from '../server/domain/cashJourney.ts';
+-import { MIN_CALIBRATION_SAMPLE, buildLedger, compareAfterCorrection, samePrediction, sameOutcome, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
++import { MIN_CALIBRATION_SAMPLE, buildLedger, calibrate, compareAfterCorrection, samePrediction, sameOutcome, versionAt, type ExposureRow, type OutcomeRow, type PredictionRow } from '../server/services/quant/forecast.ts';
+ import { assessModelLearning } from '../server/services/quant/learning.ts';
+ import { correctionRounds } from '../server/services/quant/knowledge.ts';
+ 
+@@ -305,8 +305,9 @@
+     expect(good).toHaveLength(1);
+     for (const witnesses of [[exposure, later], [later, exposure], [exposure, otherRisk], [exposure, later, exposure], [exposure, { ...exposure, exposedAt: 'unknown' }]]) {
+       const raw = project(witnesses, good);
+-      expect(raw.exposures).toEqual([]);
++      expect(raw.exposures).toHaveLength(2);
+       expect(raw.outcomes).toEqual(good);
++      expect(buildLedger(raw.predictions, raw.exposures, raw.outcomes).filter(e => e.outcome)).toEqual([]);
+       expect(admissibleCashLedger(raw, rows, ['p']).outcomes).toEqual([]);
+       expect(await write(project(witnesses))).toEqual([]);
+       expect(await write(project(witnesses, [{ ...good[0]!, occurred: !good[0]!.occurred }]))).toEqual([]);
+@@ -318,6 +319,46 @@
+     expect(await write({ ...valid, outcomes: good })).toEqual([]);
+   });
+ 
++  it('does not judge generic outcomes or a correction from disputed exposure witnesses, including after reading raw events', () => {
++    const held = ledger();
++    const prior = { ...held.predictions[0]!, comparableKey: 'generic', probability: .8, madeAt: '2026-12-29T09:00:00Z' };
++    const next = { ...prior, id: prior.claimId + '@v2', version: 2, madeAt: '2026-12-29T10:00:00Z' };
++    const exposure = { predictionId: prior.id, exposedAt: prior.madeAt, atRiskCents: 50 };
++    const newExposure = { ...exposure, predictionId: next.id, exposedAt: next.madeAt };
++    const before = Array.from({ length: MIN_CALIBRATION_SAMPLE }, (_, i): OutcomeRow => ({
++      predictionId: prior.id, observedAt: '2026-12-29T09:30:00Z', occurred: false, evidence: 'controlled-before-' + i,
++    }));
++    const after = Array.from({ length: MIN_CALIBRATION_SAMPLE }, (_, i): OutcomeRow => ({
++      predictionId: next.id, observedAt: '2026-12-29T10:30:00Z', occurred: i < 16, evidence: 'controlled-after-' + i,
++    }));
++    const wrap = (kind: string, row: object) => ({ measures: JSON.stringify({ ledger: kind, row }) });
++    const build = (predictions: PredictionRow[], exposures: ExposureRow[], outcomes: OutcomeRow[], raw: boolean) => {
++      if (!raw) return buildLedger(predictions, exposures, outcomes);
++      const parsed = ledgerFromRows([
++        ...predictions.map(p => wrap('PREDICTION', p)),
++        ...exposures.map(e => wrap('EXPOSURE', e)),
++        ...outcomes.map(o => wrap('OUTCOME', o)),
++      ]);
++      return buildLedger(parsed.predictions, parsed.exposures, parsed.outcomes);
++    };
++    for (const raw of [false, true]) {
++      for (const bad of [[exposure, { ...exposure, atRiskCents: 100 }, exposure],
++        [{ ...exposure, exposedAt: 'unknown' }],
++        [{ ...exposure, exposedAt: '2026-12-29T08:59:59.999999Z' }],
++        [{ ...exposure, exposedAt: '2026-12-29T09:30:00.000001Z' }],
++        [{ ...exposure, atRiskCents: -1 }]]) {
++        expect(calibrate(build([prior], bad, before, raw))).toEqual([]);
++      }
++      expect(calibrate(build([prior], [], before, raw))[0]?.n).toBe(MIN_CALIBRATION_SAMPLE); // legacy absent, not disputed
++      expect(calibrate(build([prior], [exposure, { ...exposure, exposedAt: '2026-12-29T04:00:00-05:00' }], before, raw))[0]?.n).toBe(MIN_CALIBRATION_SAMPLE);
++      expect(calibrate(build([prior], [], before.map(o => ({ ...o, observedAt: '2026-12-29T08:59:59Z' })), raw))).toEqual([]);
++      expect(compareAfterCorrection(build([prior, next], [exposure, newExposure, { ...newExposure, atRiskCents: 100 }],
++        [...before, ...after], raw), prior.comparableKey, next.madeAt).verdict).toBe('NO_NEW_OBSERVATIONS');
++      expect(compareAfterCorrection(build([prior, next], [exposure, newExposure], [...before, ...after], raw),
++        prior.comparableKey, next.madeAt).verdict).toBe('IMPROVED');
++    }
++  });
++
+   it('holds conflicting immutable prediction versions without falling back or losing history', async () => {
+     const rows = revisedTerminalRows().slice(0, 3).map(row => ({ ...row, createdAt: '2026-12-29T10:00:02.000Z' }));
+     const l = ledger();
