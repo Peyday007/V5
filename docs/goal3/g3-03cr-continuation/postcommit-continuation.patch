@@ -1,0 +1,32 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2552,7 +2552,28 @@
+    */
+   const next = await continuePlanning(input.goalId).catch(() => null);
+   await (await fidelity()).bindArtifact('PLAN', `final:${input.goalId}:${rev.revisionId}`).catch(() => null);
+-  return { published: true as const, qualifies: qualification.qualifies, final: detail, continuation: next?.continuation ?? null };
++  // FINAL is durable historical evidence, not a promise that it is still the current plan.
++  // Continuation and the provenance binding above await other work; a withdrawal, newer
++  // revision or changed condition can commit in that interval. Do not hand back an old
++  // qualifying result when the actual current-plan reader no longer recognizes it.
++  const latest = await planningState(input.goalId, { resumePending: false }).catch(() => null);
++  const currentFinal = latest?.final;
++  if (!currentFinal || currentFinal.revisionId !== detail.revisionId || currentFinal.digest !== detail.digest || currentFinal.contractDigest !== detail.contractDigest || currentFinal.at !== detail.at) {
++    const blockers = !latest ? ['current publication could not be verified after FINAL']
++      : latest.staleBecause.length ? latest.staleBecause
++      : ['a newer publication or revision replaced this FINAL before the result was returned'];
++    // A stale withdrawal observed during continuation already queued the current replan.
++    // When the change arrived later, recompute through the same idempotent continuation
++    // owner rather than return its now-obsolete proposed stop or queue a new producer.
++    const stale = latest?.staleFinal;
++    const replanKey = stale ? `replan:${stale.revisionId}:${digestOf(latest.staleFinalBasisDigest ? { because: latest.staleBecause, basis: latest.staleFinalBasisDigest } : latest.staleBecause)}` : null;
++    const alreadyReplanned = replanKey && next?.continuation.actions?.some((action) => action.key === replanKey);
++    const replanning = !latest ? null : alreadyReplanned ? next : await continuePlanning(input.goalId).catch(() => null);
++    return { published: false as const, qualifies: false as const, historicalPublication: true as const,
++      historicalFinal: { revisionId: detail.revisionId, digest: detail.digest, contractDigest: detail.contractDigest, at: detail.at },
++      blockers, continuation: replanning?.continuation ?? null };
++  }
++  return { published: true as const, qualifies: latest.satisfiesGoal, final: { ...detail, qualification: currentFinal.qualification ?? detail.qualification }, continuation: next?.continuation ?? null };
+ }
+ 
+ /** The independent review of the goal's published (or current) revision, for the readiness owner. */
