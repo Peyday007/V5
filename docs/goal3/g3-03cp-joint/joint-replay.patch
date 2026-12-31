@@ -1,0 +1,34 @@
+--- crash-consistency-replay.cjs
++++ crash-consistency-replay.cjs
+@@ -74,7 +74,7 @@
+  function pubClock(n){return new Date(Date.parse('2026-12-31T08:00:00.000Z')+n*1000).toISOString()}
+  let failKind=null,writeInterrupted=false;const pubApi={all:async(q,p)=>pubDb.prepare(q).all(...p),run:async(q,p)=>{if(failKind && Array.isArray(p) && p.includes(failKind)){failKind=null;throw Error('controlled interruption before writer append')}return pubDb.prepare(q).run(...p)},get:async(q,p)=>pubDb.prepare(q).get(...p)};
+  const reg=compileFns(register,{getDb:()=>pubApi,parseJson:JSON.parse,newId:()=> 'event-'+String(++pubAt).padStart(5,'0'),nowIso:()=>pubClock(pubAt),toJson:JSON.stringify},['mapEvent','recordWorkstreamEvent','workstreamEventsOfKind','workstreamEventsMentioning','allWorkstreamEventsOfKind','planningAdmissionEventIds']);
+- const names=['recordOf','openingRecords','claimDateBoundary','claimSourceAdmissible','openingBasisKey','publishedPlanEvidenceIdentity','planFinancialFeedback','publishedPlanFinancialIdentity','events','revisionIntentStamp','intentDrift','admissionIntentIdentity','publishedPlanIntentIdentity','planBasis','basisChanges','currentContract','revisions','activeIndependentReviews','planningState','establishContract'];
++ const names=['recordOf','openingRecords','claimDateBoundary','claimSourceAdmissible','openingBasisKey','publishedPlanEvidenceIdentity','planFinancialFeedback','publishedPlanFinancialIdentity','events','revisionIntentStamp','intentDrift','admissionIntentIdentity','publishedPlanIntentIdentity','planBasis','basisChanges','currentContract','revisions','activeIndependentReviews','checkedEvent','recordedReview','reviewCheckProblem','checkedIndependentReviews','planningState','establishContract'];
+  const sessionText=session.match(/^const OPENING_FIELDS = .*$/m)[0]+'\n'+session.match(/^const fingerprint = .*$/m)[0]+'\n'+session.match(/^const actorOf = .*$/m)[0]+'\n'+names.map(n=>sourceFn(session,n)).join('\n');
+  // Contract interpretation, owner/referee and qualification are permissive controlled
+  // doubles: only actual contract state/identity, planning basis, history and action
+--- adapter-replay.cjs
++++ adapter-replay.cjs
+@@ -74,7 +74,7 @@
+  function pubClock(n){return new Date(Date.parse('2026-12-31T08:00:00.000Z')+n*1000).toISOString()}
+  const pubApi={all:async(q,p)=>pubDb.prepare(q).all(...p),run:async(q,p)=>pubDb.prepare(q).run(...p),get:async(q,p)=>pubDb.prepare(q).get(...p)};
+  const reg=compileFns(register,{getDb:()=>pubApi,parseJson:JSON.parse,newId:()=> 'event-'+String(++pubAt).padStart(5,'0'),nowIso:()=>pubClock(pubAt),toJson:JSON.stringify},['mapEvent','recordWorkstreamEvent','workstreamEventsOfKind','workstreamEventsMentioning','allWorkstreamEventsOfKind','planningAdmissionEventIds']);
+- const names=['recordOf','openingRecords','claimDateBoundary','claimSourceAdmissible','openingBasisKey','publishedPlanEvidenceIdentity','planFinancialFeedback','publishedPlanFinancialIdentity','events','revisionIntentStamp','intentDrift','admissionIntentIdentity','publishedPlanIntentIdentity','planBasis','basisChanges','currentContract','revisions','activeIndependentReviews','planningState','establishContract'];
++ const names=['recordOf','openingRecords','claimDateBoundary','claimSourceAdmissible','openingBasisKey','publishedPlanEvidenceIdentity','planFinancialFeedback','publishedPlanFinancialIdentity','events','revisionIntentStamp','intentDrift','admissionIntentIdentity','publishedPlanIntentIdentity','planBasis','basisChanges','currentContract','revisions','activeIndependentReviews','checkedEvent','recordedReview','reviewCheckProblem','checkedIndependentReviews','planningState','establishContract'];
+  const sessionText=session.match(/^const OPENING_FIELDS = .*$/m)[0]+'\n'+session.match(/^const fingerprint = .*$/m)[0]+'\n'+session.match(/^const actorOf = .*$/m)[0]+'\n'+names.map(n=>sourceFn(session,n)).join('\n');
+  // Contract interpretation, owner/referee and qualification are permissive controlled
+  // doubles: only actual contract state/identity, planning basis, history and action
+--- conditions-replay.cjs
++++ conditions-replay.cjs
+@@ -8,7 +8,8 @@
+  if(!opt.noRow)db.prepare('INSERT INTO cash_actions VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...record);
+  const actionsFor=comp(a,{getDb:()=>({all:async(q,p)=>db.prepare(q).all(...p)})},['mapAction','actionsFor']).actionsFor;
+  const getOperation=async()=>({projectId:opt.opProject??'p',state:opt.state??'SUCCEEDED',resultRef:'r',correlationId:opt.legacy?null:`cash:${opt.opOpening??'o'}:CONTACT_BUYER:one`});
+- const out=await comp(s,{actionsFor,getOperation},['readNeedCondition']).readNeedCondition({projectId:'p',opportunityId:'o',requestKey:opt.conflict?'effect-attribution-conflict:o:op':'effect-unattributed:o:op'});
++ const {executionNeedIdentity,executionNeedReserved}=require('./executionAskTransport.ts'); const extra=Function('executionNeedIdentity','questionKey',strip(s.match(/^const ORDINARY_ECONOMIC_FIELDS = [\s\S]*?as const;/m)[0]+'\n'+fn(s,'ordinaryEconomicQuestionField')+'\n'+fn(s,'executionQuestionField'))+'\nreturn {ordinaryEconomicQuestionField,executionQuestionField}')(executionNeedIdentity,comp(s,{},['questionKey']).questionKey);
++ const out=await comp(s,{actionsFor,getOperation,executionNeedReserved,...extra},['readNeedCondition']).readNeedCondition({projectId:'p',opportunityId:'o',requestKey:opt.conflict?'effect-attribution-conflict:o:op':'effect-unattributed:o:op'});
+  return out?.holds??null;
+ }
+ (async()=>{let cases=[['contact receipt on same local project and opening',{},true],['foreign same-receipt action',{rowProject:'foreign'},false],['foreign confirmed operation',{opProject:'foreign'},false],['operation other opening',{opOpening:'foreign'},false],['same receipt wrong action',{action:'QUOTE_AND_INVOICE'},false],['operation uncertain not confirmed',{state:'UNCERTAIN'},false],['no local action',{noRow:true},false],['other opening action',{rowOpening:'foreign'},false],['genuinely legacy local reference',{legacy:true},true],['dedicated conflict must not auto-verify',{conflict:true},null],['wrong reference',{ref:'other'},false]];let checks=[];for(let [name,opt,expected] of cases){let actual=await run(opt);checks.push({name,actual,expected,pass:actual===expected})}let passed=checks.filter(x=>x.pass).length;console.log(JSON.stringify({classification:'Controlled native readNeedCondition + actual actionsFor native SQL on isolated SQLite, operation read fixture, no live effect',passed,total:checks.length,checks},null,2));if(passed!==checks.length)process.exitCode=1;})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,0 +1,565 @@
+{
+  "classification": "Controlled actual recordConfirmedEffect, reconcileConfirmedEffects, intentFor, beginExecution/actionContext/actionKey extracted from exact native source, actual cashEventsOfKind and native recordAction/actionsFor SQL on isolated SQLite, controlled grant/transition/needs and provider receipt, no real provider/market.",
+  "passed": 20,
+  "total": 20,
+  "checks": [
+    {
+      "name": "same-key different receipt in executing state",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-key different original grant",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-key person action in ready state",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-key different action",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-key insert winner is different receipt",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "same-project key occupied by another opening",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign-only matching native intent is not legacy",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0,
+        [],
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign project no correlation must never assign receipt to this project",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        [],
+        0,
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        [],
+        0,
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign operation with correlation also stays out of local needs",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        [],
+        0,
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [],
+        [],
+        0,
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign same-key action cannot suppress valid local receipt",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "SEND"
+        ],
+        1
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "SEND"
+        ],
+        1
+      ],
+      "pass": true
+    },
+    {
+      "name": "foreign intent does not shadow correct local original grant",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "SEND"
+        ]
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "SEND"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "exact original-key READY continuation uses current API authority without rewriting",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        1,
+        [
+          "API"
+        ],
+        []
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        1,
+        [
+          "API"
+        ],
+        []
+      ],
+      "pass": true
+    },
+    {
+      "name": "revoked current grant stops continuation, fact retained",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        0,
+        [
+          "API"
+        ],
+        []
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        0,
+        [
+          "API"
+        ],
+        []
+      ],
+      "pass": true
+    },
+    {
+      "name": "already-recorded genuine legacy receipt retains recorded grant, never rewrites under today",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        0,
+        [
+          "API"
+        ],
+        []
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        0,
+        [
+          "API"
+        ],
+        []
+      ],
+      "pass": true
+    },
+    {
+      "name": "genuinely absent intent uses explicitly RECORD-time current grant",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "current",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "RECORD"
+        ]
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "current",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "RECORD"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "unrelated foreign occurrence does not block genuine legacy",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "current",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "RECORD"
+        ]
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "current",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "RECORD"
+        ]
+      ],
+      "pass": true
+    },
+    {
+      "name": "identical insert collision is valid idempotent receipt",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        []
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        []
+      ],
+      "pass": true
+    },
+    {
+      "name": "tick sees conflicting bare-key receipt instead of skipping",
+      "actual": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0
+      ],
+      "expected": [
+        "PERFORMED_NOT_RECORDED",
+        [
+          "effect-attribution-conflict:o:op"
+        ],
+        0,
+        0
+      ],
+      "pass": true
+    },
+    {
+      "name": "tick resumes original READY contact without duplicate action or audit",
+      "actual": [
+        "SKIP",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        1,
+        [
+          "API"
+        ],
+        []
+      ],
+      "expected": [
+        "SKIP",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        1,
+        [
+          "API"
+        ],
+        []
+      ],
+      "pass": true
+    },
+    {
+      "name": "legitimate confirmed replay writes exact once and retains original grant",
+      "actual": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "SEND"
+        ]
+      ],
+      "expected": [
+        "RECORDED",
+        [
+          [
+            "original",
+            "CONTACT_BUYER",
+            "BRAIN",
+            "controlled-confirmed"
+          ]
+        ],
+        [
+          "SEND"
+        ]
+      ],
+      "pass": true
+    }
+  ]
+}

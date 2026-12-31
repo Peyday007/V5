@@ -1,0 +1,337 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -21,7 +21,7 @@
+  * contacts a buyer, resumes a goal or writes a verified fact.
+  */
+ import { createHash, randomBytes } from 'node:crypto';
+-import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
++import { allWorkstreamEventsOfKind, getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
+ import { readTarget } from '../goals/target.ts';
+ import { PUBLISHED_PLAN_EVENT, weighedBy } from './contactAdmission.ts';
+ import { goalFundingBasis } from '../goals/spending.ts';
+@@ -391,7 +391,6 @@
+   const silent = prior && prior.words.trim() === input.words.trim() ? changes.filter((c) => !c.why) : [];
+   if (silent.length) throw new PlanningRefusal(`the owner's words are unchanged, so a changed meaning needs its explanation: ${silent.map((c) => `${c.term} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join('; ')}`, 'planning:contract');
+   const contract: GoalContract = { goalId: input.goalId, words: input.words, source: input.source, terms: input.terms, explanations, version: (prior?.version ?? 0) + 1, digest, ...(prior ? { changes } : {}) };
+-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})${changes.length ? `: ${changes.map((c) => c.term).join(', ')} changed` : ''}`, detail: { contract, previous: prior?.digest ?? null }, actorRef: actorOf(input.actor) });
+   const invalidated: string[] = [];
+   if (prior) {
+     for (const rev of await revisions(input.goalId)) {
+@@ -401,6 +400,9 @@
+       await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.invalidated, summary: `${invalidated.length} revision(s) built on contract v${prior.version} invalidated by v${contract.version}`, detail: { revisions: invalidated, from: prior.digest, to: digest }, actorRef: actorOf(input.actor) });
+     }
+   }
++  // Publish new authority only after its superseded revisions are durably withdrawn.
++  // If the process stops between the writes, the old terms remain, but the old approval cannot revive.
++  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})${changes.length ? `: ${changes.map((c) => c.term).join(', ')} changed` : ''}`, detail: { contract, previous: prior?.digest ?? null }, actorRef: actorOf(input.actor) });
+   // Instruction fidelity, ASSIGNMENT: the contract is the goal's statement of the owner's words; a stand-in or a term
+   // from another goal never becomes an owner requirement, and the decision is recorded against the governing intent.
+   const intentDecision = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'establish_contract', goalId: input.goalId }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [{ kind: 'SOURCED_FACT', ref: `owner words (${input.source.kind} ${input.source.ref})` }], producer: `establishContract (${input.actor.kind} ${input.actor.id})` }).catch(() => null);
+@@ -2211,6 +2213,12 @@
+   let publishedIntentIdentity: string | null = null;
+   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
+   if (final) {
++    // A restored contract digest must not revive a revision explicitly invalidated in between.
++    const invalidations = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated);
++    if (invalidations.some(({ detail }) => {
++      const ids = detail['revisions'];
++      return !Array.isArray(ids) || ids.includes(final.revisionId);
++    })) changed.push('the published revision was invalidated or its invalidation history is unreadable');
+     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
+       const live = await withExecutors(final.plan.steps, final.plan.strategy.opportunityIds, await fulfilmentOf(final.plan.strategy.opportunityIds), final.plan.execution);
+       if (fingerprint(live.map((s) => s.executor)) !== fingerprint(final.plan.steps.map((s) => s.executor))) changed.push('execution capability changed since publication');
+--- a/server/services/cash/effects.ts
++++ b/server/services/cash/effects.ts
+@@ -530,8 +530,15 @@
+   }
+   let found: EffectIntent | null = null;
+   let witness: string | null = null;
++  let foreignWitness = false;
+   for (const event of await cashEventsOfKind(opportunityId, EFFECT_INTENT_KIND)) {
+-    if (contactProjectId !== undefined && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) continue;
++    if (expected && (event.projectId !== contactProjectId || event.opportunityId !== opportunityId)) {
++      const detail = event.detail;
++      if (detail && typeof detail === 'object' && !Array.isArray(detail) &&
++          (detail.correlationId === correlationId ||
++            (detail.action === expected.action && detail.occurrence === expected.occurrence && detail.retry === expected.retry))) foreignWitness = true;
++      continue;
++    }
+     if (!event.detail || typeof event.detail !== 'object' || Array.isArray(event.detail)) {
+       if (expected) throw new Error('Unattributable contact intent.');
+       continue;
+@@ -568,6 +575,9 @@
+     witness = key;
+     if (!found) found = next;
+   }
++  // A foreign row cannot establish local attribution or turn a known but
++  // mis-scoped intent into the legacy 'no intent was written' case.
++  if (expected && !found && foreignWitness) throw new Error('Unattributable contact intent.');
+   return found;
+ }
+ 
+--- a/server/services/cash/perform.ts
++++ b/server/services/cash/perform.ts
+@@ -85,7 +85,7 @@
+   type PaymentTerms,
+   type PerformableAction,
+ } from './effects.ts';
+-import type { CashOpportunity, IdempotencyOperation } from '../../domain/types.ts';
++import type { CashAction, CashOpportunity, IdempotencyOperation } from '../../domain/types.ts';
+ import { createHash } from 'node:crypto';
+ import { composeBuyerMessage } from './outreach.ts';
+ import { dealPosition } from './journey/position.ts';
+@@ -336,6 +336,11 @@
+       created: false,
+     };
+   }
++  // A receipt belonging to another project must remain on its own operation,
++  // never in this opportunity's actions or reconciliation needs.
++  if (action === 'CONTACT_BUYER' && operation.projectId !== opportunity.projectId) {
++    return { result: { kind: 'PERFORMED_NOT_RECORDED', receiptRef, reason: 'the confirmed contact belongs to another project.' }, created: false };
++  }
+   let intent: Awaited<ReturnType<typeof intentFor>> = null;
+   let conflictingIntent = false;
+   if (operation.correlationId) {
+@@ -343,7 +348,6 @@
+       // A confirmed provider fact is not authority to assign an ambiguous
+       // historical send to today's grant. Preserve its reference on a need.
+       try {
+-        if (operation.projectId !== opportunity.projectId) throw new Error('Unattributable contact operation.');
+         intent = await intentFor(opportunity.id, operation.correlationId, opportunity.projectId, occurrence);
+       } catch {
+         conflictingIntent = true;
+@@ -357,37 +361,57 @@
+    * covers the action now; with neither, the fact stays visible on a need
+    * rather than being written against an authority nobody can name.
+    */
+-  let authorityId = intent?.authorityId ?? null;
+-  if (!authorityId && !conflictingIntent) {
++  const requestKey = actionKey(opportunity.id, action, occurrence);
++  const contactMatches = (one: CashAction, grant?: string): boolean =>
++    one.projectId === opportunity.projectId && one.opportunityId === opportunity.id &&
++    one.requestKey === requestKey && one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' &&
++    one.reference === receiptRef && !!one.authorityId.trim() && (grant === undefined || one.authorityId === grant);
++  // The repository's key is project-scoped; an unrelated project's row is
++  // not an idempotent replay. An existing local receipt also preserves its
++  // already-recorded grant when the original intent was genuinely absent.
++  const priorContact = action === 'CONTACT_BUYER'
++    ? (await actionsFor(opportunity.id)).find(one => one.projectId === opportunity.projectId && one.requestKey === requestKey)
++    : undefined;
++  const conflictingAction = !!priorContact && !contactMatches(priorContact, intent?.authorityId);
++  let authorityId = intent?.authorityId ?? (!conflictingAction ? priorContact?.authorityId : null) ?? null;
++  if (!authorityId && !conflictingIntent && !conflictingAction) {
+     const decision = await checkCommercialAuthority({ projectId: opportunity.projectId, action, ...actionContext({ principal: BRAIN }) });
+     authorityId = decision.ok && decision.authority ? decision.authority.id : null;
+   }
+-  if (!authorityId) {
++  const unattributed = async (conflict: boolean): Promise<{ result: EffectResult; created: boolean }> => {
+     await raiseNeed({
+       projectId: opportunity.projectId,
+       opportunityId: opportunity.id,
+       actorRef: BRAIN,
+       blockedAction: `Record ${effect.doing} for "${opportunity.title}"`,
+-      whyItMatters:
+-        `The provider confirmed it (reference ${receiptRef}), and Brain holds no record of which ` +
+-        'standing grant it was sent under, so it cannot be attributed to one.',
+-      recommendedPath: "Record it on this piece yourself with the provider's reference.",
++      whyItMatters: conflict
++        ? `The provider confirmed it (reference ${receiptRef}), but its contact attribution conflicts with the record. Brain cannot claim it has been recorded.`
++        : `The provider confirmed it (reference ${receiptRef}), and Brain holds no record of which ` +
++          'standing grant it was sent under, so it cannot be attributed to one.',
++      recommendedPath: conflict
++        ? 'Reconcile the conflicting contact against its original operation and grant before deciding what to record.'
++        : "Record it on this piece yourself with the provider's reference.",
+       setupEffort: 'A minute.',
+-      nextStep: `Record ${action} with reference ${receiptRef}.`,
+-      completionCondition: `A ${action} carrying reference ${receiptRef} is on the record for this piece.`,
+-      requestKey: unattributedEffectKey(opportunity.id, operation.id),
++      nextStep: conflict ? 'Resolve the conflicting attribution without rewriting the original record.' : `Record ${action} with reference ${receiptRef}.`,
++      completionCondition: conflict ? 'The conflicting contact attribution has been independently reconciled.'
++        : `A ${action} carrying reference ${receiptRef} is on the record for this piece.`,
++      // A conflict is not resolved by any row carrying this receipt; retain
++      // an explicit reconciliation need instead of auto-closing on that.
++      requestKey: conflict ? `effect-attribution-conflict:${opportunity.id}:${operation.id}`
++        : unattributedEffectKey(opportunity.id, operation.id),
+     });
+     return {
+       result: {
+         kind: 'PERFORMED_NOT_RECORDED',
+         receiptRef,
+-        reason: 'no grant can be named for it, so it waits on an open need instead.',
++        reason: conflict ? 'the contact attribution conflicts with the record; the receipt waits on an open need instead.'
++          : 'no grant can be named for it, so it waits on an open need instead.',
+       },
+       created: false,
+     };
+-  }
+-
+-  const requestKey = actionKey(opportunity.id, action, occurrence);
++  };
++  if (conflictingIntent || conflictingAction || !authorityId) return unattributed(conflictingIntent || conflictingAction);
++
+   const detail = detailFor(action, opportunity);
+   let created = false;
+   let unapplied: string | null = null;
+@@ -461,7 +485,7 @@
+     }
+   }
+ 
+-  const already = (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
++  const already = action === 'CONTACT_BUYER' ? !!priorContact : (await actionsFor(opportunity.id)).some((one) => one.requestKey === requestKey);
+   if (!already) {
+     // A confirmed external contact already happened. Persist that fact with
+     // the original grant first; beginning execution is a separate current
+@@ -486,6 +510,9 @@
+         confirmedBy: input.actorRef,
+         requestKey,
+       });
++      // ON CONFLICT returns the winner, not proof the winner was this
++      // receipt. Check that row before audit, transition or closing a need.
++      if (action === 'CONTACT_BUYER' && !contactMatches(written.action, authorityId)) return unattributed(true);
+       if (written.created) {
+         created = true;
+         await recordCashEvent({
+@@ -791,7 +818,10 @@
+     const paid =
+       one.action !== 'ACCEPT_PAYMENT' ||
+       (await customerPaymentByReference(projectId, receiptRef)) !== null;
+-    if (recorded && paid) continue;
++    // A contact's same-key row alone does not certify its receipt or grant.
++    // Reconcile it through the exact witness and resume READY only under the
++    // separate current authority gate; non-contact replay is unchanged.
++    if (one.action !== 'CONTACT_BUYER' && recorded && paid) continue;
+ 
+     let done: { result: EffectResult; created: boolean };
+     try {
+@@ -824,6 +854,7 @@
+         },
+       });
+     }
++    if (one.action === 'CONTACT_BUYER' && recorded && !done.created && done.result.kind === 'RECORDED') continue;
+     out.push({
+       operationId: operation.id,
+       opportunityId: one.opportunityId,
+--- a/server/services/cash/conditions.ts
++++ b/server/services/cash/conditions.ts
+@@ -297,8 +297,18 @@
+     const operationId = need.requestKey.slice(need.requestKey.lastIndexOf(':') + 1);
+     const operation = await getOperation(operationId);
+     if (!operation?.resultRef) return null;
++    if (operation.projectId !== need.projectId || operation.state !== 'SUCCEEDED') {
++      return { holds: false, reading: 'The confirmed operation is not established for this project.' };
++    }
++    const correlation = operation.correlationId?.split(':');
++    const commercial = correlation?.[0] === 'cash' ? correlation : null;
++    if (commercial && commercial[1] !== need.opportunityId) {
++      return { holds: false, reading: 'The confirmed operation is not established for this opportunity.' };
++    }
+     const receipt = operation.resultRef;
+-    const recorded = (await actionsFor(need.opportunityId)).some((one) => one.reference === receipt);
++    const recorded = (await actionsFor(need.opportunityId)).some((one) =>
++      one.projectId === need.projectId && one.opportunityId === need.opportunityId &&
++      one.reference === receipt && (!commercial || one.action === commercial[2]));
+     return {
+       holds: recorded,
+       reading: recorded
+--- a/server/services/quant/forecast.ts
++++ b/server/services/quant/forecast.ts
+@@ -253,6 +253,16 @@
+   return [...byKey.values()];
+ }
+ 
++/** Same actual exposure instant and risk witness. A legacy omitted risk is
++ * unknown, not zero; malformed risk or clock cannot certify an exposure. */
++export function sameExposure(a: ExposureRow, b: ExposureRow): boolean {
++  const at = forecastInstant(a.exposedAt);
++  return at !== null && at === forecastInstant(b.exposedAt) &&
++    a.predictionId === b.predictionId &&
++    (a.atRiskCents == null || (Number.isSafeInteger(a.atRiskCents) && a.atRiskCents >= 0)) &&
++    a.atRiskCents === b.atRiskCents;
++}
++
+ /**
+  * Joins the three ledgers by the version exposed; an outcome with no such version is dropped, not guessed.
+  * One entry per observation: a version resolved by several measured rows (every deal that ended while it was
+@@ -264,12 +274,27 @@
+   exposures: readonly ExposureRow[],
+   outcomes: readonly OutcomeRow[],
+ ): LedgerEntry[] {
+-  const exposureOf = new Map(exposures.map((e) => [e.predictionId, e]));
++  // Present-but-unusable exposure evidence is distinct from a legacy outcome
++  // with no exposure row. Once disputed, a third retry cannot revive it.
++  const exposureOf = new Map<string, ExposureRow | null>();
++  for (const witness of exposures) {
++    const held = exposureOf.get(witness.predictionId);
++    if (held === null) continue;
++    exposureOf.set(witness.predictionId,
++      !sameExposure(witness, witness) || (held && !sameExposure(held, witness)) ? null : (held ?? witness));
++  }
+   const outcomesOf = new Map<string, OutcomeRow[]>();
+   for (const o of unambiguousOutcomes(outcomes)) outcomesOf.set(o.predictionId, [...(outcomesOf.get(o.predictionId) ?? []), o]);
+   return [...unambiguousPredictions(predictions).values()].flatMap((prediction): LedgerEntry[] => {
+     const exposure = exposureOf.get(prediction.id) ?? null;
+-    const resolved = [...(outcomesOf.get(prediction.id) ?? [])].sort((a, b) => a.observedAt.localeCompare(b.observedAt));
++    const made = forecastInstant(prediction.madeAt);
++    const exposed = exposure ? forecastInstant(exposure.exposedAt) : made;
++    const usable = made !== null && exposed !== null && made <= exposed &&
++      !(exposureOf.has(prediction.id) && exposure === null);
++    const resolved = usable ? (outcomesOf.get(prediction.id) ?? []).filter(outcome => {
++      const seen = forecastInstant(outcome.observedAt);
++      return seen !== null && exposed <= seen;
++    }).sort((a, b) => a.observedAt.localeCompare(b.observedAt)) : [];
+     return resolved.length === 0 ? [{ prediction, exposure, outcome: null }] : resolved.map((outcome) => ({ prediction, exposure, outcome }));
+   });
+ }
+--- a/server/services/quant/ledger.ts
++++ b/server/services/quant/ledger.ts
+@@ -29,7 +29,7 @@
+ import { getCashMode } from '../../repos/cashMode.ts';
+ import type { CashOutcome } from '../../domain/cashJourney.ts';
+ import { asReason, type OutcomeReason } from '../../domain/cashOutcomeReasons.ts';
+-import { forecastInstant, outcomeKey, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
++import { forecastInstant, outcomeKey, sameExposure, sameOutcome, unambiguousOutcomes, samePrediction, unambiguousPredictions, versionAt, type ExposureRow, type MissCause, type OutcomeRow, type PredictionRow } from './forecast.ts';
+ 
+ export const LEDGER_EVENTS = {
+   PREDICTION: 'FORECAST_PREDICTION',
+@@ -99,8 +99,7 @@
+   for (const e of rows) {
+     if (typeof e.predictionId !== 'string' || ambiguous.has(e.predictionId)) continue;
+     const held = exposures.get(e.predictionId);
+-    const at = forecastInstant(e.exposedAt);
+-    if (at === null || (held && (forecastInstant(held.exposedAt) !== at || held.atRiskCents !== e.atRiskCents))) {
++    if (!sameExposure(e, e) || (held && !sameExposure(held, e))) {
+       exposures.delete(e.predictionId);
+       ambiguous.add(e.predictionId);
+     } else if (!held) exposures.set(e.predictionId, e);
+@@ -115,7 +114,7 @@
+   outcomes: OutcomeRow[];
+ } {
+   const predictions = new Map<string, PredictionRow[]>();
+-  const exposures: ExposureRow[] = [];
++  const exposures = new Map<string, ExposureRow[]>();
+   const outcomes = new Map<string, OutcomeRow[]>();
+   for (const r of rows) {
+     let parsed: { ledger?: string; row?: unknown };
+@@ -135,7 +134,12 @@
+       predictions.set(p.id, witnesses);
+     } else if (parsed.ledger === 'EXPOSURE') {
+       const e = parsed.row as ExposureRow;
+-      if (typeof e.predictionId === 'string') exposures.push(e);
++      if (typeof e.predictionId !== 'string') continue;
++      // Keep distinct competing witnesses available to generic learning. Erasing
++      // them would look like a legacy exposure-less observation and revive it.
++      const witnesses = exposures.get(e.predictionId) ?? [];
++      if (!witnesses.some(witness => sameExposure(witness, e))) witnesses.push(e);
++      exposures.set(e.predictionId, witnesses);
+     } else if (parsed.ledger === 'OUTCOME') {
+       const o = parsed.row as OutcomeRow;
+       // The same immutable outcome is one receipt. Do not erase competing
+@@ -151,7 +155,7 @@
+   // Rows written in the same millisecond tie on `at` and the row id is random, so the order is the claim's own:
+   // when it was made, then which claim, then which version.
+   const ordered = [...predictions.values()].flat().sort((a, b) => String(a.madeAt).localeCompare(String(b.madeAt)) || a.claimId.localeCompare(b.claimId) || a.version - b.version);
+-  return { predictions: ordered, exposures: [...uniqueExposures(exposures).values()], outcomes: [...outcomes.values()].flat() };
++  return { predictions: ordered, exposures: [...exposures.values()].flat(), outcomes: [...outcomes.values()].flat() };
+ }
+ 
+ /** Rows fetched per round trip. A page size, never a cap: the read continues until the ledger is exhausted. */
