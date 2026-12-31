@@ -97,6 +97,25 @@ export function outcomeKey(o: Pick<OutcomeRow, 'predictionId' | 'evidence'>): st
   return `${o.predictionId}\u0000${o.evidence ?? ''}`;
 }
 
+/** One immutable exposure per version. A retry of the same witnessed instant
+ * and amount is harmless; competing clocks/amounts cannot establish exposure.
+ * Keep raw events untouched, and hold the version even after a third duplicate.
+ */
+function uniqueExposures(rows: readonly ExposureRow[]): Map<string, ExposureRow> {
+  const exposures = new Map<string, ExposureRow>();
+  const ambiguous = new Set<string>();
+  for (const e of rows) {
+    if (typeof e.predictionId !== 'string' || ambiguous.has(e.predictionId)) continue;
+    const held = exposures.get(e.predictionId);
+    const at = typeof e.exposedAt === 'string' ? Date.parse(e.exposedAt) : NaN;
+    if (!Number.isFinite(at) || (held && (Date.parse(held.exposedAt) !== at || held.atRiskCents !== e.atRiskCents))) {
+      exposures.delete(e.predictionId);
+      ambiguous.add(e.predictionId);
+    } else if (!held) exposures.set(e.predictionId, e);
+  }
+  return exposures;
+}
+
 /** Rebuild the three ledgers from the rows written, in the claims' own order; a row that does not parse is skipped, never guessed. */
 export function ledgerFromRows(rows: readonly { measures: string | null }[]): {
   predictions: PredictionRow[];
@@ -104,7 +123,7 @@ export function ledgerFromRows(rows: readonly { measures: string | null }[]): {
   outcomes: OutcomeRow[];
 } {
   const predictions = new Map<string, PredictionRow>();
-  const exposures = new Map<string, ExposureRow>();
+  const exposures: ExposureRow[] = [];
   const outcomes = new Map<string, OutcomeRow>();
   for (const r of rows) {
     let parsed: { ledger?: string; row?: unknown };
@@ -119,7 +138,7 @@ export function ledgerFromRows(rows: readonly { measures: string | null }[]): {
       if (typeof p.id === 'string' && !predictions.has(p.id)) predictions.set(p.id, p);
     } else if (parsed.ledger === 'EXPOSURE') {
       const e = parsed.row as ExposureRow;
-      if (typeof e.predictionId === 'string' && !exposures.has(e.predictionId)) exposures.set(e.predictionId, e);
+      if (typeof e.predictionId === 'string') exposures.push(e);
     } else if (parsed.ledger === 'OUTCOME') {
       const o = parsed.row as OutcomeRow;
       // An outcome is recorded once per version and measured row (`outcomeKey`): the first stands, a later one
@@ -132,7 +151,7 @@ export function ledgerFromRows(rows: readonly { measures: string | null }[]): {
   // Rows written in the same millisecond tie on `at` and the row id is random, so the order is the claim's own:
   // when it was made, then which claim, then which version.
   const ordered = [...predictions.values()].sort((a, b) => a.madeAt.localeCompare(b.madeAt) || a.claimId.localeCompare(b.claimId) || a.version - b.version);
-  return { predictions: ordered, exposures: [...exposures.values()], outcomes: [...outcomes.values()] };
+  return { predictions: ordered, exposures: [...uniqueExposures(exposures).values()], outcomes: [...outcomes.values()] };
 }
 
 /** Rows fetched per round trip. A page size, never a cap: the read continues until the ledger is exhausted. */
@@ -685,7 +704,7 @@ function cashDraws(
   measured: readonly CashOutcome[],
   ledger: Pick<Awaited<ReturnType<typeof readLedger>>, 'predictions' | 'exposures'>,
 ): CashDraw[] {
-  const exposedAt = new Map(ledger.exposures.map((e) => [e.predictionId, e.exposedAt]));
+  const exposures = uniqueExposures(ledger.exposures);
   const scoped = measured.filter(row => row.projectId === projectId);
   const result: CashDraw[] = [];
   for (const deal of realizedDealsFrom(scoped)) {
@@ -700,7 +719,7 @@ function cashDraws(
       const version = versionAt(ledger.predictions, `cash:${projectId}:${deal.currency}:${figure}`, knownThrough);
       if (!version) continue;
       const made = Date.parse(version.madeAt);
-      const exposed = exposedAt.get(version.id);
+      const exposed = exposures.get(version.id)?.exposedAt;
       const exposedClock = typeof exposed === 'string' ? Date.parse(exposed) : NaN;
       // Exposure cannot support a forecast that did not yet exist. Certify the
       // whole ordered interval before admitting a new or historical draw.

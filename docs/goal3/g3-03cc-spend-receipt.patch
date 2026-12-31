@@ -1,0 +1,71 @@
+--- a/server/services/cash/opportunities.ts
++++ b/server/services/cash/opportunities.ts
+@@ -1392,6 +1392,23 @@
+           currency: decision.authority!.currency,
+         })
+       ).deployableCents,
++    // New admission and its audit event must commit or roll back together.
++    // The repository skips this callback on equivalent/conflicting replays.
++    recordAdmissionBefore: async () => {
++      await recordCashEvent({
++        projectId: input.projectId,
++        opportunityId: input.opportunityId ?? null,
++        kind: 'CASH_COMMITTED',
++        actorRef: input.actorRef,
++        summary: `Committed ${input.amountCents} cents: ${input.purpose.trim()}`,
++        detail: {
++          action: input.action,
++          amountCents: input.amountCents,
++          policyVersion: decision.policyVersion,
++          stopCondition: input.stopCondition.trim(),
++        },
++      });
++    },
+     // New reservations must still be authorized after budget/evidence reads;
+     // this also covers a reservation without an opening. The repository calls
+     // this only on a provisional new hold, before transaction commit.
+@@ -1437,21 +1454,6 @@
+   });
+   if (!outcome.ok || !outcome.commitment) return refuse(outcome.reason);
+ 
+-  if (!outcome.replayed) {
+-    await recordCashEvent({
+-      projectId: input.projectId,
+-      opportunityId: input.opportunityId ?? null,
+-      kind: 'CASH_COMMITTED',
+-      actorRef: input.actorRef,
+-      summary: `Committed ${input.amountCents} cents: ${input.purpose.trim()}`,
+-      detail: {
+-        action: input.action,
+-        amountCents: input.amountCents,
+-        policyVersion: decision.policyVersion,
+-        stopCondition: input.stopCondition.trim(),
+-      },
+-    });
+-  }
+   return {
+     ok: true,
+     value: outcome.commitment,
+--- a/server/repos/cashAuthority.ts
++++ b/server/repos/cashAuthority.ts
+@@ -324,6 +324,9 @@
+   /** Final read-only authority check for a new provisional commitment.
+    * Runs after the budget/evidence reads and grant fence; replay never reaches it. */
+   authorityAdmissionAfter?: () => Promise<string | null>;
++  /** Persist the existing new-admission journal event inside the hold's transaction.
++   * A lost event write rolls the hold back; equivalent copies never invoke it. */
++  recordAdmissionBefore?: () => Promise<void>;
+   at?: string;
+ }): Promise<CommitOutcome> {
+   const authority = await getAuthority(input.authorityId);
+@@ -550,6 +553,10 @@
+           'AUTHORITY_CHANGED',
+         );
+       }
++      // The receipt and the hold are one decision. Write the provisional
++      // event first, so the final authority read remains the last gate; a late
++      // refusal rolls both back, rather than leaving a durable false receipt.
++      if (input.recordAdmissionBefore) await input.recordAdmissionBefore();
+       if (input.authorityAdmissionAfter) {
+         const refusal = await input.authorityAdmissionAfter();
+         if (refusal !== null) throw new CommitRefused(refusal, 'AUTHORITY_CHANGED');

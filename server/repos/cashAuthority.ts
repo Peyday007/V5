@@ -324,6 +324,9 @@ export async function commit(input: {
   /** Final read-only authority check for a new provisional commitment.
    * Runs after the budget/evidence reads and grant fence; replay never reaches it. */
   authorityAdmissionAfter?: () => Promise<string | null>;
+  /** Persist the existing new-admission journal event inside the hold's transaction.
+   * A lost event write rolls the hold back; equivalent copies never invoke it. */
+  recordAdmissionBefore?: () => Promise<void>;
   at?: string;
 }): Promise<CommitOutcome> {
   const authority = await getAuthority(input.authorityId);
@@ -550,6 +553,10 @@ export async function commit(input: {
           'AUTHORITY_CHANGED',
         );
       }
+      // The receipt and the hold are one decision. Write the provisional
+      // event first, so the final authority read remains the last gate; a late
+      // refusal rolls both back, rather than leaving a durable false receipt.
+      if (input.recordAdmissionBefore) await input.recordAdmissionBefore();
       if (input.authorityAdmissionAfter) {
         const refusal = await input.authorityAdmissionAfter();
         if (refusal !== null) throw new CommitRefused(refusal, 'AUTHORITY_CHANGED');

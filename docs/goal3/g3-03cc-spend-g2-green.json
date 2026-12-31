@@ -1,0 +1,113 @@
+{
+  "classification": "CONTROLLED exact native commitSpend + cashAuthority.commit SQL and SQLite rollback, independent controlled SQLite emergency-stop writer/read, mocked external readers; no real spending. Native cash event INSERT on same controlled SQLite cash transaction. Independent stop ledger. Not proof of PG serialization or cross-final-read stop ordering.",
+  "sources": [
+    {
+      "path": "g2verify/server/services/cash/opportunities.ts",
+      "blob": "c13998a36391ea58b2e8af49319f2d3357da35ac"
+    },
+    {
+      "path": "g2verify/server/repos/cashAuthority.ts",
+      "blob": "3dfc0bc521b907f337fd8d50de6777adc0ff20c1"
+    },
+    {
+      "path": "authority.ts",
+      "blob": "b82ead6a7fd10e8f0c8007ac8b252e78a5fd588e"
+    },
+    {
+      "path": "cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    }
+  ],
+  "passed": 22,
+  "total": 22,
+  "checks": [
+    {
+      "name": "linked stop during cash-position await leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "unlinked stop during cash-position await leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "linked stop during goal-limit await leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "unlinked stop during final authority judgment leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "linked stop during final authority judgment leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "late stop reader failure leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "late replacement grant leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "initial stop leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "current stale plan leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "over capital leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "goal limit leaves no hold, event or uncaught error",
+      "pass": true
+    },
+    {
+      "name": "linked fresh keeps one authorized hold/event",
+      "pass": true
+    },
+    {
+      "name": "unlinked fresh keeps one authorized hold/event",
+      "pass": true
+    },
+    {
+      "name": "later authorized resume retries same key after rollback",
+      "pass": true
+    },
+    {
+      "name": "equivalent replay never reads cash/plan/limit again or appends event",
+      "pass": true
+    },
+    {
+      "name": "equivalent unlinked replay never reads cash again or appends event",
+      "pass": true
+    },
+    {
+      "name": "different payload same key remains refused",
+      "pass": true
+    },
+    {
+      "name": "failed event write rolls back the fresh new reservation and event",
+      "pass": true
+    },
+    {
+      "name": "same key after recovered audit write creates one matching hold+event",
+      "pass": true
+    },
+    {
+      "name": "stop arriving during provisional event write rolls back hold and notice",
+      "pass": true
+    },
+    {
+      "name": "interruption after final gate but before transaction commit leaves neither row",
+      "pass": true
+    },
+    {
+      "name": "event content preserved once on successful replay",
+      "pass": true
+    }
+  ]
+}

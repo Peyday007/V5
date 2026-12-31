@@ -1392,6 +1392,23 @@ export async function commitSpend(input: {
           currency: decision.authority!.currency,
         })
       ).deployableCents,
+    // New admission and its audit event must commit or roll back together.
+    // The repository skips this callback on equivalent/conflicting replays.
+    recordAdmissionBefore: async () => {
+      await recordCashEvent({
+        projectId: input.projectId,
+        opportunityId: input.opportunityId ?? null,
+        kind: 'CASH_COMMITTED',
+        actorRef: input.actorRef,
+        summary: `Committed ${input.amountCents} cents: ${input.purpose.trim()}`,
+        detail: {
+          action: input.action,
+          amountCents: input.amountCents,
+          policyVersion: decision.policyVersion,
+          stopCondition: input.stopCondition.trim(),
+        },
+      });
+    },
     // New reservations must still be authorized after budget/evidence reads;
     // this also covers a reservation without an opening. The repository calls
     // this only on a provisional new hold, before transaction commit.
@@ -1437,21 +1454,6 @@ export async function commitSpend(input: {
   });
   if (!outcome.ok || !outcome.commitment) return refuse(outcome.reason);
 
-  if (!outcome.replayed) {
-    await recordCashEvent({
-      projectId: input.projectId,
-      opportunityId: input.opportunityId ?? null,
-      kind: 'CASH_COMMITTED',
-      actorRef: input.actorRef,
-      summary: `Committed ${input.amountCents} cents: ${input.purpose.trim()}`,
-      detail: {
-        action: input.action,
-        amountCents: input.amountCents,
-        policyVersion: decision.policyVersion,
-        stopCondition: input.stopCondition.trim(),
-      },
-    });
-  }
   return {
     ok: true,
     value: outcome.commitment,

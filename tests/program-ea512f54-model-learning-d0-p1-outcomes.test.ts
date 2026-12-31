@@ -275,6 +275,43 @@ describe('recordCashOutcomes judges each deal against the version exposed when i
     expect(await recordCashOutcomes('p', rows, l.deps as never)).toEqual([]);
   });
 
+  it('holds competing immutable exposure witnesses before writing or admitting a terminal draw', async () => {
+    const rows = revisedTerminalRows().slice(0, 3).map(row => ({ ...row, createdAt: '2026-12-29T10:00:02.000Z' }));
+    const held = ledger();
+    held.predictions.splice(1);
+    held.exposures.splice(1);
+    held.predictions[0]!.madeAt = '2026-12-29T09:00:00.000Z';
+    const exposure = { ...held.exposures[0]!, exposedAt: held.predictions[0]!.madeAt, atRiskCents: 50 };
+    const later = { ...exposure, exposedAt: '2026-12-29T09:30:00.000Z' };
+    const otherRisk = { ...exposure, atRiskCents: 100 };
+    const offset = { ...exposure, exposedAt: '2026-12-29T04:00:00-05:00' };
+    const wrap = (kind: string, row: object) => ({ measures: JSON.stringify({ ledger: kind, row }) });
+    const project = (exposures: ExposureRow[], outcomes: OutcomeRow[] = []) => ledgerFromRows([
+      wrap('PREDICTION', held.predictions[0]!),
+      ...exposures.map(e => wrap('EXPOSURE', e)),
+      ...outcomes.map(o => wrap('OUTCOME', o)),
+    ]);
+    const write = (l: ReturnType<typeof ledgerFromRows>) =>
+      recordCashOutcomes('p', rows, { ...held.deps, read: async () => l } as never);
+    const valid = project([exposure, offset, exposure]);
+    expect(valid.exposures).toHaveLength(1);
+    const good = await write(valid);
+    expect(good).toHaveLength(1);
+    for (const witnesses of [[exposure, later], [later, exposure], [exposure, otherRisk], [exposure, later, exposure], [exposure, { ...exposure, exposedAt: 'unknown' }]]) {
+      const raw = project(witnesses, good);
+      expect(raw.exposures).toEqual([]);
+      expect(raw.outcomes).toEqual(good);
+      expect(admissibleCashLedger(raw, rows, ['p']).outcomes).toEqual([]);
+      expect(await write(project(witnesses))).toEqual([]);
+      expect(await write(project(witnesses, [{ ...good[0]!, occurred: !good[0]!.occurred }]))).toEqual([]);
+      // A direct/preloaded ledger must not bypass the raw event projection.
+      expect(await write({ ...valid, exposures: witnesses })).toEqual([]);
+      expect(admissibleCashLedger({ ...valid, exposures: witnesses, outcomes: good }, rows, ['p']).outcomes).toEqual([]);
+    }
+    expect(admissibleCashLedger({ ...valid, outcomes: good }, rows, ['p']).outcomes).toEqual(good);
+    expect(await write({ ...valid, outcomes: good })).toEqual([]);
+  });
+
   it('never attributes a later or foreign refund to the first end, or records a corrected prior draw twice', async () => {
     const rows = revisedTerminalRows();
     const l = ledger();
