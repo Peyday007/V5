@@ -1702,6 +1702,16 @@ export async function recordMoneyEvent(input: {
 
   const written = await serializeCash(input.projectId, input.currency, async () => {
     const asOf = new Date().toISOString();
+    // COST records money already spent, not a scheduled commitment. Keep an
+    // exact replay of an existing row; recordMoney verifies its operation and
+    // occurrence identity and never changes the original append-only receipt.
+    if (input.kind === 'COST' && input.occurredAt !== undefined) {
+      const occursAt = canonicalMoneyOccurrence(input.occurredAt);
+      if (occursAt === null || (occursAt > asOf && !(await moneyEntryByKey(input.projectId, input.idempotencyKey)))) {
+        return { ok: false as const, entry: null, replayed: false,
+          reason: 'A cost must record money already spent at an unambiguous occurrence, not a scheduled spend.' };
+      }
+    }
     if (refundOnlyOwedBack && input.opportunityId && !(await moneyEntryByKey(input.projectId, input.idempotencyKey))) {
       const owedBack = await owedBackUnclaimedCents({
         projectId: input.projectId,

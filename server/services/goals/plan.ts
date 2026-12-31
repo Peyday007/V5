@@ -6895,7 +6895,7 @@ export function openingsToPursue(reading: Pick<PlanReading, 'acceptance'>, chose
  * target is reached or the due date passes. Failures stay in the record —
  * they are half of what any later success rate is computed from.
  */
-export async function recordGoalOutcome(goalId: string, now: Date = new Date(), observeOpen?: (target: TargetReading | null) => void): Promise<'ACHIEVED' | 'MISSED' | null> {
+export async function recordGoalOutcome(goalId: string, now: Date = new Date(), observeOpen?: (target: TargetReading | null) => void, observeAdmittedClockCount?: (count: number) => void): Promise<'ACHIEVED' | 'MISSED' | null> {
   const goal = await getWorkstream(goalId);
   if (!goal?.target) { observeOpen?.(null); return null; }
   const due = goal.dueAt ? Date.parse(goal.dueAt) : null;
@@ -6909,6 +6909,7 @@ export async function recordGoalOutcome(goalId: string, now: Date = new Date(), 
   const observedScope: { value?: { rowCount: number; allKnown: boolean } } = {};
   const target = await readTarget(goal, now, {
     occurrenceThrough, ...(closed ? { onLedgerScope: scope => { observedScope.value = scope; } } : {}),
+    onAdmittedClockCount: observeAdmittedClockCount,
   }).catch((error: unknown) => {
     observeOpen?.(null);
     throw error;
@@ -7044,7 +7045,7 @@ const lastFailedAt = new Map<string, number>();
  * update one), their value layers, the money ledger and the goal's own terms,
  * plus the existing scoped admitted restructuring answer read.
  */
-export async function planInputsFingerprint(projectId: string, goalId: string): Promise<string> {
+export async function planInputsFingerprint(projectId: string, goalId: string, admittedClockCount?: number): Promise<string> {
   const row = await getDb().get<{ o: number | string; ou: string | null; oc: string | null; v: number | string; vu: string | null; m: number | string; g: string | null; f: number | string; fc: string | null; corrections: number | string }>(
     `SELECT (SELECT COUNT(*) FROM cash_opportunities WHERE project_id = ?) AS o,
             (SELECT MAX(updated_at) FROM cash_opportunities WHERE project_id = ?) AS ou,
@@ -7070,7 +7071,13 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
   const funding = [...new Set([...restructuring].flatMap(([openingId, answers]) =>
     answers.map(a => canonicalJson([openingId, a.mechanism, a.claimId, a.sourceUrl, a.basis, a.share ?? null, a.termDays ?? null]))))].sort();
   const fundingKey = sha256(canonicalJson(funding));
-  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, cards.length, cardKey, fundingKey, row?.corrections].map((one) => String(one ?? '')).join('|');
+  // The tick already read the exact ledger scope as of its decision clock.
+  // A future occurrence becoming admitted is evidence even if the project
+  // row count and the goal's own metric are unchanged (e.g. cost on settled
+  // cash). Its observed count belongs to the before-reading evidence, not
+  // a new independent scan; the next tick takes afresh from the same reader.
+  return [row?.o, row?.ou, row?.oc, row?.v, row?.vu, row?.m, row?.g, row?.f, row?.fc, cards.length, cardKey, fundingKey, row?.corrections,
+    ...(admittedClockCount === undefined ? [] : [admittedClockCount])].map((one) => String(one ?? '')).join('|');
 }
 
 /**
@@ -7089,8 +7096,9 @@ export async function planInputsFingerprint(projectId: string, goalId: string): 
  * 04b754ce traced 5 accepted goal claims with "no plan evaluation since".
  */
 // Money receipts (5), current card content (9/10), admitted restructuring (11)
-// and durable correction notes (12) can arrive during a read.
-const ARRIVAL_PARTS = new Set([0, 2, 5, 7, 8, 9, 10, 11, 12]);
+// and durable correction notes (12), plus clock-admitted money (13), can move
+// between reads.
+const ARRIVAL_PARTS = new Set([0, 2, 5, 7, 8, 9, 10, 11, 12, 13]);
 
 /**
  * The inputs a reading was actually taken over. Pure.
@@ -8029,7 +8037,8 @@ export async function advanceGoalPlans(
       // Before commercial execution starts the deadline is a full window away, never past (§119).
       const dueAt = effectiveDueAtOfRow(row, now);
       onPhase?.('CHECK_OUTCOME', id);
-      if (await recordGoalOutcome(id, now, (current) => reconcileHeldTarget(id, current))) {
+      let admittedClockCount: number | undefined;
+      if (await recordGoalOutcome(id, now, (current) => reconcileHeldTarget(id, current), (count) => { admittedClockCount = count; })) {
         outcomes += 1;
         // A new outcome invalidates the held reading: the next read decides by the continuation rule whether the
         // search continues — a missed goal stops (C-10); an achieved one with its window open keeps working (S-0199).
@@ -8077,7 +8086,7 @@ export async function advanceGoalPlans(
         [last?.at, lastRun?.at].filter((one): one is string => !!one).reduce((max, at) => Math.max(max, Date.parse(at)), 0),
         lastReadAt.get(id) ?? 0,
       );
-      const fingerprint = async (): Promise<string | null> => (projectId ? planInputsFingerprint(projectId, id) : null);
+      const fingerprint = async (): Promise<string | null> => (projectId ? planInputsFingerprint(projectId, id, admittedClockCount) : null);
       const inputs = since && now.getTime() - since >= PLAN_EVIDENCE_FLOOR_MS && now.getTime() - since < PLAN_REFRESH_MS ? await fingerprint() : null;
       const repaired = repairedGoals.get(id);
       const floor = floorRequests.get(id);

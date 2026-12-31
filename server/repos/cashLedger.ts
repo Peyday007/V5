@@ -479,6 +479,11 @@ export async function totalsByKind(input: {
    * Count all visited append-only rows; a future-known row makes it unsafe
    * to reuse this result at a later clock even if that count stays unchanged. */
   onAsOfScope?: (scope: { rowCount: number; allKnown: boolean }) => void;
+  /** Count receipts now admitted by both clocks in the exact project/currency
+   * scope, independent of this reading's historical objective window. Used by
+   * the ordinary goal tick to detect an existing receipt becoming known or
+   * occurring with no append. No extra query or public financial projection. */
+  onAdmittedClockCount?: (count: number) => void;
   /** Reuse the exact admitted decision snapshot for per-opening projections. */
   onAdmittedMoney?: (entry: { opportunityId: string | null; kind: CashMoneyKind; amountCents: number }) => void;
 }): Promise<Record<CashMoneyKind, number>> {
@@ -513,6 +518,7 @@ export async function totalsByKind(input: {
     const pageSize = 500;
     let after: string | null = null;
     let rowCount = 0;
+    let admittedClockCount = 0;
     let allKnown = true;
     for (;;) {
       const page: { id: string; opportunity_id: string | null; kind: string; amount_cents: number; occurred_at: string; created_at: string }[] =
@@ -527,12 +533,17 @@ export async function totalsByKind(input: {
         rowCount += 1;
         const occurred = knownMoneyOccurrence(row, asOf);
         if (occurred === null) { allKnown = false; continue; }
+        if (occurred <= asOf) admittedClockCount += 1;
         if (occurred > through || since !== null && occurred < since) continue;
         const kind = row.kind as CashMoneyKind;
         out[kind] = addKnownMoneyCents(out[kind] ?? 0, row.amount_cents);
         input.onAdmittedMoney?.({ opportunityId: row.opportunity_id, kind, amountCents: Number(row.amount_cents) });
       }
-      if (page.length < pageSize) { input.onAsOfScope?.({ rowCount, allKnown }); return out; }
+      if (page.length < pageSize) {
+        input.onAsOfScope?.({ rowCount, allKnown });
+        input.onAdmittedClockCount?.(admittedClockCount);
+        return out;
+      }
       const next = page[page.length - 1].id;
       if (next === after) throw new Error('The goal money snapshot could not advance its ledger page.');
       after = next;

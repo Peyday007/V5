@@ -1,0 +1,173 @@
+{
+  "classification": "Controlled exact native repository/target/outcome/scheduler source slices, SQLite fixture; no real market receipt/outcome or release.",
+  "sourceSha256": {
+    "ledger": "3e2801a0bbf01785fdbc2cda5ec5449dcd0ba2d1eaf46e131ff6d2ae1bb88f08",
+    "plan": "5ef431073f489369649e2551e89f215b1c7aa10d13aaff6e0727c7f76bd079e2",
+    "target": "b755ad7c5ba82d2d7f0719e2d04adbbf3df7e3df4105abaf31bd7cef1414ac73"
+  },
+  "pass": 20,
+  "total": 26,
+  "checks": [
+    {
+      "name": "same-count future COST accepted by exact prior repository writer",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "duplicate is same receipt and row",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "future cost not admitted at earlier snapshot",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "no additional ledger reads in ordinary target-scan/fingerprint tick",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "foreign project/currency clock transition does not wake",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "still no own future receipt admitted",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "own cost becomes admitted exactly at occurrence",
+      "actual": 25000,
+      "expected": 25000,
+      "pass": true
+    },
+    {
+      "name": "settled metric still unchanged despite cost arrival",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "held target remains same metric so adaptation depends on fingerprint",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same-count clock arrival changes input",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "held refresh no longer suppressed",
+      "actual": null,
+      "expected": "REFRESH",
+      "pass": false
+    },
+    {
+      "name": "no additional scans; only old held guard rereads compact fingerprint",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "after re-read identical admitted count does not repeat held refresh",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "before evidence floor, new clock arrival does not re-read",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "at floor clock admission wakes EVIDENCE",
+      "actual": null,
+      "expected": "EVIDENCE",
+      "pass": false
+    },
+    {
+      "name": "arrival not consumed at floor",
+      "actual": "0|||0||3||0||0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "expected": "0|||0||3||0||0|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945|0",
+      "pass": true
+    },
+    {
+      "name": "same-count future-known backdated receipt wakes when actually known",
+      "actual": null,
+      "expected": "EVIDENCE",
+      "pass": false
+    },
+    {
+      "name": "known earlier expense enters all-time cost but not target-so-far",
+      "actual": 50000,
+      "expected": 50000,
+      "pass": true
+    },
+    {
+      "name": "offset occurs one millisecond later; no early wake",
+      "actual": null,
+      "expected": null,
+      "pass": true
+    },
+    {
+      "name": "offset instant recognized at exact boundary",
+      "actual": null,
+      "expected": "EVIDENCE",
+      "pass": false
+    },
+    {
+      "name": "offset actual cost admitted at exact boundary",
+      "actual": 75000,
+      "expected": 75000,
+      "pass": true
+    },
+    {
+      "name": "preserves existing closure scope field shape",
+      "actual": [
+        "allKnown",
+        "rowCount"
+      ],
+      "expected": [
+        "allKnown",
+        "rowCount"
+      ],
+      "pass": true
+    },
+    {
+      "name": "two clock scope pages for over 500 rows",
+      "actual": 2,
+      "expected": 2,
+      "pass": true
+    },
+    {
+      "name": "all in-scope known/occurred rows count exactly once",
+      "expected": 505,
+      "pass": false
+    },
+    {
+      "name": "invalid known timestamp fails before clock observer",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native append-only project count part still stable during clock test",
+      "actual": "2",
+      "expected": "2",
+      "pass": true
+    }
+  ]
+}

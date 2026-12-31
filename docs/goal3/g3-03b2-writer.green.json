@@ -1,0 +1,235 @@
+{
+  "controlled": true,
+  "sourceSha256": {
+    "r": "7a61c9ae6338ebf1df70f1eed26a48ea02eac5817ccb94d00170ada31a508d5a",
+    "op": "cd4ef3deff59b4312a61694b126c0d2859ef211e33e03f5f529c28e89fdba037",
+    "l": "3e2801a0bbf01785fdbc2cda5ec5449dcd0ba2d1eaf46e131ff6d2ae1bb88f08",
+    "money": "c85627fcc730cd1ab7be850560c46382c3576758931ec2116a62c81ace535237"
+  },
+  "pass": 14,
+  "total": 14,
+  "checks": [
+    {
+      "label": "future cost refused/no append",
+      "pass": true,
+      "detail": {
+        "future": {
+          "ok": false,
+          "reason": "A cost must record money already spent at an unambiguous occurrence, not a scheduled spend."
+        },
+        "count": 0,
+        "events": 0
+      }
+    },
+    {
+      "label": "offset future refused/no append",
+      "pass": true,
+      "detail": {
+        "ok": false,
+        "reason": "A cost must record money already spent at an unambiguous occurrence, not a scheduled spend."
+      }
+    },
+    {
+      "label": "offset exact accepted canonical",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "entry": {
+          "id": "1",
+          "projectId": "p",
+          "opportunityId": "o",
+          "commitmentId": null,
+          "idempotencyKey": "exact",
+          "payloadFingerprint": "3b41a8f6bc9c7f0968eabdc2ca31300efaced881dd1913d941c18feac8e239ba",
+          "kind": "COST",
+          "amountCents": 25000,
+          "currency": "USD",
+          "verifiedReference": null,
+          "fundsAvailableAt": null,
+          "occurredAt": "2026-12-30T10:00:00.000Z",
+          "note": null,
+          "recordedBy": "person",
+          "createdAt": "2026-12-30T10:00:00.000Z"
+        },
+        "message": "Recorded."
+      }
+    },
+    {
+      "label": "adverse backdated cost accepted",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "entry": {
+          "id": "2",
+          "projectId": "p",
+          "opportunityId": "o",
+          "commitmentId": null,
+          "idempotencyKey": "past",
+          "payloadFingerprint": "3b41a8f6bc9c7f0968eabdc2ca31300efaced881dd1913d941c18feac8e239ba",
+          "kind": "COST",
+          "amountCents": 25000,
+          "currency": "USD",
+          "verifiedReference": null,
+          "fundsAvailableAt": null,
+          "occurredAt": "2026-12-30T09:00:00.000Z",
+          "note": null,
+          "recordedBy": "person",
+          "createdAt": "2026-12-30T10:00:00.000Z"
+        },
+        "message": "Recorded."
+      }
+    },
+    {
+      "label": "default timestamp current",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "entry": {
+          "id": "3",
+          "projectId": "p",
+          "opportunityId": "o",
+          "commitmentId": null,
+          "idempotencyKey": "default",
+          "payloadFingerprint": "3b41a8f6bc9c7f0968eabdc2ca31300efaced881dd1913d941c18feac8e239ba",
+          "kind": "COST",
+          "amountCents": 25000,
+          "currency": "USD",
+          "verifiedReference": null,
+          "fundsAvailableAt": null,
+          "occurredAt": "2026-12-30T10:00:00.000Z",
+          "note": null,
+          "recordedBy": "person",
+          "createdAt": "2026-12-30T10:00:00.000Z"
+        },
+        "message": "Recorded."
+      }
+    },
+    {
+      "label": "invalid clock refused",
+      "pass": true,
+      "detail": {
+        "ok": false,
+        "reason": "A cost must record money already spent at an unambiguous occurrence, not a scheduled spend."
+      }
+    },
+    {
+      "label": "foreign opening held",
+      "pass": true,
+      "detail": {
+        "ok": false,
+        "reason": "No opportunity with that id."
+      }
+    },
+    {
+      "label": "foreign currency held",
+      "pass": true,
+      "detail": {
+        "ok": false,
+        "reason": "This sprint keeps its money in USD and this entry says EUR. Brain does not choose an exchange rate, and a figure that added the two would be a number nobody can use wearing a label that says it was checked."
+      }
+    },
+    {
+      "label": "equivalent clock replay one row",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "entry": {
+          "id": "2",
+          "projectId": "p",
+          "opportunityId": "o",
+          "commitmentId": null,
+          "idempotencyKey": "past",
+          "payloadFingerprint": "3b41a8f6bc9c7f0968eabdc2ca31300efaced881dd1913d941c18feac8e239ba",
+          "kind": "COST",
+          "amountCents": 25000,
+          "currency": "USD",
+          "verifiedReference": null,
+          "fundsAvailableAt": null,
+          "occurredAt": "2026-12-30T09:00:00.000Z",
+          "note": null,
+          "recordedBy": "person",
+          "createdAt": "2026-12-30T10:00:00.000Z"
+        },
+        "message": "This entry was already recorded."
+      }
+    },
+    {
+      "label": "same key changed occurrence refused",
+      "pass": true,
+      "detail": {
+        "ok": false,
+        "reason": "That key already recorded money with a different or unresolved occurrence; reconcile the original append-only entry instead of changing its date."
+      }
+    },
+    {
+      "label": "same key changed amount refused",
+      "pass": true,
+      "detail": {
+        "ok": false,
+        "reason": "that key has already recorded a different entry in this account. A key names one operation; reusing it for another is a new operation and needs its own key."
+      }
+    },
+    {
+      "label": "legacy future row exact replay preserved",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "entry": {
+          "id": "7",
+          "projectId": "p",
+          "opportunityId": "o",
+          "commitmentId": null,
+          "idempotencyKey": "legacy",
+          "payloadFingerprint": "65e446a0a7c9bc2ffda909bbd1c2063e7eb0b29c542834c71be44784e1fdd56c",
+          "kind": "COST",
+          "amountCents": 1000,
+          "currency": "USD",
+          "verifiedReference": null,
+          "fundsAvailableAt": null,
+          "occurredAt": "2026-12-30T11:00:00.000Z",
+          "note": null,
+          "recordedBy": "fixture",
+          "createdAt": "2026-12-30T10:00:00.000Z"
+        },
+        "message": "This entry was already recorded."
+      }
+    },
+    {
+      "label": "legacy event admitted at occurrence with no append",
+      "pass": true,
+      "detail": {
+        "before": {
+          "COST": 75000
+        },
+        "after": {
+          "COST": 76000
+        }
+      }
+    },
+    {
+      "label": "unrelated valid capital unaffected",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "entry": {
+          "id": "9",
+          "projectId": "p",
+          "opportunityId": "o",
+          "commitmentId": null,
+          "idempotencyKey": "unrelated",
+          "payloadFingerprint": "2805bebf83aa2b54b21ce48340b38cae982fe26aaeeee2c476ee1c49a7538920",
+          "kind": "CAPITAL_IN",
+          "amountCents": 25000,
+          "currency": "USD",
+          "verifiedReference": null,
+          "fundsAvailableAt": null,
+          "occurredAt": "2026-12-30T11:00:00.000Z",
+          "note": null,
+          "recordedBy": "person",
+          "createdAt": "2026-12-30T11:00:00.000Z"
+        },
+        "message": "Recorded."
+      }
+    }
+  ]
+}
