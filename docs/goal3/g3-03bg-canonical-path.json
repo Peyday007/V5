@@ -1,0 +1,24 @@
+{
+  "classification": "EXACT_BRANCH_SOURCE_PATH_VERIFICATION_AND_CONTROLLED_NATIVE_REGRESSION_NOT_REAL_OUTCOME",
+  "branchHead": "0274fc5c2d3fcff0be0ea7bf440c922017131f6c",
+  "protectedAncestor": "172823046435e6cb2e75787d22bda7169e10d1e0",
+  "canonicalPath": "server/services/planning/sessionPlanning.ts",
+  "canonicalBlobAtHead": "f1d8fa1d792ba0211b0cbdb50a4f6b58936a5da3",
+  "canonicalSha256AtHead": "96b1753f6d14b4079baf2927deec90fcb823d7bc3048563a527fda3a0712d9e6",
+  "canonicalAtProtectedAncestor": "1b5fa042b85cd60324be0eb87667b4704caa89a6",
+  "duplicatePath": "server/services/goals/sessionPlanning.ts",
+  "duplicateBlobAtHead": "42a88cc46e16c14914563c9dda553ada6cc9692c",
+  "duplicateAtProtectedAncestor": "HTTP 404 Not Found",
+  "canonicalConsumers": [
+    { "path": "server/services/planning/contactAdmission.ts", "blob": "3594cda086d326591f0f351452142b4210f1ba6c", "lines": [60], "moduleSpecifier": "./sessionPlanning.ts" },
+    { "path": "server/services/goals/plan.ts", "blob": "b11f28cc1cf635a0eb766add1c0c589b88fa48dd", "lines": [7317, 7918, 8018], "moduleSpecifier": "../planning/sessionPlanning.ts" }
+  ],
+  "relativeDependency": { "moduleSpecifier": "./revisionModel.ts", "canonicalResolution": "server/services/planning/revisionModel.ts", "canonicalDependencyBlob": "a9bde79e5d5e0c53f188825282e56127ef1117db", "duplicateResolution": "server/services/goals/revisionModel.ts", "duplicateDependency": "HTTP 404 Not Found" },
+  "compileScope": { "path": "tsconfig.json", "blob": "122eb2dcdb60ddc116c5f217d2e61adc5991fac6", "include": "server/**/*.ts", "packageBlob": "563f3daa9d9bb32c1f6cb69169f1c70f1a563e0b", "buildRunsTypecheck": true },
+  "canonicalRed": { "passed": 290, "total": 517, "failed": 227, "receiptSha256": "5042e2c7c9028938481815e6dc9fbed70b3b0b406951589b7fbeb48494014cd9" },
+  "duplicateRed": { "passed": 508, "total": 517, "failed": 9 },
+  "isolatedPresentationCandidate": { "passed": 517, "total": 517, "sourceBlob": "38e6852a29079143fe16652e284cc709450d4ed9" },
+  "canonicalToPriorDuplicateDiff": "11 hunks; only intended Goal3 imports, openingRecords/source evidence, planBasis, basisChanges, planningState, sessionReviewFor, planningContinuation. No other canonical function edits differ.",
+  "decision": "Transfer combined verified implementation to the canonical pre-existing path and delete the wrongly placed duplicate in the same ordinary Goal3 branch commit. Preserve historical Git evidence without keeping duplicate source in the tree.",
+  "limitations": "Code-index search returned no results; not a complete branch-wide import search. The exact native consumers and unresolved duplicate-relative module prove the defect. Tests are native source slices, not full repository typecheck or live acceptance."
+}

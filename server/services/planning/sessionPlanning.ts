@@ -33,6 +33,8 @@ import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
 import { cashPlanningBasis } from '../../repos/cashLedger.ts';
 import { heldCentsForProject } from '../../repos/cashAuthority.ts';
 import { cashPosition } from '../cash/money.ts';
+import { canonicalJson, sha256 } from '../scenario/model.ts';
+import { claimSources, type ClaimSource } from '../../repos/research.ts';
 import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
 import { CORE_CHAIN_LINK, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
@@ -746,22 +748,90 @@ function recordOf(
  * agreement reads in one 45-minute process, ~2,700 s of pool wait between them — and that wait is what held the free
  * research lane at "database contended" while 4,500 research items queued.
  */
-async function openingRecords(opportunityIds: readonly string[]): Promise<Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null }>> {
+async function openingRecords(opportunityIds: readonly string[], includeBasis = false): Promise<Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null; basisKey?: string }>> {
   const ids = [...new Set(opportunityIds)];
   const { agreementsForMany } = await import('../../repos/cashJourney.ts');
   const [openings, agreements, facts] = await Promise.all([
     getOpportunitiesByIds(ids),
-    agreementsForMany(ids).catch(() => new Map<string, CashAgreement[]>()),
+    agreementsForMany(ids).catch(() => null),
     cardFactsForMany(ids).catch(() => null),
   ]);
-  const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null }>();
+  const claimIds = includeBasis && facts ? [...new Set(ids.flatMap(id => {
+    const opening = openings.get(id);
+    if (!opening) return [];
+    const rows = (facts.get(id) ?? []).filter(f => f.projectId === opening.projectId && f.opportunityId === id);
+    return [...(opening.sourceClaimId ? [opening.sourceClaimId] : []), ...rows.flatMap(f => f.claimId ? [f.claimId] : [])];
+  }))] : [];
+  // Only selected cards' claim dependencies, using the existing batched source reader.
+  // No source text/notes are added to the public/session projection.
+  const sources = includeBasis ? await claimSources(claimIds, true).catch(() => null) : null;
+  // Read the wall clock after the batched reads, not before a potentially queued query.
+  const now = new Date();
+  const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null; basisKey?: string }>();
   for (const id of ids) {
     const opening = openings.get(id) ?? null;
     // A card-fact read that failed is not "no facts": an engine card read without them would show every column as a
     // fact, so the opening's readiness is unknown (null) rather than computed from nothing (release 04, F-05).
-    out.set(id, { ...recordOf(opening, agreements.get(id) ?? [], facts?.get(id) ?? []), opening, readiness: opening && facts ? readinessOfCard(opening, facts.get(id) ?? []) : null });
+    const factRows = facts?.get(id) ?? [];
+    const record = recordOf(opening, agreements?.get(id) ?? [], factRows);
+    // Keep the public/session facts projection unchanged. The approval basis
+    // alone binds the field's source and decision provenance; the current
+    // value and role do not establish that it still rests on the same evidence.
+    const basisKey = includeBasis
+      ? opening && agreements && facts && sources && (!opening.sourceClaimId || sources.has(opening.sourceClaimId)) && factRows.every(f => f.projectId === opening.projectId && f.opportunityId === id && (!f.claimId || sources.has(f.claimId)))
+        ? openingBasisKey(record, factRows, sources, opening.sourceClaimId, now)
+        : 'unreadable'
+      : undefined;
+    out.set(id, { ...record, opening, readiness: opening && facts ? readinessOfCard(opening, factRows) : null, ...(basisKey ? { basisKey } : {}) });
   }
   return out;
+}
+
+/** A date-only validity boundary is inclusive through UTC end-of-day, as
+ * in the quantitative evidence reader. An explicit but malformed boundary
+ * is not proof of validity. Absent metadata retains its existing semantics. */
+function claimDateBoundary(value: string, endOfDay: boolean): number | null {
+  // The research ledger explicitly allows source dates known only to month/year.
+  // Use the start of that known period only to detect an impossible future source.
+  const normalized = !endOfDay && /^\d{4}$/.test(value) ? value + '-01-01'
+    : !endOfDay && /^\d{4}-\d{2}$/.test(value) ? value + '-01' : value;
+  const date = /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(normalized);
+  if (!date) return null;
+  const midnight = Date.parse(date[1] + 'T00:00:00.000Z');
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date[1]) return null;
+  const boundary = date[1] === normalized ? midnight + (endOfDay ? 86_399_999 : 0) : Date.parse(normalized);
+  return Number.isFinite(boundary) ? boundary : null;
+}
+
+/** Explicit claim authority can lapse even when neither a claim nor a
+ * card was edited. A contested assertion is not a current evidence basis. */
+function claimSourceAdmissible(source: ClaimSource | undefined, now: Date): boolean {
+  if (!source || source.invalidationMetAt != null) return false;
+  if (source.contradictionState != null && source.contradictionState !== 'UNCHALLENGED' && source.contradictionState !== 'SUPPORTED') return false;
+  const observed = source.sourceDate == null ? null : claimDateBoundary(source.sourceDate, false);
+  const expiry = source.validUntil == null ? null : claimDateBoundary(source.validUntil, true);
+  if (source.sourceDate != null && (observed === null || observed > now.getTime())) return false;
+  if (source.validUntil != null && (expiry === null || expiry < now.getTime())) return false;
+  return observed === null || expiry === null || observed <= expiry;
+}
+
+/** Material evidence identity, not row timestamps or a second writer. A
+ * replay with identical content stays current; a change of source, scope,
+ * assumptions or uncertainty cannot reuse the previous approval. */
+function openingBasisKey(record: OpeningRecord, factRows: readonly CashCardFact[], sources: ReadonlyMap<string, ClaimSource>, openingClaimId: string | null, now: Date): string {
+  // A claim's source may be invalidated without altering the card. A held
+  // publication must bind the current source status as well as that card.
+  // Retain the dated observation itself: this is not the economics model.
+  if ((openingClaimId && !claimSourceAdmissible(sources.get(openingClaimId), now)) || factRows.some(f => f.kind === 'EVIDENCE' && f.claimId && !claimSourceAdmissible(sources.get(f.claimId), now))) return 'inadmissible-source';
+  const facts = factRows.map(f => canonicalJson({
+    projectId: f.projectId, opportunityId: f.opportunityId, field: f.field,
+    value: f.value, kind: f.kind, claimId: f.claimId ?? null, needId: f.needId ?? null,
+    basis: f.basis ?? null, assumptions: f.assumptions ?? null,
+    uncertainty: f.uncertainty ?? null, decidedBy: f.decidedBy ?? null,
+    claimSource: f.claimId ? sources.get(f.claimId) : null,
+  })).sort();
+  const agreements = record.agreements.map(a => canonicalJson(a)).sort();
+  return 'card-v3:' + sha256(canonicalJson({ card: record.card, agreements, facts, openingSource: openingClaimId ? { id: openingClaimId, source: sources.get(openingClaimId) } : null }));
 }
 
 /** An opening's readiness stage read off its engine card (F-05): never SUPPORTED while a core link rests on an estimate. */
@@ -2054,17 +2124,24 @@ export async function planningState(goalId: string, options: { resumePending?: b
   const current = revs[revs.length - 1] ?? null;
   const currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
   const final = finals[finals.length - 1] ?? null;
-  if (options.resumePending !== false && current && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
-    // On a process restart the in-memory task is gone; the next state/context read resumes
-    // the same saved revision instead of generating another revision or asking the owner.
-    void completeRevisionCheck({ revision: current, contract, problems: currentCheck.problems, trace: currentCheck.trace ?? cashTrace(current, contract.terms), brainRun: currentCheck.brain, basis: currentCheck.basis }).catch(() => undefined);
+  // The current check can become stale before a plan is published. Keep the historical check and reviews,
+  // but neither a pending forecast nor a completed independent PASS should stop replanning on a changed basis.
+  const staleCheckBecause: string[] = [];
+  const checkedBasisRead: { digest?: string } = {};
+  if (current && currentCheck && (!final || final.revisionId !== current.revisionId || final.digest !== current.digest)) {
+    if (currentCheck.digest !== current.digest || !contract || currentCheck.contractDigest !== contract.digest || current.contractDigest !== contract.digest) {
+      staleCheckBecause.push('the check does not bind this exact revision and current contract');
+    }
+    if (!currentCheck.basis) staleCheckBecause.push('the check predates evidence snapshots; resubmit for a current check');
+    else staleCheckBecause.push(...await basisChanges(goalId, currentCheck.basis, current, !!currentCheck.brain?.financial?.revisionForecast, checkedBasisRead));
   }
   // A published plan rests on the goal's words and terms and on the records of the openings it weighed; once any of
   // them changes, the plan is history until a session plans the world as it now stands (acceptance run 2026-11-27:
   // an objective narrowed to one industry, a cut capital limit and new contradicting evidence each left the old plan
   // reported as current, so no session knew to re-plan).
   const finalCheck = final ? checks.filter((c) => c.revisionId === final.revisionId && c.digest === final.digest).pop() : null;
-  const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
+  const publishedBasisRead: { digest?: string } = {};
+  const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
   if (final) {
     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
       const live = await withExecutors(final.plan.steps, final.plan.strategy.opportunityIds, await fulfilmentOf(final.plan.strategy.opportunityIds), final.plan.execution);
@@ -2087,11 +2164,19 @@ export async function planningState(goalId: string, options: { resumePending?: b
     }
   }
   const current_ = final && current && final.revisionId === current.revisionId && final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0;
+  if (options.resumePending !== false && !staleCheckBecause.length && current && !(final?.revisionId === current.revisionId && !current_) && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
+    // On a process restart the in-memory task is gone; the next state/context read resumes
+    // the same saved revision instead of generating another revision or asking the owner.
+    void completeRevisionCheck({ revision: current, contract, problems: currentCheck.problems, trace: currentCheck.trace ?? cashTrace(current, contract.terms), brainRun: currentCheck.brain, basis: currentCheck.basis }).catch(() => undefined);
+  }
   return {
     contract,
     revisions: revs,
     current,
     currentCheck,
+    staleCheckBecause,
+    // Use the basis observed by the staleness assessment, not a second read or a clock-based retry.
+    staleCheckBasisDigest: staleCheckBecause.length ? sha256(canonicalJson({ revision: current?.digest, contract: contract?.digest, basis: checkedBasisRead.digest })) : null,
     reviews,
     // A final built on a superseded revision, an old contract or a basis that has since changed is history, not the plan.
     final: current_ ? final : null,
@@ -2108,6 +2193,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
         : 'EXPERIMENT_NOT_QUALIFYING',
     qualificationReasons: current_ && final ? (final.qualification?.reasons ?? ['published before the financial requirement was recorded; not judged']) : [],
     staleFinal: final && !current_ ? final : null,
+    staleFinalBasisDigest: final && !current_ ? sha256(canonicalJson({ revision: final.digest, contract: contract?.digest, basis: publishedBasisRead.digest })) : null,
     staleBecause: final && !current_ ? (changed.length ? changed : ['the published revision is no longer the current revision or its contract was superseded']) : [],
   };
 }
@@ -2151,11 +2237,8 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
   const { proven, projectId, actualProgressCents, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId, now);
   const openings: Record<string, string> = {};
   const ids = [...new Set(opportunityIds)].sort();
-  const records = await openingRecords(ids);
-  for (const id of ids) {
-    const { card, agreements, facts } = records.get(id)!;
-    openings[id] = fingerprint({ card, agreements, facts });
-  }
+  const records = await openingRecords(ids, true);
+  for (const id of ids) openings[id] = records.get(id)!.basisKey ?? 'unreadable';
   // Actual money and obligations can change while every card and the owner's
   // stated terms remain identical. A fresh check/review is required even for
   // a conditional plan with no exact-plan forecast. Unknown scope is not
@@ -2193,7 +2276,7 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
  * ones, and research that refines those is not a change to the plan (rev_0bf28cd9d414_853351 was published on such a
  * basis while research ran on six of its excluded openings).
  */
-async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRevision, 'strategy' | 'chain'>, forecast?: boolean): Promise<string[]> {
+async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRevision, 'strategy' | 'chain'>, forecast?: boolean, observed?: { digest?: string }): Promise<string[]> {
   // Quantitative evidence binds only a check that produced an exact-plan forecast from it (see completeRevisionCheck).
   if (forecast === false) { const { quantProjectId: _p, quantEvidence: _q, ...rest } = basis; basis = rest; }
   if (plan) {
@@ -2201,16 +2284,27 @@ async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRe
     basis = { ...basis, openings: Object.fromEntries(Object.entries(basis.openings).filter(([id]) => keep.has(id))) };
   }
   const now = await planBasis(goalId, Object.keys(basis.openings)).catch(() => null);
-  if (!now) return ['the goal could not be read with its current financial/evidence basis'];
+  if (!now) {
+    if (observed) observed.digest = sha256(canonicalJson({ basis, current: null }));
+    return ['the goal could not be read with its current financial/evidence basis'];
+  }
   const out: string[] = [];
   if (now.intent !== basis.intent) out.push("the owner's objective changed since publication");
   if (now.terms !== basis.terms) out.push("the goal's stored terms (target, window, capital or hours) changed since publication");
   if (now.financialFeedback !== basis.financialFeedback) out.push('the actual project cash, goal-scoped financial commitments, or target proof basis changed since the plan was checked');
-  for (const [id, fp] of Object.entries(basis.openings)) if (now.openings[id] !== fp) out.push(`the record of opening ${id} (its card, facts or agreements) changed since publication`);
+  for (const [id, fp] of Object.entries(basis.openings)) {
+    if (fp === 'unreadable' || now.openings[id] === 'unreadable') out.push(`the evidence basis of opening ${id} could not be read; recheck it`);
+    else if (fp === 'inadmissible-source' || now.openings[id] === 'inadmissible-source') out.push(`opening ${id} has invalidated, expired, contradicted or otherwise inadmissible source evidence; recheck the card`);
+    else if (!fp.startsWith('card-v3:')) out.push(`the recorded basis of opening ${id} predates current claim-source binding; recheck it`);
+    else if (now.openings[id] !== fp) out.push(`the record of opening ${id} (its card, facts, provenance or agreements) changed since publication`);
+  }
+  let quantEvidence: string | undefined;
   if (basis.quantProjectId && basis.quantEvidence) {
     const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');
-    if (await revisionEvidenceFingerprint(basis.quantProjectId) !== basis.quantEvidence) out.push('the quantitative evidence or source validity changed since the exact-plan forecast');
+    quantEvidence = await revisionEvidenceFingerprint(basis.quantProjectId);
+    if (quantEvidence !== basis.quantEvidence) out.push('the quantitative evidence or source validity changed since the exact-plan forecast');
   }
+  if (observed) observed.digest = sha256(canonicalJson({ basis, current: now, quantEvidence }));
   return out;
 }
 
@@ -2315,6 +2409,7 @@ export async function sessionReviewFor(goalId: string): Promise<{ review: PlanRe
   const state = await planningState(goalId).catch(() => null);
   if (!state?.current) return { review: null, planDigest: null };
   const rev = state.final?.plan ?? state.current;
+  if (state.staleCheckBecause.length || state.staleFinal?.revisionId === rev.revisionId) return { review: null, planDigest: rev.digest };
   const active = activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author);
   // Release 03: a refused PASS is not an independent review of the plan (`refusedPasses`).
   const refused = await refusedPasses(goalId);
@@ -2630,13 +2725,15 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
   // to stop on; the defects it was refused for become the continuation's repair work.
   const refusedOnCurrent = current ? await refusedPassDefects(goalId, current.revisionId) : null;
   const refusedKeys = await refusedPasses(goalId);
-  const reviewed = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict === 'PASS' && principalOf(r.reviewer.id) !== authorPrincipal && !refusedKeys.has(`${r.revisionId}|${r.at}`));
+  const staleCheck = current && state.staleCheckBecause.length ? { revisionId: current.revisionId, because: state.staleCheckBecause, basisDigest: state.staleCheckBasisDigest ?? undefined } : null;
+  const stalePublished = state.staleFinal && current && state.staleFinal.revisionId === current.revisionId ? state.staleFinal : null;
+  const staleRevision = !!(staleCheck || stalePublished);
+  const reviewed = !staleRevision && !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict === 'PASS' && principalOf(r.reviewer.id) !== authorPrincipal && !refusedKeys.has(`${r.revisionId}|${r.at}`));
   const judged = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict !== 'UNAVAILABLE' && principalOf(r.reviewer.id) !== authorPrincipal);
-  const reviewPending = !judged && !!current && open.some((i) => i.workType === PLAN_REVIEW_WORK && !i.payload['stop'] && i.payload['revisionId'] === current.revisionId);
+  const reviewPending = !staleRevision && !judged && !!current && open.some((i) => i.workType === PLAN_REVIEW_WORK && !i.payload['stop'] && i.payload['revisionId'] === current.revisionId);
   // A review dispatch the referee held is not silently dropped (release 03, independent audit finding 4): an outage is
   // retried by `continuePlanning`; a refusal is a structural defect of the revision that the continuation repairs.
-  const reviewHold = current && !judged && !reviewPending && !items.some((i) => i.correlation === reviewCorrelation(current.revisionId)) ? await reviewHoldOf(goalId, current.revisionId) : null;
-  const stalePublished = state.staleFinal && current && state.staleFinal.revisionId === current.revisionId ? state.staleFinal : null;
+  const reviewHold = current && !staleRevision && !judged && !reviewPending && !items.some((i) => i.correlation === reviewCorrelation(current.revisionId)) ? await reviewHoldOf(goalId, current.revisionId) : null;
   // Release 05 (independent evaluation): a revision the instruction gate refused at submission, or could not judge, is
   // never a finding to act on — not a NO_PLAN stop, not an owner-authority request. It is a structural defect the
   // continuation repairs through the existing REPAIR_STRUCTURE route (a revision with no readable stamp cannot pass review
@@ -2645,6 +2742,7 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
   const stopPoint = state.final
     ? state.satisfiesGoal ? 'a published plan that meets the goal' : `a published ${state.final.plan.stance} revision that does not satisfy the goal (an experiment)`
     : stalePublished ? 'a published plan that has gone stale'
+      : staleCheck ? 'a checked revision that has gone stale before publication'
       : instructionHeld ? 'a revision with a known structural defect'
       : current?.stance === 'NO_PLAN' ? 'a NO_PLAN finding'
         : reviewed ? 'a completed independent review'
@@ -2681,10 +2779,10 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
     if (i.workType === PLAN_VERIFY_WORK) pending.push({ itemId: i.id, workType: i.workType, subject: String(i.payload['needId'] ?? ''), stop: false });
     else if (i.workType === PLAN_REVIEW_WORK && i.payload['stop'] === true) pending.push({ itemId: i.id, workType: i.workType, subject: `${String(i.payload['stopKey'])}:${Number(i.payload['round'] ?? 0)}`, stop: true });
     // A review that has landed (any independent verdict on the revision) no longer waits, whatever its item's state.
-    else if (i.workType === PLAN_REVIEW_WORK && current && i.payload['revisionId'] === current.revisionId && !judged) pending.push({ itemId: i.id, workType: i.workType, subject: current.revisionId, stop: false });
+    else if (i.workType === PLAN_REVIEW_WORK && current && !staleRevision && i.payload['revisionId'] === current.revisionId && !judged) pending.push({ itemId: i.id, workType: i.workType, subject: current.revisionId, stop: false });
   }
   let authority: ContinuationFacts['authority'] = null;
-  if (current && !instructionHeld && (current.ownerAction || current.noPlan?.basis === 'MISSING_AUTHORITY')) {
+  if (current && !staleRevision && !instructionHeld && (current.ownerAction || current.noPlan?.basis === 'MISSING_AUTHORITY')) {
     const kind = current.ownerAction?.kind ?? 'UNNAMED';
     const action = AUTHORITY_ACTION[kind] ?? null;
     const gap = current.ownerAction?.gap ?? current.noPlan?.decisiveGap ?? 'the authority the finding names';
@@ -2717,7 +2815,7 @@ export async function planningContinuation(goalId: string, read?: Awaited<Return
     questions,
     pending,
     authority,
-    stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause } : null,
+    stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause, basisDigest: state.staleFinalBasisDigest ?? undefined } : staleCheck,
     attempts: attemptsOf(records, items),
     stopReviews,
     reviewHeldOutage: !!reviewHold?.outage,

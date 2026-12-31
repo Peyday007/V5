@@ -1820,7 +1820,7 @@ export interface ContinuationFacts {
   /** Open review and verification items; a stop-review item's subject is `<stopKey>:<round>`. */
   pending: { itemId: string; workType: string; subject: string; stop: boolean }[];
   authority: { kind: string; gap: string; action: string | null; granted: boolean } | null;
-  stale: { revisionId: string; because: string[] } | null;
+  stale: { revisionId: string; because: string[]; basisDigest?: string } | null;
   attempts: ContinuationAttempt[];
   stopReviews: { stopKey: string; verdict: 'PASS' | 'REVISE'; reviewer: string; reasons: string; independent: boolean }[];
   /** Whether the current revision compared arrangements or only channel variants (`compareArrangements`); absent, not read. */
@@ -1920,7 +1920,16 @@ export function planningContinuationOf(f: ContinuationFacts): PlanningContinuati
       ? { ...repair, state: 'BLOCKED', why: `${repair.why}; the known structural defect(s) remain, so planning cannot stop on this revision`, dependency: { kind: 'RESOURCE', ref: d.revisionId, resumeWhen: `a revision that repairs ${d.codes.join(', ')}, or evidence that changes what the gate refused` } }
       : repair);
   }
-  if (f.stale) actions.push(settle({ key: `replan:${f.stale.revisionId}:${digestOf(f.stale.because)}`, kind: 'REPLAN_STALE', subject: f.stale.revisionId, resolves: `plan the goal as it now stands: ${f.stale.because.join('; ').slice(0, 240)}`, why: 'the published plan is stale' }));
+  if (f.stale) {
+    const { revisionId, because, basisDigest } = f.stale;
+    const legacyKey = `replan:${revisionId}:${digestOf(because)}`;
+    const key = basisDigest ? `replan:${revisionId}:${digestOf({ because, basis: basisDigest })}` : legacyKey;
+    const action = settle({ key, kind: 'REPLAN_STALE', subject: revisionId, resolves: `plan the goal as it now stands: ${because.join('; ').slice(0, 240)}`, why: 'the plan or check is stale' });
+    // Old attempts recorded reasons only. Do not start another writer while an old-key item is active,
+    // but it cannot establish exhaustion on a material basis it never recorded.
+    const legacyActive = basisDigest && action.state === 'READY' ? f.attempts.find((t) => t.key === legacyKey && !t.terminal) : null;
+    actions.push(legacyActive ? { ...action, state: 'IN_PROGRESS', why: `prior stale-plan work ${legacyActive.ref} is active without an evidence-bound key`, dependency: { kind: 'WORK_ITEM', ref: legacyActive.ref, resumeWhen: `${legacyActive.ref} completes` } } : action);
+  }
 
   const live = actions.filter((a) => a.state === 'READY' || a.state === 'IN_PROGRESS');
   const held = actions.filter((a) => a.state === 'WAITING' || a.state === 'BLOCKED');

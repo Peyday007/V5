@@ -1,0 +1,2892 @@
+{
+  "classification": "CONTROLLED_NATIVE_SOURCE_SLICE_NOT_REAL_OUTCOME",
+  "sources": {
+    "session": "e0df7fa0c74040cb362f1b91eae5e7b3c8774a168ed2c3a34e2598299c726e9b",
+    "admission": "9745c4a9ab1cb5a85a8895b8c26fde136bd51daea59c3ead1de9b644a3b76b6a",
+    "repo": "604e76095d505f6ca78f41d6ce4b541bd635e2d12e3f7e8ffb1e3cbd0aa69a2b",
+    "effects": "8dbbcc1f3a73ecfa5eab4e10ac3a19a64c78c9b0f20afa5318790542d0c97e9a",
+    "model": "333a225cacc3117df98678f0bd5a3454b1913bede7dc483080e0569b8cca5003",
+    "research": "169818c2663ba28436eb9b7e35309447a4e7dfabdec18f40022a1b893935849c",
+    "domain": "3cc00d0c1dccb8f2df25f1d990f0c57123f8e1ef09d2090b4d862c44a1f22430"
+  },
+  "passed": 474,
+  "total": 480,
+  "checks": [
+    {
+      "name": "unchanged conditional check stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unchanged conditional check intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "session fact shape unchanged",
+      "actual": "field,kind,value",
+      "expected": "field,kind,value",
+      "pass": true
+    },
+    {
+      "name": "public record contains no extra internal proof key",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "benign fact and agreement reordering stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "benign fact and agreement reordering actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "benign fact and agreement reordering contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "benign fact and agreement reordering discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "benign fact and agreement reordering mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "benign fact and agreement reordering intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed value intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp changed evidence role intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same time correction persisted",
+      "actual": "2026-12-30T07:12:04.000Z",
+      "expected": "2026-12-30T07:12:04.000Z",
+      "pass": true
+    },
+    {
+      "name": "same field/value/kind persisted",
+      "actual": "[\"supplierCost\",\"100 cents\",\"PERSON\"]",
+      "expected": "[\"supplierCost\",\"100 cents\",\"PERSON\"]",
+      "pass": true
+    },
+    {
+      "name": "different source persisted",
+      "actual": "source-revised-fixture",
+      "expected": "source-revised-fixture",
+      "pass": true
+    },
+    {
+      "name": "different decision provenance persisted",
+      "actual": "reviewer-revised-fixture",
+      "expected": "reviewer-revised-fixture",
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected provenance stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected provenance actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected provenance contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected provenance discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected provenance mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected provenance intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected uncertainty stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected uncertainty actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected uncertainty contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected uncertainty discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected uncertainty mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected uncertainty intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected economic assumptions stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected economic assumptions actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected economic assumptions contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected economic assumptions discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected economic assumptions mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same timestamp corrected economic assumptions intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "identical replay stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "identical replay intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "timestamp-only identical content replay intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "replacement of evidence source identity stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "replacement of evidence source identity actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "replacement of evidence source identity contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "replacement of evidence source identity discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "replacement of evidence source identity mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "replacement of evidence source identity intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored identical content with new physical row intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy snapshot lacks provenance stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "legacy snapshot lacks provenance actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "legacy snapshot lacks provenance contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "legacy snapshot lacks provenance discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "legacy snapshot lacks provenance mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "legacy snapshot lacks provenance intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh versioned snapshot intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current fact scope intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable current agreement scope intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unreadable snapshot cannot approve itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "valid restored read stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "valid restored read intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated opening intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "changed live grant blocks mock contact",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "changed live grant never reaches provider edge",
+      "actual": 8,
+      "expected": 8,
+      "pass": true
+    },
+    {
+      "name": "native invalidation recorded",
+      "actual": "2026-12-30T07:12:05.000Z",
+      "expected": "2026-12-30T07:12:05.000Z",
+      "pass": true
+    },
+    {
+      "name": "card identical after exact native invalidation",
+      "actual": "[{\"id\":\"11\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"paymentTerms\",\"kind\":\"EVIDENCE\",\"value\":\"Net seven fixture\",\"claimId\":\"source-A\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:05.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"},{\"id\":\"1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"PERSON\",\"value\":\"100 cents\",\"claimId\":null,\"needId\":null,\"basis\":\"source-old-fixture\",\"assumptions\":\"normal terms\",\"uncertainty\":\"bounded estimate\",\"decidedBy\":\"reviewer-fixture\",\"createdAt\":\"2026-12-30T07:12:04.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"}]",
+      "expected": "[{\"id\":\"11\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"paymentTerms\",\"kind\":\"EVIDENCE\",\"value\":\"Net seven fixture\",\"claimId\":\"source-A\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:05.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"},{\"id\":\"1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"PERSON\",\"value\":\"100 cents\",\"claimId\":null,\"needId\":null,\"basis\":\"source-old-fixture\",\"assumptions\":\"normal terms\",\"uncertainty\":\"bounded estimate\",\"decidedBy\":\"reviewer-fixture\",\"createdAt\":\"2026-12-30T07:12:04.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"}]",
+      "pass": true
+    },
+    {
+      "name": "same-claim native source invalidated stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same-claim native source invalidated actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same-claim native source invalidated contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same-claim native source invalidated discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same-claim native source invalidated mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "same-claim native source invalidated intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "already invalidated cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "already invalidated cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "already invalidated cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "already invalidated cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "already invalidated cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "already invalidated cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "original source state fixture reset stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "original source state fixture reset actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "original source state fixture reset contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "original source state fixture reset discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "original source state fixture reset mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "original source state fixture reset intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated claim invalidation stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated claim invalidation actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated claim invalidation contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated claim invalidation discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated claim invalidation mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated claim invalidation intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source chronology metadata correction stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "source chronology metadata correction actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "source chronology metadata correction contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "source chronology metadata correction discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "source chronology metadata correction mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "source chronology metadata correction intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source cannot be resolved stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source cannot be resolved actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source cannot be resolved contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source cannot be resolved discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source cannot be resolved mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source cannot be resolved intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source read failed stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source read failed actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source read failed contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source read failed discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source read failed mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "selected source read failed intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "source read recovered stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source read recovered actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source read recovered contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source read recovered discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source read recovered mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source read recovered intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "opening card display identical after discovery-source invalidation",
+      "actual": "{\"payer\":\"Buyer fixture\",\"reachableChannel\":\"channel-fixture\",\"offerScope\":\"scope-fixture\",\"currency\":\"USD\",\"state\":\"READY\"}",
+      "expected": "{\"payer\":\"Buyer fixture\",\"reachableChannel\":\"channel-fixture\",\"offerScope\":\"scope-fixture\",\"currency\":\"USD\",\"state\":\"READY\"}",
+      "pass": true
+    },
+    {
+      "name": "opening discovery source invalidated stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "opening discovery source invalidated actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "opening discovery source invalidated contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "opening discovery source invalidated discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "opening discovery source invalidated mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "opening discovery source invalidated intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalidation of discovery source cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalidation of discovery source cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalidation of discovery source cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalidation of discovery source cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalidation of discovery source cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalidation of discovery source cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery claim identity correction stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery claim identity correction actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery claim identity correction contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery claim identity correction discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery claim identity correction mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery claim identity correction intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery source fixture reset stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "discovery source fixture reset actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "discovery source fixture reset contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "discovery source fixture reset discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "discovery source fixture reset mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "discovery source fixture reset intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope card claim stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope card claim actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope card claim contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope card claim discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope card claim mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope card claim intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope fixture removed stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope fixture removed actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope fixture removed contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope fixture removed discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope fixture removed mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "mismatched scope fixture removed intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "no unselected source ID read",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "ordinary public context adds no source query",
+      "actual": 167,
+      "expected": 167,
+      "pass": true
+    },
+    {
+      "name": "approval projection retains no raw source fields",
+      "actual": "field,kind,value",
+      "expected": "field,kind,value",
+      "pass": true
+    },
+    {
+      "name": "approval key contains no raw source URL",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "inclusive date-only validity endpoint stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "inclusive date-only validity endpoint actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "inclusive date-only validity endpoint contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "inclusive date-only validity endpoint discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "inclusive date-only validity endpoint mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "inclusive date-only validity endpoint intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "elapsed validity expiry without row mutation stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "elapsed validity expiry without row mutation actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "elapsed validity expiry without row mutation contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "elapsed validity expiry without row mutation discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "elapsed validity expiry without row mutation mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "elapsed validity expiry without row mutation intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "elapsed clock did not mutate claim rows",
+      "actual": "[{\"id\":\"source-B\",\"source_url\":\"https://example.invalid/source-B\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"foreign-source\",\"source_url\":\"https://example.invalid/foreign-source\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":\"2026-12-30T07:12:05.000Z\",\"invalidation_note\":\"unrelated controlled change\",\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"discovery-A\",\"source_url\":\"https://example.invalid/discovery-A\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"discovery-B\",\"source_url\":\"https://example.invalid/discovery-B\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"source-A\",\"source_url\":\"https://example.invalid/source-A\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null}]",
+      "expected": "[{\"id\":\"source-B\",\"source_url\":\"https://example.invalid/source-B\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"foreign-source\",\"source_url\":\"https://example.invalid/foreign-source\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":\"2026-12-30T07:12:05.000Z\",\"invalidation_note\":\"unrelated controlled change\",\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"discovery-A\",\"source_url\":\"https://example.invalid/discovery-A\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"discovery-B\",\"source_url\":\"https://example.invalid/discovery-B\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null},{\"id\":\"source-A\",\"source_url\":\"https://example.invalid/source-A\",\"source_publisher\":null,\"source_date\":\"2026-12-29\",\"measurement_method\":null,\"sample_size\":null,\"valid_until\":\"2027-01-01\",\"invalidated_by\":\"supplier terms changed\",\"invalidation_met_at\":null,\"invalidation_note\":null,\"contradiction_state\":\"UNCHALLENGED\",\"contradiction_note\":null}]",
+      "pass": true
+    },
+    {
+      "name": "elapsed clock did not mutate card rows",
+      "actual": "[{\"id\":\"11\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"paymentTerms\",\"kind\":\"EVIDENCE\",\"value\":\"Net seven fixture\",\"claimId\":\"source-A\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:05.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"},{\"id\":\"1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"PERSON\",\"value\":\"100 cents\",\"claimId\":null,\"needId\":null,\"basis\":\"source-old-fixture\",\"assumptions\":\"normal terms\",\"uncertainty\":\"bounded estimate\",\"decidedBy\":\"reviewer-fixture\",\"createdAt\":\"2026-12-30T07:12:04.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"}]",
+      "expected": "[{\"id\":\"11\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"paymentTerms\",\"kind\":\"EVIDENCE\",\"value\":\"Net seven fixture\",\"claimId\":\"source-A\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:05.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"},{\"id\":\"1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"PERSON\",\"value\":\"100 cents\",\"claimId\":null,\"needId\":null,\"basis\":\"source-old-fixture\",\"assumptions\":\"normal terms\",\"uncertainty\":\"bounded estimate\",\"decidedBy\":\"reviewer-fixture\",\"createdAt\":\"2026-12-30T07:12:04.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"}]",
+      "pass": true
+    },
+    {
+      "name": "expired source cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "expired source cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "expired source cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "expired source cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "expired source cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "expired source cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "reset controlled wall clock stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled wall clock actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled wall clock contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled wall clock discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled wall clock mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled wall clock intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "discovery source alone expired without mutation stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery source alone expired without mutation actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery source alone expired without mutation contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery source alone expired without mutation discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery source alone expired without mutation mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "discovery source alone expired without mutation intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "card claim alone expired without mutation stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "card claim alone expired without mutation actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "card claim alone expired without mutation contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "card claim alone expired without mutation discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "card claim alone expired without mutation mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "card claim alone expired without mutation intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "expiry while source query in progress blocks first current read",
+      "actual": "inadmissible-source",
+      "expected": "inadmissible-source",
+      "pass": true
+    },
+    {
+      "name": "source query fixture reset stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source query fixture reset actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source query fixture reset contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source query fixture reset discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source query fixture reset mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "source query fixture reset intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "native contradiction state written",
+      "actual": "CONTESTED",
+      "expected": "CONTESTED",
+      "pass": true
+    },
+    {
+      "name": "native contradiction shared finding refresh called",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "native contradiction preserves card rows",
+      "actual": "[{\"id\":\"11\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"paymentTerms\",\"kind\":\"EVIDENCE\",\"value\":\"Net seven fixture\",\"claimId\":\"source-A\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:05.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"},{\"id\":\"1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"PERSON\",\"value\":\"100 cents\",\"claimId\":null,\"needId\":null,\"basis\":\"source-old-fixture\",\"assumptions\":\"normal terms\",\"uncertainty\":\"bounded estimate\",\"decidedBy\":\"reviewer-fixture\",\"createdAt\":\"2026-12-30T07:12:04.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"}]",
+      "expected": "[{\"id\":\"11\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"paymentTerms\",\"kind\":\"EVIDENCE\",\"value\":\"Net seven fixture\",\"claimId\":\"source-A\",\"needId\":null,\"basis\":null,\"assumptions\":null,\"uncertainty\":null,\"decidedBy\":\"BRAIN\",\"createdAt\":\"2026-12-30T07:12:05.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"},{\"id\":\"1\",\"projectId\":\"p\",\"opportunityId\":\"opening\",\"field\":\"supplierCost\",\"kind\":\"PERSON\",\"value\":\"100 cents\",\"claimId\":null,\"needId\":null,\"basis\":\"source-old-fixture\",\"assumptions\":\"normal terms\",\"uncertainty\":\"bounded estimate\",\"decidedBy\":\"reviewer-fixture\",\"createdAt\":\"2026-12-30T07:12:04.000Z\",\"updatedAt\":\"2026-12-30T07:12:05.000Z\"}]",
+      "pass": true
+    },
+    {
+      "name": "native contested claim stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested claim actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested claim contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested claim discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested claim mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested claim intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested source cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested source cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested source cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested source cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested source cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested source cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native refuted claim stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native refuted claim actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native refuted claim contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native refuted claim discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native refuted claim mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native refuted claim intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "refuted source cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "refuted source cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "refuted source cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "refuted source cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "refuted source cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "refuted source cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "reset controlled contradiction stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled contradiction actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled contradiction contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled contradiction discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled contradiction mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "reset controlled contradiction intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated refuted claim stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated refuted claim actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated refuted claim contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated refuted claim discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated refuted claim mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "unrelated refuted claim intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "native contested discovery claim stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested discovery claim actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested discovery claim contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested discovery claim discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested discovery claim mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "native contested discovery claim intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested discovery claim cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested discovery claim cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested discovery claim cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested discovery claim cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested discovery claim cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "contested discovery claim cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid explicit expiry cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid explicit expiry cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid explicit expiry cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid explicit expiry cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid explicit expiry cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid explicit expiry cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid calendar expiry cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid calendar expiry cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid calendar expiry cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid calendar expiry cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid calendar expiry cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "invalid calendar expiry cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unbounded timezone expiry cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unbounded timezone expiry cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unbounded timezone expiry cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unbounded timezone expiry cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unbounded timezone expiry cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unbounded timezone expiry cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "future source date cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "future source date cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "future source date cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "future source date cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "future source date cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "future source date cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "validity ends before source cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "validity ends before source cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "validity ends before source cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "validity ends before source cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "validity ends before source cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "validity ends before source cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unknown contradiction cannot reapprove itself stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unknown contradiction cannot reapprove itself actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unknown contradiction cannot reapprove itself contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unknown contradiction cannot reapprove itself discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unknown contradiction cannot reapprove itself mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unknown contradiction cannot reapprove itself intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp inclusive boundary stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp inclusive boundary actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp inclusive boundary contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp inclusive boundary discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp inclusive boundary mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp inclusive boundary intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp expiry without mutation stale published state",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp expiry without mutation actual basis changed",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp expiry without mutation contact hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp expiry without mutation discretionary hold",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp expiry without mutation mock send edge withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "offset timestamp expiry without mutation intent withheld",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "restored selected source validity stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored selected source validity actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored selected source validity contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored selected source validity discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored selected source validity mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "restored selected source validity intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026 stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026 actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026 contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026 discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026 mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026 intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026-12 stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026-12 actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026-12 contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026-12 discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026-12 mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "known research source precision 2026-12 intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy absent date/state allowed without fabricating dates stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy absent date/state allowed without fabricating dates actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy absent date/state allowed without fabricating dates contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy absent date/state allowed without fabricating dates discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy absent date/state allowed without fabricating dates mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "legacy absent date/state allowed without fabricating dates intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh supported state allowed stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh supported state allowed actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh supported state allowed contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh supported state allowed discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh supported state allowed mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "fresh supported state allowed intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "supported note alone does not churn approval stale published state",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "supported note alone does not churn approval actual basis changed",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "supported note alone does not churn approval contact hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "supported note alone does not churn approval discretionary hold",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "supported note alone does not churn approval mock send edge withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "supported note alone does not churn approval intent withheld",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "quant read shape unchanged",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "approval-specific read captures state",
+      "actual": "SUPPORTED",
+      "expected": "SUPPORTED",
+      "pass": true
+    },
+    {
+      "name": "prepublication current check stale checked basis",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication current check readiness counts PASS",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication current check continuation REPLAN_STALE",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication current check historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication current check historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication adverse source stale checked basis",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication adverse source readiness counts PASS",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication adverse source continuation REPLAN_STALE",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication adverse source historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication adverse source historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence exact restoration stale checked basis",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence exact restoration readiness counts PASS",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence exact restoration continuation REPLAN_STALE",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence exact restoration historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence exact restoration historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication supplier terms reversal stale checked basis",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication supplier terms reversal readiness counts PASS",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication supplier terms reversal continuation REPLAN_STALE",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication supplier terms reversal historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication supplier terms reversal historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication restored supplier terms stale checked basis",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication restored supplier terms readiness counts PASS",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication restored supplier terms continuation REPLAN_STALE",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication restored supplier terms historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication restored supplier terms historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication changed objective stale checked basis",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication changed objective readiness counts PASS",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication changed objective continuation REPLAN_STALE",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication changed objective historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication changed objective historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication superseding contract stale checked basis",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication superseding contract readiness counts PASS",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication superseding contract continuation REPLAN_STALE",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication superseding contract historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication superseding contract historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication legacy missing evidence snapshot stale checked basis",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication legacy missing evidence snapshot readiness counts PASS",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication legacy missing evidence snapshot continuation REPLAN_STALE",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication legacy missing evidence snapshot historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication legacy missing evidence snapshot historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication unreadable evidence stale checked basis",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication unreadable evidence readiness counts PASS",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication unreadable evidence continuation REPLAN_STALE",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication unreadable evidence historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication unreadable evidence historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence available stale checked basis",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence available readiness counts PASS",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence available continuation REPLAN_STALE",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence available historical review retained",
+      "actual": "PASS",
+      "expected": "PASS",
+      "pass": true
+    },
+    {
+      "name": "prepublication evidence available historical check retained",
+      "actual": "revision-1",
+      "expected": "revision-1",
+      "pass": true
+    },
+    {
+      "name": "unchanged pending review retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "unchanged authority requirement retained",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "stale pending review no longer waited on",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "stale owner authority not requested on obsolete plan",
+      "actual": false,
+      "expected": false,
+      "pass": true
+    },
+    {
+      "name": "stale plan awaiting review replans instead",
+      "actual": true,
+      "expected": true,
+      "pass": true
+    },
+    {
+      "name": "obsolete pending forecast not resumed",
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    {
+      "name": "unchanged pending forecast still resumed",
+      "actual": 1,
+      "expected": 1,
+      "pass": true
+    },
+    {
+      "name": "prepublication first material reversal ready",
+      "actual": "READY",
+      "expected": "READY",
+      "pass": true
+    },
+    {
+      "name": "prepublication active legacy key remains in progress during migration",
+      "actual": "IN_PROGRESS",
+      "expected": "IN_PROGRESS",
+      "pass": true
+    },
+    {
+      "name": "prepublication waits on exact legacy item rather than duplicate writer",
+      "actual": "legacy-active",
+      "expected": "legacy-active",
+      "pass": true
+    },
+    {
+      "name": "prepublication unbound legacy result cannot exhaust evidence-bound state",
+      "actual": "EXHAUSTED",
+      "expected": "READY",
+      "pass": false
+    },
+    {
+      "name": "prepublication identical active replay same key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "prepublication identical active replay stays in progress",
+      "actual": "IN_PROGRESS",
+      "expected": "IN_PROGRESS",
+      "pass": true
+    },
+    {
+      "name": "prepublication identical terminal replay same key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "prepublication identical terminal replay stays exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "prepublication distinct reversal still same reason",
+      "actual": "[\"the record of opening opening (its card, facts, provenance or agreements) changed since publication\"]",
+      "expected": "[\"the record of opening opening (its card, facts, provenance or agreements) changed since publication\"]",
+      "pass": true
+    },
+    {
+      "name": "prepublication distinct reversal receives new key",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "prepublication distinct reversal ready, not exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "READY",
+      "pass": false
+    },
+    {
+      "name": "prepublication second identical replay exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "prepublication same content later exact key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "prepublication same content later does not retry",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "prepublication exact prior reversal returns prior key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "prepublication exact prior reversal remains exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "prepublication original evidence restoration clears stale action",
+      "pass": true
+    },
+    {
+      "name": "published first material reversal ready",
+      "actual": "READY",
+      "expected": "READY",
+      "pass": true
+    },
+    {
+      "name": "published active legacy key remains in progress during migration",
+      "actual": "IN_PROGRESS",
+      "expected": "IN_PROGRESS",
+      "pass": true
+    },
+    {
+      "name": "published waits on exact legacy item rather than duplicate writer",
+      "actual": "legacy-active",
+      "expected": "legacy-active",
+      "pass": true
+    },
+    {
+      "name": "published unbound legacy result cannot exhaust evidence-bound state",
+      "actual": "EXHAUSTED",
+      "expected": "READY",
+      "pass": false
+    },
+    {
+      "name": "published identical active replay same key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "published identical active replay stays in progress",
+      "actual": "IN_PROGRESS",
+      "expected": "IN_PROGRESS",
+      "pass": true
+    },
+    {
+      "name": "published identical terminal replay same key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "published identical terminal replay stays exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "published distinct reversal still same reason",
+      "actual": "[\"the record of opening opening (its card, facts, provenance or agreements) changed since publication\"]",
+      "expected": "[\"the record of opening opening (its card, facts, provenance or agreements) changed since publication\"]",
+      "pass": true
+    },
+    {
+      "name": "published distinct reversal receives new key",
+      "actual": false,
+      "expected": true,
+      "pass": false
+    },
+    {
+      "name": "published distinct reversal ready, not exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "READY",
+      "pass": false
+    },
+    {
+      "name": "published second identical replay exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "published same content later exact key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "published same content later does not retry",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "published exact prior reversal returns prior key",
+      "actual": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "expected": "replan:r1:50d221f2b974ee1bbb2dd3df",
+      "pass": true
+    },
+    {
+      "name": "published exact prior reversal remains exhausted",
+      "actual": "EXHAUSTED",
+      "expected": "EXHAUSTED",
+      "pass": true
+    },
+    {
+      "name": "published original evidence restoration clears stale action",
+      "pass": true
+    }
+  ]
+}

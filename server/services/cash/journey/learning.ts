@@ -233,6 +233,17 @@ function evidencedAgreement(agreement: CashAgreement, scope: { projectId: string
 }
 
 type LearningContact = { id: string; createdAt: string };
+type LearningScope = Pick<CashOutcome, 'mechanism' | 'channel'>;
+const learningScopeKey = (scope: LearningScope) => JSON.stringify([scope.mechanism, scope.channel]);
+
+/** A historical scope reading is a recorded attribution, not proof of the
+ * original send's scope. No historical reading, partial or conflicting
+ * readings must not be filled with the mutable current card. */
+function uniqueLearningScope(scopes: ReadonlySet<string> | undefined): LearningScope | null {
+  if (scopes?.size !== 1) return null;
+  const [mechanism, channel] = JSON.parse([...scopes][0]!) as [string | null, string | null];
+  return mechanism?.trim() && channel?.trim() ? { mechanism, channel } : null;
+}
 
 /** Use only a linked observation's unique contact, or the one possible
  * preceding contact in unlinked history. No first/last row heuristic. */
@@ -246,6 +257,30 @@ function agreementLearningContact(agreement: CashAgreement, contacts: readonly L
     return observationContact(linked, possible);
   }
   return possible.length === 1 ? possible[0]! : null;
+}
+
+/** Price acceptance can be scoped even without an identified contact when
+ * every possible preceding contact has the same known historical scope.
+ * It still supplies neither contact duration nor offered-price ratio. With
+ * a missing/invalid link, absent history, or conflicting scopes, preserve
+ * the actual agreement but withhold an attributed acceptance reading. */
+function agreementLearningScope(
+  agreement: CashAgreement, contacts: readonly LearningContact[], observations: readonly CashObservation[],
+  scopeFor: (contact: LearningContact) => LearningScope | null,
+): LearningScope | null {
+  const identified = agreementLearningContact(agreement, contacts, observations);
+  if (identified) return scopeFor(identified);
+  if (agreement.observationId) return null;
+  const agreed = Date.parse(agreement.createdAt);
+  if (!Number.isFinite(agreed) || contacts.some(contact => !Number.isFinite(Date.parse(contact.createdAt)))) return null;
+  const possible = contacts.filter(contact => Date.parse(contact.createdAt) <= agreed);
+  const scopes = new Set<string>();
+  for (const contact of possible) {
+    const scope = scopeFor(contact);
+    if (!scope) return null;
+    scopes.add(learningScopeKey(scope));
+  }
+  return uniqueLearningScope(scopes);
 }
 
 async function recordOutcomesScoped(opportunity: CashOpportunity, currency: string): Promise<number> {
@@ -264,14 +299,12 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
   // Scope an append to the same immutable contact, not the mutable card.
   // Existing conflicts remain held by the reader; a new correction must not
   // manufacture a third attribution or rewrite a previous receipt.
-  type Scope = Pick<CashOutcome, 'mechanism' | 'channel'>;
   const contactScopeRows = await outcomesFor({ projectId: opportunity.projectId, opportunityId: opportunity.id });
-  const contactScope = (contact: LearningContact): Scope | null => {
+  const contactScope = (contact: LearningContact): LearningScope | null => {
     const history = contactScopeRows.filter(row => row.projectId === base.projectId &&
       row.opportunityId === base.opportunityId && (row.kind === 'CONTACT_RESULT' || row.kind === 'OFFERED_PRICE') &&
       row.requestKey.split(':').at(-1) === contact.id);
-    const scopes = new Set(history.map(row => JSON.stringify([row.mechanism,row.channel])));
-    return scopes.size > 1 ? null : history.length ? history[0]! : base;
+    return uniqueLearningScope(new Set(history.map(learningScopeKey)));
   };
   let created = 0;
   const write = async (
@@ -279,7 +312,7 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
     suffix: string,
     value: { cents?: number | null; ms?: number | null; text?: string | null },
     basis: string,
-    scope: Scope = base,
+    scope: LearningScope = base,
   ): Promise<void> => {
     const fresh = await insertOutcome({
       ...base,
@@ -303,7 +336,7 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
   // underlying observations, so stale historical results are never authoritative.
   for (const contact of contacts) {
     const scope = contactScope(contact);
-    if (!scope) continue; // Raw observations remain available; attribution is held.
+    if (!scope) continue; // First scope is not sealed in the action; retain raw evidence without assigning the current card.
     const reading = contactResult(contact, contacts, position.observations);
     if (reading) {
       const digest = createHash('sha256').update(JSON.stringify([reading.kind, reading.evidence])).digest('hex');
@@ -332,7 +365,7 @@ async function recordOutcomesScoped(opportunity: CashOpportunity, currency: stri
     // a held source or wrong currency does not become acceptance by repetition.
     if (agreement.currency === currency && evidencedAgreement(agreement, base, position.observations)) {
       const identified = agreementLearningContact(agreement, contacts, position.observations);
-      const scope = identified ? contactScope(identified) : base;
+      const scope = agreementLearningScope(agreement, contacts, position.observations, contactScope);
       if (scope) await write('ACCEPTED_PRICE', agreement.id, { cents: agreement.amountCents }, `agreement ${agreement.id}`, scope);
       if (identified && scope) {
         await write(
@@ -413,7 +446,7 @@ export interface CashLesson {
   contacts: number;
   /** Contacts that drew any buyer answer (not silence, not undeliverable). */
   answered: number;
-  /** A contact has conflicting immutable mechanism/channel readings; omitted from scoped contact/offer statistics. */
+  /** A contact has incomplete or conflicting historical attribution; omitted from scoped contact/offer statistics. */
   contactScopeHeld?: boolean;
   agreements: number;
   /** Historical acceptance rows excluded because their original terms/evidence no longer reconcile. */
@@ -548,12 +581,12 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     const identity = contactIdentity(row);
     if (!identity) continue;
     const scopes = contactScopes.get(identity) ?? new Set<string>();
-    scopes.add(JSON.stringify([row.mechanism, row.channel]));
+    scopes.add(learningScopeKey(row));
     contactScopes.set(identity, scopes);
   }
   const scopedContactRow = (row: CashOutcome): boolean => {
     const identity = contactIdentity(row);
-    return identity !== null && contactScopes.get(identity)?.size === 1;
+    return identity !== null && uniqueLearningScope(contactScopes.get(identity)) !== null;
   };
   // Reconcile immutable acceptance outcomes against their underlying agreement
   // and scoped source even when those outcomes predate the writer's hold.
@@ -569,13 +602,11 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
         row.kind === 'ACCEPTED_PRICE' && row.requestKey === key && row.basis === `agreement ${agreement.id}`);
       if (!row || row.currency !== agreement.currency || row.valueCents !== agreement.amountCents) continue;
       const history = observedContacts.get(opportunityId);
-      const contact = history && agreementLearningContact(agreement, history.contacts, history.observations);
-      if (contact) {
-        const scopes = contactScopes.get(JSON.stringify([opportunityId, contact.id]));
-        // A legacy agreement row could have been stamped after a card edit.
-        // Keep its raw fact, but do not count it in a contradicted scope.
-        if (scopes?.size && (scopes.size !== 1 || !scopes.has(JSON.stringify([row.mechanism,row.channel])))) continue;
-      }
+      const scope = history && agreementLearningScope(agreement, history.contacts, history.observations,
+        contact => uniqueLearningScope(contactScopes.get(JSON.stringify([opportunityId, contact.id]))));
+      // A legacy row could have been stamped after a card edit. Keep its raw
+      // fact, but never count an unknown or contradicted acquisition scope.
+      if (!scope || learningScopeKey(scope) !== learningScopeKey(row)) continue;
       acceptedKeys.set(key, agreement);
     }
   }
@@ -586,7 +617,7 @@ export async function cashOutcomeLessons(projectId: string): Promise<CashLesson[
     const offerRows = of('OFFERED_PRICE').filter(scopedContactRow);
     const contactScopeHeld = [...of('CONTACT_RESULT'), ...of('OFFERED_PRICE')].some(row => {
       const identity = contactIdentity(row);
-      return identity !== null && (contactScopes.get(identity)?.size ?? 0) > 1;
+      return identity !== null && uniqueLearningScope(contactScopes.get(identity)) === null;
     });
     const accepted = of('ACCEPTED_PRICE').filter(row => acceptedKeys.has(row.requestKey));
     const agreementReadingHeld = accepted.length !== of('ACCEPTED_PRICE').length;
