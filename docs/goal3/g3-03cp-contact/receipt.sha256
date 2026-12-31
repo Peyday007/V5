@@ -1,0 +1,7 @@
+fb91463d0f4c64a1e1530a8e2bc190101cd2369e3feb7abf7d1830c7771f2922  g3-03cp-receipt-owned/receipt.patch
+5f03fedf0e773fc3d2b5873535e96dbf0fbf63750458488dee9ca2e25625ef51  g3-03cp-receipt-owned/replay.cjs
+08cc5ba839f8b3d6ed30a58c4c578f819cb89d29092d8f6d1a1f665cca2ec453  g3-03cp-receipt-owned/red.json
+2a6b03aca4b639462078a4e6b7b9ec3570c593113591e40cf0e2bfecdd4d3f7c  g3-03cp-receipt-owned/green.json
+f5c300478e53f3210ba0932738c6b189546c21382498124efafc6ff02435fb23  g3-03cp-receipt-owned/perform-before.ts
+cc11873b7f33fd060a2e90f93fd4fd4198a89cfadb417043e7753084ba7926ff  g3-03cp-receipt-owned/perform-after.ts
+8792a3f37c94c7ac67966c38bd7120afb2074a0e998ce8f873e59899a4c8cf84  g3-03cp-receipt-owned/MANIFEST.md

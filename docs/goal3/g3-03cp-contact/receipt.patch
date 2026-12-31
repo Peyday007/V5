@@ -1,0 +1,136 @@
+--- a/server/services/cash/perform.ts
++++ b/server/services/cash/perform.ts
+@@ -292,6 +292,58 @@
+ 
+ const IN_FLIGHT = new Set<CashOpportunity['state']>(['EXECUTING', 'DELIVERING']);
+ 
++/** The exact recorded contact, not another attempt at the same logical key. */
++function contactIdentityMatches(
++  one: CashAction, projectId: string, opportunityId: string, occurrence: string,
++  receiptRef: string, grant?: string,
++): boolean {
++  return one.projectId === projectId && one.opportunityId === opportunityId &&
++    one.requestKey === actionKey(opportunityId, 'CONTACT_BUYER', occurrence) &&
++    one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' &&
++    one.reference === receiptRef && !!one.authorityId.trim() &&
++    (grant === undefined || one.authorityId === grant);
++}
++
++/**
++ * The provider reference can identify a reusable lead, not a unique send.
++ * Bind an extant action to its exact operation where the native audit exists.
++ * For a pre-audit or interrupted legacy write, refuse ambiguous competing
++ * successful retries of this occurrence rather than guessing which it was.
++ */
++async function contactOperationWitness(
++  row: CashAction | undefined, projectId: string, opportunityId: string, occurrence: string,
++  operation: IdempotencyOperation, receiptRef: string, grant?: string,
++  attempts?: CommercialOperation[],
++): Promise<boolean> {
++  if (!row || operation.projectId !== projectId || operation.state !== 'SUCCEEDED' ||
++      operation.resultRef !== receiptRef || !receiptRef ||
++      !contactIdentityMatches(row, projectId, opportunityId, occurrence, receiptRef, grant)) return false;
++  const events = (await cashEventsOfKind(opportunityId, 'CASH_ACTION_RECORDED')).filter(event =>
++    event.projectId === projectId && event.opportunityId === opportunityId && event.detail?.actionId === row.id);
++  if (events.some(event => event.detail.reference !== receiptRef || event.detail.authorityId !== row.authorityId)) return false;
++  const bound = events.filter(event => Object.prototype.hasOwnProperty.call(event.detail, 'operationId'));
++  if (bound.length) return bound.every(event => event.detail.operationId === operation.id);
++  const seen = attempts ?? await commercialOperationsFor(projectId, opportunityId);
++  return !seen.some(one => one.action === 'CONTACT_BUYER' && one.occurrence === occurrence &&
++    one.operation.id !== operation.id && one.operation.state === 'SUCCEEDED' && one.operation.resultRef === receiptRef);
++}
++
++async function confirmedContactOnRecord(
++  projectId: string, opportunityId: string, one: CommercialOperation,
++  actions: CashAction[], attempts: CommercialOperation[],
++): Promise<boolean> {
++  const { operation, occurrence } = one;
++  if (operation.state !== 'SUCCEEDED' || !operation.resultRef || operation.projectId !== projectId) return false;
++  const row = actions.find(action => action.projectId === projectId &&
++    action.requestKey === actionKey(opportunityId, 'CONTACT_BUYER', occurrence));
++  let grant: string | undefined;
++  if (operation.correlationId) {
++    try { grant = (await intentFor(opportunityId, operation.correlationId, projectId, occurrence))?.authorityId; }
++    catch { return false; }
++  }
++  return contactOperationWitness(row, projectId, opportunityId, occurrence, operation, operation.resultRef, grant, attempts);
++}
++
+ /**
+  * Record what a provider confirmed, exactly once, from whatever is true now.
+  *
+@@ -362,17 +414,15 @@
+    * rather than being written against an authority nobody can name.
+    */
+   const requestKey = actionKey(opportunity.id, action, occurrence);
+-  const contactMatches = (one: CashAction, grant?: string): boolean =>
+-    one.projectId === opportunity.projectId && one.opportunityId === opportunity.id &&
+-    one.requestKey === requestKey && one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' &&
+-    one.reference === receiptRef && !!one.authorityId.trim() && (grant === undefined || one.authorityId === grant);
+   // The repository's key is project-scoped; an unrelated project's row is
+   // not an idempotent replay. An existing local receipt also preserves its
+   // already-recorded grant when the original intent was genuinely absent.
+   const priorContact = action === 'CONTACT_BUYER'
+     ? (await actionsFor(opportunity.id)).find(one => one.projectId === opportunity.projectId && one.requestKey === requestKey)
+     : undefined;
+-  const conflictingAction = !!priorContact && !contactMatches(priorContact, intent?.authorityId);
++  const conflictingAction = !!priorContact && !await contactOperationWitness(
++    priorContact, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, intent?.authorityId,
++  );
+   let authorityId = intent?.authorityId ?? (!conflictingAction ? priorContact?.authorityId : null) ?? null;
+   if (!authorityId && !conflictingIntent && !conflictingAction) {
+     const decision = await checkCommercialAuthority({ projectId: opportunity.projectId, action, ...actionContext({ principal: BRAIN }) });
+@@ -512,7 +562,11 @@
+       });
+       // ON CONFLICT returns the winner, not proof the winner was this
+       // receipt. Check that row before audit, transition or closing a need.
+-      if (action === 'CONTACT_BUYER' && !contactMatches(written.action, authorityId)) return unattributed(true);
++      if (action === 'CONTACT_BUYER' && (!contactIdentityMatches(
++        written.action, opportunity.projectId, opportunity.id, occurrence, receiptRef, authorityId,
++      ) || (!written.created && !await contactOperationWitness(
++        written.action, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, authorityId,
++      )))) return unattributed(true);
+       if (written.created) {
+         created = true;
+         await recordCashEvent({
+@@ -1107,7 +1161,7 @@
+ ): Promise<Outcome<SendSlot>> {
+   const effect = COMMERCIAL_EFFECTS[action];
+   const doing = `${effect.doing[0]!.toUpperCase()}${effect.doing.slice(1)}`;
+-  const actions = await actionsFor(opportunity.id);
++  const actions = (await actionsFor(opportunity.id)).filter(one => one.projectId === opportunity.projectId);
+   // Counted, not de-duplicated: an action a person recorded by hand may carry
+   // no request key, and it is still an occurrence.
+   const occurrence = String(actions.length + 1);
+@@ -1142,8 +1196,9 @@
+       );
+     }
+     if (operation.state === 'SUCCEEDED') {
+-      const onRecord =
+-        recorded.has(actionKey(opportunity.id, action, one.occurrence)) &&
++      const onRecord = action === 'CONTACT_BUYER'
++        ? await confirmedContactOnRecord(opportunity.projectId, opportunity.id, one, actions, attempts)
++        : recorded.has(actionKey(opportunity.id, action, one.occurrence)) &&
+         (action !== 'ACCEPT_PAYMENT' ||
+           (operation.resultRef !== null &&
+             (await customerPaymentByReference(opportunity.projectId, operation.resultRef)) !== null));
+@@ -1781,14 +1836,16 @@
+ ): Promise<EffectAttemptView[]> {
+   const attempts = await commercialOperationsFor(projectId, opportunityId);
+   if (attempts.length === 0) return [];
+-  const keys = new Set((await actionsFor(opportunityId)).map((one) => one.requestKey));
++  const actions = (await actionsFor(opportunityId)).filter(one => one.projectId === projectId);
++  const keys = new Set(actions.map((one) => one.requestKey));
+   // A payment is on the record only once its ledger entry is too: the action
+   // alone would read PERFORMED over money that still reads outstanding.
+   const views: EffectAttemptView[] = [];
+   for (const one of attempts) {
+     const ref = one.operation.resultRef;
+-    const recorded =
+-      keys.has(actionKey(opportunityId, one.action, one.occurrence)) &&
++    const recorded = one.action === 'CONTACT_BUYER'
++      ? await confirmedContactOnRecord(projectId, opportunityId, one, actions, attempts)
++      : keys.has(actionKey(opportunityId, one.action, one.occurrence)) &&
+       (one.action !== 'ACCEPT_PAYMENT' ||
+         (ref !== null && (await customerPaymentByReference(projectId, ref)) !== null));
+     views.push(toView(one, recorded));

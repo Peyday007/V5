@@ -1,0 +1,265 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -1776,7 +1776,7 @@
+   // review, its reason is on the record, and the author's next step is the named correction, not a retry.
+   const instruction = await revisionInstructionHold(goalId, revision, contract, problems.length, input.actor, intentStamp);
+   if (instruction.problem) problems.push(instruction.problem);
+-  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision, intent: intentStamp }, actorRef: actorOf(input.actor) });
++  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision, intent: intentStamp, contractVersion: contract.version }, actorRef: actorOf(input.actor) });
+   const trace = cashTrace(r, contract.terms);
+   const pending: BrainRunSummary = { ...brainRun, goalFinancial: brainRun.financial, financial: { status: 'EVALUATION_PENDING', required: brainRun.financial?.required ?? null, probability: null, acceptedIds: null } };
+   await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.check, summary: `Revision ${revision.revisionId} saved; forecast pending`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: pending, basis }, actorRef: 'brain:session-planning' });
+@@ -2184,6 +2184,60 @@
+ 
+ // ------------------------------------------------------------------------------------- state
+ 
++/** A digest can recur when owner terms go A → B → A. The revision's contract generation,
++ * not the restored digest or the order of equal-clock event IDs, controls its eligibility.
++ * Before generation was recorded, a digest occurring in just one generation is unambiguous;
++ * a repeated legacy digest cannot establish when the author's work was actually based on it. */
++async function revisionContractEpochProblem(goalId: string, revision: PlanRevision, current: GoalContract | null): Promise<string | null> {
++  const unreadable = 'the revision contract generation history is missing, conflicting or unreadable; resubmit against current authority';
++  if (!current || revision.contractDigest !== current.digest) return 'the revision was built on a superseded contract';
++  try {
++    const history = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.contract);
++    const epochs = new Map<number, { contract: GoalContract; previous?: unknown; introduced: boolean }>();
++    for (const { detail } of history) {
++      const contract = detail['contract'] as GoalContract | undefined;
++      if (!contract || contract.goalId !== goalId || !Number.isSafeInteger(contract.version) || contract.version < 1 ||
++          typeof contract.words !== 'string' || !contract.terms || contractDigest(contract) !== contract.digest) return unreadable;
++      const old = epochs.get(contract.version);
++      if (old && canonicalJson(old.contract) !== canonicalJson(contract)) return unreadable;
++      const entry = old ?? { contract, introduced: false };
++      if (detail['restated'] != null) {
++        if (detail['previous'] !== contract.digest) return unreadable;
++      } else {
++        if (entry.introduced) return unreadable;
++        entry.introduced = true;
++        entry.previous = detail['previous'];
++      }
++      epochs.set(contract.version, entry);
++    }
++    if (epochs.size !== current.version) return unreadable;
++    let previous: string | null = null;
++    for (let version = 1; version <= current.version; version++) {
++      const entry = epochs.get(version);
++      if (!entry?.introduced || entry.previous !== previous || entry.contract.digest === previous) return unreadable;
++      previous = entry.contract.digest;
++    }
++    if (previous !== current.digest || canonicalJson(epochs.get(current.version)?.contract) !== canonicalJson(current)) return unreadable;
++    const recorded = (await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.revision)).filter(({ detail }) =>
++      (detail['revision'] as PlanRevision | undefined)?.revisionId === revision.revisionId);
++    if (recorded.length !== 1) return unreadable;
++    const detail = recorded[0]!.detail;
++    const saved = detail['revision'] as PlanRevision;
++    if (saved.digest !== revision.digest || saved.contractDigest !== revision.contractDigest) return unreadable;
++    if (Object.prototype.hasOwnProperty.call(detail, 'contractVersion')) {
++      const version = detail['contractVersion'];
++      if (typeof version !== 'number' || !Number.isSafeInteger(version) || epochs.get(version)?.contract.digest !== revision.contractDigest) return unreadable;
++      return version === current.version ? null : 'the revision was built on a superseded contract generation; resubmit it';
++    }
++    if ([...epochs.values()].filter((entry) => entry.contract.digest === revision.contractDigest).length !== 1) {
++      return 'the legacy revision does not bind the restored contract generation; resubmit it';
++    }
++    return null;
++  } catch {
++    return unreadable;
++  }
++}
++
+ export async function planningState(goalId: string, options: { resumePending?: boolean } = {}) {
+   const contract = await currentContract(goalId);
+   const revs = await revisions(goalId);
+@@ -2195,7 +2249,8 @@
+   const final = finals[finals.length - 1] ?? null;
+   // The current check can become stale before a plan is published. Keep the historical check and reviews,
+   // but neither a pending forecast nor a completed independent PASS should stop replanning on a changed basis.
+-  const staleCheckBecause: string[] = [];
++  const contractEpochProblem = current ? await revisionContractEpochProblem(goalId, current, contract) : null;
++  const staleCheckBecause: string[] = contractEpochProblem && currentCheck ? [contractEpochProblem] : [];
+   const checkedBasisRead: { digest?: string } = {};
+   if (current && currentCheck && (!final || final.revisionId !== current.revisionId || final.digest !== current.digest)) {
+     if (currentCheck.digest !== current.digest || !contract || currentCheck.contractDigest !== contract.digest || current.contractDigest !== contract.digest) {
+@@ -2213,6 +2268,7 @@
+   let publishedIntentIdentity: string | null = null;
+   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
+   if (final) {
++    if (current?.revisionId === final.revisionId && contractEpochProblem) changed.push(contractEpochProblem);
+     // A restored contract digest must not revive a revision explicitly invalidated in between.
+     const invalidations = await allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated);
+     if (invalidations.some(({ detail }) => {
+@@ -2272,7 +2328,7 @@
+         const publishedReviewExists = freshReviews.some((r) => r.revisionId === final.revisionId &&
+           r.reviewer.id === final.review.reviewer.id && r.at === final.review.at && r.checkId === final.review.checkId &&
+           !reviewCheckProblem(r, current, freshCheck) && !freshRefused.has(`${r.revisionId}|${r.at}`));
+-        latePlanningStateUnverified = freshContract?.digest !== contract.digest || freshRevision?.revisionId !== current.revisionId ||
++        latePlanningStateUnverified = freshContract?.digest !== contract.digest || freshContract.version !== contract.version || freshRevision?.revisionId !== current.revisionId ||
+           freshRevision?.digest !== current.digest || reviewCheckProblem(final.review, current, freshCheck) !== null ||
+           !publishedReviewExists || !active.some((r) => r.verdict === 'PASS') || active.some((r) => r.verdict === 'REVISE');
+       }
+@@ -2290,9 +2346,10 @@
+     revisions: revs,
+     current,
+     currentCheck: latePlanningStateUnverified ? null : currentCheck,
++    contractEpochProblem,
+     staleCheckBecause,
+     // Use the basis observed by the staleness assessment, not a second read or a clock-based retry.
+-    staleCheckBasisDigest: staleCheckBecause.length ? sha256(canonicalJson({ revision: current?.digest, contract: contract?.digest, basis: checkedBasisRead.digest })) : null,
++    staleCheckBasisDigest: staleCheckBecause.length ? sha256(canonicalJson({ revision: current?.digest, contract: contract?.digest, contractVersion: contract?.version, basis: checkedBasisRead.digest })) : null,
+     reviews,
+     // A final built on a superseded revision, an old contract or a basis that has since changed is history, not the plan.
+     final: current_ ? final : null,
+@@ -2310,7 +2367,7 @@
+         : 'EXPERIMENT_NOT_QUALIFYING',
+     qualificationReasons: current_ && final ? (final.qualification?.reasons ?? ['published before the financial requirement was recorded; not judged']) : [],
+     staleFinal: final && !current_ ? final : null,
+-    staleFinalBasisDigest: final && !current_ ? sha256(canonicalJson({ revision: final.digest, contract: contract?.digest, basis: publishedBasisRead.digest })) : null,
++    staleFinalBasisDigest: final && !current_ ? sha256(canonicalJson({ revision: final.digest, contract: contract?.digest, contractVersion: contract?.version, basis: publishedBasisRead.digest })) : null,
+     staleBecause: final && !current_ ? (changed.length ? changed : ['the published revision is no longer the current revision or its contract was superseded']) : [],
+   };
+ }
+@@ -2451,7 +2508,7 @@
+   if (!state.contract) blockers.push('no goal contract');
+   if (!state.current || state.current.revisionId !== input.revisionId) blockers.push(`revision ${input.revisionId} is not the current revision (${state.current?.revisionId ?? 'none'})`);
+   const rev = state.current;
+-  if (rev && state.contract && rev.contractDigest !== state.contract.digest) blockers.push('the revision was built on a superseded contract');
++  if (state.contractEpochProblem) blockers.push(state.contractEpochProblem);
+   if (!state.currentCheck) blockers.push('the revision has no recorded check');
+   else if (state.currentCheck.problems.length) blockers.push(`the revision still has ${state.currentCheck.problems.length} check problem(s): ${state.currentCheck.problems.map((p) => p.code).join(', ')}`);
+   if (state.currentCheck) {
+--- a/server/services/cash/perform.ts
++++ b/server/services/cash/perform.ts
+@@ -292,6 +292,58 @@
+ 
+ const IN_FLIGHT = new Set<CashOpportunity['state']>(['EXECUTING', 'DELIVERING']);
+ 
++/** The exact recorded contact, not another attempt at the same logical key. */
++function contactIdentityMatches(
++  one: CashAction, projectId: string, opportunityId: string, occurrence: string,
++  receiptRef: string, grant?: string,
++): boolean {
++  return one.projectId === projectId && one.opportunityId === opportunityId &&
++    one.requestKey === actionKey(opportunityId, 'CONTACT_BUYER', occurrence) &&
++    one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' &&
++    one.reference === receiptRef && !!one.authorityId.trim() &&
++    (grant === undefined || one.authorityId === grant);
++}
++
++/**
++ * The provider reference can identify a reusable lead, not a unique send.
++ * Bind an extant action to its exact operation where the native audit exists.
++ * For a pre-audit or interrupted legacy write, refuse ambiguous competing
++ * successful retries of this occurrence rather than guessing which it was.
++ */
++async function contactOperationWitness(
++  row: CashAction | undefined, projectId: string, opportunityId: string, occurrence: string,
++  operation: IdempotencyOperation, receiptRef: string, grant?: string,
++  attempts?: CommercialOperation[],
++): Promise<boolean> {
++  if (!row || operation.projectId !== projectId || operation.state !== 'SUCCEEDED' ||
++      operation.resultRef !== receiptRef || !receiptRef ||
++      !contactIdentityMatches(row, projectId, opportunityId, occurrence, receiptRef, grant)) return false;
++  const events = (await cashEventsOfKind(opportunityId, 'CASH_ACTION_RECORDED')).filter(event =>
++    event.projectId === projectId && event.opportunityId === opportunityId && event.detail?.actionId === row.id);
++  if (events.some(event => event.detail.reference !== receiptRef || event.detail.authorityId !== row.authorityId)) return false;
++  const bound = events.filter(event => Object.prototype.hasOwnProperty.call(event.detail, 'operationId'));
++  if (bound.length) return bound.every(event => event.detail.operationId === operation.id);
++  const seen = attempts ?? await commercialOperationsFor(projectId, opportunityId);
++  return !seen.some(one => one.action === 'CONTACT_BUYER' && one.occurrence === occurrence &&
++    one.operation.id !== operation.id && one.operation.state === 'SUCCEEDED' && one.operation.resultRef === receiptRef);
++}
++
++async function confirmedContactOnRecord(
++  projectId: string, opportunityId: string, one: CommercialOperation,
++  actions: CashAction[], attempts: CommercialOperation[],
++): Promise<boolean> {
++  const { operation, occurrence } = one;
++  if (operation.state !== 'SUCCEEDED' || !operation.resultRef || operation.projectId !== projectId) return false;
++  const row = actions.find(action => action.projectId === projectId &&
++    action.requestKey === actionKey(opportunityId, 'CONTACT_BUYER', occurrence));
++  let grant: string | undefined;
++  if (operation.correlationId) {
++    try { grant = (await intentFor(opportunityId, operation.correlationId, projectId, occurrence))?.authorityId; }
++    catch { return false; }
++  }
++  return contactOperationWitness(row, projectId, opportunityId, occurrence, operation, operation.resultRef, grant, attempts);
++}
++
+ /**
+  * Record what a provider confirmed, exactly once, from whatever is true now.
+  *
+@@ -362,17 +414,15 @@
+    * rather than being written against an authority nobody can name.
+    */
+   const requestKey = actionKey(opportunity.id, action, occurrence);
+-  const contactMatches = (one: CashAction, grant?: string): boolean =>
+-    one.projectId === opportunity.projectId && one.opportunityId === opportunity.id &&
+-    one.requestKey === requestKey && one.action === 'CONTACT_BUYER' && one.performedBy === 'BRAIN' &&
+-    one.reference === receiptRef && !!one.authorityId.trim() && (grant === undefined || one.authorityId === grant);
+   // The repository's key is project-scoped; an unrelated project's row is
+   // not an idempotent replay. An existing local receipt also preserves its
+   // already-recorded grant when the original intent was genuinely absent.
+   const priorContact = action === 'CONTACT_BUYER'
+     ? (await actionsFor(opportunity.id)).find(one => one.projectId === opportunity.projectId && one.requestKey === requestKey)
+     : undefined;
+-  const conflictingAction = !!priorContact && !contactMatches(priorContact, intent?.authorityId);
++  const conflictingAction = !!priorContact && !await contactOperationWitness(
++    priorContact, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, intent?.authorityId,
++  );
+   let authorityId = intent?.authorityId ?? (!conflictingAction ? priorContact?.authorityId : null) ?? null;
+   if (!authorityId && !conflictingIntent && !conflictingAction) {
+     const decision = await checkCommercialAuthority({ projectId: opportunity.projectId, action, ...actionContext({ principal: BRAIN }) });
+@@ -512,7 +562,11 @@
+       });
+       // ON CONFLICT returns the winner, not proof the winner was this
+       // receipt. Check that row before audit, transition or closing a need.
+-      if (action === 'CONTACT_BUYER' && !contactMatches(written.action, authorityId)) return unattributed(true);
++      if (action === 'CONTACT_BUYER' && (!contactIdentityMatches(
++        written.action, opportunity.projectId, opportunity.id, occurrence, receiptRef, authorityId,
++      ) || (!written.created && !await contactOperationWitness(
++        written.action, opportunity.projectId, opportunity.id, occurrence, operation, receiptRef, authorityId,
++      )))) return unattributed(true);
+       if (written.created) {
+         created = true;
+         await recordCashEvent({
+@@ -1107,7 +1161,7 @@
+ ): Promise<Outcome<SendSlot>> {
+   const effect = COMMERCIAL_EFFECTS[action];
+   const doing = `${effect.doing[0]!.toUpperCase()}${effect.doing.slice(1)}`;
+-  const actions = await actionsFor(opportunity.id);
++  const actions = (await actionsFor(opportunity.id)).filter(one => one.projectId === opportunity.projectId);
+   // Counted, not de-duplicated: an action a person recorded by hand may carry
+   // no request key, and it is still an occurrence.
+   const occurrence = String(actions.length + 1);
+@@ -1142,8 +1196,9 @@
+       );
+     }
+     if (operation.state === 'SUCCEEDED') {
+-      const onRecord =
+-        recorded.has(actionKey(opportunity.id, action, one.occurrence)) &&
++      const onRecord = action === 'CONTACT_BUYER'
++        ? await confirmedContactOnRecord(opportunity.projectId, opportunity.id, one, actions, attempts)
++        : recorded.has(actionKey(opportunity.id, action, one.occurrence)) &&
+         (action !== 'ACCEPT_PAYMENT' ||
+           (operation.resultRef !== null &&
+             (await customerPaymentByReference(opportunity.projectId, operation.resultRef)) !== null));
+@@ -1781,14 +1836,16 @@
+ ): Promise<EffectAttemptView[]> {
+   const attempts = await commercialOperationsFor(projectId, opportunityId);
+   if (attempts.length === 0) return [];
+-  const keys = new Set((await actionsFor(opportunityId)).map((one) => one.requestKey));
++  const actions = (await actionsFor(opportunityId)).filter(one => one.projectId === projectId);
++  const keys = new Set(actions.map((one) => one.requestKey));
+   // A payment is on the record only once its ledger entry is too: the action
+   // alone would read PERFORMED over money that still reads outstanding.
+   const views: EffectAttemptView[] = [];
+   for (const one of attempts) {
+     const ref = one.operation.resultRef;
+-    const recorded =
+-      keys.has(actionKey(opportunityId, one.action, one.occurrence)) &&
++    const recorded = one.action === 'CONTACT_BUYER'
++      ? await confirmedContactOnRecord(projectId, opportunityId, one, actions, attempts)
++      : keys.has(actionKey(opportunityId, one.action, one.occurrence)) &&
+       (one.action !== 'ACCEPT_PAYMENT' ||
+         (ref !== null && (await customerPaymentByReference(projectId, ref)) !== null));
+     views.push(toView(one, recorded));
