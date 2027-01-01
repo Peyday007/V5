@@ -99,7 +99,29 @@ jobs:
       # improve on racing. See `.github/actions/await-release/action.yml`.
       - uses: ./.github/actions/await-release
 
+      - name: Check preceding correlated receipt
+        id: observation_history
+        if: ${{ inputs.expected_revision != '' || inputs.observation_key != '' }}
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_WHAT: ${{ inputs.what }}
+          IN_PROJECT: ${{ inputs.project }}
+          IN_CAMPAIGN: ${{ inputs.campaign }}
+          IN_REF: ${{ inputs.ref }}
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+          OBSERVATION_KEY: ${{ inputs.observation_key }}
+        run: python3 scripts/closeout-observation-history.py
+
+      - name: Link the preceding receipt
+        if: ${{ steps.observation_history.outputs.replay != '' }}
+        env:
+          PRECEDING_RECEIPT: ${{ steps.observation_history.outputs.replay }}
+        run: |
+          echo "::notice::Exact prior Closeout observation: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PRECEDING_RECEIPT"
+
       - name: Report
+        if: ${{ steps.observation_history.outputs.replay == '' }}
         env:
           IN_CAMPAIGN: ${{ inputs.campaign }}
           IN_PROJECT: ${{ inputs.project }}
