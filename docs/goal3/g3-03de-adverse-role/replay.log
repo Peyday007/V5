@@ -1,0 +1,69 @@
+{"name":"advance-contradiction paying up front is not mandatory","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction prepayment is not necessary","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction no need to pay upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction you do not have to pay in advance","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction no need to prepay","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction customer does not need to pay up-front","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction you don't have to prepay","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction payment upfront is not necessary","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction no need to prepay, net 30","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction buyers pay on delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction prepayment is offered only after three orders","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"supplier-contradiction net 0","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction suppliers require full payment upfront","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction no supplier credit","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction suppliers do not extend trade credit","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction net 30 is not offered","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction net 30 only after 6 orders","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction Suppliers do not extend terms to new accounts.","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction net 30 offered only after 6 orders","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction 50% prepaid and balance net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"both held","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"opposite order no last-write-wins","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"foreign opening","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"foreign goal","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"ungated adverse","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unsourced adverse","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unquantified positive deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated negative","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"explicit unrelated supplier terms","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"explicit unrelated customer terms","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"supplier credit check negation is not denial","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"supplier credit card negation is not denial","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"no meaningful terms","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated negative with valid advance","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"both prior controls","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"new favorable narrower share","want":950,"before":950,"after":950,"afterClaims":["old","supplier","new-positive"],"pass":true}
+{"name":"new favorable narrower supplier term","want":1000,"before":1000,"after":1000,"afterClaims":["old","supplier","new-positive"],"pass":true}
+{"name":"sole buyer denial never promotes","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"suppliers require 100% prepaid","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both suppliers require 100% prepaid","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay 100% prepaid","want":1000,"before":1000,"after":1000,"afterClaims":["right"],"pass":true}
+{"name":"customers receive net 30","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both customers receive net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"suppliers offer net 30","want":450,"before":450,"after":450,"afterClaims":["right"],"pass":true}
+{"name":"vendors require 100% deposit","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both vendors require 100% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"clients pay 100% deposit","want":1000,"before":1000,"after":1000,"afterClaims":["right"],"pass":true}
+{"name":"buyers receive net 30","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both buyers receive net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"vendors offer net 30","want":450,"before":450,"after":450,"afterClaims":["right"],"pass":true}
+{"name":"distributors require 100% deposit","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both distributors require 100% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay 100% deposit","want":1000,"before":1000,"after":1000,"afterClaims":["right"],"pass":true}
+{"name":"clients receive net 30","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both clients receive net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"distributors invoice net 30","want":450,"before":450,"after":450,"afterClaims":["right"],"pass":true}
+{"name":"customers receive net 30, suppliers unspecified","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"suppliers require 100% prepaid, buyers unspecified","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"adverse role distributors pay on delivery","want":1450,"before":450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role distributors pay net 30","want":1450,"before":450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role distributors are not required to prepay","want":1450,"before":450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role suppliers pay on delivery","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role vendors pay net 30","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role buyers pay on delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"adverse role customers pay net 30","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"adverse role clients are not required to prepay","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"distributor true adverse supplier credit","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"distributor adverse wrong-side only","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"red":65,"green":68,"total":68}

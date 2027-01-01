@@ -1,0 +1,11 @@
+--- a/server/services/goals/portfolioNeeds.ts
++++ b/server/services/goals/portfolioNeeds.ts
+@@ -352,7 +352,7 @@
+   if (!claim.accepted || !claim.sourceUrl) return false;
+   const text = claim.claim.trim();
+   const buyers = /\b(?:buyers?|customers?|clients?)\b/i.test(text);
+-  const suppliers = /\b(?:suppliers?|vendors?)\b/i.test(text);
++  const suppliers = /\b(?:suppliers?|vendors?|distributors?)\b/i.test(text);
+   const basis = `claim ${claim.id}`;
+   const timing = timingOfText(text, basis, false);
+   if (mechanism === 'PREPAYMENT') {

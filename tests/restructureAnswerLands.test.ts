@@ -309,6 +309,14 @@ describe('contradictory accepted restructuring terms do not finance a revised op
     const prepay = ideas.get('prepayment')!;
     await answer(prepay, 'Buyers of commercial kitchen installs pay a 50% deposit at order, the balance on completion.');
     expect((await nextRead()).d.capitalAtStart).toBe(2_200);
+    // A distributor's outgoing terms are not a contradiction of buyer funding.
+    const { planInputsFingerprint } = await import('../server/services/goals/plan.ts');
+    const before = await planInputsFingerprint(projectId, GOAL);
+    for (const text of ['Distributors pay on delivery.', 'Distributors pay net 30.', 'Distributors are not required to prepay.']) {
+      await answer(prepay, text);
+      expect((await nextRead()).d.capitalAtStart).toBe(2_200);
+      expect(await planInputsFingerprint(projectId, GOAL)).toBe(before);
+    }
     await answer(prepay, 'Buyers have no need to prepay.');
     const reversed = await nextRead();
     expect(reversed.d.heldOut).toMatch(/^held out of every combination/);

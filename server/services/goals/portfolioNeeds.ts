@@ -352,7 +352,7 @@ function contradictsRestructuring(claim: Pick<ResearchClaim, 'id' | 'claim' | 'a
   if (!claim.accepted || !claim.sourceUrl) return false;
   const text = claim.claim.trim();
   const buyers = /\b(?:buyers?|customers?|clients?)\b/i.test(text);
-  const suppliers = /\b(?:suppliers?|vendors?)\b/i.test(text);
+  const suppliers = /\b(?:suppliers?|vendors?|distributors?)\b/i.test(text);
   const basis = `claim ${claim.id}`;
   const timing = timingOfText(text, basis, false);
   if (mechanism === 'PREPAYMENT') {
