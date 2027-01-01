@@ -1,0 +1,44 @@
+import {restructureEvidenceOf as before} from './producer-before.ts';
+import {restructureEvidenceOf as after} from './producer-after.ts';
+import {evidencedRestructuring} from './consumer.ts';
+const source='https://example.invalid/controlled';
+const seed=(mech,claim,id,{accepted=true,sourceUrl=source,opening='o',goal='g',candidateId='q'}={})=>({claim:{id,claim,accepted,sourceUrl},idea:{candidateId,title:`Causal unknown: whether "controlled" can be restructured within the goal's limit: ${mech}`,statement:`For causal graph goal:${goal}:opening:${opening}, establish from sourced evidence: controlled`}});
+const p=seed('prepayment','100% prepaid','old');
+const s=seed('supplier terms','net 30','supplier');
+const opening={opportunity:{id:'o',title:'controlled',paymentTerms:null},competitiveAward:false,price:{low:1000,value:1000},daysToCash:{high:7,value:7},directCost:{value:450,provenance:'EVIDENCE'}};
+const prepD=['paying up front is not mandatory','prepayment is not necessary','no need to pay upfront','you do not have to pay in advance','no need to prepay','customer does not need to pay up-front',"you don't have to prepay",'payment upfront is not necessary','no need to prepay, net 30','buyers pay on delivery','prepayment is offered only after three orders'];
+const supplierD=['net 0','suppliers require full payment upfront','no supplier credit','suppliers do not extend trade credit','net 30 is not offered','net 30 only after 6 orders','Suppliers do not extend terms to new accounts.','net 30 offered only after 6 orders','50% prepaid and balance net 30'];
+const c=[];
+for(const [i,t] of prepD.entries())c.push({name:'advance-contradiction '+t,entries:[p,s,seed('prepayment',t,'deny-p'+i)],want:450});
+for(const [i,t] of supplierD.entries())c.push({name:'supplier-contradiction '+t,entries:[p,s,seed('supplier terms',t,'deny-s'+i)],want:1000});
+c.push(
+  {name:'both held',entries:[p,s,seed('prepayment','no need to prepay','deny'),seed('supplier terms','net 0','deny2')],want:null},
+  {name:'opposite order no last-write-wins',entries:[seed('prepayment','no need to prepay','deny'),p,s],want:450},
+  {name:'foreign opening',entries:[p,s,seed('prepayment','no need to prepay','foreign',{opening:'different'})],want:1450},
+  {name:'foreign goal',entries:[p,s,seed('prepayment','no need to prepay','foreign',{goal:'other'})],want:1450},
+  {name:'ungated adverse',entries:[p,s,seed('prepayment','no need to prepay','ungated',{accepted:false})],want:1450},
+  {name:'unsourced adverse',entries:[p,s,seed('supplier terms','no supplier credit','unsourced',{sourceUrl:null})],want:1450},
+  {name:'unquantified positive deposit',entries:[p,s,seed('prepayment','deposit','unknown')],want:1450},
+  {name:'unrelated negative',entries:[p,s,seed('prepayment','no shipping fee','unrelated')],want:1450},
+  {name:'explicit unrelated supplier terms',entries:[p,s,seed('prepayment','suppliers offer net 30','unrelated')],want:1450},
+  {name:'explicit unrelated customer terms',entries:[p,s,seed('supplier terms','customers pay upfront','unrelated')],want:1450},
+  {name:'supplier credit check negation is not denial',entries:[p,s,seed('supplier terms','net 30, no credit check required','unrelated')],want:1450},
+  {name:'supplier credit card negation is not denial',entries:[p,s,seed('supplier terms','net 30, no credit card payments','unrelated')],want:1450},
+  {name:'no meaningful terms',entries:[p,s,seed('supplier terms','terms unclear','unknown')],want:1450},
+  {name:'unrelated negative with valid advance',entries:[p,s,seed('prepayment','no need to pay shipping, 100% prepaid','unrelated')],want:1450},
+  {name:'both prior controls',entries:[p,s],want:1450},
+  {name:'new favorable narrower share',entries:[p,s,seed('prepayment','50% deposit','new-positive')],want:950},
+  {name:'new favorable narrower supplier term',entries:[p,s,seed('supplier terms','net 3','new-positive')],want:1000},
+  {name:'sole buyer denial never promotes',entries:[seed('prepayment','no need to prepay','deny')],want:null}
+);
+let red=0,green=0;
+for(const {name,entries,want} of c){
+  const rb=(await before('p','g',{claimsAnsweringScope:async()=>entries})).get('o');
+  const ra=(await after('p','g',{claimsAnsweringScope:async()=>entries})).get('o');
+  const b=evidencedRestructuring({...opening,restructureEvidence:rb})?.offset??null;
+  const a=evidencedRestructuring({...opening,restructureEvidence:ra})?.offset??null;
+  red+=(b===want);green+=(a===want);
+  console.log(JSON.stringify({name,want,before:b,after:a,afterClaims:ra?.map(x=>x.claimId)??[],pass:a===want}));
+}
+console.log(JSON.stringify({red,green,total:c.length}));process.exitCode=green===c.length&&red<green?0:1;
+

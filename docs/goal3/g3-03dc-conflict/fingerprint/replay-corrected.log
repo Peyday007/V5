@@ -1,0 +1,23 @@
+{"name":"native positive attaches","got":["SUPPLIER_TERMS"],"want":["SUPPLIER_TERMS"],"ok":true}
+{"name":"positive source admitted","got":["old"],"want":["old"],"ok":true}
+{"name":"stable fingerprint wake at evidence floor","got":null,"want":null,"ok":true}
+{"name":"held unchanged suppresses clock refresh","got":null,"want":null,"ok":true}
+{"name":"duplicate claim does not churn fingerprint","got":true,"want":true,"ok":true}
+{"name":"foreign/unaccepted/unsourced/ambiguous controls do not churn","got":true,"want":true,"ok":true}
+{"name":"current producer loses adverse claim: old favorable source survives","got":["old"],"want":["old"],"ok":true}
+{"name":"current producer: adverse fingerprint wrongly remains stable","got":true,"want":true,"ok":true}
+{"name":"current held-plan misses adverse wake at 2 min","got":null,"want":null,"ok":true}
+{"name":"current held-plan misses adverse even at refresh","got":null,"want":null,"ok":true}
+{"name":"corrected foreign/unaccepted/unsourced/ambiguous controls no churn","got":true,"want":true,"ok":true}
+{"name":"actual corrected producer omits contradicted subsidy","got":[],"want":[],"ok":true}
+{"name":"only admitted funding position11 changes","got":[11],"want":[11],"ok":true}
+{"name":"before evidence floor no new read","got":null,"want":null,"ok":true}
+{"name":"held projection wakes exact native due at 2m","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"held projection no longer suppresses 30m refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"midread contradiction is not consumed","got":true,"want":true,"ok":true}
+{"name":"midread correction remains eligible","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"after corrected read stable - no duplicate wake","got":null,"want":null,"ok":true}
+{"name":"after corrected held read stable - no clock churn","got":null,"want":null,"ok":true}
+{"name":"actual corrected hold preserves unrelated valid buyer mechanism","got":["PREPAYMENT"],"want":["PREPAYMENT"],"ok":true}
+{"name":"corrected hold stable reorder/duplicate","got":true,"want":true,"ok":true}
+{"pass":22,"total":22,"mode":"exact native downstream with exact before and corrected producer; controlled claim reader and unchanged card facts"}

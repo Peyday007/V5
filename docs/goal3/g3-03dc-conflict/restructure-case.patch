@@ -1,0 +1,61 @@
+--- a/tests/restructureAnswerLands.test.ts
++++ b/tests/restructureAnswerLands.test.ts
+@@ -23,7 +23,7 @@
+ import { activate } from '../server/services/cash/lifecycle.ts';
+ import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
+ import { createRun } from '../server/repos/runs.ts';
+-import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
++import { claimsAnsweringScope, createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+ import { sendNeeds } from '../server/services/quant/needs.ts';
+ import { evaluateGoalPortfolio, type PlannedOpening } from '../server/services/goals/portfolio.ts';
+ import { goalGraphScope, restructureAnswerOf, restructureEvidenceOf, restructureNeedsOf, restructureQuestionOf } from '../server/services/goals/portfolioNeeds.ts';
+@@ -277,3 +277,49 @@
+     expect(await f()).toBe(after);
+   });
+ });
++
++describe('contradictory accepted restructuring terms do not finance a revised opening', () => {
++  it('holds a formerly feasible supplier-funded route when sourced terms reverse, and wakes the existing plan reader', async () => {
++    const { planInputsFingerprint, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
++    const ideas = await askRestructuring();
++    const supplier = ideas.get('supplier terms')!;
++    const oldClaim = await answer(supplier, 'Restaurant equipment distributors invoice new commercial accounts on net 30 terms.');
++    const admitted = await nextRead();
++    expect(admitted.d.capitalAtStart).toBe(1_700);
++    expect(members(admitted.p)).toContain(ID);
++    const prior = await planInputsFingerprint(projectId, GOAL);
++
++    await answer(supplier, 'Suppliers do not extend terms to new accounts.', { accepted: false });
++    expect(await planInputsFingerprint(projectId, GOAL)).toBe(prior);
++    const adverseClaim = await answer(supplier, 'Suppliers do not extend terms to new accounts.');
++    const retained = await claimsAnsweringScope(projectId, goalGraphScope(GOAL, ''));
++    expect(retained.map(({ claim }) => claim.id)).toEqual(expect.arrayContaining([oldClaim, adverseClaim]));
++    const current = await planInputsFingerprint(projectId, GOAL);
++    expect(current).not.toBe(prior);
++    expect(planDue({ since: 1, now: PLAN_EVIDENCE_FLOOR_MS + 1, lastInputs: prior, inputs: current })).toBe('EVIDENCE');
++    const reversed = await nextRead();
++    expect(reversed.d.heldOut).toMatch(/^held out of every combination/);
++    expect(reversed.d.cashStructure ?? null).toBeNull();
++    expect(members(reversed.p)).not.toContain(ID);
++    expect(await planInputsFingerprint(projectId, GOAL)).toBe(current);
++  });
++
++  it('holds a formerly feasible buyer advance on contradictory accepted terms without dropping a separate supplier answer', async () => {
++    const ideas = await askRestructuring();
++    const prepay = ideas.get('prepayment')!;
++    await answer(prepay, 'Buyers of commercial kitchen installs pay a 50% deposit at order, the balance on completion.');
++    expect((await nextRead()).d.capitalAtStart).toBe(2_200);
++    await answer(prepay, 'Buyers have no need to prepay.');
++    const reversed = await nextRead();
++    expect(reversed.d.heldOut).toMatch(/^held out of every combination/);
++    expect(reversed.d.cashStructure ?? null).toBeNull();
++    expect(members(reversed.p)).not.toContain(ID);
++
++    await answer(ideas.get('supplier terms')!, 'Restaurant equipment distributors invoice new commercial accounts on net 30 terms.');
++    const independent = await nextRead();
++    expect(independent.d.capitalAtStart).toBe(1_700);
++    expect(independent.d.cashStructure).toMatch(/supplier is paid 30 days/);
++    expect(independent.d.cashStructure).not.toMatch(/50% of the price/);
++    expect(members(independent.p)).toContain(ID);
++  });
++});
