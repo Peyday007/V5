@@ -1,0 +1,29 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2308,2 +2308,9 @@
+   if (final) {
++    // FINAL copies a revision and its saved check basis. Match their contents as well as their labels.
++    if (current && current.revisionId === final.revisionId) {
++      if (canonicalJson(final.plan) !== canonicalJson(current)) changed.push('the published plan differs from the saved revision');
++      if (currentCheck && final.review?.checkId === currentCheck.checkId && canonicalJson(final.basis) !== canonicalJson(currentCheck.basis)) {
++        changed.push('the published basis differs from the reviewed check');
++      }
++    }
+     if (current?.revisionId === final.revisionId && contractEpochProblem) changed.push(contractEpochProblem);
+@@ -2414,2 +2421,3 @@
+     final: current_ ? final : null,
++    currentFinalEventId: current_ ? finalRows.at(-1)?.id ?? null : null,
+     publishedIntentIdentity: current_ ? publishedIntentIdentity : null,
+@@ -2655,2 +2663,3 @@
+   // referee/model calls, continuation or artifact binding.
++  let appendedFinalId: string | null = null;
+   const lateEpochProblem = await serializePlanningAuthority(input.goalId, async () => {
+@@ -2670,2 +2679,2 @@
+-    await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
++    appendedFinalId = (await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) })).id;
+     return null;
+@@ -2685,3 +2694,3 @@
+   const currentFinal = latest?.final;
+-  if (!currentFinal || currentFinal.revisionId !== detail.revisionId || currentFinal.digest !== detail.digest || currentFinal.contractDigest !== detail.contractDigest || currentFinal.at !== detail.at) {
++  if (!currentFinal || !appendedFinalId || latest?.currentFinalEventId !== appendedFinalId || currentFinal.revisionId !== detail.revisionId || currentFinal.digest !== detail.digest || currentFinal.contractDigest !== detail.contractDigest || currentFinal.at !== detail.at) {
+     const blockers = !latest ? ['current publication could not be verified after FINAL']

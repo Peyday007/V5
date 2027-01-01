@@ -2306,6 +2306,13 @@ export async function planningState(goalId: string, options: { resumePending?: b
   let publishedIntentIdentity: string | null = null;
   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
   if (final) {
+    // FINAL copies a revision and its saved check basis. Match their contents as well as their labels.
+    if (current && current.revisionId === final.revisionId) {
+      if (canonicalJson(final.plan) !== canonicalJson(current)) changed.push('the published plan differs from the saved revision');
+      if (currentCheck && final.review?.checkId === currentCheck.checkId && canonicalJson(final.basis) !== canonicalJson(currentCheck.basis)) {
+        changed.push('the published basis differs from the reviewed check');
+      }
+    }
     if (current?.revisionId === final.revisionId && contractEpochProblem) changed.push(contractEpochProblem);
     // A restored contract digest must not revive a revision explicitly invalidated in between.
     try {
@@ -2412,6 +2419,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
     reviews,
     // A final built on a superseded revision, an old contract or a basis that has since changed is history, not the plan.
     final: current_ ? final : null,
+    currentFinalEventId: current_ ? finalRows.at(-1)?.id ?? null : null,
     publishedIntentIdentity: current_ ? publishedIntentIdentity : null,
     /*
      * Whether the published plan meets the owner's financial goal (§95's 90% on a defensible probability, judged on the
@@ -2653,6 +2661,7 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   // The authority read and append share the existing workstream's row lock
   // with native contract and withdrawal appends. Do not hold it through
   // referee/model calls, continuation or artifact binding.
+  let appendedFinalId: string | null = null;
   const lateEpochProblem = await serializePlanningAuthority(input.goalId, async () => {
     const problem = await revisionContractEpochProblem(input.goalId, rev, state.contract);
     if (problem) return problem;
@@ -2667,7 +2676,7 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
       ? checkedIndependentReviews(lockedReviews, rev, lockedCheck, refusedNow)
       : activeIndependentReviews(lockedReviews.filter(r => r.revisionId === rev.revisionId && r.revisionDigest === rev.digest), rev.author);
     if (activeNow.some(r => r.verdict === 'REVISE' || (r.verdict === 'PASS' && refusedNow.has(`${r.revisionId}|${r.at}`))) || !activeNow.some(r => r.verdict === 'PASS' && r.reviewer.id === review.reviewer.id && r.reviewer.kind === review.reviewer.kind && r.author.id === review.author.id && r.author.kind === review.author.kind && r.checkId === review.checkId && r.at === review.at && !refusedNow.has(`${r.revisionId}|${r.at}`))) return 'independent review changed before publication';
-    await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
+    appendedFinalId = (await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) })).id;
     return null;
   }).catch(() => 'the planning authority lock or durable publication could not be verified');
   if (lateEpochProblem) return { published: false as const, blockers: [`contract authority changed or could not be verified before publication: ${lateEpochProblem}`], intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };
@@ -2683,7 +2692,7 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   // qualifying result when the actual current-plan reader no longer recognizes it.
   const latest = await planningState(input.goalId, { resumePending: false }).catch(() => null);
   const currentFinal = latest?.final;
-  if (!currentFinal || currentFinal.revisionId !== detail.revisionId || currentFinal.digest !== detail.digest || currentFinal.contractDigest !== detail.contractDigest || currentFinal.at !== detail.at) {
+  if (!currentFinal || !appendedFinalId || latest?.currentFinalEventId !== appendedFinalId || currentFinal.revisionId !== detail.revisionId || currentFinal.digest !== detail.digest || currentFinal.contractDigest !== detail.contractDigest || currentFinal.at !== detail.at) {
     const blockers = !latest ? ['current publication could not be verified after FINAL']
       : latest.staleBecause.length ? latest.staleBecause
       : ['a newer publication or revision replaced this FINAL before the result was returned'];
