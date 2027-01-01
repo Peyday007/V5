@@ -1,0 +1,92 @@
+--- a/tests/restructureAnswerLands.test.ts
++++ b/tests/restructureAnswerLands.test.ts
+@@ -323,3 +323,89 @@
+     expect(members(independent.p)).toContain(ID);
+   });
+ });
++
++describe('restructuring evidence must finance the counterparty named by its question', () => {
++  // These are controlled claims inserted via the existing native research path,
++  // not observed transactions. Keep the rejected records for later reconciliation.
++  const cases = [
++    {
++      question: 'prepayment',
++      wrong: ['Suppliers require 100% prepaid.', 'Vendors require 100% deposit.', 'Distributors require 100% deposit.',
++        'Suppliers require 100% prepaid, buyers unspecified.'],
++      independentQuestion: 'supplier terms',
++      independentText: 'Suppliers offer net 30.',
++      independentMechanism: 'SUPPLIER_TERMS',
++      independentCapital: 1_700,
++      independentBasis: /supplier is paid 30 days/,
++      excludedBasis: /of the price .*arrives before delivery/,
++      correctText: 'Clients pay a 50% deposit at order.',
++      correctMechanism: 'PREPAYMENT',
++      correctFigure: { share: 0.5 },
++    },
++    {
++      question: 'supplier terms',
++      wrong: ['Customers receive net 30.', 'Buyers receive net 30.', 'Clients receive net 30.',
++        'Customers receive net 30, suppliers unspecified.'],
++      independentQuestion: 'prepayment',
++      independentText: 'Buyers pay a 50% deposit at order.',
++      independentMechanism: 'PREPAYMENT',
++      independentCapital: 2_200,
++      independentBasis: /50% of the price/,
++      excludedBasis: /supplier is paid 30 days/,
++      correctText: 'Vendors offer net 30.',
++      correctMechanism: 'SUPPLIER_TERMS',
++      correctFigure: { termDays: 30 },
++    },
++  ] as const;
++
++  for (const scenario of cases) {
++    it(`does not admit opposite/mixed-party ${scenario.question} or inflate independent financing`, async () => {
++      const { planInputsFingerprint, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
++      const ideas = await askRestructuring();
++      const wrongQuestion = ideas.get(scenario.question)!;
++      const before = await planInputsFingerprint(projectId, GOAL);
++      const wrongIds: string[] = [];
++      for (const text of scenario.wrong) {
++        wrongIds.push(await answer(wrongQuestion, text));
++        expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toBeUndefined();
++        const held = await nextRead();
++        expect(held.d.heldOut).toMatch(/^held out of every combination/);
++        expect(held.d.cashStructure ?? null).toBeNull();
++        expect(members(held.p)).not.toContain(ID);
++        expect(await planInputsFingerprint(projectId, GOAL)).toBe(before);
++      }
++
++      const independentId = await answer(ideas.get(scenario.independentQuestion)!, scenario.independentText);
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toEqual([
++        expect.objectContaining({ claimId: independentId, mechanism: scenario.independentMechanism }),
++      ]);
++      const independent = await nextRead();
++      expect(independent.d.capitalAtStart).toBe(scenario.independentCapital);
++      expect(independent.d.heldOut).toBeNull();
++      expect(independent.d.cashStructure).toMatch(scenario.independentBasis);
++      expect(independent.d.cashStructure).not.toMatch(scenario.excludedBasis);
++      expect(members(independent.p)).toContain(ID);
++      const afterIndependent = await planInputsFingerprint(projectId, GOAL);
++      expect(afterIndependent).not.toBe(before);
++      expect(planDue({ since: 1, now: PLAN_EVIDENCE_FLOOR_MS + 1, lastInputs: before, inputs: afterIndependent })).toBe('EVIDENCE');
++
++      // A delayed/repeated wrong-side answer must neither inflate the capital
++      // offset nor wake a fresh evaluation with a false evidence arrival.
++      wrongIds.push(await answer(wrongQuestion, scenario.wrong[0]));
++      expect(await planInputsFingerprint(projectId, GOAL)).toBe(afterIndependent);
++      expect((await nextRead()).d.capitalAtStart).toBe(scenario.independentCapital);
++
++      // If there really is a correctly scoped figure for the mechanism, retain
++      // that answer while the independent mechanism remains admitted.
++      const correctId = await answer(wrongQuestion, scenario.correctText);
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toEqual(expect.arrayContaining([
++        expect.objectContaining({ claimId: independentId, mechanism: scenario.independentMechanism }),
++        expect.objectContaining({ claimId: correctId, mechanism: scenario.correctMechanism, ...scenario.correctFigure }),
++      ]));
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toHaveLength(2);
++      expect(await planInputsFingerprint(projectId, GOAL)).not.toBe(afterIndependent);
++      const retained = await claimsAnsweringScope(projectId, goalGraphScope(GOAL, ''));
++      expect(retained.map(({ claim }) => claim.id)).toEqual(expect.arrayContaining([...wrongIds, independentId, correctId]));
++    });
++  }
++});

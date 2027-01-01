@@ -322,6 +322,11 @@ export function restructureAnswerOf(claim: Pick<ResearchClaim, 'id' | 'claim' | 
   if (!claim.sourceUrl) return { refused: 'claim has no source URL' };
   const text = claim.claim.trim();
   if (NOT_OPEN.test(text)) return { refused: 'the claim states the mechanism is closed, or open only on a condition' };
+  // A question's scope cannot turn the other party's terms into financing.
+  if ((mechanism === 'PREPAYMENT' && /\b(?:suppliers?|vendors?|distributors?)\b/i.test(text)) ||
+      (mechanism === 'SUPPLIER_TERMS' && /\b(?:buyers?|customers?|clients?)\b/i.test(text))) {
+    return { refused: 'the stated figure is not isolated to the requested counterparty' };
+  }
   const base = { mechanism, claimId: claim.id, sourceUrl: claim.sourceUrl, basis: text };
   if (mechanism === 'PREPAYMENT') {
     const timing = timingOfText(text, `claim ${claim.id}`);
