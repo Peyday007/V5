@@ -2726,7 +2726,8 @@ function whatIfOf(context: WhatIfContext, i: number): WhatIfAnswer[] {
   const cost = costKnown ? base.outflows.reduce((sum, out) => sum + (out.amountCents ?? 0), 0) : null;
 
   // 1. Prepayment: the payer pays in full before delivery.
-  if (!/\b(pre-?paid|prepay|up-?front|in advance)\b/i.test(base.terms)) {
+  const currentTiming = modelledTiming(one);
+  if (currentTiming.timing !== 'PREPAID' || currentTiming.share !== 1) {
     const unknowns: DecisionUnknown[] = [{ opportunityId: o.id, unknown: `whether ${payer} will pay in full before delivery`, sendTo: 'authorized action' }];
     const branchRoute = {
       ...base,

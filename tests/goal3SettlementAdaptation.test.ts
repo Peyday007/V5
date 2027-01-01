@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { settlementOf } from '../server/services/goals/portfolio.ts';
+import { causalOf, settlementOf } from '../server/services/goals/portfolio.ts';
 import { makeFigure } from '../server/services/quant/graph.ts';
 
 // Controlled regression for the joint timing + settlement consumer receiving chain.
@@ -32,4 +32,32 @@ describe('payment settlement respects authoritative whole/partial/arrears timing
       expect([ret.invoicedAt,ret.collectedAt,ret.heldAgainstCents.status,ret.heldAgainstCents.value]).toEqual(item.expected);
     });
   }
+});
+
+// Full native causal graph test; the question is a conditional authority
+// need, never an established payment or permission to contact anyone.
+const fixed=(value:number)=>({value,low:value,high:value,provenance:'EVIDENCE' as const,source:null,note:''});
+function modeled(terms:string) {
+  return {
+    ...helper(terms), index:1, tier:'QUALIFIED', repeatable:false,
+    price:fixed(100), capital:fixed(40), hours:fixed(1), daysToCash:fixed(10),
+    close:fixed(0.25), respond:fixed(0.1), directCost:fixed(40), volume:fixed(1),
+    agreed:false, agreedValue:0, agreedDeals:0, fulfilledBy:null,
+  } as Parameters<typeof causalOf>[0][number];
+}
+describe('a full-prepayment what-if is conditional, not existing authority', () => {
+  for (const terms of ['no payment upfront', '25% up front']) {
+    it('keeps a distinct hypothetical question and UNKNOWN base free cash: '+terms, () => {
+      const member=causalOf([modeled(terms)], [], 30)!.members[0]!;
+      expect(member.route.freeCents.status).toBe('UNKNOWN');
+      expect(member.route.freeCents.value).toBeNull();
+      const q=member.whatIf.find(a=>a.id==='controlled:prepaid');
+      expect(q).toBeDefined();
+      expect(q!.unknowns).toEqual(expect.arrayContaining([expect.objectContaining({sendTo:'authorized action'})]));
+    });
+  }
+  it('does not ask again when whole advance is already stated', () => {
+    const member=causalOf([modeled('paid in full at checkout')], [], 30)!.members[0]!;
+    expect(member.whatIf.find(a=>a.id==='controlled:prepaid')).toBeUndefined();
+  });
 });

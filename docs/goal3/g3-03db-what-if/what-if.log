@@ -1,0 +1,25 @@
+{"terms":"no payment in advance","award":false,"want":true,"before":false,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"no payment upfront","award":false,"want":true,"before":false,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"no money up front","award":false,"want":true,"before":true,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"no fee upfront","award":false,"want":true,"before":false,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"no 100% prepayment required","award":false,"want":true,"before":true,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"no 50% deposit required","award":false,"want":true,"before":true,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"not required to prepay","award":false,"want":true,"before":false,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"customers are not required to pay upfront","award":false,"want":true,"before":false,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"prepayment not mandatory","award":false,"want":true,"before":true,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"prepayment is never required","award":false,"want":true,"before":true,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"prepaid","award":false,"want":false,"before":false,"after":false,"timing":"PREPAID","share":1}
+{"terms":"paid in full at checkout","award":false,"want":false,"before":true,"after":false,"timing":"PREPAID","share":1}
+{"terms":"100% prepaid","award":false,"want":false,"before":false,"after":false,"timing":"PREPAID","share":1}
+{"terms":"paid in advance","award":false,"want":false,"before":false,"after":false,"timing":"PREPAID","share":1}
+{"terms":"50% deposit and balance on delivery","award":false,"want":true,"before":true,"after":true,"timing":"PREPAID","share":0.5}
+{"terms":"25% up front","award":false,"want":true,"before":true,"after":true,"timing":"PREPAID","share":0.25}
+{"terms":"retainer required","award":false,"want":true,"before":true,"after":true,"timing":"PREPAID","share":null}
+{"terms":"50% upfront, balance net 30","award":false,"want":true,"before":false,"after":true,"timing":"PREPAID","share":0.5}
+{"terms":"deposit required, balance upon acceptance","award":false,"want":true,"before":true,"after":true,"timing":"PREPAID","share":null}
+{"terms":"net 30","award":false,"want":true,"before":true,"after":true,"timing":"ARREARS","share":null}
+{"terms":"on delivery","award":false,"want":true,"before":true,"after":true,"timing":"ARREARS","share":null}
+{"terms":null,"award":false,"want":true,"before":true,"after":true,"timing":"UNKNOWN","share":null}
+{"terms":"prepaid","award":true,"want":true,"before":false,"after":true,"timing":"ARREARS","share":null}
+{"terms":"net 30","award":true,"want":true,"before":true,"after":true,"timing":"ARREARS","share":null}
+{"classification":"controlled exact extracted conditional predicate; hypothetical question only, not causal graph or authority","node":"v24.24.0","red":16,"green":24,"total":24,"pins":{"portfolio.combined.ts":"5962c0833bf6816dbc710c9601829b6210e5e8e6","portfolio.questions.ts":"b3c7f32dbce05b6b314b5e7fe37e3e85e1dd28b8","paymentTiming.g2final.ts":"c4488e04f500e30ac70cd78df627a87f28ca3869","paymentNature.ts":"b9cf9aa9438e573d3c0181222b14839a1bef033a"}}
