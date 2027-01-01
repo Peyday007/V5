@@ -2279,10 +2279,10 @@ export async function planningState(goalId: string, options: { resumePending?: b
   const contract = await currentContract(goalId);
   const revs = await revisions(goalId);
   const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => ({ ...(e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis }), checkId: e.id, checkedAt: e.createdAt }));
-  const reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...recordedReview(e), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
+  let reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...recordedReview(e), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
   const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
   const current = revs[revs.length - 1] ?? null;
-  const currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
+  let currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
   const final = finals[finals.length - 1] ?? null;
   // The current check can become stale before a plan is published. Keep the historical check and reviews,
   // but neither a pending forecast nor a completed independent PASS should stop replanning on a changed basis.
@@ -2345,8 +2345,8 @@ export async function planningState(goalId: string, options: { resumePending?: b
   }
   let latePlanningStateUnverified = false;
   // Qualification and independent-review policy reads above await live state. Recheck the saved
-  // evidence basis at the read-side boundary too, before reporting an otherwise current qualifying final.
-  if (final?.basis && final.qualification?.qualifies && current && final.revisionId === current.revisionId &&
+  // evidence basis at the read-side boundary too, before reporting a current final. Conditional history can also feed an action hold.
+  if (final?.basis && current && final.revisionId === current.revisionId &&
       final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0) {
     changed.push(...await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead)
       .catch(() => ['the published evidence basis could not be rechecked; qualification is unverified']));
@@ -2354,26 +2354,43 @@ export async function planningState(goalId: string, options: { resumePending?: b
       // A source fingerprint alone cannot see a newly saved check, revision, contract or independent dissent.
       // Reuse the authoritative scoped history and review rules; do not expose the earlier check as usable
       // if the late read disagrees or is unavailable. This is a read boundary, not a database transaction.
-      const fresh = await Promise.all([currentContract(goalId), revisions(goalId), events(goalId, PLANNING_EVENTS.check), events(goalId, PLANNING_EVENTS.review)]).catch(() => null);
+      const fresh = await Promise.all([currentContract(goalId), revisions(goalId), events(goalId, PLANNING_EVENTS.check), events(goalId, PLANNING_EVENTS.review), allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated)]).catch(() => null);
       if (!fresh) latePlanningStateUnverified = true;
       else {
-        const [freshContract, freshRevisions, freshChecks, freshReviewRows] = fresh;
+        const [freshContract, freshRevisions, freshChecks, freshReviewRows, freshWithdrawals] = fresh;
         const freshRevision = freshRevisions.at(-1);
         const freshCheckRow = freshChecks.filter((e) => e.detail['revisionId'] === current.revisionId).at(-1);
         const freshCheck = freshCheckRow ? checkedEvent(freshCheckRow) : null;
-        const freshReviews = freshReviewRows.map(recordedReview);
-        const freshRefused = refusedPassesFrom(freshReviewRows);
-        const active = checkedIndependentReviews(freshReviews, current, freshCheck, freshRefused);
-        // A repeat valid PASS can supersede the active timestamp without erasing the
-        // exact publication receipt. Require that receipt separately, as above.
-        const publishedReviewExists = freshReviews.some((r) => r.revisionId === final.revisionId &&
-          r.reviewer.id === final.review.reviewer.id && r.reviewer.kind === final.review.reviewer.kind && r.author.kind === final.review.author.kind && r.author.id === final.review.author.id && r.at === final.review.at && r.checkId === final.review.checkId &&
-          !reviewCheckProblem(r, current, freshCheck) && !freshRefused.has(`${r.revisionId}|${r.at}`));
+        // Admission must see the same actor-bound rows, including objections followed by an invalid PASS.
+        reviews = freshReviewRows.map((e) => ({ ...recordedReview(e), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
+        const freshReviews = reviews;
         latePlanningStateUnverified = freshContract?.digest !== contract.digest || freshContract.version !== contract.version || freshRevision?.revisionId !== current.revisionId ||
-          freshRevision?.digest !== current.digest || reviewCheckProblem(final.review, current, freshCheck) !== null ||
-          !publishedReviewExists || !active.some((r) => r.verdict === 'PASS') || active.some((r) => r.verdict === 'REVISE');
+          freshRevision?.digest !== current.digest || freshWithdrawals.some(({ detail }) => {
+            const ids = detail['revisions'];
+            return !Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id.trim()) || ids.includes(current.revisionId);
+          });
+        if (!final.qualification?.qualifies) {
+          // Retain a conditional experiment across an identical recheck, but expose only the new
+          // check so action admission cannot reuse the older publication receipt.
+          const active = activeIndependentReviews(freshReviews.filter((r) => r.revisionId === current.revisionId && r.revisionDigest === current.digest), current.author);
+          latePlanningStateUnverified ||= active.some((r) => r.verdict === 'REVISE');
+          if (freshCheck?.checkId !== currentCheck?.checkId) {
+            if (freshCheck && currentCheck && canonicalJson({ ...freshCheck, checkId: '', checkedAt: '' }) === canonicalJson({ ...currentCheck, checkId: '', checkedAt: '' })) currentCheck = freshCheck;
+            else latePlanningStateUnverified = true;
+          }
+        } else {
+          const freshRefused = refusedPassesFrom(freshReviewRows);
+          const active = checkedIndependentReviews(freshReviews, current, freshCheck, freshRefused);
+          // A repeat valid PASS can supersede the active timestamp without erasing the
+          // exact publication receipt. Require that receipt separately, as above.
+          const publishedReviewExists = freshReviews.some((r) => r.revisionId === final.revisionId &&
+            r.reviewer.id === final.review.reviewer.id && r.reviewer.kind === final.review.reviewer.kind && r.author.kind === final.review.author.kind && r.author.id === final.review.author.id && r.at === final.review.at && r.checkId === final.review.checkId &&
+            !reviewCheckProblem(r, current, freshCheck) && !freshRefused.has(`${r.revisionId}|${r.at}`));
+          latePlanningStateUnverified ||= reviewCheckProblem(final.review, current, freshCheck) !== null ||
+            !publishedReviewExists || !active.some((r) => r.verdict === 'PASS') || active.some((r) => r.verdict === 'REVISE');
+        }
       }
-      if (latePlanningStateUnverified) changed.push('the current contract, revision, exact check or independent review changed or could not be reread; refresh planning state');
+      if (latePlanningStateUnverified) changed.push('the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state');
     }
   }
   const current_ = final && current && final.revisionId === current.revisionId && final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0;
@@ -2386,7 +2403,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
     contract,
     revisions: revs,
     current,
-    currentCheck,
+    currentCheck: latePlanningStateUnverified ? null : currentCheck,
     contractEpochProblem,
     staleCheckBecause,
     // Use the basis observed by the staleness assessment, not a second read or a clock-based retry.
