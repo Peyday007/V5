@@ -1,0 +1,12 @@
+--- a/server/services/goals/portfolioNeeds.ts
++++ b/server/services/goals/portfolioNeeds.ts
+@@ -340,7 +340,8 @@
+  * other mechanisms establish nothing yet. Pure.
+  */
+-export function restructureAnswerOf(claim: Pick<ResearchClaim, 'id' | 'claim' | 'accepted' | 'sourceUrl'>, mechanism: RestructureMechanism): RestructureEvidence | { refused: string } {
++export function restructureAnswerOf(claim: Pick<ResearchClaim, 'id' | 'claim' | 'accepted' | 'sourceUrl' | 'invalidationMetAt'>, mechanism: RestructureMechanism): RestructureEvidence | { refused: string } {
+   if (!claim.accepted) return { refused: 'claim is not gated (accepted)' };
+   if (!claim.sourceUrl) return { refused: 'claim has no source URL' };
++  if (claim.invalidationMetAt != null) return { refused: 'the claim’s invalidation condition was recorded as met' };
+   const text = claim.claim.trim();
+   if (NOT_OPEN.test(text) || (mechanism === 'SUPPLIER_TERMS' && conditionalSupplierTerm(text))) return { refused: 'the claim states the mechanism is closed, or open only on a condition' };

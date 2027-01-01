@@ -1,0 +1,72 @@
+{
+  "classification": "HELD_CONTROLLED_NOT_NATIVE_NOT_ADOPTION",
+  "source_head": "bf892f94c29465b656756f0090a9c83f56f98421",
+  "g2_head": "dd2da27a88d18ea521e34e33aa160cd4b99596b7",
+  "g2_guard": "1c17e5a930430632336e91c6a2bd0021fbe15541",
+  "supervisor_handoff": 8286890259,
+  "prior_receiving": 8287366824,
+  "preserve": "strict1–13 and held14–31 exactly; no timing change, append G3 only in order, no eligibility",
+  "proposed_steps": [
+    {
+      "sequence": 32,
+      "path": "server/services/goals/portfolioNeeds.ts",
+      "patch": "invalidation-source.patch",
+      "before": "82af316b053d1964b2d9a45956e2275cada7e106",
+      "after": "52b5f2b46eb8e866df766db6f590d4f180f6cdec",
+      "only_this_path": true,
+      "requires": {
+        "server/services/cash/paymentTiming.ts": "db3d27ddc614fd0969dea1739c8d2bce23ff88bc",
+        "server/services/cash/goalScenario.ts": "10f6fed0030fb1c77500ce31ab1de3eac0d81624",
+        "server/domain/paymentNature.ts": "b9cf9aa9438e573d3c0181222b14839a1bef033a",
+        "server/domain/sessionPlanning.ts": "a50361172ec98f96eb34baa1b679b6e0f5a5749e",
+        "server/services/planning/revisionModel.ts": "28b8a759efc4ee24f7ca734ec4a9090d95b9cdac",
+        "server/services/planning/revisionForecast.ts": "e0c951fa171c38f0a4f8f0b59f20bc943ce3cc01",
+        "server/services/planning/sessionPlanning.ts": "3b97e4cdd4b9a7d4df03933c7de06e938a5fb88c",
+        "tests/fixtures/revisionForecast.ts": "6a78217b6e61bf451115ac7ce8eb92fdfd6956b0",
+        "tests/revisionPaymentTerms.test.ts": "fe4d2869499efd369405ab5bcb614d767c98ef75",
+        "server/services/goals/reconstruction.ts": "517d999ca7d798d4a6421cfce6092a6d2303eb4e",
+        "server/services/goals/portfolio.ts": "b3c7f32dbce05b6b314b5e7fe37e3e85e1dd28b8",
+        "server/services/goals/evidenceAuthority.ts": "a67362e9e8f697971cc3eb568865412eceae7c22",
+        "server/services/goals/plan.ts": "ff7b2e9c9d1abbc775187f1dc9523b69afb99962",
+        "tests/goal3SettlementAdaptation.test.ts": "ede3dd7537021eace484cf8eeb37f9d5df0fba12",
+        "tests/restructureAnswerLands.test.ts": "8df751722a77be463b021e534f8291d87b1c55a7",
+        "server/services/goals/portfolioNeeds.ts": "82af316b053d1964b2d9a45956e2275cada7e106"
+      }
+    },
+    {
+      "sequence": 33,
+      "path": "tests/restructureAnswerLands.test.ts",
+      "patch": "invalidation-native.patch",
+      "before": "8df751722a77be463b021e534f8291d87b1c55a7",
+      "after": "e3febf9893e02ed22f3c5684d2df984ec48973e1",
+      "only_this_path": true,
+      "requires": {
+        "server/services/cash/paymentTiming.ts": "db3d27ddc614fd0969dea1739c8d2bce23ff88bc",
+        "server/services/cash/goalScenario.ts": "10f6fed0030fb1c77500ce31ab1de3eac0d81624",
+        "server/domain/paymentNature.ts": "b9cf9aa9438e573d3c0181222b14839a1bef033a",
+        "server/domain/sessionPlanning.ts": "a50361172ec98f96eb34baa1b679b6e0f5a5749e",
+        "server/services/planning/revisionModel.ts": "28b8a759efc4ee24f7ca734ec4a9090d95b9cdac",
+        "server/services/planning/revisionForecast.ts": "e0c951fa171c38f0a4f8f0b59f20bc943ce3cc01",
+        "server/services/planning/sessionPlanning.ts": "3b97e4cdd4b9a7d4df03933c7de06e938a5fb88c",
+        "tests/fixtures/revisionForecast.ts": "6a78217b6e61bf451115ac7ce8eb92fdfd6956b0",
+        "tests/revisionPaymentTerms.test.ts": "fe4d2869499efd369405ab5bcb614d767c98ef75",
+        "server/services/goals/reconstruction.ts": "517d999ca7d798d4a6421cfce6092a6d2303eb4e",
+        "server/services/goals/portfolio.ts": "b3c7f32dbce05b6b314b5e7fe37e3e85e1dd28b8",
+        "server/services/goals/evidenceAuthority.ts": "a67362e9e8f697971cc3eb568865412eceae7c22",
+        "server/services/goals/plan.ts": "ff7b2e9c9d1abbc775187f1dc9523b69afb99962",
+        "tests/goal3SettlementAdaptation.test.ts": "ede3dd7537021eace484cf8eeb37f9d5df0fba12",
+        "tests/restructureAnswerLands.test.ts": "8df751722a77be463b021e534f8291d87b1c55a7",
+        "server/services/goals/portfolioNeeds.ts": "52b5f2b46eb8e866df766db6f590d4f180f6cdec"
+      }
+    }
+  ],
+  "gates": {
+    "complete_exact_native_checkout": false,
+    "authenticated_review": false,
+    "eligible_actual_outcomes": false,
+    "protected_adoption": false,
+    "all_goal3_complete": false
+  },
+  "next": "G2 sole receiver, preserve prior result pins; trusted exact full compose migrated DB/Vitest/PG; uncapped CHECK/REVIEW/FINAL exact grant readback and authenticated independent challenge; real actual market reversals",
+  "observed": "2027-01-01 18:14:14 UTC"
+}

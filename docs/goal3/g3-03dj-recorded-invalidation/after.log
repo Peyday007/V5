@@ -1,0 +1,33 @@
+{"name":"buyer condition declared, not met, direct admission","got":{"declared":"terms withdrawn","met":null,"admitted":true},"want":{"declared":"terms withdrawn","met":null,"admitted":true},"ok":true}
+{"name":"buyer prior both funded","got":{"selected":["buyer","supplier"],"offset":4500},"want":{"selected":["buyer","supplier"],"offset":4500},"ok":true}
+{"name":"buyer no-condition refuses and leaves funding key","got":{"row":null,"fpUnchanged":true},"want":{"row":null,"fpUnchanged":true},"ok":true}
+{"name":"buyer writer and scope reader retain accepted historical rows","got":{"meta":{"accepted":true,"at":"2026-11-21T10:00:00.000Z","note":"withdrawn"},"read":[["buyer",true,"2026-11-21T10:00:00.000Z"],["supplier",true,null]]},"want":{"meta":{"accepted":true,"at":"2026-11-21T10:00:00.000Z","note":"withdrawn"},"read":[["buyer",true,"2026-11-21T10:00:00.000Z"],["supplier",true,null]]},"ok":true}
+{"name":"buyer direct invalidated claim refused","got":true,"want":true,"ok":true}
+{"name":"buyer independent mechanism only survives","got":["supplier"],"want":["supplier"],"ok":true}
+{"name":"buyer surviving offset","got":2500,"want":2500,"ok":true}
+{"name":"buyer invalidated claim alone has no funding","got":0,"want":0,"ok":true}
+{"name":"buyer only fingerprint position11 changes","got":[11],"want":[11],"ok":true}
+{"name":"buyer before floor","got":null,"want":null,"ok":true}
+{"name":"buyer evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"buyer not suppressed on held refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"buyer mid-read withdrawal remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"buyer repeat no new wake or funding key change","got":{"same":true,"due":null},"want":{"same":true,"due":null},"ok":true}
+{"name":"buyer repeat retains accepted history","got":{"accepted":true,"note":"confirmed","ids":["buyer","supplier"]},"want":{"accepted":true,"note":"confirmed","ids":["buyer","supplier"]},"ok":true}
+{"name":"buyer independent new same-mechanism evidence readmits only new funding","got":{"selected":["replacement","supplier"],"offset":4500,"newWake":"EVIDENCE"},"want":{"selected":["replacement","supplier"],"offset":4500,"newWake":"EVIDENCE"},"ok":true}
+{"name":"supplier condition declared, not met, direct admission","got":{"declared":"terms withdrawn","met":null,"admitted":true},"want":{"declared":"terms withdrawn","met":null,"admitted":true},"ok":true}
+{"name":"supplier prior both funded","got":{"selected":["buyer","supplier"],"offset":4500},"want":{"selected":["buyer","supplier"],"offset":4500},"ok":true}
+{"name":"supplier no-condition refuses and leaves funding key","got":{"row":null,"fpUnchanged":true},"want":{"row":null,"fpUnchanged":true},"ok":true}
+{"name":"supplier writer and scope reader retain accepted historical rows","got":{"meta":{"accepted":true,"at":"2026-11-21T10:00:00.000Z","note":"withdrawn"},"read":[["buyer",true,null],["supplier",true,"2026-11-21T10:00:00.000Z"]]},"want":{"meta":{"accepted":true,"at":"2026-11-21T10:00:00.000Z","note":"withdrawn"},"read":[["buyer",true,null],["supplier",true,"2026-11-21T10:00:00.000Z"]]},"ok":true}
+{"name":"supplier direct invalidated claim refused","got":true,"want":true,"ok":true}
+{"name":"supplier independent mechanism only survives","got":["buyer"],"want":["buyer"],"ok":true}
+{"name":"supplier surviving offset","got":2000,"want":2000,"ok":true}
+{"name":"supplier invalidated claim alone has no funding","got":0,"want":0,"ok":true}
+{"name":"supplier only fingerprint position11 changes","got":[11],"want":[11],"ok":true}
+{"name":"supplier before floor","got":null,"want":null,"ok":true}
+{"name":"supplier evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"supplier not suppressed on held refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"supplier mid-read withdrawal remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"supplier repeat no new wake or funding key change","got":{"same":true,"due":null},"want":{"same":true,"due":null},"ok":true}
+{"name":"supplier repeat retains accepted history","got":{"accepted":true,"note":"confirmed","ids":["buyer","supplier"]},"want":{"accepted":true,"note":"confirmed","ids":["buyer","supplier"]},"ok":true}
+{"name":"supplier independent new same-mechanism evidence readmits only new funding","got":{"selected":["buyer","replacement"],"offset":4500,"newWake":"EVIDENCE"},"want":{"selected":["buyer","replacement"],"offset":4500,"newWake":"EVIDENCE"},"ok":true}
+{"pass":32,"total":32,"classification":"controlled Node SQLite, exact native research writer/reader and current producer/plan projections; NOT native DB/PG or real outcome"}

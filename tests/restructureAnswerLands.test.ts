@@ -23,7 +23,7 @@ import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { claimsAnsweringScope, createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+import { claimsAnsweringScope, createFragments, createOrchestration, insertClaims, recordClaimInvalidationMet } from '../server/repos/research.ts';
 import { sendNeeds } from '../server/services/quant/needs.ts';
 import { evaluateGoalPortfolio, type PlannedOpening } from '../server/services/goals/portfolio.ts';
 import { goalGraphScope, restructureAnswerOf, restructureEvidenceOf, restructureNeedsOf, restructureQuestionOf } from '../server/services/goals/portfolioNeeds.ts';
@@ -103,7 +103,7 @@ async function askRestructuring(): Promise<Map<string, string>> {
 }
 
 /** Research run on one idea, and one claim it produced. */
-async function answer(candidateId: string, text: string, gate: { sourceUrl?: string | null; accepted?: boolean } = {}): Promise<string> {
+async function answer(candidateId: string, text: string, gate: { sourceUrl?: string | null; accepted?: boolean; invalidatedBy?: string } = {}): Promise<string> {
   const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'restructure' });
   const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 'Restructure', assignment: 'restructure', provider: 'WORKER', autoApprove: false });
   const [fragment] = await createFragments([
@@ -119,7 +119,7 @@ async function answer(candidateId: string, text: string, gate: { sourceUrl?: str
   const [row] = await insertClaims([
     {
       orchestrationId: orchestration.id, fragmentId: fragment!.id, passId: null, passKey: 'TARGETED' as const,
-      claim: text, claimType: 'SOURCED_FACT' as const, sourceUrl: gate.sourceUrl === undefined ? 'https://example.org/terms' : gate.sourceUrl, sourceTitle: 'Terms',
+      invalidatedBy: gate.invalidatedBy ?? null, claim: text, claimType: 'SOURCED_FACT' as const, sourceUrl: gate.sourceUrl === undefined ? 'https://example.org/terms' : gate.sourceUrl, sourceTitle: 'Terms',
       sourcePublisher: 'A distributor', sourceDate: '2026-11-01', evidenceExcerpt: text, evidenceLocator: 'terms', evidenceLane: 'economics',
       retrievedAt: '2026-11-20T10:00:00.000Z', confidence: 0.8, validationState: 'SOURCED' as const, validationDetail: null,
       sourced: true, accepted: gate.accepted ?? true, rejectionReason: null, contentHash: `restructure:${Math.random()}:${text}`,
@@ -678,3 +678,33 @@ describe('conditional supplier credit is not spendable and contests older credit
     });
   }
 });
+
+for (const invalidateBuyer of [true, false]) {
+  it(`withdraws invalidated ${invalidateBuyer ? 'buyer' : 'supplier'} funding without deleting history`, async () => {
+    const { planInputsFingerprint, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
+    const ideas = await askRestructuring();
+    const condition = { invalidatedBy: 'terms withdrawn' };
+    const buyer = await answer(ideas.get('prepayment')!, 'Buyers pay a 50% deposit at order.', invalidateBuyer ? condition : {});
+    const supplier = await answer(ideas.get('supplier terms')!, 'Suppliers offer net 30.', invalidateBuyer ? {} : condition);
+    const [id, keep] = invalidateBuyer ? [buyer, supplier] as const : [supplier, buyer] as const;
+    const fp = () => planInputsFingerprint(projectId, GOAL);
+    const before = await fp();
+    expect((await nextRead()).d.capitalAtStart).toBe(0);
+    expect(await recordClaimInvalidationMet(keep, 'no condition')).toBeNull();
+    expect(await fp()).toBe(before);
+    const at = '2026-11-21T10:00:00.000Z';
+    const row = await recordClaimInvalidationMet(id, 'withdrawn', at);
+    expect(row).toMatchObject({ accepted: true, invalidationMetAt: at });
+    expect(restructureAnswerOf(row!, invalidateBuyer ? 'PREPAYMENT' : 'SUPPLIER_TERMS')).toHaveProperty('refused');
+    expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)?.map(a => a.claimId)).toEqual([keep]);
+    expect((await nextRead()).d.capitalAtStart).toBe(invalidateBuyer ? 1_700 : 2_200);
+    const after = await fp();
+    const due = { since: 1, now: 1 + PLAN_EVIDENCE_FLOOR_MS, inputs: after };
+    expect(planDue({ ...due, lastInputs: before })).toBe('EVIDENCE');
+    await recordClaimInvalidationMet(id, 'confirmed', at);
+    expect(await fp()).toBe(after);
+    expect(planDue({ ...due, lastInputs: after })).toBeNull();
+    const history = await claimsAnsweringScope(projectId, goalGraphScope(GOAL, ''));
+    expect(history.map(x => x.claim.id)).toEqual(expect.arrayContaining([buyer, supplier]));
+  });
+}

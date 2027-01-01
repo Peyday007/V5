@@ -1,0 +1,21 @@
+G3-03dj independent semantic review of exact bf892f94, supervisor #8286890259.
+Exact remote hashes: server/domain/types.ts fcbf0eb34b8dcc4416f071a14d95659d0d3d4cb3; server/repos/research.ts 3ce537dbe7001344798f46114f107677c6eec36a; server/services/goals/plan.ts 368a15abe6c317bf76a0d4603e237a4183aaa7c6; server/services/goals/portfolio.ts b3c7f32dbce05b6b314b5e7fe37e3e85e1dd28b8; server/services/quant/pool.ts 1a8b452c912f9d8d712b41f2e65fedea455daf85. Rehashed remote bytes, all match.
+ResearchClaim.invalidationMetAt?: string|null at line3520: optional in Pick, so prior native fixture direct calls 225-229 do not need invalidation field. Extracted exact five properties, signature and five unchanged calls into pick-compat.ts; installed tsc --strict --noEmit --skipLibCheck EXIT0. Producer restructureEvidenceOf receives full ResearchClaim from claimsAnsweringScope. mapClaim maps invalidationMetAt row.invalidation_met_at ?? null. insertClaims accepts invalidatedBy?: string|null, SQL stores condition or null. Existing writer recordClaimInvalidationMet updates two columns only for declared condition, returns getClaim; otherwise null. Scope read keeps accepted/source rows and dedup, including invalidated historical claims. The pure funding admission gate rejects non-null invalidation timestamp; existing contradiction-hold path unmodified/conservative. No new API or timing source needed.
+Native controlled fixture price 4000, capital 4000–4200, direct cost 2500, days to cash 7, ceiling3000. Existing confirmed 50% advance offsets2000; eligible 30-day supplier credit offsets2500; both 4500 bring capital to0. Met invalidation buyer leaves2500 offset, maxcapital1700; supplier leaves2000 offset, maxcapital2200. No timestamp when condition only declared. Native test exact proposed asserts no-condition null, retained accepted history, surviving ID, capital, EVIDENCE floor and duplicate same fingerprint/no repeat. Funding component11 and ARRIVAL_PARTS remain current; planDue floor2min/refresh30min.
+Controlled prior 432 consumer semantics only, on exact current before projection and new changed projection, with explicit null invalidation marker added to original seed; native PG/Vitest/actual outcomes NOT_RUN. All 432 after case names, expected, result, claim IDs and pass identical to previous evidence. 432/432 before→432/432 after. Full repository compile/callsite inventory unavailable; exact targeted direct caller test and source checked. No protected/live/paid/private write.
+
+Compiler:
+Version 5.9.3
+typecheck_exit=0
+Git blob pins:
+09b17eff160b0bbbfbba123a9e2d0a28518ee5e5 pick-compat.ts
+fa7838080636af556cfa83b2d977e5da72db779f producer-before.ts
+2a918e71b73d46b8370e920a1315ec4015ebb01c producer-after.ts
+ce8b155216caa9f4c9bc6ac2b93bc5c44386f8bb consumer.ts
+0259b3df6fcc5541e409424abd9b0b3cfe2d244a replay-null-invalidation.mjs
+ac156cffcf9912ea06b1bfc172ea5016f993d3d4 replay-null.log
+db3d27ddc614fd0969dea1739c8d2bce23ff88bc server/services/cash/paymentTiming.ts
+b9cf9aa9438e573d3c0181222b14839a1bef033a server/domain/paymentNature.ts
+9a18f23192b9e192f762a6759326d6fa252662a28286c540d6408411b1c8421a  pick-compat.ts
+9098f501486c6db24f2b107e67cdbc8972737766ba5a0441f10b20eab2833d73  replay-null-invalidation.mjs
+b3dc788a507fd0adef34e5e1e0e4e67b1ea9b0802f5ba53c4986960250e3fab6  replay-null.log
