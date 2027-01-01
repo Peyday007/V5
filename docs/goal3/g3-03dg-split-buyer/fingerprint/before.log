@@ -1,0 +1,25 @@
+{"name":"0% prepaid prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"0% prepaid ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"0% prepaid only independent supplier survives","got":["buyer","supplier"],"want":["supplier"],"ok":false}
+{"name":"0% prepaid only position11 changed","got":[],"want":[11],"ok":false}
+{"name":"0% prepaid before floor","got":null,"want":null,"ok":true}
+{"name":"0% prepaid evidence wake","got":null,"want":"EVIDENCE","ok":false}
+{"name":"0% prepaid correction not suppressed at refresh","got":null,"want":"REFRESH","ok":false}
+{"name":"0% prepaid new correction during read remains pending","got":null,"want":"EVIDENCE","ok":false}
+{"name":"0% prepaid no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"0% prepaid repeated reordered adverse same funding fingerprint","got":true,"want":true,"ok":true}
+{"name":"0% prepaid adverse-first buyer-only remains held","got":["buyer"],"want":[],"ok":false}
+{"name":"0% prepaid no wake on contested buyer-only evidence","got":false,"want":true,"ok":false}
+{"name":"Buyers pay later. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Buyers pay later. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Buyers pay later. only independent supplier survives","got":["buyer","supplier"],"want":["supplier"],"ok":false}
+{"name":"Buyers pay later. only position11 changed","got":[],"want":[11],"ok":false}
+{"name":"Buyers pay later. before floor","got":null,"want":null,"ok":true}
+{"name":"Buyers pay later. evidence wake","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Buyers pay later. correction not suppressed at refresh","got":null,"want":"REFRESH","ok":false}
+{"name":"Buyers pay later. new correction during read remains pending","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Buyers pay later. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Buyers pay later. repeated reordered adverse same funding fingerprint","got":true,"want":true,"ok":true}
+{"name":"Buyers pay later. adverse-first buyer-only remains held","got":["buyer"],"want":[],"ok":false}
+{"name":"Buyers pay later. no wake on contested buyer-only evidence","got":false,"want":true,"ok":false}
+{"pass":10,"total":24,"classification":"controlled exact current G3 producer and native plan fingerprint/wake projections with SQLite stub ledger; not full DB/PG or real outcomes"}
