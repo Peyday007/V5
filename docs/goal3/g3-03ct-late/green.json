@@ -1,0 +1,2785 @@
+{
+  "classification": "CONTROLLED native G3 SQLite exact register, actual post-bind/final/hold source slices, native late committed withdrawals/check/review; controlled role, evidence, qualification and continuation. No real reviewer or effect.",
+  "sources": [
+    {
+      "path": "before/server/services/cash/opportunities.ts",
+      "blob": "71ee79a9ee97702645d49a56f9dc05f666bb26ba"
+    },
+    {
+      "path": "before/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "before/server/services/cash/authority.ts",
+      "blob": "8d3818cb5cff2c7824857974f138e1119d8a833d"
+    },
+    {
+      "path": "before/server/repos/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "before/server/services/planning/contactAdmission.ts",
+      "blob": "22c4c68608ffe993df7bf744b6cecd4b9ba37ef1"
+    },
+    {
+      "path": "before/server/repos/register.ts",
+      "blob": "447a9410eacee010b442f561dcd49dcd017a86f6"
+    },
+    {
+      "path": "after/server/services/planning/sessionPlanning.ts",
+      "blob": "081aa69171b7d288e50d9ea54e750bb8420ec17a"
+    },
+    {
+      "path": "before/server/services/scenario/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "before/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "before/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "before/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    },
+    {
+      "path": "before/server/domain/sessionPlanning.ts",
+      "blob": "92499a7628431631198168eb50b347d222e38131"
+    },
+    {
+      "path": "before/server/domain/planReady.ts",
+      "blob": "56ef35cc9b91b43b5fbde0589e639bda3c19c8c9"
+    }
+  ],
+  "passed": 168,
+  "total": 168,
+  "checks": [
+    {
+      "name": "conditional post-bind late withdrawal exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late withdrawal committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late withdrawal one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late dissent exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late dissent committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late dissent one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late recheck exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late recheck committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late recheck one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late unrelated exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late unrelated committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind late unrelated one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late withdrawal exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late withdrawal committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late withdrawal one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late recheck exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late recheck committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late recheck one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late unrelated exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late unrelated committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late unrelated one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late withdrawal exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late withdrawal committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late withdrawal one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late recheck exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late recheck committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late recheck one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late unrelated exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late unrelated committed witness",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late unrelated one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late withdrawal exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late withdrawal committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late withdrawal one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late dissent exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late dissent committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late dissent one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late recheck exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late recheck committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late recheck one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late unrelated exact immediate result",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late unrelated committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind late unrelated one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late withdrawal exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late withdrawal committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late withdrawal one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late recheck exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late recheck committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late recheck one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late unrelated exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late unrelated committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late unrelated one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late withdrawal exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late withdrawal committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late withdrawal one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late recheck exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late recheck committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late recheck one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late unrelated exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late unrelated committed witness",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late unrelated one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-actor exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-actor committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-actor one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-unbound exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-unbound committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-unbound one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-refused exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-refused committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-refused one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-valid exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-valid committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-valid one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-check exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-check committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-check one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-author-role exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-author-role committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional contact late dissent-wrong-author-role one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-actor exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-actor committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-actor one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-unbound exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-unbound committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-unbound one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-refused exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-refused committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-refused one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-valid exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-valid committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-valid one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-check exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-check committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-check one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-author-role exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-author-role committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "conditional spend late dissent-wrong-author-role one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-actor exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-actor committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-actor one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-unbound exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-unbound committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-unbound one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-refused exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-refused committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-refused one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-valid exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-valid committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-valid one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-check exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-check committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-check one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-author-role exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-author-role committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-author-role one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-actor exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-actor committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-actor one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-unbound exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-unbound committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-unbound one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-refused exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-refused committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-refused one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-valid exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-valid committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-valid one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-check exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-check committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-check one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-author-role exact immediate gate hold",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-author-role committed witnesses",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-author-role one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind stable positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind stable one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind foreign positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "conditional post-bind foreign one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional contact foreign positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "conditional contact foreign one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "conditional spend foreign positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "conditional spend foreign one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind stable positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind stable one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind foreign positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "qualifying post-bind foreign one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact foreign positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact foreign one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend foreign positive unchanged boundary",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend foreign one durable FINAL/binding and no in-lock effects",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "name": "conditional post-bind late withdrawal",
+      "first": {
+        "published": false,
+        "qualifies": false,
+        "historical": true,
+        "blockers": [
+          "the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state"
+        ],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 2,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "conditional post-bind late dissent",
+      "first": {
+        "published": false,
+        "qualifies": false,
+        "historical": true,
+        "blockers": [
+          "the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state"
+        ],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 2,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "conditional post-bind late recheck",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_CHECK",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00006"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "conditional post-bind late unrelated",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "conditional contact late withdrawal",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late dissent",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late recheck",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_CHECK",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00006"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late unrelated",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late withdrawal",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late dissent",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late recheck",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_CHECK",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00006"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late unrelated",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying post-bind late withdrawal",
+      "first": {
+        "published": false,
+        "qualifies": false,
+        "historical": true,
+        "blockers": [
+          "the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state"
+        ],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 2,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "qualifying post-bind late dissent",
+      "first": {
+        "published": false,
+        "qualifies": false,
+        "historical": true,
+        "blockers": [
+          "the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state"
+        ],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 2,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "qualifying post-bind late recheck",
+      "first": {
+        "published": false,
+        "qualifies": false,
+        "historical": true,
+        "blockers": [
+          "the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state"
+        ],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_CHECK",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 2,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00006"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "qualifying post-bind late unrelated",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "qualifying contact late withdrawal",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late dissent",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late recheck",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_CHECK",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00006"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late unrelated",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late withdrawal",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late dissent",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late recheck",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_CHECK",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00006"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late unrelated",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late dissent-wrong-actor",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late dissent-unbound",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late dissent-refused",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late dissent-valid",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late dissent-wrong-check",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact late dissent-wrong-author-role",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late dissent-wrong-actor",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late dissent-unbound",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late dissent-refused",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late dissent-valid",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late dissent-wrong-check",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend late dissent-wrong-author-role",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-actor",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late dissent-unbound",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late dissent-refused",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late dissent-valid",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-check",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact late dissent-wrong-author-role",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-actor",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late dissent-unbound",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late dissent-refused",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late dissent-valid",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-check",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend late dissent-wrong-author-role",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state. Re-plan and recheck first.",
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00006",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        },
+        {
+          "kind": "PLANNING_REVIEW",
+          "id": "event-00007",
+          "goalId": "goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": null,
+        "stale": "rev-1",
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional post-bind stable",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": false,
+      "witness": [],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "conditional post-bind foreign",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "foreign-goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "conditional contact stable",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": false,
+      "witness": [],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional contact foreign",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "foreign-goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend stable",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": false,
+      "witness": [],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "conditional spend foreign",
+      "first": {
+        "published": true,
+        "qualifies": false,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "foreign-goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": false,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying post-bind stable",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": false,
+      "witness": [],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "qualifying post-bind foreign",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "foreign-goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 3
+    },
+    {
+      "name": "qualifying contact stable",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": false,
+      "witness": [],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying contact foreign",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "foreign-goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend stable",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": false,
+      "witness": [],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    },
+    {
+      "name": "qualifying spend foreign",
+      "first": {
+        "published": true,
+        "qualifies": true,
+        "historical": false,
+        "blockers": [],
+        "error": null
+      },
+      "hold": null,
+      "transitioned": true,
+      "witness": [
+        {
+          "kind": "PLANNING_INVALIDATED",
+          "id": "event-00006",
+          "goalId": "foreign-goal",
+          "persisted": true,
+          "insideWriterLock": false
+        }
+      ],
+      "finalRows": 1,
+      "finalBinds": 1,
+      "externalEffectWhileLocked": false,
+      "continueCalls": 1,
+      "postRead": {
+        "current": "rev-1",
+        "stale": null,
+        "qualifies": true,
+        "currentCheckId": "event-00003"
+      },
+      "probCalls": 4
+    }
+  ]
+}
