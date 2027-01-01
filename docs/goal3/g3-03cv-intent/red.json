@@ -1,0 +1,5111 @@
+{
+  "classification": "CONTROLLED native SQLite G3 governing intent receiving replay. Actual native planningState, finalizePlan, register and negative discretionary-spend/contact admission, independently committed controlled header writer and controlled authority/referee/qualification/fidelity. No genuine review, market outcome or external effects.",
+  "sources": [
+    {
+      "path": "red/server/services/cash/opportunities.ts",
+      "blob": "71ee79a9ee97702645d49a56f9dc05f666bb26ba"
+    },
+    {
+      "path": "red/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "red/server/services/cash/authority.ts",
+      "blob": "8d3818cb5cff2c7824857974f138e1119d8a833d"
+    },
+    {
+      "path": "red/server/repos/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "red/server/services/planning/contactAdmission.ts",
+      "blob": "22c4c68608ffe993df7bf744b6cecd4b9ba37ef1"
+    },
+    {
+      "path": "red/server/repos/register.ts",
+      "blob": "447a9410eacee010b442f561dcd49dcd017a86f6"
+    },
+    {
+      "path": "red/server/services/planning/sessionPlanning.ts",
+      "blob": "82e5e2078c00091b4133edc3a1d28eef8f56d153"
+    },
+    {
+      "path": "red/server/services/scenario/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "red/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "red/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "red/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    },
+    {
+      "path": "red/server/domain/sessionPlanning.ts",
+      "blob": "92499a7628431631198168eb50b347d222e38131"
+    },
+    {
+      "path": "red/server/domain/planReady.ts",
+      "blob": "56ef35cc9b91b43b5fbde0589e639bda3c19c8c9"
+    }
+  ],
+  "passed": 150,
+  "total": 162,
+  "checks": [
+    {
+      "name": "conditional postbind stable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind stable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind stable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind stable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind stable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind stable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind equivalent one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind equivalent original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind equivalent postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind equivalent fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind equivalent fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind equivalent fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind changed-digest one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind changed-digest original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind changed-digest postbind reflects changed owner intent when race targets postbind",
+      "pass": false,
+      "actual": [
+        true,
+        false
+      ],
+      "expected": [
+        false,
+        false
+      ]
+    },
+    {
+      "name": "conditional postbind changed-digest historical original append retained and queued continuation rerun",
+      "pass": false,
+      "actual": [
+        null,
+        1
+      ],
+      "expected": [
+        true,
+        2
+      ]
+    },
+    {
+      "name": "conditional postbind changed-digest fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind changed-digest fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind changed-digest fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind unavailable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind unavailable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind unavailable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind unavailable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind unavailable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional postbind unavailable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional spend stable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional spend equivalent one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional spend equivalent original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional spend equivalent postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional spend equivalent in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "conditional spend equivalent fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional spend equivalent fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional spend equivalent fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional spend changed-digest one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional spend changed-digest original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional spend changed-digest postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional spend changed-digest in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "conditional spend changed-digest fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional spend changed-digest fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional spend changed-digest fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional spend unavailable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional spend unavailable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional spend unavailable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional spend unavailable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "conditional spend unavailable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional spend unavailable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional spend unavailable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional contact stable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional contact equivalent one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional contact equivalent original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional contact equivalent postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional contact equivalent in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "conditional contact equivalent fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional contact equivalent fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional contact equivalent fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional contact changed-digest one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional contact changed-digest original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional contact changed-digest postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional contact changed-digest in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "conditional contact changed-digest fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional contact changed-digest fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional contact changed-digest fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "conditional contact unavailable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "conditional contact unavailable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "conditional contact unavailable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "conditional contact unavailable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "conditional contact unavailable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "conditional contact unavailable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "conditional contact unavailable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind stable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind stable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind stable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind stable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind stable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind stable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind equivalent one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind equivalent original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind equivalent postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind equivalent fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind equivalent fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind equivalent fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind changed-digest one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind changed-digest original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind changed-digest postbind reflects changed owner intent when race targets postbind",
+      "pass": false,
+      "actual": [
+        true,
+        true
+      ],
+      "expected": [
+        false,
+        false
+      ]
+    },
+    {
+      "name": "qualifying postbind changed-digest historical original append retained and queued continuation rerun",
+      "pass": false,
+      "actual": [
+        null,
+        1
+      ],
+      "expected": [
+        true,
+        2
+      ]
+    },
+    {
+      "name": "qualifying postbind changed-digest fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind changed-digest fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind changed-digest fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind unavailable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind unavailable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind unavailable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind unavailable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind unavailable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying postbind unavailable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend stable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend equivalent one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend equivalent original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend equivalent postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend equivalent in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend equivalent fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend equivalent fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend equivalent fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend changed-digest one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend changed-digest original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend changed-digest postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend changed-digest in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "qualifying spend changed-digest fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend changed-digest fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend changed-digest fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend unavailable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend unavailable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend unavailable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend unavailable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "qualifying spend unavailable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend unavailable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying spend unavailable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact stable fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact equivalent one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact equivalent original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact equivalent postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact equivalent in-flight action gate observes late changed/unavailable owner intent",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact equivalent fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact equivalent fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact equivalent fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact changed-digest one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact changed-digest original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact changed-digest postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact changed-digest in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "qualifying contact changed-digest fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact changed-digest fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact changed-digest fresh contact/spend negative holds",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact unavailable one committed native FINAL + one original bind + no in-lock effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact unavailable original header read precedes committed controlled writer outside publication transaction",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact unavailable postbind reflects changed owner intent when race targets postbind",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact unavailable in-flight action gate observes late changed/unavailable owner intent",
+      "pass": false,
+      "actual": false,
+      "expected": true
+    },
+    {
+      "name": "qualifying contact unavailable fresh read recognizes changed digest or retains history when unavailable",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact unavailable fresh action identity only when governing header matches",
+      "pass": true
+    },
+    {
+      "name": "qualifying contact unavailable fresh contact/spend negative holds",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "name": "conditional postbind stable",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional postbind equivalent",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional postbind changed-digest",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2)"
+      ],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-2",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional postbind unavailable",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": "event-00005",
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": null,
+          "version": null,
+          "digest": null,
+          "readable": 0
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional spend stable",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional spend equivalent",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional spend changed-digest",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2)"
+      ],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-2",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional spend unavailable",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": "event-00005",
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": null,
+          "version": null,
+          "digest": null,
+          "readable": 0
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional contact stable",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional contact equivalent",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional contact changed-digest",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2)"
+      ],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-2",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional contact unavailable",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": "event-00005",
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": null,
+          "version": null,
+          "digest": null,
+          "readable": 0
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying postbind stable",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying postbind equivalent",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying postbind changed-digest",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2)"
+      ],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-2",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying postbind unavailable",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": "event-00005",
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": null,
+          "version": null,
+          "digest": null,
+          "readable": 0
+        },
+        "inside": false,
+        "probCalls": 2,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying spend stable",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying spend equivalent",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying spend changed-digest",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2)"
+      ],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-2",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying spend unavailable",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": "event-00005",
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": null,
+          "version": null,
+          "digest": null,
+          "readable": 0
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying contact stable",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying contact equivalent",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": "[\"INT-PLANNING-SYSTEM\",\"intent-1\"]",
+      "currentFinalEventId": "event-00005",
+      "spendHold": null,
+      "contactHold": null,
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-1",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying contact changed-digest",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2)"
+      ],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the governing owner intent changed since publication (INT-PLANNING-SYSTEM v1 → INT-PLANNING-SYSTEM v2). Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 2,
+          "digest": "intent-2",
+          "readable": 1
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": "intent-2",
+          "version": 2,
+          "readable": true,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying contact unavailable",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "gateResult": null,
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "publishedIntentIdentity": null,
+      "currentFinalEventId": "event-00005",
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the current checked publication does not carry this opening. Re-plan and recheck first.",
+      "finalRows": [
+        "event-00005"
+      ],
+      "governingWitness": {
+        "readBefore": {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        "beforeRow": {
+          "seq": 1,
+          "intent_id": "INT-PLANNING-SYSTEM",
+          "version": 1,
+          "digest": "intent-1",
+          "readable": 1
+        },
+        "afterRow": {
+          "seq": 2,
+          "intent_id": null,
+          "version": null,
+          "digest": null,
+          "readable": 0
+        },
+        "inside": false,
+        "probCalls": 3,
+        "committed": true
+      },
+      "headerReads": [
+        {
+          "probCalls": 1,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 2,
+          "seq": 1,
+          "digest": "intent-1",
+          "version": 1,
+          "readable": true,
+          "inside": false
+        },
+        {
+          "probCalls": 3,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 4,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        },
+        {
+          "probCalls": 5,
+          "seq": 2,
+          "digest": null,
+          "version": null,
+          "readable": false,
+          "inside": false
+        }
+      ],
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    }
+  ]
+}
