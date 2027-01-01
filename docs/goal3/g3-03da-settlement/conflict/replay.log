@@ -1,0 +1,21 @@
+{"controlledProducer":[{"mechanism":"PREPAYMENT","claimId":"old","sourceUrl":"https://example.invalid/controlled","basis":"100% prepaid","share":1}],"both":[{"mechanism":"PREPAYMENT","claimId":"old","sourceUrl":"https://example.invalid/controlled","basis":"100% prepaid","share":1},{"mechanism":"SUPPLIER_TERMS","claimId":"supplier","sourceUrl":"https://example.invalid/controlled","basis":"net 30","termDays":30}]}
+{"t":"no payment in advance","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"no payment upfront","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"no money up front","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"no fee upfront","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"no 100% prepayment required","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"no 50% deposit required","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"not required to prepay","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"customers are not required to pay upfront","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"prepayment not mandatory","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"prepayment is never required","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":null,"want":1000,"kind":"UNKNOWN","before":1000,"after":1000}
+{"t":"  ","want":1000,"kind":"UNKNOWN","before":1000,"after":1000}
+{"t":null,"want":1000,"kind":"UNKNOWN","before":1000,"after":1000}
+{"t":"net 14","want":null,"kind":"ARREARS","before":null,"after":null}
+{"t":"100% prepaid","want":null,"kind":"PREPAID","before":null,"after":null}
+{"t":"50% deposit and balance on delivery","want":null,"kind":"PREPAID","before":null,"after":null}
+{"t":"terms undetermined","want":null,"kind":"UNKNOWN","before":1000,"after":null}
+{"t":"no payment upfront","want":450,"kind":"UNKNOWN","before":1450,"after":450}
+{"t":null,"want":1450,"kind":"UNKNOWN","before":1450,"after":1450}
+{"red":7,"green":19,"total":19}

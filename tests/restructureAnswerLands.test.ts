@@ -165,6 +165,18 @@ describe('an accepted, sourced answer to a restructuring question lands on the o
     expect(d.capitalAtStart).toBe(2_200);
     expect(d.cashStructure).toMatch(/50% of the price \(at least 2000\) arrives before delivery.*so it ties up 2000–2200 at its start$/);
     expect(members(p)).toContain(ID);
+
+    // A current buyer term reverses the old favorable research assumption. Keep
+    // the accepted claim in the ledger, but it must not finance the revised opening.
+    const answers = await restructureEvidenceOf(projectId, GOAL);
+    expect(answers.get(ID)).toEqual([expect.objectContaining({ mechanism: 'PREPAYMENT', share: 0.5 })]);
+    const changed = read(opening({
+      opportunity: { ...opening().opportunity, paymentTerms: 'no payment upfront' },
+      restructureEvidence: answers.get(ID),
+    }));
+    expect(changed.d.heldOut).toMatch(/^held out of every combination/);
+    expect(changed.d.cashStructure ?? null).toBeNull();
+    expect(members(changed.p)).not.toContain(ID);
   });
 
   it('an unsourced, unaccepted or off-question answer changes nothing', async () => {

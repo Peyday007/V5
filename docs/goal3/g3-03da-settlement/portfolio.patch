@@ -1,0 +1,61 @@
+--- a/server/services/goals/portfolio.ts
++++ b/server/services/goals/portfolio.ts
+@@ -44,7 +44,7 @@
+ import type { ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
+ import { costedDeals } from '../cash/towardTarget.ts';
+ import { contactsWithin } from '../cash/volume.ts';
+-import { AFTER_DELIVERY_TERMS, modelledTiming, PREPAID_TERMS } from '../cash/paymentTiming.ts';
++import { modelledTiming } from '../cash/paymentTiming.ts';
+ import { MIN_SHARE_WORTH_RESEARCHING } from './materiality.ts';
+ import { assessOutreachRecord, reportedSendRatioScenario, type EvidenceAssessment, type OutreachCampaignRecord } from './evidenceAuthority.ts';
+ import {
+@@ -1143,9 +1143,9 @@
+  * its basis. Null when no answer establishes anything for it. Pure.
+  *
+  *   PREPAYMENT      the least share any answer states, at the lowest price
+- *                   held — only where the opening's own terms state no
+- *                   timing of their own (its own terms decide first, and
+- *                   stated arrears are never overridden);
++ *                   held — only where the opening has no stated terms.
++ *                   Explicit terms, even when unresolved, must be reconciled
++ *                   before undated research can change the funding basis;
+  *   SUPPLIER_TERMS  the shortest terms any answer states, and only when the
+  *                   supplier falls due no earlier than the slowest the model
+  *                   holds the buyer's money arrives: then the lowest direct
+@@ -1163,7 +1163,7 @@
+   let termDays: number | null = null;
+   const prepaid = answers.filter((a) => a.mechanism === 'PREPAYMENT' && a.share !== undefined && Number.isFinite(a.share) && a.share > 0 && a.share <= 1);
+   const price = one.price.low ?? one.price.value;
+-  if (prepaid.length > 0 && modelledTiming(one).timing === 'UNKNOWN' && price !== null && price > 0) {
++  if (prepaid.length > 0 && stated(one.opportunity.paymentTerms) === null && modelledTiming(one).timing === 'UNKNOWN' && price !== null && price > 0) {
+     const least = prepaid.reduce((a, b) => (b.share! < a.share! ? b : a));
+     share = least.share!;
+     offset += share * price;
+@@ -2303,10 +2303,6 @@
+   return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : null;
+ }
+ const plusDays = (day: string, days: number): string => new Date(Date.parse(day) + Math.round(days) * DAY_MS).toISOString().slice(0, 10);
+-/** The whole price is paid before the work is delivered. A deposit is not: its share is unstated. */
+-const PREPAID = PREPAID_TERMS;
+-/** Payment falls due only once the work is delivered or accepted. */
+-const AFTER_DELIVERY = AFTER_DELIVERY_TERMS;
+ const NET_DAYS = /\bnet\s*(\d{1,3})\b/i;
+ 
+ export interface Settlement {
+@@ -2333,10 +2329,13 @@
+   const start = isoDay(o.createdAt);
+   const deadline = isoDay(o.deadline);
+   const days = one.daysToCash.value;
+-  const prepaid = terms !== null && PREPAID.test(terms);
+-  const net = terms ? NET_DAYS.exec(terms) : null;
++  // Use the same scoped, negation-aware payment reading as the financing lever.
++  // A partial or unquantified advance cannot establish a whole-price settlement date or reserve.
++  const timing = modelledTiming(one);
++  const prepaid = timing.timing === 'PREPAID' && timing.share === 1;
++  const net = timing.timing === 'ARREARS' && terms ? NET_DAYS.exec(terms) : null;
+   const netDays = net ? Number(net[1]) : null;
+-  const afterDelivery = !prepaid && ((terms !== null && AFTER_DELIVERY.test(terms)) || stated(o.acceptanceCondition) !== null || one.competitiveAward);
++  const afterDelivery = timing.timing === 'ARREARS';
+ 
+   let invoicedAt: string | null = null;
+   let invoiced: string | null = null;
