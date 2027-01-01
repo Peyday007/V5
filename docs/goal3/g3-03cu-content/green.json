@@ -1,0 +1,1817 @@
+{
+  "classification": "CONTROLLED native SQLite receiving G3 FINAL content/append identity. Actual native planningState, finalizePlan, register and negative discretionary-spend/contact admission; controlled authority/referee/qualification/fidelity, no genuine review, market outcome or external effects.",
+  "sources": [
+    {
+      "path": "native-app/server/services/cash/opportunities.ts",
+      "blob": "71ee79a9ee97702645d49a56f9dc05f666bb26ba"
+    },
+    {
+      "path": "native-app/server/repos/cashAuthority.ts",
+      "blob": "4ecb473722ca6deaef01c1c83490c96726243ba8"
+    },
+    {
+      "path": "native-app/server/services/cash/authority.ts",
+      "blob": "8d3818cb5cff2c7824857974f138e1119d8a833d"
+    },
+    {
+      "path": "native-app/server/repos/cashMode.ts",
+      "blob": "86679bb81a8c8dbc3c17a8117956ed37a1270e3d"
+    },
+    {
+      "path": "after/server/services/planning/contactAdmission.ts",
+      "blob": "22c4c68608ffe993df7bf744b6cecd4b9ba37ef1"
+    },
+    {
+      "path": "native-app/server/repos/register.ts",
+      "blob": "447a9410eacee010b442f561dcd49dcd017a86f6"
+    },
+    {
+      "path": "after/server/services/planning/sessionPlanning.ts",
+      "blob": "82e5e2078c00091b4133edc3a1d28eef8f56d153"
+    },
+    {
+      "path": "native-app/server/services/scenario/model.ts",
+      "blob": "d9e2590bac4194ebf29a59592d8bfd9af73f6abc"
+    },
+    {
+      "path": "native-app/server/repos/cashLedger.ts",
+      "blob": "eada2850ba3bbbf3a02b739e382fb6e1a5e87107"
+    },
+    {
+      "path": "native-app/server/services/cash/money.ts",
+      "blob": "cceca7f9b7a1910a25165d1080223d3e5c9c38e5"
+    },
+    {
+      "path": "native-app/server/services/goals/spending.ts",
+      "blob": "d47a01a99308453de2f4d0603e09b071d1424739"
+    },
+    {
+      "path": "native-app/server/domain/sessionPlanning.ts",
+      "blob": "92499a7628431631198168eb50b347d222e38131"
+    },
+    {
+      "path": "after/server/domain/planReady.ts",
+      "blob": "56ef35cc9b91b43b5fbde0589e639bda3c19c8c9"
+    }
+  ],
+  "passed": 126,
+  "total": 126,
+  "checks": [
+    {
+      "name": "conditional stable native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional stable committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional stable original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional stable saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional stable actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional stable original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional identical-distinct-id evidence payload exact type of equivalence",
+      "pass": true
+    },
+    {
+      "name": "conditional new-time native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional new-time committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional new-time original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional new-time original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "conditional new-time saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional new-time actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional new-time original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional new-strategy native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional new-strategy committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional new-strategy original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional new-strategy original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "conditional new-strategy saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional new-strategy actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional new-strategy original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional new-chain native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional new-chain committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional new-chain original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional new-chain original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "conditional new-chain saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional new-chain actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional new-chain original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional new-cash native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional new-cash committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional new-cash original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional new-cash original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "conditional new-cash saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional new-cash actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional new-cash original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional dropped-opening-basis native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional dropped-opening-basis committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional dropped-opening-basis original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional dropped-opening-basis original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "conditional dropped-opening-basis saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional dropped-opening-basis actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional dropped-opening-basis original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "conditional reordered-keys evidence payload exact type of equivalence",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "conditional foreign original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying stable original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying identical-distinct-id evidence payload exact type of equivalence",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-time native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-time committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-time original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-time original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-time saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-time actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-time original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-strategy native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-strategy committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-strategy original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-strategy original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-strategy saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-strategy actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-strategy original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-chain native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-chain committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-chain original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-chain original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-chain saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-chain actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-chain original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-cash native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-cash committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-cash original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-cash original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-cash saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-cash actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying new-cash original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying dropped-opening-basis native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying dropped-opening-basis committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying dropped-opening-basis original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying dropped-opening-basis original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "qualifying dropped-opening-basis saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying dropped-opening-basis actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying dropped-opening-basis original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys original append history preserved",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys original opening cannot use corrupted publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying reordered-keys evidence payload exact type of equivalence",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign native row counts, one original bind and no in-lock external effect",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign committed replacement witness (if present)",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign original writer only claims exact original current publication",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign saved plan current only if exact revision/basis",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign actual newer action gate",
+      "pass": true
+    },
+    {
+      "name": "qualifying foreign original opening cannot use corrupted publication",
+      "pass": true
+    }
+  ],
+  "details": [
+    {
+      "name": "conditional stable",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00005",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": null,
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional identical-distinct-id",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "a newer publication or revision replaced this FINAL before the result was returned"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00006",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": true,
+        "canonicalIdentical": true
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional new-time",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "a newer publication or revision replaced this FINAL before the result was returned"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00006",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional new-strategy",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published plan differs from the saved revision"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published plan differs from the saved revision"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "targetOpening": "other",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional new-chain",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published plan differs from the saved revision"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published plan differs from the saved revision"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "targetOpening": "other",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional new-cash",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published plan differs from the saved revision"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published plan differs from the saved revision"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional dropped-opening-basis",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published basis differs from the reviewed check"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published basis differs from the reviewed check"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional reordered-keys",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "a newer publication or revision replaced this FINAL before the result was returned"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00006",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": true
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "conditional foreign",
+      "result": {
+        "published": true,
+        "qualifies": false,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "CONDITIONAL",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": false,
+            "required": null,
+            "probability": null,
+            "reasons": [
+              "its cash collects 0 in the window, under the 10 target",
+              "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal",
+              "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+            ],
+            "blockers": [
+              {
+                "basis": "OWNER_CONSTRAINT",
+                "response": "REVISE_WITHIN_CONSTRAINTS",
+                "detail": "its cash collects 0 in the window, under the 10 target"
+              },
+              {
+                "basis": "MISSING_EVIDENCE",
+                "response": "RESEARCH_OR_INFER",
+                "detail": "it is CONDITIONAL: an experiment or a finding, not a plan that meets the goal"
+              },
+              {
+                "basis": "SOFTWARE_LIMITATION",
+                "response": "EXTEND_MODEL",
+                "detail": "the planner run behind this check recorded no financial acceptance (a model-support limit of Brain's adapter, not evidence that the business fails)"
+              }
+            ],
+            "outcome": "RESEARCH_OR_INFER",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": false,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00005",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00005"
+      ],
+      "foreignRows": [
+        "event-00006"
+      ],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying stable",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00005",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": null,
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying identical-distinct-id",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "a newer publication or revision replaced this FINAL before the result was returned"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00006",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": true,
+        "canonicalIdentical": true
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying new-time",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "a newer publication or revision replaced this FINAL before the result was returned"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00006",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying new-strategy",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published plan differs from the saved revision"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published plan differs from the saved revision"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "targetOpening": "other",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying new-chain",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published plan differs from the saved revision"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published plan differs from the saved revision"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "targetOpening": "other",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying new-cash",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published plan differs from the saved revision"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published plan differs from the saved revision"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published plan differs from the saved revision. Re-plan and recheck first.",
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying dropped-opening-basis",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "the published basis differs from the reviewed check"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": null,
+      "staleFinal": "rev-1",
+      "qualifies": false,
+      "staleBecause": [
+        "the published basis differs from the reviewed check"
+      ],
+      "currentFinalEventId": null,
+      "latestCash": null,
+      "latestOpenings": null,
+      "spendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "contactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "originalSpendHold": "New discretionary commitment held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "originalContactHold": "New buyer contact held for a superseded, unchecked or excluded published opening: the published basis differs from the reviewed check. Re-plan and recheck first.",
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying reordered-keys",
+      "result": {
+        "published": false,
+        "qualifies": false,
+        "historicalPublication": true,
+        "historicalFinal": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "blockers": [
+          "a newer publication or revision replaced this FINAL before the result was returned"
+        ],
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00006",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00006",
+        "event-00005"
+      ],
+      "foreignRows": [],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": true
+      },
+      "finalBinds": 1,
+      "continueCalls": 2,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    },
+    {
+      "name": "qualifying foreign",
+      "result": {
+        "published": true,
+        "qualifies": true,
+        "final": {
+          "revisionId": "rev-1",
+          "digest": "digest-rev-1",
+          "contractDigest": "c14ccca8696d92ae17935fcc",
+          "plan": {
+            "revisionId": "rev-1",
+            "digest": "digest-rev-1",
+            "contractDigest": "c14ccca8696d92ae17935fcc",
+            "stance": "EXECUTABLE",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "strategy": {
+              "title": "controlled",
+              "why": "controlled",
+              "opportunityIds": [
+                "o"
+              ]
+            },
+            "chain": [
+              {
+                "opportunityId": "o",
+                "missing": []
+              }
+            ],
+            "steps": [],
+            "cash": []
+          },
+          "review": {
+            "revisionId": "rev-1",
+            "revisionDigest": "digest-rev-1",
+            "checkId": "event-00003",
+            "author": {
+              "kind": "APP_SESSION",
+              "id": "controlled-author/session",
+              "model": null
+            },
+            "reviewer": {
+              "kind": "PERSON",
+              "id": "authenticated-reviewer/session",
+              "model": null
+            },
+            "verdict": "PASS",
+            "reasons": "controlled role only",
+            "findings": [],
+            "resolution": null,
+            "at": "2026-12-31T08:00:04.000Z",
+            "conditions": []
+          },
+          "basis": {
+            "intent": "controlled owner outcome",
+            "terms": "9b86d43516a55d45",
+            "openings": {
+              "o": "card-v3:450f95f16f91697dc9d40330bdee70dd2aa54deeb7f25d7c0f448addeae9493a"
+            },
+            "financialFeedback": "417680b00f8f69a88473b6fcfafaa188a586811121c6b69aa4e79e0fe0341de0"
+          },
+          "qualification": {
+            "qualifies": true,
+            "required": null,
+            "probability": {
+              "basis": "TARGET_MET",
+              "value": 1,
+              "lowerBound": 1,
+              "sample": 1
+            },
+            "reasons": [],
+            "blockers": [],
+            "outcome": "QUALIFIES",
+            "commercialFailure": false
+          },
+          "producer": "BRAIN",
+          "intent": {
+            "intentId": "INT-PLANNING-SYSTEM",
+            "version": 1,
+            "digest": "intent-1"
+          },
+          "at": "2026-12-31T08:00:05.000Z"
+        },
+        "continuation": {
+          "actions": []
+        }
+      },
+      "latestFinal": "rev-1",
+      "staleFinal": null,
+      "qualifies": true,
+      "staleBecause": [],
+      "currentFinalEventId": "event-00005",
+      "latestCash": [],
+      "latestOpenings": [
+        "o"
+      ],
+      "spendHold": null,
+      "contactHold": null,
+      "originalSpendHold": null,
+      "originalContactHold": null,
+      "targetOpening": "o",
+      "finalRows": [
+        "event-00005"
+      ],
+      "foreignRows": [
+        "event-00006"
+      ],
+      "replacementWitness": {
+        "originalId": "event-00005",
+        "insertedId": "event-00006",
+        "latestId": "event-00006",
+        "differentId": true,
+        "committed": true,
+        "inside": false,
+        "byteIdentical": false,
+        "canonicalIdentical": false
+      },
+      "finalBinds": 1,
+      "continueCalls": 1,
+      "noticeCalls": 0,
+      "externalEffectWhileLocked": false
+    }
+  ]
+}
