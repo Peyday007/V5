@@ -1,0 +1,43 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2280,7 +2280,8 @@
+   const revs = await revisions(goalId);
+   const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => ({ ...(e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis }), checkId: e.id, checkedAt: e.createdAt }));
+   let reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...recordedReview(e), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
+-  const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
++  const finalRows = await events(goalId, PLANNING_EVENTS.final);
++  const finals = finalRows.map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
+   const current = revs[revs.length - 1] ?? null;
+   let currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
+   const final = finals[finals.length - 1] ?? null;
+@@ -2354,10 +2355,10 @@
+       // A source fingerprint alone cannot see a newly saved check, revision, contract or independent dissent.
+       // Reuse the authoritative scoped history and review rules; do not expose the earlier check as usable
+       // if the late read disagrees or is unavailable. This is a read boundary, not a database transaction.
+-      const fresh = await Promise.all([currentContract(goalId), revisions(goalId), events(goalId, PLANNING_EVENTS.check), events(goalId, PLANNING_EVENTS.review), allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated)]).catch(() => null);
++      const fresh = await Promise.all([currentContract(goalId), revisions(goalId), events(goalId, PLANNING_EVENTS.check), events(goalId, PLANNING_EVENTS.review), allWorkstreamEventsOfKind(goalId, PLANNING_EVENTS.invalidated), events(goalId, PLANNING_EVENTS.final)]).catch(() => null);
+       if (!fresh) latePlanningStateUnverified = true;
+       else {
+-        const [freshContract, freshRevisions, freshChecks, freshReviewRows, freshWithdrawals] = fresh;
++        const [freshContract, freshRevisions, freshChecks, freshReviewRows, freshWithdrawals, freshFinalRows] = fresh;
+         const freshRevision = freshRevisions.at(-1);
+         const freshCheckRow = freshChecks.filter((e) => e.detail['revisionId'] === current.revisionId).at(-1);
+         const freshCheck = freshCheckRow ? checkedEvent(freshCheckRow) : null;
+@@ -2365,7 +2366,7 @@
+         reviews = freshReviewRows.map((e) => ({ ...recordedReview(e), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
+         const freshReviews = reviews;
+         latePlanningStateUnverified = freshContract?.digest !== contract.digest || freshContract.version !== contract.version || freshRevision?.revisionId !== current.revisionId ||
+-          freshRevision?.digest !== current.digest || freshWithdrawals.some(({ detail }) => {
++          freshRevision?.digest !== current.digest || freshFinalRows.at(-1)?.id !== finalRows.at(-1)?.id || freshWithdrawals.some(({ detail }) => {
+             const ids = detail['revisions'];
+             return !Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id.trim()) || ids.includes(current.revisionId);
+           });
+@@ -2390,7 +2391,7 @@
+             !publishedReviewExists || !active.some((r) => r.verdict === 'PASS') || active.some((r) => r.verdict === 'REVISE');
+         }
+       }
+-      if (latePlanningStateUnverified) changed.push('the current contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state');
++      if (latePlanningStateUnverified) changed.push('the current publication, contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state');
+     }
+   }
+   const current_ = final && current && final.revisionId === current.revisionId && final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0;
