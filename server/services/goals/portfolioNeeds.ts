@@ -305,7 +305,17 @@ const RESTRUCTURE_QUESTION_START: Record<RestructureMechanism, RegExp> = {
 const NOT_OPEN = /\b(not|no|never|none|don't|doesn't|won't|cannot|can't|rarely|seldom|unlikely|only (?:after|once|for|to|with)|established (?:accounts?|customers?|credit)|after \d+ (?:months?|years?|orders?)|credit (?:check|history|application) (?:is )?required)\b/i;
 
 /** Supplier payment terms a text states, in days: "net 30", "net-60", "30-day terms", "terms of 45 days". */
-const SUPPLIER_TERM_DAYS = /\bnet[\s-]*(\d{1,3})\b|\b(\d{1,3})[\s-]*days?\s+(?:payment\s+|credit\s+|trade\s+|invoice\s+)?terms\b|\bterms\s+of\s+(\d{1,3})\s+days\b/i;
+const SUPPLIER_TERM_DAYS = /\bnet[\s-]*(\d{1,3})\b|\b(\d{1,3})[\s-]*days?\s+(?:payment\s+|credit\s+|trade\s+|invoice\s+)?terms\b|\bterms\s+of\s+(\d{1,3})\s+days\b/gi;
+
+// A single source can state several terms. Apply the same minimum as the plan across sources.
+function shortestSupplierTermDays(text: string): number {
+  let days = NaN;
+  for (const match of text.matchAll(SUPPLIER_TERM_DAYS)) {
+    const value = Number(match[1] ?? match[2] ?? match[3]);
+    if (!Number.isFinite(days) || value < days) days = value;
+  }
+  return days;
+}
 
 /**
  * What one claim answering a restructuring question establishes for its
@@ -336,8 +346,7 @@ export function restructureAnswerOf(claim: Pick<ResearchClaim, 'id' | 'claim' | 
     return { ...base, share };
   }
   if (mechanism === 'SUPPLIER_TERMS') {
-    const m = SUPPLIER_TERM_DAYS.exec(text);
-    const days = m ? Number(m[1] ?? m[2] ?? m[3]) : NaN;
+    const days = shortestSupplierTermDays(text);
     if (!Number.isFinite(days) || days <= 0) return { refused: 'the claim states no supplier payment terms in days' };
     return { ...base, termDays: days };
   }
@@ -365,8 +374,7 @@ function contradictsRestructuring(claim: Pick<ResearchClaim, 'id' | 'claim' | 'a
   }
   if (mechanism === 'SUPPLIER_TERMS') {
     if (buyers && !suppliers) return false;
-    const m = SUPPLIER_TERM_DAYS.exec(text);
-    const days = m ? Number(m[1] ?? m[2] ?? m[3]) : NaN;
+    const days = shortestSupplierTermDays(text);
     const noCredit = /\b(?:no|without)\s+(?:(?:supplier|trade|payment|invoice)\s+)?(?:credit(?!\s+(?:checks?|history|applications?|reports?|scores?|cards?)\b)|payment terms|net terms)\b|\b(?:do|does) not\s+(?:offer|extend|provide|allow)\s+(?:(?:supplier|trade|payment|invoice)\s+)?(?:credit(?!\s+(?:checks?|history|applications?|reports?|scores?|cards?)\b)|payment terms|net terms|net[\s-]*\d{1,3}|terms)\b|\b(?:credit|payment terms|net terms|net[\s-]*\d{1,3})\s+(?:(?:is|are)\s+)?(?:not available|not offered|not extended|not provided|not allowed|(?:(?:available|offered|extended|provided|allowed)\s+)?only (?:after|once|for|to|with))\b/i.test(text);
     return days === 0 || timing.timing === 'PREPAID' || noCredit;
   }

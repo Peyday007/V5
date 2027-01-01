@@ -1,0 +1,76 @@
+--- a/tests/restructureAnswerLands.test.ts
++++ b/tests/restructureAnswerLands.test.ts
+@@ -417,3 +417,73 @@
+     });
+   }
+ });
++
++describe('competing supplier-credit terms do not depend on mention or claim order', () => {
++  // Controlled native-ledger claims: not actual supplier commitments or cash.
++  const termCases = [
++    ['long first in one answer', ['Suppliers offer net 30 or net 3.']],
++    ['short first in one answer', ['Suppliers offer net 3 or net 30.']],
++    ['long first across answers', ['Suppliers offer net 30.', 'Suppliers offer net 3.']],
++    ['short first across answers', ['Suppliers offer net 3.', 'Suppliers offer net 30.']],
++  ] as const;
++
++  for (const [name, texts] of termCases) {
++    it(`uses the shortest stated term: ${name}`, async () => {
++      const ideas = await askRestructuring();
++      const supplier = ideas.get('supplier terms')!;
++      const claimIds: string[] = [];
++      for (const text of texts) claimIds.push(await answer(supplier, text));
++
++      const evidence = (await restructureEvidenceOf(projectId, GOAL)).get(ID) ?? [];
++      expect(Math.min(...evidence.filter((a) => a.mechanism === 'SUPPLIER_TERMS').map((a) => a.termDays ?? Infinity))).toBe(3);
++      const short = await nextRead();
++      expect(short.d.heldOut).toMatch(/^held out of every combination/);
++      expect(short.d.cashStructure ?? null).toBeNull();
++      expect(members(short.p)).not.toContain(ID);
++
++      const buyerId = await answer(ideas.get('prepayment')!, 'Buyers pay a 50% deposit at order.');
++      const independent = await nextRead();
++      expect(independent.d.capitalAtStart).toBe(2_200);
++      expect(independent.d.heldOut).toBeNull();
++      expect(independent.d.cashStructure).toMatch(/50% of the price/);
++      expect(independent.d.cashStructure).not.toMatch(/supplier is paid/);
++      expect(members(independent.p)).toContain(ID);
++      const retained = await claimsAnsweringScope(projectId, goalGraphScope(GOAL, ''));
++      expect(retained.map(({ claim }) => claim.id)).toEqual(expect.arrayContaining([...claimIds, buyerId]));
++    });
++  }
++
++  it('contests earlier supplier credit when a later accepted answer includes trailing net zero, without losing buyer funding', async () => {
++    const { planInputsFingerprint, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
++    const ideas = await askRestructuring();
++    const supplier = ideas.get('supplier terms')!;
++    const oldId = await answer(supplier, 'Suppliers offer net 30.');
++    const admitted = await nextRead();
++    expect(admitted.d.capitalAtStart).toBe(1_700);
++    expect(admitted.d.cashStructure).toMatch(/supplier is paid 30 days/);
++    expect(members(admitted.p)).toContain(ID);
++    const buyerId = await answer(ideas.get('prepayment')!, 'Buyers pay a 50% deposit at order.');
++    const prior = await planInputsFingerprint(projectId, GOAL);
++
++    const adverse = 'Suppliers offer net 30 or net 0.';
++    await answer(supplier, adverse, { accepted: false });
++    expect(await planInputsFingerprint(projectId, GOAL)).toBe(prior);
++    const adverseId = await answer(supplier, adverse);
++    expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toEqual([
++      expect.objectContaining({ claimId: buyerId, mechanism: 'PREPAYMENT', share: 0.5 }),
++    ]);
++    const revised = await nextRead();
++    expect(revised.d.capitalAtStart).toBe(2_200);
++    expect(revised.d.cashStructure).toMatch(/50% of the price/);
++    expect(revised.d.cashStructure).not.toMatch(/supplier is paid/);
++    expect(revised.d.heldOut).toBeNull();
++    expect(members(revised.p)).toContain(ID);
++
++    const current = await planInputsFingerprint(projectId, GOAL);
++    expect(current).not.toBe(prior);
++    expect(planDue({ since: 1, now: PLAN_EVIDENCE_FLOOR_MS + 1, lastInputs: prior, inputs: current })).toBe('EVIDENCE');
++    const retained = await claimsAnsweringScope(projectId, goalGraphScope(GOAL, ''));
++    expect(retained.map(({ claim }) => claim.id)).toEqual(expect.arrayContaining([oldId, adverseId, buyerId]));
++    expect(await planInputsFingerprint(projectId, GOAL)).toBe(current);
++  });
++});

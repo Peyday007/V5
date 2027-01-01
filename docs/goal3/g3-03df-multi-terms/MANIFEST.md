@@ -1,0 +1,22 @@
+# G3-03df — shortest supplier-payment term within a single accepted claim
+
+Observed 2027-01-01 13:11:01–13:14:25 UTC; starting owned branch c4909cd86fa613bb0f3110d806690982ddd703e0, prior checkpoint c306c7051de793a00061f39f86ec771439fb7fa5. Sole G3 producer assignment [supervisor #8281068449](https://github.com/Peyday007/V4/issues/2#issuecomment-8281068449); [G2-162](https://github.com/Peyday007/V4/issues/2#issuecomment-8281623535), receiving guard 29e72ed6eb9531b8467c5f9d517c3594d8f4fde2 at f5bf5d42605afbe2d173666773c932ad221c768c.
+
+## Causal boundary, exact pins and receiving order
+
+Preserve all 13 strict and held 14–19 earlier deltas, and keep final acceptance held. Within an accepted supplier-side claim, the first recognized term was incorrectly used both to admit credit and recognize adverse evidence. This differed from minimum-across-claims, so the same terms in another mention/order could change conservative financing. Use shortest recognized day count in both paths; zero contests the prior supplier credit without erasing independent buyer funding. No G2 parser or release write.
+
+| Subsequent producer/test stage | Path | Exact Git preimage | Exact Git successor | LF patch SHA256 |
+| --- | --- | --- | --- | --- |
+|20|server/services/goals/portfolioNeeds.ts|3084eeee6522c3f2ca3fdbca7603fd0862936195|784cfc40a2a0f409803ca3c766de21bba9ad2ff4|a272f500bac8603458c70af4bf2592bf698974d456b035f26a651ad22f10ba20|
+|21|tests/restructureAnswerLands.test.ts|c149aa6fe284e0ce1c692d9874c75accac9ec719|0f2279da88d78af2fba518fd450edeb34fc8c6c0|df96f0994893cdba5da3ded65c7aab2a90195a71fdf2955a3829cf40f51a4a93|
+
+Source exact supervisor scratch match, forward/reverse/reapply bytes; native test extension worker independently verified same. Transformed full source and test syntax 2/2. Full native PG/Vitest NOT_RUN: trusted full exact checkout plus isolated migrated DB prerequisite #8272578435 remains. Native test cases cover long-first/short-first one claim, split claims both orders, trailing zero vs earlier accepted credit, unaccepted zero no wake, accepted zero repair wake and preservation of genuine buyer funding/ledger. These controlled native test bodies are not executed native evidence.
+
+## Scoped direct replay
+
+Reconstruct exact paymentTiming.ts (94e0297b6dd375519853461c5abc6796efdca6c7) and paymentNature.ts (b9cf9aa9 from prior G3-03de) at the relative imports under server/services/cash and server/domain from G2/G3 receipts. Place these beside this harness in isolated scratch; run Node24 `node --experimental-strip-types replay.mjs`. Six producer functions and five constants match full source byte-for-byte (projection); consumer unchanged from 03de. Original 68 controls preserved; 30 new order/split/prior-credit inputs with 10 corrected exact day/null assertions; **90/98 before → 98/98 after**, exit0. Offset example with cash day7 and cost450: net30 or net3 holds supplier credit (buyer1000 only), net30 or net7 retains1450, trailing net0 invalidates prior supplier credit. Controlled evidence, not actual businesses/transactions or qualified receipts. Log SHA256 80c206661b038217240d0f29f8cfa96b7ed67cdef1250487264b297ed18d2198. Replayed exactly on changed G2-162 helper 29f52a24b9604119fffd431861288447ad8f68ca; same result and log bytes (replay-g2162.log). Preserve stage 20/21 before G2-162 timing and timing-test exact successors per G2-owned guard; only scoped compatibility, no native grants or final eligibility. G2 is sole receiver to record order; full PG concurrency/effects, exact uncapped CHECK/REVIEW/FINAL on revised grants and authentic independent review remain.
+
+## Actual evidence and next action
+
+Safe protected V5 metadata exact 63515aad14ac5a2fa40a9b55f3544b6167cf998d: 88 scheduled/10 dispatch vs prior87/10; only new run [53141340540](https://github.com/Peyday007/V5/actions/runs/53141340540) Merge judge success, not feedback. General outreach metadata 53124160922 unchanged; no new eligible scoped aggregate outcome receipt in #2 or #2024. Do not infer zero outcomes. Aggregate producer gaps #8270959984/#8271199186 unchanged; no new viable trusted native path indicated, no repeated capability probe. No new private/campaign/paid/live/protected read/write; no separate producer. G3 NOT_PROVEN. Next G2 consume exact held pins with G2-162 and full native DB; wait for actual new eligible scoped outcome receipt and independently review complete adaptation loop.
