@@ -1,0 +1,41 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2139,23 +2139,30 @@
+ /** Latest verdict per independent principal; another reviewer's PASS cannot erase dissent. */
+ export function activeIndependentReviews(reviews: readonly PlanReview[], author: PlanExecutor): PlanReview[] {
+   const latest = new Map<string, PlanReview>();
++  const undated = new Map<string, PlanReview>();
+   const caution = (review: PlanReview) => review.verdict === 'REVISE' ? 2 : review.verdict === 'UNAVAILABLE' ? 1 : 0;
+   for (const review of reviews) {
+     const principal = principalOf(review.reviewer.id);
+     if (principal === principalOf(author.id)) continue;
++    // Append order need not match submission order. An undated objection cannot be
++    // resolved indirectly by a second dated objection followed by a dated PASS.
++    const submitted = Date.parse(review.at);
++    if (!Number.isFinite(submitted)) {
++      const prior = undated.get(principal);
++      if (!prior || caution(review) > caution(prior)) undated.set(principal, review);
++      continue;
++    }
+     const prior = latest.get(principal);
+     if (prior) {
+-      // A later append may be an earlier judgment delayed in policy/referee reads.
+-      const submitted = Date.parse(review.at), previous = Date.parse(prior.at);
+-      if (Number.isFinite(submitted) && Number.isFinite(previous) && submitted !== previous) {
+-        if (submitted < previous) continue;
+-      } else {
+-        if (caution(review) < caution(prior)) continue;
+-        if (caution(review) === caution(prior) && !Number.isFinite(submitted) && Number.isFinite(previous)) continue;
+-      }
++      const previous = Date.parse(prior.at);
++      if (submitted < previous || (submitted === previous && caution(review) < caution(prior))) continue;
+     }
+     latest.set(principal, review);
+   }
++  for (const [principal, review] of undated) {
++    const prior = latest.get(principal);
++    if (!prior || caution(review) > caution(prior)) latest.set(principal, review);
++  }
+   return [...latest.values()];
+ }
+ 
