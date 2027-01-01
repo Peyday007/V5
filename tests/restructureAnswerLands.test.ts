@@ -490,7 +490,7 @@ describe('competing supplier-credit terms do not depend on mention or claim orde
 
 describe('standalone zero or deferred buyer claims contest older advance independently of claim order', () => {
   // Controlled sourced claims, not actual buyer commitments or cash.
-  for (const adverse of ['0% prepaid', 'Buyers pay later.']) {
+  for (const adverse of ['0% prepaid', 'Buyers pay later.', 'Buyers pay a 0% deposit at order.']) {
     it(`contests only the older buyer advance after accepted "${adverse}" and wakes the existing reader`, async () => {
       const { planInputsFingerprint, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
       const ideas = await askRestructuring();
@@ -535,6 +535,7 @@ describe('standalone zero or deferred buyer claims contest older advance indepen
 
   for (const [name, terms] of [
     ['zero before positive', ['0% prepaid', '100% prepaid']],
+    ['full-sentence zero before positive', ['Buyers pay a 0% deposit at order.', 'Buyers pay a 50% deposit at order.']],
     ['defer before positive', ['pay later', '100% prepaid']],
     ['joint zero', ['100% prepaid or 0% prepaid']],
     ['joint defer', ['100% prepaid or pay later']],

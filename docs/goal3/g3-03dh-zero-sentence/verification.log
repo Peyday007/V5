@@ -1,0 +1,35 @@
+Node v24.24.0, observed 2027-01-01 15:13–15:14 UTC. Local exact G3 native test and G2 held helper no runtime DB execution.
+native forward/reverse/reapply exact PASS
+c42acab186377e73486086651152923c1b75f287
+a242004747639ab0a626c0c646a72bd5e3302cee
+c9e5eb0e80a2a2acf553f8d9a69c92b764362041
+d2d024279d8a47de46fb4557b254910daefcd4ec
+4b050573d61fdc062a877908335ccaa33ac2f2a34318f9d94d2c50e67c387983  zero-sentence-regression.patch
+0c091cea4553d4720ddd6c8d35990456eb0b33c9abb3fec7eda2a58c003cdfe4  timing/zero-deposit.patch
+fab71600bc75f78031e5e81dd9ccea2b410abbd1
+db3d27ddc614fd0969dea1739c8d2bce23ff88bc
+G2 timing forward/reverse/reapply exact PASS
+(node:25) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+stripped syntax 3/3 PASS
+--- a/tests/restructureAnswerLands.test.ts
++++ b/tests/restructureAnswerLands.test.ts
+@@ -490,7 +490,7 @@
+ 
+ describe('standalone zero or deferred buyer claims contest older advance independently of claim order', () => {
+   // Controlled sourced claims, not actual buyer commitments or cash.
+-  for (const adverse of ['0% prepaid', 'Buyers pay later.']) {
++  for (const adverse of ['0% prepaid', 'Buyers pay later.', 'Buyers pay a 0% deposit at order.']) {
+     it(`contests only the older buyer advance after accepted "${adverse}" and wakes the existing reader`, async () => {
+       const { planInputsFingerprint, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
+       const ideas = await askRestructuring();
+@@ -535,6 +535,7 @@
+ 
+   for (const [name, terms] of [
+     ['zero before positive', ['0% prepaid', '100% prepaid']],
++    ['full-sentence zero before positive', ['Buyers pay a 0% deposit at order.', 'Buyers pay a 50% deposit at order.']],
+     ['defer before positive', ['pay later', '100% prepaid']],
+     ['joint zero', ['100% prepaid or 0% prepaid']],
+     ['joint defer', ['100% prepaid or pay later']],
+
+Independent source design read: actual portfolio b3c7f32dbce05b6b314b5e7fe37e3e85e1dd28b8, plan368a15abe6c317bf76a0d4603e237a4183aaa7c6, producer784cfc40a2a0f409803ca3c766de21bba9ad2ff4; native test source c42acab1. Expected controlled capital 4200 minus buyer2000 and supplier2500 clips to0, after zero 1700; evidence-only fingerprint changes, old/adverse/rejected/unsourced/repeated history retained. Independent design, not authenticated acceptance review. Exact G2 previous controlled wake results and logs referenced, no redundant rerun. Native PG/Vitest NOT_RUN.
