@@ -1,0 +1,22 @@
+--- a/server/services/planning/sessionPlanning.ts
++++ b/server/services/planning/sessionPlanning.ts
+@@ -2306,2 +2306,3 @@
+   let publishedIntentIdentity: string | null = null;
++  let publishedUnder: Awaited<ReturnType<typeof revisionIntentStamp>> = null;
+   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
+@@ -2337,3 +2338,3 @@
+     const governingNow = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+-    const publishedUnder = await revisionIntentStamp(goalId, final.revisionId);
++    publishedUnder = await revisionIntentStamp(goalId, final.revisionId);
+     publishedIntentIdentity = admissionIntentIdentity(publishedUnder, governingNow);
+@@ -2403,2 +2404,10 @@
+   }
++  if (final && changed.length === 0) {
++    // Qualification can await a policy read across an owner correction. Unknown intent
++    // preserves publication history but cannot leave an earlier action identity usable.
++    const governingLate = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
++    const lateDrift = intentDrift(publishedUnder, governingLate);
++    if (lateDrift) changed.push(lateDrift);
++    if (publishedIntentIdentity !== admissionIntentIdentity(publishedUnder, governingLate)) publishedIntentIdentity = null;
++  }
+   const current_ = final && current && final.revisionId === current.revisionId && final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0;

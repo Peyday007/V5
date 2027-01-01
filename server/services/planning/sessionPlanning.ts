@@ -2304,6 +2304,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
   const finalCheck = final ? checks.filter((c) => c.revisionId === final.revisionId && c.digest === final.digest).pop() : null;
   const publishedBasisRead: { digest?: string } = {};
   let publishedIntentIdentity: string | null = null;
+  let publishedUnder: Awaited<ReturnType<typeof revisionIntentStamp>> = null;
   const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead) : final ? ['the published revision has no recorded evidence basis; recheck it'] : [];
   if (final) {
     // FINAL copies a revision and its saved check basis. Match their contents as well as their labels.
@@ -2335,7 +2336,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
     // (REPLAN_STALE) instead of leaving the old plan reading as current. An unreadable intent changes nothing here — the
     // transitions that need it hold on their own.
     const governingNow = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
-    const publishedUnder = await revisionIntentStamp(goalId, final.revisionId);
+    publishedUnder = await revisionIntentStamp(goalId, final.revisionId);
     publishedIntentIdentity = admissionIntentIdentity(publishedUnder, governingNow);
     const drift = intentDrift(publishedUnder, governingNow);
     if (drift) changed.push(drift);
@@ -2400,6 +2401,14 @@ export async function planningState(goalId: string, options: { resumePending?: b
       }
       if (latePlanningStateUnverified) changed.push('the current publication, contract, revision, withdrawal, exact check or independent review changed or could not be reread; refresh planning state');
     }
+  }
+  if (final && changed.length === 0) {
+    // Qualification can await a policy read across an owner correction. Unknown intent
+    // preserves publication history but cannot leave an earlier action identity usable.
+    const governingLate = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+    const lateDrift = intentDrift(publishedUnder, governingLate);
+    if (lateDrift) changed.push(lateDrift);
+    if (publishedIntentIdentity !== admissionIntentIdentity(publishedUnder, governingLate)) publishedIntentIdentity = null;
   }
   const current_ = final && current && final.revisionId === current.revisionId && final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0;
   if (options.resumePending !== false && !staleCheckBecause.length && current && !(final?.revisionId === current.revisionId && !current_) && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
