@@ -1,0 +1,116 @@
+--- a/tests/restructureAnswerLands.test.ts
++++ b/tests/restructureAnswerLands.test.ts
+@@ -568,3 +568,113 @@
+     });
+   }
+ });
++
++describe('conditional supplier credit is not spendable and contests older credit in either claim order', () => {
++  // Controlled sourced statements in the native research path, not actual supplier commitments.
++  const restrictions = [
++    'Net 30 terms are offered only to established accounts.',
++    'Suppliers offer net 30 subject to credit approval.',
++  ] as const;
++  for (const adverse of restrictions) {
++    it(`withdraws older supplier credit on accepted "${adverse}" while preserving independent buyer funds`, async () => {
++      const { planInputsFingerprint, inputsTakenOver, planDue, PLAN_EVIDENCE_FLOOR_MS, PLAN_REFRESH_MS } = await import('../server/services/goals/plan.ts');
++      const ideas = await askRestructuring();
++      const supplier = ideas.get('supplier terms')!;
++      const oldId = await answer(supplier, 'Suppliers offer net 30.');
++      const admitted = await nextRead();
++      expect(admitted.d.capitalAtStart).toBe(1_700);
++      expect(members(admitted.p)).toContain(ID);
++      const buyerId = await answer(ideas.get('prepayment')!, 'Buyers pay a 50% deposit at order.');
++      const expected = [
++        expect.objectContaining({ claimId: oldId, mechanism: 'SUPPLIER_TERMS', termDays: 30 }),
++        expect.objectContaining({ claimId: buyerId, mechanism: 'PREPAYMENT', share: 0.5 }),
++      ];
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toEqual(expect.arrayContaining(expected));
++      expect((await nextRead()).d.capitalAtStart).toBe(0);
++      const prior = await planInputsFingerprint(projectId, GOAL);
++      const outOfScopeIds: string[] = [];
++      const supplierNeed = restructureNeedsOf(read(opening()).d).find((n) => n.subject.endsWith(': supplier terms'))!;
++      for (const scope of [goalGraphScope(GOAL, 'cop_other'), goalGraphScope('wst_other', ID)]) {
++        const [delivered] = await sendNeeds({ projectId, actorRef: ownerId, graphScope: scope, needs: [supplierNeed] });
++        if (!delivered?.sent || delivered.to !== 'RESEARCH_CANDIDATE') throw new Error('other-scope question not sent');
++        expect(delivered.ref).not.toBe(supplier);
++        outOfScopeIds.push(await answer(delivered.ref, adverse));
++      }
++      await answer(supplier, adverse, { accepted: false });
++      await answer(supplier, adverse, { sourceUrl: null });
++      expect(await planInputsFingerprint(projectId, GOAL)).toBe(prior);
++      // Refusal to treat an unrelated or permissive sentence as a new answer
++      // must not invalidate the genuinely unconditional earlier credit.
++      for (const control of [
++        'Buyers get net 30 subject to credit approval.',
++        'Net 30, no credit approval required.',
++        'Net 30, credit approval is not required.',
++        'Suppliers offer net 30. Shipping only to Michigan.',
++      ]) {
++        const controlId = await answer(supplier, control);
++        // A positive but redundant admitted supplier answer can change the
++        // claim-set fingerprint; neither it nor a refused answer may remove old credit.
++        const evidence = (await restructureEvidenceOf(projectId, GOAL)).get(ID) ?? [];
++        expect(evidence).toEqual(expect.arrayContaining(expected));
++        expect(evidence.filter((a) => a.claimId === controlId && a.mechanism === 'PREPAYMENT')).toHaveLength(0);
++        expect((await nextRead()).d.capitalAtStart).toBe(0);
++      }
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toEqual(expect.arrayContaining(expected));
++      const beforeWithdrawal = await planInputsFingerprint(projectId, GOAL);
++      const adverseId = await answer(supplier, adverse);
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toEqual([
++        expect.objectContaining({ claimId: buyerId, mechanism: 'PREPAYMENT', share: 0.5 }),
++      ]);
++      const revised = await nextRead();
++      expect(revised.d.capitalAtStart).toBe(2_200);
++      expect(revised.d.heldOut).toBeNull();
++      expect(revised.d.cashStructure).toMatch(/50% of the price/);
++      expect(revised.d.cashStructure).not.toMatch(/supplier is paid/);
++      expect(members(revised.p)).toContain(ID);
++      const current = await planInputsFingerprint(projectId, GOAL);
++      expect(current).not.toBe(beforeWithdrawal);
++      const due = { since: 1, now: PLAN_EVIDENCE_FLOOR_MS + 1, inputs: current };
++      expect(planDue({ ...due, lastInputs: beforeWithdrawal })).toBe('EVIDENCE');
++      expect(inputsTakenOver(beforeWithdrawal, current)).toBe(beforeWithdrawal);
++      const repeatId = await answer(supplier, adverse);
++      expect(await planInputsFingerprint(projectId, GOAL)).toBe(current);
++      expect(planDue({ ...due, lastInputs: current })).toBeNull();
++      expect(planDue({ ...due, now: PLAN_REFRESH_MS + 1, lastInputs: current })).toBe('REFRESH');
++      const retained = await claimsAnsweringScope(projectId, goalGraphScope(GOAL, ''));
++      expect(retained.map(({ claim }) => claim.id)).toEqual(expect.arrayContaining([oldId, buyerId, adverseId, repeatId, outOfScopeIds[0]]));
++    });
++
++    it(`does not fund a supplier-only opening for adverse-first "${adverse}" or subsequently revive old credit`, async () => {
++      const { planInputsFingerprint, planDue, PLAN_EVIDENCE_FLOOR_MS } = await import('../server/services/goals/plan.ts');
++      const ideas = await askRestructuring();
++      const supplier = ideas.get('supplier terms')!;
++      const before = await planInputsFingerprint(projectId, GOAL);
++      const adverseId = await answer(supplier, adverse);
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toBeUndefined();
++      expect(await planInputsFingerprint(projectId, GOAL)).toBe(before);
++      const olderId = await answer(supplier, 'Suppliers offer net 30.');
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toBeUndefined();
++      expect(await planInputsFingerprint(projectId, GOAL)).toBe(before);
++      const held = await nextRead();
++      expect(held.d.heldOut).toMatch(/^held out of every combination/);
++      expect(held.d.cashStructure ?? null).toBeNull();
++      expect(members(held.p)).not.toContain(ID);
++
++      const buyerId = await answer(ideas.get('prepayment')!, 'Buyers pay a 50% deposit at order.');
++      expect((await restructureEvidenceOf(projectId, GOAL)).get(ID)).toEqual([
++        expect.objectContaining({ claimId: buyerId, mechanism: 'PREPAYMENT', share: 0.5 }),
++      ]);
++      const buyerOnly = await nextRead();
++      expect(buyerOnly.d.capitalAtStart).toBe(2_200);
++      expect(buyerOnly.d.heldOut).toBeNull();
++      expect(buyerOnly.d.cashStructure).toMatch(/50% of the price/);
++      expect(buyerOnly.d.cashStructure).not.toMatch(/supplier is paid/);
++      expect(members(buyerOnly.p)).toContain(ID);
++      const after = await planInputsFingerprint(projectId, GOAL);
++      expect(after).not.toBe(before);
++      expect(planDue({ since: 1, now: PLAN_EVIDENCE_FLOOR_MS + 1, lastInputs: before, inputs: after })).toBe('EVIDENCE');
++      const retained = await claimsAnsweringScope(projectId, goalGraphScope(GOAL, ''));
++      expect(retained.map(({ claim }) => claim.id)).toEqual(expect.arrayContaining([adverseId, olderId, buyerId]));
++    });
++  }
++});

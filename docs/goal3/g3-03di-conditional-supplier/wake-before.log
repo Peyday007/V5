@@ -1,0 +1,121 @@
+{"name":"Net 30 terms are offered only to established accounts. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Net 30 terms are offered only to established accounts. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Net 30 terms are offered only to established accounts. only independent buyer survives","got":["buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Net 30 terms are offered only to established accounts. only position11 changed","got":[],"want":[11],"ok":false}
+{"name":"Net 30 terms are offered only to established accounts. before floor","got":null,"want":null,"ok":true}
+{"name":"Net 30 terms are offered only to established accounts. evidence wake","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Net 30 terms are offered only to established accounts. correction not suppressed at refresh","got":null,"want":"REFRESH","ok":false}
+{"name":"Net 30 terms are offered only to established accounts. new correction during read remains pending","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Net 30 terms are offered only to established accounts. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Net 30 terms are offered only to established accounts. repeated reordered adverse same funding fingerprint","got":true,"want":true,"ok":true}
+{"name":"Net 30 terms are offered only to established accounts. adverse-first supplier-only remains held","got":["supplier"],"want":[],"ok":false}
+{"name":"Net 30 terms are offered only to established accounts. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net 30 subject to credit approval. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. only independent buyer survives","got":["adverse","buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Suppliers offer net 30 subject to credit approval. only position11 changed","got":[11],"want":[11],"ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. before floor","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. correction not suppressed at refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. new correction during read remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30 subject to credit approval. repeated reordered adverse same funding fingerprint","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net 30 subject to credit approval. adverse-first supplier-only remains held","got":["adverse","supplier"],"want":[],"ok":false}
+{"name":"Suppliers offer net 30 subject to credit approval. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Distributors extend 30-day terms on approved credit. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. only independent buyer survives","got":["adverse","buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Distributors extend 30-day terms on approved credit. only position11 changed","got":[11],"want":[11],"ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. before floor","got":null,"want":null,"ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. correction not suppressed at refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. new correction during read remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Distributors extend 30-day terms on approved credit. repeated reordered adverse same funding fingerprint","got":false,"want":true,"ok":false}
+{"name":"Distributors extend 30-day terms on approved credit. adverse-first supplier-only remains held","got":["adverse","supplier"],"want":[],"ok":false}
+{"name":"Distributors extend 30-day terms on approved credit. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Vendors offer terms of 30 days upon credit approval. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. only independent buyer survives","got":["adverse","buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Vendors offer terms of 30 days upon credit approval. only position11 changed","got":[11],"want":[11],"ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. before floor","got":null,"want":null,"ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. correction not suppressed at refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. new correction during read remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Vendors offer terms of 30 days upon credit approval. repeated reordered adverse same funding fingerprint","got":false,"want":true,"ok":false}
+{"name":"Vendors offer terms of 30 days upon credit approval. adverse-first supplier-only remains held","got":["adverse","supplier"],"want":[],"ok":false}
+{"name":"Vendors offer terms of 30 days upon credit approval. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net-30 to approved accounts only. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. only independent buyer survives","got":["adverse","buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Suppliers offer net-30 to approved accounts only. only position11 changed","got":[11],"want":[11],"ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. before floor","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. correction not suppressed at refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. new correction during read remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net-30 to approved accounts only. repeated reordered adverse same funding fingerprint","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net-30 to approved accounts only. adverse-first supplier-only remains held","got":["adverse","supplier"],"want":[],"ok":false}
+{"name":"Suppliers offer net-30 to approved accounts only. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Subject to credit approval, suppliers invoice net 30. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. only independent buyer survives","got":["adverse","buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Subject to credit approval, suppliers invoice net 30. only position11 changed","got":[11],"want":[11],"ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. before floor","got":null,"want":null,"ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. correction not suppressed at refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. new correction during read remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Subject to credit approval, suppliers invoice net 30. repeated reordered adverse same funding fingerprint","got":false,"want":true,"ok":false}
+{"name":"Subject to credit approval, suppliers invoice net 30. adverse-first supplier-only remains held","got":["adverse","supplier"],"want":[],"ok":false}
+{"name":"Subject to credit approval, suppliers invoice net 30. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net 30. Credit approval is required. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. only independent buyer survives","got":["adverse","buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Suppliers offer net 30. Credit approval is required. only position11 changed","got":[11],"want":[11],"ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. before floor","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. correction not suppressed at refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. new correction during read remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30. Credit approval is required. repeated reordered adverse same funding fingerprint","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net 30. Credit approval is required. adverse-first supplier-only remains held","got":["adverse","supplier"],"want":[],"ok":false}
+{"name":"Suppliers offer net 30. Credit approval is required. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net 30 terms only after three orders. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Suppliers offer net 30 terms only after three orders. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Suppliers offer net 30 terms only after three orders. only independent buyer survives","got":["buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Suppliers offer net 30 terms only after three orders. only position11 changed","got":[],"want":[11],"ok":false}
+{"name":"Suppliers offer net 30 terms only after three orders. before floor","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30 terms only after three orders. evidence wake","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Suppliers offer net 30 terms only after three orders. correction not suppressed at refresh","got":null,"want":"REFRESH","ok":false}
+{"name":"Suppliers offer net 30 terms only after three orders. new correction during read remains pending","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Suppliers offer net 30 terms only after three orders. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30 terms only after three orders. repeated reordered adverse same funding fingerprint","got":true,"want":true,"ok":true}
+{"name":"Suppliers offer net 30 terms only after three orders. adverse-first supplier-only remains held","got":["supplier"],"want":[],"ok":false}
+{"name":"Suppliers offer net 30 terms only after three orders. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Suppliers extend net 30 with approved credit. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Suppliers extend net 30 with approved credit. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Suppliers extend net 30 with approved credit. only independent buyer survives","got":["adverse","buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Suppliers extend net 30 with approved credit. only position11 changed","got":[11],"want":[11],"ok":true}
+{"name":"Suppliers extend net 30 with approved credit. before floor","got":null,"want":null,"ok":true}
+{"name":"Suppliers extend net 30 with approved credit. evidence wake","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers extend net 30 with approved credit. correction not suppressed at refresh","got":"REFRESH","want":"REFRESH","ok":true}
+{"name":"Suppliers extend net 30 with approved credit. new correction during read remains pending","got":"EVIDENCE","want":"EVIDENCE","ok":true}
+{"name":"Suppliers extend net 30 with approved credit. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Suppliers extend net 30 with approved credit. repeated reordered adverse same funding fingerprint","got":false,"want":true,"ok":false}
+{"name":"Suppliers extend net 30 with approved credit. adverse-first supplier-only remains held","got":["adverse","supplier"],"want":[],"ok":false}
+{"name":"Suppliers extend net 30 with approved credit. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"name":"Suppliers offer net 30 terms only for approved accounts. prior both admitted","got":["buyer","supplier"],"want":["buyer","supplier"],"ok":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts. ineligible controls unchanged","got":true,"want":true,"ok":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts. only independent buyer survives","got":["buyer","supplier"],"want":["buyer"],"ok":false}
+{"name":"Suppliers offer net 30 terms only for approved accounts. only position11 changed","got":[],"want":[11],"ok":false}
+{"name":"Suppliers offer net 30 terms only for approved accounts. before floor","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts. evidence wake","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Suppliers offer net 30 terms only for approved accounts. correction not suppressed at refresh","got":null,"want":"REFRESH","ok":false}
+{"name":"Suppliers offer net 30 terms only for approved accounts. new correction during read remains pending","got":null,"want":"EVIDENCE","ok":false}
+{"name":"Suppliers offer net 30 terms only for approved accounts. no repeat wake after read","got":null,"want":null,"ok":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts. repeated reordered adverse same funding fingerprint","got":true,"want":true,"ok":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts. adverse-first supplier-only remains held","got":["supplier"],"want":[],"ok":false}
+{"name":"Suppliers offer net 30 terms only for approved accounts. no wake on contested supplier-only evidence","got":false,"want":true,"ok":false}
+{"pass":71,"total":120,"classification":"controlled exact current G3 producer and native plan fingerprint/wake projections with SQLite stub ledger; not full DB/PG or real outcomes"}

@@ -1,0 +1,11 @@
+G3-03di 2027-01-01 17:10:57–17:15 UTC. Node24.24.0, controlled only. Exact source patch independent forward/reverse/reapply 784cfc40→82af316b→784cfc40→82af316b. Exact source projection mapping and stripped TS syntax4/4. Initial direct node --check TS without ESM context failed on type import; stripTypeScriptTypes transform then syntax passes. Native test a2420047→8df75172 reversible, stripped syntax2/2; native DB/Vitest/PG NOT_RUN. Independent consumer 377/432→432/432, fingerprint71/120→120/120 (SQLite stub), prior324 retained. No real outcome or authenticated review.
+82af316b053d1964b2d9a45956e2275cada7e106 a7ffe82ead6e432b88ebc36b2d98490c607b10aa2e1e8e03da2ee5cf90978a58 33259 server/services/goals/portfolioNeeds.ts
+8df751722a77be463b021e534f8291d87b1c55a7 0077e02a525686ba0d47c07d99a2597dd5354394a0bbb6f614d61b258d13b5cc 42686 tests/restructureAnswerLands.test.ts
+9aad0d0205af65ffea56b2bd570984c632a65ecf 0a3b31ac331b6746e0b3058745b54f067105c2612a250cb233ab79c776f581b9 3591 docs/goal3/g3-03di-conditional-supplier/supplier-restriction.patch
+58aead2af59221d668de20b68ffad8f919c699fe a2b9d78f8d4cc75a096109fabda628f2f9d97b39006ec3a291211023e05d2106 7372 docs/goal3/g3-03di-conditional-supplier/conditional-supplier-regression.patch
+fa7838080636af556cfa83b2d977e5da72db779f 017fd253899429c3ab74a4b12db8e08e2ab96a53ab7c9c754f16a525d45f2883 10416 docs/goal3/g3-03di-conditional-supplier/producer-after.ts
+85a1d7c814a26660c3639f630be574c78be8f0b9 56fb8adbec92272c24f13f2e415ffdba5aad5776449bf6255fd7bf92b65d3989 10517 docs/goal3/g3-03di-conditional-supplier/replay-supplier.mjs
+16daaa0d256028bc16e5c12efb57776915be11e5 48248de94daee3cd6f9eaedeafd26525c72560d0d61c52baf04edf9937826d59 4328 docs/goal3/g3-03di-conditional-supplier/replay-supplier.ts
+85955d20c71e9b297961140eeb2c3f22b17d73e0 5cfdf90020052bb7626c0cb43e4b399990984a56a48fadf599172f78f7e1ed3b 53883 docs/goal3/g3-03di-conditional-supplier/consumer.log
+fecef953e74e6133bb49d2b3583f25c3daad3bd0 271b20cf8c44a067fb2a09390490c52015e87c3f4100bb0f2aea55fd51cbd8d2 16613 docs/goal3/g3-03di-conditional-supplier/wake-before.log
+c65ed0febd50e57f26cff51dc2d77f6980617d3d 3a76724dc79a50d40d310933092c9e4b2f4bbcae2ed6f6a354d08cad75bda96b 16255 docs/goal3/g3-03di-conditional-supplier/wake-after.log

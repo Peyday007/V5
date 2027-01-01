@@ -307,6 +307,18 @@ const NOT_OPEN = /\b(not|no|never|none|don't|doesn't|won't|cannot|can't|rarely|s
 /** Supplier payment terms a text states, in days: "net 30", "net-60", "30-day terms", "terms of 45 days". */
 const SUPPLIER_TERM_DAYS = /\bnet[\s-]*(\d{1,3})\b|\b(\d{1,3})[\s-]*days?\s+(?:payment\s+|credit\s+|trade\s+|invoice\s+)?terms\b|\bterms\s+of\s+(\d{1,3})\s+days\b/gi;
 
+// A restriction on the stated term also contests older, less specific credit.
+function conditionalSupplierTerm(text: string): boolean {
+  for (const match of text.matchAll(SUPPLIER_TERM_DAYS)) {
+    const tail = text.slice(match.index + match[0].length);
+    const condition = tail.replace(/^(?:\s+terms)?(?:\s+(?:is|are))?(?:\s+(?:available|offered|extended|provided|allowed))?[\s,:-]+/i, '');
+    if (/^(?:only\s+(?:after|once|for|to|with)|(?:to|for)\s+approved\s+accounts?\s+only|subject\s+to\s+credit\s+approval|(?:on|with)\s+approved\s+credit|upon\s+credit\s+approval)\b/i.test(condition)) return true;
+    if (/^[.,;:\s]+credit\s+approval\s+(?:is\s+)?required\b/i.test(tail)) return true;
+    if (/\bsubject to credit approval,\s*(?:(?:suppliers?|vendors?|distributors?)\s+)?(?:offer|extend|invoice)?\s*$/i.test(text.slice(0, match.index))) return true;
+  }
+  return false;
+}
+
 // A single source can state several terms. Apply the same minimum as the plan across sources.
 function shortestSupplierTermDays(text: string): number {
   let days = NaN;
@@ -331,7 +343,7 @@ export function restructureAnswerOf(claim: Pick<ResearchClaim, 'id' | 'claim' | 
   if (!claim.accepted) return { refused: 'claim is not gated (accepted)' };
   if (!claim.sourceUrl) return { refused: 'claim has no source URL' };
   const text = claim.claim.trim();
-  if (NOT_OPEN.test(text)) return { refused: 'the claim states the mechanism is closed, or open only on a condition' };
+  if (NOT_OPEN.test(text) || (mechanism === 'SUPPLIER_TERMS' && conditionalSupplierTerm(text))) return { refused: 'the claim states the mechanism is closed, or open only on a condition' };
   // A question's scope cannot turn the other party's terms into financing.
   if ((mechanism === 'PREPAYMENT' && /\b(?:suppliers?|vendors?|distributors?)\b/i.test(text)) ||
       (mechanism === 'SUPPLIER_TERMS' && /\b(?:buyers?|customers?|clients?)\b/i.test(text))) {
@@ -375,8 +387,8 @@ function contradictsRestructuring(claim: Pick<ResearchClaim, 'id' | 'claim' | 'a
   if (mechanism === 'SUPPLIER_TERMS') {
     if (buyers && !suppliers) return false;
     const days = shortestSupplierTermDays(text);
-    const noCredit = /\b(?:no|without)\s+(?:(?:supplier|trade|payment|invoice)\s+)?(?:credit(?!\s+(?:checks?|history|applications?|reports?|scores?|cards?)\b)|payment terms|net terms)\b|\b(?:do|does) not\s+(?:offer|extend|provide|allow)\s+(?:(?:supplier|trade|payment|invoice)\s+)?(?:credit(?!\s+(?:checks?|history|applications?|reports?|scores?|cards?)\b)|payment terms|net terms|net[\s-]*\d{1,3}|terms)\b|\b(?:credit|payment terms|net terms|net[\s-]*\d{1,3})\s+(?:(?:is|are)\s+)?(?:not available|not offered|not extended|not provided|not allowed|(?:(?:available|offered|extended|provided|allowed)\s+)?only (?:after|once|for|to|with))\b/i.test(text);
-    return days === 0 || timing.timing === 'PREPAID' || noCredit;
+    const noCredit = /\b(?:no|without)\s+(?:(?:supplier|trade|payment|invoice)\s+)?(?:credit(?!\s+(?:approvals?\s+(?:required|needed)|checks?|history|applications?|reports?|scores?|cards?)\b)|payment terms|net terms)\b|\b(?:do|does) not\s+(?:offer|extend|provide|allow)\s+(?:(?:supplier|trade|payment|invoice)\s+)?(?:credit(?!\s+(?:checks?|history|applications?|reports?|scores?|cards?)\b)|payment terms|net terms|net[\s-]*\d{1,3}|terms)\b|\b(?:credit|payment terms|net terms|net[\s-]*\d{1,3})\s+(?:(?:is|are)\s+)?(?:not available|not offered|not extended|not provided|not allowed|(?:(?:available|offered|extended|provided|allowed)\s+)?only (?:after|once|for|to|with))\b/i.test(text);
+    return conditionalSupplierTerm(text) || days === 0 || timing.timing === 'PREPAID' || noCredit;
   }
   return false;
 }

@@ -1,0 +1,433 @@
+{"name":"advance-contradiction paying up front is not mandatory","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction prepayment is not necessary","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction no need to pay upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction you do not have to pay in advance","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction no need to prepay","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction customer does not need to pay up-front","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction you don't have to prepay","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction payment upfront is not necessary","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction no need to prepay, net 30","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction buyers pay on delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"advance-contradiction prepayment is offered only after three orders","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"supplier-contradiction net 0","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction suppliers require full payment upfront","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction no supplier credit","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction suppliers do not extend trade credit","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction net 30 is not offered","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction net 30 only after 6 orders","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction Suppliers do not extend terms to new accounts.","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction net 30 offered only after 6 orders","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"supplier-contradiction 50% prepaid and balance net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"both held","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"opposite order no last-write-wins","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"foreign opening","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"foreign goal","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"ungated adverse","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unsourced adverse","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unquantified positive deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated negative","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"explicit unrelated supplier terms","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"explicit unrelated customer terms","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"supplier credit check negation is not denial","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"supplier credit card negation is not denial","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"no meaningful terms","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated negative with valid advance","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"both prior controls","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"new favorable narrower share","want":950,"before":950,"after":950,"afterClaims":["old","supplier","new-positive"],"pass":true}
+{"name":"new favorable narrower supplier term","want":1000,"before":1000,"after":1000,"afterClaims":["old","supplier","new-positive"],"pass":true}
+{"name":"sole buyer denial never promotes","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"suppliers require 100% prepaid","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both suppliers require 100% prepaid","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay 100% prepaid","want":1000,"before":1000,"after":1000,"afterClaims":["right"],"pass":true}
+{"name":"customers receive net 30","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both customers receive net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"suppliers offer net 30","want":450,"before":450,"after":450,"afterClaims":["right"],"pass":true}
+{"name":"vendors require 100% deposit","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both vendors require 100% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"clients pay 100% deposit","want":1000,"before":1000,"after":1000,"afterClaims":["right"],"pass":true}
+{"name":"buyers receive net 30","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both buyers receive net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"vendors offer net 30","want":450,"before":450,"after":450,"afterClaims":["right"],"pass":true}
+{"name":"distributors require 100% deposit","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both distributors require 100% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay 100% deposit","want":1000,"before":1000,"after":1000,"afterClaims":["right"],"pass":true}
+{"name":"clients receive net 30","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"both clients receive net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"distributors invoice net 30","want":450,"before":450,"after":450,"afterClaims":["right"],"pass":true}
+{"name":"customers receive net 30, suppliers unspecified","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"suppliers require 100% prepaid, buyers unspecified","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"adverse role distributors pay on delivery","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role distributors pay net 30","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role distributors are not required to prepay","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role suppliers pay on delivery","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role vendors pay net 30","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"adverse role buyers pay on delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"adverse role customers pay net 30","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"adverse role clients are not required to prepay","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"distributor true adverse supplier credit","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"distributor adverse wrong-side only","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"split net 30 or net 3","want":1000,"before":1000,"after":1000,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"net 30 or net 3","want":1000,"before":1000,"after":1000,"afterClaims":["old","multi"],"pass":true}
+{"name":"old net 30 or net 3","want":1000,"before":1000,"after":1000,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"split net 3 or net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"net 3 or net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old","multi"],"pass":true}
+{"name":"old net 3 or net 30","want":1000,"before":1000,"after":1000,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"split 30-day terms or terms of 3 days","want":1000,"before":1000,"after":1000,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"30-day terms or terms of 3 days","want":1000,"before":1000,"after":1000,"afterClaims":["old","multi"],"pass":true}
+{"name":"old 30-day terms or terms of 3 days","want":1000,"before":1000,"after":1000,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"split terms of 3 days or 30-day terms","want":1000,"before":1000,"after":1000,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"terms of 3 days or 30-day terms","want":1000,"before":1000,"after":1000,"afterClaims":["old","multi"],"pass":true}
+{"name":"old terms of 3 days or 30-day terms","want":1000,"before":1000,"after":1000,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"split net 30 or net 0","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"net 30 or net 0","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"old net 30 or net 0","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"split net 0 or net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"net 0 or net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"old net 0 or net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"split net 30 or net 15","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"net 30 or net 15","want":1450,"before":1450,"after":1450,"afterClaims":["old","multi"],"pass":true}
+{"name":"old net 30 or net 15","want":1450,"before":1450,"after":1450,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"split net 15 or net 30","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"net 15 or net 30","want":1450,"before":1450,"after":1450,"afterClaims":["old","multi"],"pass":true}
+{"name":"old net 15 or net 30","want":1450,"before":1450,"after":1450,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"split net 30 or net 7","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"net 30 or net 7","want":1450,"before":1450,"after":1450,"afterClaims":["old","multi"],"pass":true}
+{"name":"old net 30 or net 7","want":1450,"before":1450,"after":1450,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"split net 30 or net 6","want":1000,"before":1000,"after":1000,"afterClaims":["old","supplier","split0","split1"],"pass":true}
+{"name":"net 30 or net 6","want":1000,"before":1000,"after":1000,"afterClaims":["old","multi"],"pass":true}
+{"name":"old net 30 or net 6","want":1000,"before":1000,"after":1000,"afterClaims":["supplier","old","multi"],"pass":true}
+{"name":"Buyers pay a 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay a 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay a 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay a 0% deposit at order.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Buyers pay a 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated Buyers pay a 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay a 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay a 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay a 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Buyers pay 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay 0% deposit at order.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Buyers pay 0% deposit at order.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% deposit at order.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Customers pay a deposit of 0% at booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Customers pay a deposit of 0% at booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Customers pay a deposit of 0% at booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Customers pay a deposit of 0% at booking.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Customers pay a deposit of 0% at booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated Customers pay a deposit of 0% at booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Customers pay a deposit of 0% at booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Customers pay a deposit of 0% at booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Customers pay a deposit of 0% at booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Clients pay a 0.00% retainer at signing.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Clients pay a 0.00% retainer at signing.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Clients pay a 0.00% retainer at signing.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Clients pay a 0.00% retainer at signing.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Clients pay a 0.00% retainer at signing.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated Clients pay a 0.00% retainer at signing.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Clients pay a 0.00% retainer at signing.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Clients pay a 0.00% retainer at signing.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Clients pay a 0.00% retainer at signing.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0 percent deposit at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0 percent deposit at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0 percent deposit at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0 percent deposit at checkout","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0 percent deposit at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"The deposit is 0% upfront.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"The deposit is 0% upfront.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"The deposit is 0% upfront.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"The deposit is 0% upfront.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"The deposit is 0% upfront.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated The deposit is 0% upfront.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated The deposit is 0% upfront.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated The deposit is 0% upfront.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated The deposit is 0% upfront.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Buyers pay 0% of the price before delivery.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay 0% of the price before delivery.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay 0% of the price before delivery.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Buyers pay 0% of the price before delivery.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Buyers pay 0% of the price before delivery.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% of the price before delivery.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% of the price before delivery.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% of the price before delivery.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Buyers pay 0% of the price before delivery.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"A prepayment of 0% is required.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"A prepayment of 0% is required.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"A prepayment of 0% is required.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"A prepayment of 0% is required.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"A prepayment of 0% is required.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated A prepayment of 0% is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated A prepayment of 0% is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated A prepayment of 0% is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated A prepayment of 0% is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0% at order","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at order","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at order","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at order","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0% at order","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0% at order","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at order","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at order","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at order","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0% at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at checkout","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0% at checkout","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0% at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at checkout","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Customers pay 0% on booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Customers pay 0% on booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Customers pay 0% on booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"Customers pay 0% on booking.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Customers pay 0% on booking.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated Customers pay 0% on booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Customers pay 0% on booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Customers pay 0% on booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated Customers pay 0% on booking.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0% at signing","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at signing","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at signing","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% at signing","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0% at signing","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0% at signing","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at signing","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at signing","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% at signing","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"buyers pay 0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay 0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay 0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay 0% upfront","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"buyers pay 0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated buyers pay 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated buyers pay 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated buyers pay 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated buyers pay 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"customers pay 0% deposit.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"customers pay 0% deposit.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"customers pay 0% deposit.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"customers pay 0% deposit.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"customers pay 0% deposit.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated customers pay 0% deposit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated customers pay 0% deposit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated customers pay 0% deposit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated customers pay 0% deposit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0% prepaid","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% prepaid","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% prepaid","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% prepaid","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0% prepaid","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0% prepaid","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% prepaid","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% prepaid","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% prepaid","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0.00% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0.00% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0.00% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0.00% deposit","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0.00% deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0.00% deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0.00% deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0.00% deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0.00% deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0 percent deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0 percent deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0 percent deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0 percent deposit","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0 percent deposit","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0 percent deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"prepayment of 0%","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"prepayment of 0%","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"prepayment of 0%","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"prepayment of 0%","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"prepayment of 0%","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated prepayment of 0%","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated prepayment of 0%","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated prepayment of 0%","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated prepayment of 0%","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% upfront","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0% upfront","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% upfront","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0% paid before delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% paid before delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% paid before delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% paid before delivery","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0% paid before delivery","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0% paid before delivery","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% paid before delivery","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% paid before delivery","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% paid before delivery","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0% prepayment","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% prepayment","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% prepayment","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"0% prepayment","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"0% prepayment","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated 0% prepayment","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% prepayment","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% prepayment","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated 0% prepayment","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"pay later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"pay later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"pay later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"pay later","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"pay later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated pay later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated pay later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated pay later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated pay later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"payment later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"payment later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"payment later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"payment later","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"payment later","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated payment later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated payment later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated payment later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated payment later","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"buyers pay later.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay later.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay later.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"buyers pay later.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"buyers pay later.","want":450,"before":450,"after":450,"afterClaims":["supplier"],"pass":true}
+{"name":"unrelated buyers pay later.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated buyers pay later.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated buyers pay later.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"unrelated buyers pay later.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"0.5% deposit","want":455,"before":455,"after":455,"afterClaims":["old","supplier","check"],"pass":true}
+{"name":"0% interest with 10% deposit","want":550,"before":550,"after":550,"afterClaims":["old","supplier","check"],"pass":true}
+{"name":"25% upfront and balance payable later","want":700,"before":700,"after":700,"afterClaims":["old","supplier","check"],"pass":true}
+{"name":"10% prepaid or 100% prepaid","want":550,"before":550,"after":550,"afterClaims":["old","supplier","check"],"pass":true}
+{"name":"10.0% prepaid","want":550,"before":550,"after":550,"afterClaims":["old","supplier","check"],"pass":true}
+{"name":"payment history","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"suppliers require 0% deposit","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"pay later not offered","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"suppliers require full payment upfront and 0% deposit, net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"suppliers require 50% prepaid and balance net 30","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Net 30 terms are offered only to established accounts.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Net 30 terms are offered only to established accounts.","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Net 30 terms are offered only to established accounts.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Net 30 terms are offered only to established accounts.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Net 30 terms are offered only to established accounts.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Net 30 terms are offered only to established accounts.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Net 30 terms are offered only to established accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Net 30 terms are offered only to established accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Net 30 terms are offered only to established accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Net 30 terms are offered only to established accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Suppliers offer net 30 subject to credit approval.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30 subject to credit approval.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 subject to credit approval.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 subject to credit approval.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 subject to credit approval.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30 subject to credit approval.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Suppliers offer net 30 subject to credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 subject to credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 subject to credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 subject to credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Distributors extend 30-day terms on approved credit.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Distributors extend 30-day terms on approved credit.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Distributors extend 30-day terms on approved credit.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Distributors extend 30-day terms on approved credit.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Distributors extend 30-day terms on approved credit.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Distributors extend 30-day terms on approved credit.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Distributors extend 30-day terms on approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Distributors extend 30-day terms on approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Distributors extend 30-day terms on approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Distributors extend 30-day terms on approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Vendors offer terms of 30 days upon credit approval.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Vendors offer terms of 30 days upon credit approval.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Vendors offer terms of 30 days upon credit approval.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Vendors offer terms of 30 days upon credit approval.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Vendors offer terms of 30 days upon credit approval.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Vendors offer terms of 30 days upon credit approval.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Vendors offer terms of 30 days upon credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Vendors offer terms of 30 days upon credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Vendors offer terms of 30 days upon credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Vendors offer terms of 30 days upon credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Suppliers offer net-30 to approved accounts only.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net-30 to approved accounts only.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net-30 to approved accounts only.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net-30 to approved accounts only.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net-30 to approved accounts only.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net-30 to approved accounts only.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Suppliers offer net-30 to approved accounts only.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net-30 to approved accounts only.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net-30 to approved accounts only.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net-30 to approved accounts only.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Subject to credit approval, suppliers invoice net 30.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Subject to credit approval, suppliers invoice net 30.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Subject to credit approval, suppliers invoice net 30.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Subject to credit approval, suppliers invoice net 30.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Subject to credit approval, suppliers invoice net 30.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Subject to credit approval, suppliers invoice net 30.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Subject to credit approval, suppliers invoice net 30.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Subject to credit approval, suppliers invoice net 30.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Subject to credit approval, suppliers invoice net 30.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Subject to credit approval, suppliers invoice net 30.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Suppliers offer net 30. Credit approval is required.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30. Credit approval is required.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30. Credit approval is required.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30. Credit approval is required.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30. Credit approval is required.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30. Credit approval is required.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Suppliers offer net 30. Credit approval is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30. Credit approval is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30. Credit approval is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30. Credit approval is required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Suppliers offer net 30 terms only after three orders.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30 terms only after three orders.","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 terms only after three orders.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 terms only after three orders.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 terms only after three orders.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30 terms only after three orders.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only after three orders.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only after three orders.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only after three orders.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only after three orders.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Suppliers extend net 30 with approved credit.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers extend net 30 with approved credit.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers extend net 30 with approved credit.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers extend net 30 with approved credit.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers extend net 30 with approved credit.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers extend net 30 with approved credit.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Suppliers extend net 30 with approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers extend net 30 with approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers extend net 30 with approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers extend net 30 with approved credit.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts.","want":null,"before":null,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts.","want":1000,"before":1000,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts.","want":1000,"before":1450,"after":1000,"afterClaims":["old"],"pass":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"Suppliers offer net 30 terms only for approved accounts.","want":null,"before":450,"after":null,"afterClaims":[],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only for approved accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only for approved accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only for approved accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"scope Suppliers offer net 30 terms only for approved accounts.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Buyers get net 30 subject to credit approval.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Net 30, no credit approval required.","want":1450,"before":1000,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Net 30, credit approval is not required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Distributors invoice new commercial accounts on net 30 terms.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier","control"],"pass":true}
+{"name":"Suppliers offer net 30. Shipping only to Michigan.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Net 30, no credit check required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Net 30, discounts only for members.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier"],"pass":true}
+{"name":"Net 30, credit card required.","want":1450,"before":1450,"after":1450,"afterClaims":["old","supplier","control"],"pass":true}
+{"red":377,"green":432,"total":432}
