@@ -2079,8 +2079,8 @@ export async function reviewRecordedBy(goalId: string, revisionId: string, princ
  * author reviewing itself is recorded but never certifies; UNAVAILABLE records that no reviewer
  * answered (nothing is certified).
  */
-export async function recordReview(input: { goalId: string; revisionId: string; reviewer: PlanExecutor; verdict: PlanReview['verdict']; reasons: string; findings: string[]; conditions?: ReviewCondition[]; resolution?: string | null }) {
-  // Capture the server submission clock before any asynchronous reads.
+export async function recordReview(input: { goalId: string; revisionId: string; reviewer: PlanExecutor; verdict: PlanReview['verdict']; reasons: string; findings: string[]; conditions?: ReviewCondition[]; resolution?: string | null; checkId?: string | null }) {
+  // The submitted judgment's chronology starts here, before any asynchronous reads or gates.
   const submittedAt = new Date().toISOString();
   const rev = (await revisions(input.goalId)).find((r) => r.revisionId === input.revisionId);
   if (!rev) throw new PlanningRefusal(`no revision ${input.revisionId} on this goal`, 'planning:review');
@@ -2093,12 +2093,16 @@ export async function recordReview(input: { goalId: string; revisionId: string; 
   const established = Object.fromEntries((lastRun?.openings ?? []).map((o) => [o.opportunityId, (o.links ?? []).filter((l) => l.ok).map((l) => l.link)]));
   const wrong = conditionProblems(conditions, rev, await cardFactsOf([...new Set([...rev.strategy.opportunityIds, ...(rev.chain ?? []).map((c) => c.opportunityId)])]), established);
   if (wrong.length) throw new PlanningRefusal(`each proposed condition must identify its evidence or a missing prerequisite: ${wrong.join('; ')}`, 'planning:review');
-  const review: PlanReview = { revisionId: rev.revisionId, revisionDigest: rev.digest, author: rev.author, reviewer: input.reviewer, verdict: input.verdict, reasons: input.reasons, findings: input.findings, resolution: input.resolution ?? null, at: submittedAt };
   // Instruction fidelity: a reviewer's PASS is recorded, and is never evidence. A PASS on a plan whose chain or steps are
   // structurally incomplete is refused as evidence (P04) and shown so the reviewer's approval cannot carry finalization.
   const { readingOfRevision, constraintsOf } = await import('../intent/planning.ts');
   const contractNow = await currentContract(input.goalId);
   const lastCheck = (await events(input.goalId, PLANNING_EVENTS.check)).filter((e) => e.detail['revisionId'] === rev.revisionId).pop();
+  const check = lastCheck ? checkedEvent(lastCheck) : null;
+  // The reviewer supplies the event id read from state, never the server's newest id by default. A check may have
+  // completed or changed while the reviewer was thinking. Refuse a supplied stale binding before recording it.
+  if (input.checkId && (!check || check.checkId !== input.checkId || check.digest !== rev.digest || check.contractDigest !== rev.contractDigest || contractNow?.digest !== rev.contractDigest || !check.brain?.completed || check.brain.financial?.status === 'EVALUATION_PENDING')) throw new PlanningRefusal('the reviewed check is not the current completed check of this revision; read planning state again', 'planning:review');
+  const review: PlanReview = { revisionId: rev.revisionId, revisionDigest: rev.digest, checkId: input.checkId || null, author: rev.author, reviewer: input.reviewer, verdict: input.verdict, reasons: input.reasons, findings: input.findings, resolution: input.resolution ?? null, at: submittedAt };
   const checkProblems = lastCheck ? ((lastCheck.detail['problems'] as unknown[] | undefined)?.length ?? null) : null;
   const plan = readingOfRevision(rev, contractNow, { checkProblems, reviewPassed: input.verdict === 'PASS' });
   const gate = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'ACCEPTANCE', operation: 'record_review', goalId: input.goalId }, { kind: 'PLAN_REVIEW', subject: 'PLAN_FINAL', plan, constraints: constraintsOf(contractNow), evidence: input.verdict === 'PASS' ? [{ kind: 'REVIEWER_APPROVAL', ref: `${input.reviewer.kind} ${input.reviewer.id}` }, ...(checkProblems === 0 ? [{ kind: 'STRUCTURAL_CHECK' as const, ref: 'PLANNING_CHECK' }] : [])] : [], producer: `recordReview (${input.reviewer.kind} ${input.reviewer.id})` }).catch(() => null);
@@ -2127,6 +2131,33 @@ export async function recordReview(input: { goalId: string; revisionId: string; 
   // A completed review is not the end of the goal's planning: what it leaves is queued (`continuePlanning`).
   await continuePlanning(input.goalId).catch(() => null);
   return { review, conditions, independent: !sameExecutor(rev.author, input.reviewer), intent };
+}
+
+/** A reviewer must judge the actual saved check, not just the author's unchanged bytes. */
+type RecordedRevisionCheck = { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis; checkId: string; checkedAt: string };
+
+function checkedEvent(event: Awaited<ReturnType<typeof events>>[number]): RecordedRevisionCheck {
+  return { ...(event.detail as Omit<RecordedRevisionCheck, 'checkId' | 'checkedAt'>), checkId: event.id, checkedAt: event.createdAt };
+}
+
+/** The authenticated MCP transport binds the principal to reviewer.id; the event actor must agree on replay. */
+function recordedReview(event: Awaited<ReturnType<typeof events>>[number]): PlanReview {
+  const review = event.detail['review'] as PlanReview;
+  return { ...review, checkId: event.actorRef === actorOf(review.reviewer) ? review.checkId ?? null : null };
+}
+
+export function reviewCheckProblem(review: PlanReview, rev: Pick<PlanRevision, 'revisionId' | 'digest' | 'contractDigest' | 'author'>, check: RecordedRevisionCheck | null | undefined): string | null {
+  if (review.verdict !== 'PASS' || sameExecutor(rev.author, review.reviewer) || review.author.id !== rev.author.id || review.author.kind !== rev.author.kind || !review.author.id.trim() || !review.reviewer.id.trim()) return 'the review is not an independent PASS of this author';
+  if (review.revisionId !== rev.revisionId || review.revisionDigest !== rev.digest) return 'the review names another revision';
+  if (!check || !check.checkId || review.checkId !== check.checkId || check.revisionId !== rev.revisionId || check.digest !== rev.digest || check.contractDigest !== rev.contractDigest) return 'the review does not bind the latest exact saved check';
+  if (!check.basis || !Array.isArray(check.problems) || check.problems.length || !check.brain?.completed || ['EVALUATION_PENDING', 'EVALUATION_FAILED'].includes(check.brain.financial?.status ?? '')) return 'the reviewed check is incomplete or has unresolved problems';
+  if (!Number.isFinite(Date.parse(review.at)) || !Number.isFinite(Date.parse(check.checkedAt)) || Date.parse(review.at) < Date.parse(check.checkedAt)) return 'the review predates the check or its timestamp is unreadable';
+  return null;
+}
+
+/** An unbound/refused PASS or unavailable answer may not erase an independent objection. */
+export function checkedIndependentReviews(reviews: readonly PlanReview[], rev: PlanRevision, check: RecordedRevisionCheck | null | undefined, refused: ReadonlySet<string>): PlanReview[] {
+  return activeIndependentReviews(reviews.filter((r) => r.revisionId === rev.revisionId && r.revisionDigest === rev.digest && (r.verdict === 'REVISE' || (r.verdict === 'PASS' && !refused.has(`${r.revisionId}|${r.at}`) && !reviewCheckProblem(r, rev, check)))), rev.author);
 }
 
 /** The card facts (field and kind) of each opening, read from its card. */
@@ -2248,7 +2279,7 @@ export async function planningState(goalId: string, options: { resumePending?: b
   const contract = await currentContract(goalId);
   const revs = await revisions(goalId);
   const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => ({ ...(e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis }), checkId: e.id, checkedAt: e.createdAt }));
-  const reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...(e.detail['review'] as PlanReview), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
+  const reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...recordedReview(e), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
   const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
   const current = revs[revs.length - 1] ?? null;
   const currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
@@ -2304,6 +2335,45 @@ export async function planningState(goalId: string, options: { resumePending?: b
     if (contract && current && final.revisionId === current.revisionId) {
       const { requiredProbabilityFor } = await import('../goals/plan.ts');
       final.qualification = financialQualification({ revision: current, check: currentCheck, targetCents: contract.terms.targetCents, required: await requiredProbabilityFor(goalId, contract) });
+      if (final.qualification.qualifies) {
+        const refused = await refusedPasses(goalId);
+        const active = checkedIndependentReviews(reviews, current, currentCheck, refused);
+        const publishedReviewExists = reviews.some((r) => r.revisionId === final.revisionId && r.reviewer.id === final.review.reviewer.id && r.reviewer.kind === final.review.reviewer.kind && r.author.kind === final.review.author.kind && r.author.id === final.review.author.id && r.at === final.review.at && r.checkId === final.review.checkId && !reviewCheckProblem(r, current, currentCheck) && !refused.has(`${r.revisionId}|${r.at}`));
+        if (reviewCheckProblem(final.review, current, currentCheck) || !publishedReviewExists || !active.some((r) => r.verdict === 'PASS') || active.some((r) => r.verdict === 'REVISE')) changed.push('the published qualifying plan lacks a current independent PASS of its exact saved check; review and publish again');
+      }
+    }
+  }
+  let latePlanningStateUnverified = false;
+  // Qualification and independent-review policy reads above await live state. Recheck the saved
+  // evidence basis at the read-side boundary too, before reporting an otherwise current qualifying final.
+  if (final?.basis && final.qualification?.qualifies && current && final.revisionId === current.revisionId &&
+      final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0) {
+    changed.push(...await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast, publishedBasisRead)
+      .catch(() => ['the published evidence basis could not be rechecked; qualification is unverified']));
+    if (changed.length === 0) {
+      // A source fingerprint alone cannot see a newly saved check, revision, contract or independent dissent.
+      // Reuse the authoritative scoped history and review rules; do not expose the earlier check as usable
+      // if the late read disagrees or is unavailable. This is a read boundary, not a database transaction.
+      const fresh = await Promise.all([currentContract(goalId), revisions(goalId), events(goalId, PLANNING_EVENTS.check), events(goalId, PLANNING_EVENTS.review)]).catch(() => null);
+      if (!fresh) latePlanningStateUnverified = true;
+      else {
+        const [freshContract, freshRevisions, freshChecks, freshReviewRows] = fresh;
+        const freshRevision = freshRevisions.at(-1);
+        const freshCheckRow = freshChecks.filter((e) => e.detail['revisionId'] === current.revisionId).at(-1);
+        const freshCheck = freshCheckRow ? checkedEvent(freshCheckRow) : null;
+        const freshReviews = freshReviewRows.map(recordedReview);
+        const freshRefused = refusedPassesFrom(freshReviewRows);
+        const active = checkedIndependentReviews(freshReviews, current, freshCheck, freshRefused);
+        // A repeat valid PASS can supersede the active timestamp without erasing the
+        // exact publication receipt. Require that receipt separately, as above.
+        const publishedReviewExists = freshReviews.some((r) => r.revisionId === final.revisionId &&
+          r.reviewer.id === final.review.reviewer.id && r.reviewer.kind === final.review.reviewer.kind && r.author.kind === final.review.author.kind && r.author.id === final.review.author.id && r.at === final.review.at && r.checkId === final.review.checkId &&
+          !reviewCheckProblem(r, current, freshCheck) && !freshRefused.has(`${r.revisionId}|${r.at}`));
+        latePlanningStateUnverified = freshContract?.digest !== contract.digest || freshContract.version !== contract.version || freshRevision?.revisionId !== current.revisionId ||
+          freshRevision?.digest !== current.digest || reviewCheckProblem(final.review, current, freshCheck) !== null ||
+          !publishedReviewExists || !active.some((r) => r.verdict === 'PASS') || active.some((r) => r.verdict === 'REVISE');
+      }
+      if (latePlanningStateUnverified) changed.push('the current contract, revision, exact check or independent review changed or could not be reread; refresh planning state');
     }
   }
   const current_ = final && current && final.revisionId === current.revisionId && final.digest === current.digest && contract && final.contractDigest === contract.digest && changed.length === 0;
@@ -2491,13 +2561,17 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
       if (fingerprint(live.map((s) => s.executor)) !== fingerprint(rev.steps.map((s) => s.executor))) blockers.push('execution capability changed since the exact-plan forecast; resubmit for a current check');
     }
   }
-  const active = rev ? activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author) : [];
+  // Keep arithmetic a diagnostic until a distinct authenticated reviewer has judged this precise saved check.
+  // A checked experiment can still be published as such; a financial/starter qualification cannot.
+  const { requiredProbabilityFor } = await import('../goals/plan.ts');
+  const evaluatedQualification = rev && state.contract ? financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: await requiredProbabilityFor(input.goalId, state.contract) }) : null;
+  const refused = await refusedPasses(input.goalId);
+  const active = rev ? (evaluatedQualification?.qualifies ? checkedIndependentReviews(state.reviews, rev, state.currentCheck, refused) : activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author)) : [];
   for (const dissent of active.filter((r) => r.verdict === 'REVISE')) blockers.push(`unresolved independent review by ${principalOf(dissent.reviewer.id)}: ${dissent.reasons.slice(0, 240)}`);
   // Release 03: a PASS the instruction gate refused when it was recorded carries no approval here either.
-  const refused = await refusedPasses(input.goalId);
   for (const r of active.filter((x) => x.verdict === 'PASS' && refused.has(`${x.revisionId}|${x.at}`))) blockers.push(`the independent PASS by ${principalOf(r.reviewer.id)} was refused by the instruction gate when recorded; it approves nothing`);
   const review = active.filter((r) => r.verdict === 'PASS' && !refused.has(`${r.revisionId}|${r.at}`)).pop() ?? null;
-  if (!review) blockers.push('no independent PASS review of this exact revision; an author review is not independent');
+  if (!review) blockers.push(evaluatedQualification?.qualifies ? 'no independent PASS of the latest exact saved check; read the check and review it again (an author review is not independent)' : 'no independent PASS review of this exact revision; an author review is not independent');
   else {
     const { reviewProblem } = await import('../../domain/planReady.ts');
     const why = reviewProblem(review, rev!.digest, null);
@@ -2511,8 +2585,7 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   let intentDecision: Awaited<ReturnType<Awaited<ReturnType<typeof fidelity>>['intentGate']>> | null = null;
   if (rev && state.contract) {
     const { finalizationClaim } = await import('../intent/planning.ts');
-    const { requiredProbabilityFor: rp } = await import('../goals/plan.ts');
-    const qualifiesNow = financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: await rp(input.goalId, state.contract) }).qualifies;
+    const qualifiesNow = evaluatedQualification?.qualifies === true;
     intentDecision = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId }, finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow })).catch(() => null);
     if (!intentDecision) blockers.push('the instruction-fidelity gate could not be read; a plan is not finalized unjudged');
     else for (const v of intentDecision.violations) blockers.push(`instruction fidelity (${intentDecision.intent?.intentId ?? 'no intent'} v${intentDecision.intent?.version ?? '-'}): ${v.code} — ${v.detail}`);
@@ -2545,8 +2618,7 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
    * Anything else is still stored and published — an experiment, a conditional test or a finding — but is labelled as
    * not qualifying, so nothing presents it as the finished plan.
    */
-  const { requiredProbabilityFor } = await import('../goals/plan.ts');
-  const qualification: FinancialQualification = financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: await requiredProbabilityFor(input.goalId, state.contract) });
+  const qualification: FinancialQualification = evaluatedQualification!;
   const { producerOf } = await import('../intent/planning.ts');
   const detail = { revisionId: rev.revisionId, digest: rev.digest, contractDigest: state.contract.digest, plan: rev, review, basis, qualification, producer: producerOf(rev), intent: intentDecision?.intent ?? null, at: new Date().toISOString() };
   const summary = qualification.qualifies && state.contract.terms.targetCents === null
@@ -2568,12 +2640,15 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     if (problem) return problem;
     // Match the durable check/revision and active independent review after acquiring the writer lock.
     const lockedRev = (await revisions(input.goalId)).at(-1);
-    const lockedCheck = (await events(input.goalId, PLANNING_EVENTS.check)).filter(e => e.detail['revisionId'] === rev.revisionId).at(-1);
-    if (lockedRev?.revisionId !== rev.revisionId || lockedRev.digest !== rev.digest || !lockedCheck || lockedCheck.id !== state.currentCheck?.checkId) return 'revision or exact check changed before publication';
+    const lockedCheck = (await events(input.goalId, PLANNING_EVENTS.check)).map(checkedEvent).filter(c => c.revisionId === rev.revisionId).at(-1);
+    if (lockedRev?.revisionId !== rev.revisionId || lockedRev.digest !== rev.digest || !lockedCheck || lockedCheck.checkId !== state.currentCheck?.checkId) return 'revision or exact check changed before publication';
     const rows = await events(input.goalId, PLANNING_EVENTS.review);
-    const activeNow = activeIndependentReviews(rows.map(e => e.detail['review'] as PlanReview).filter(r => r.revisionId === rev.revisionId && r.revisionDigest === rev.digest), rev.author);
-    const refusedNow = await refusedPasses(input.goalId);
-    if (activeNow.some(r => r.verdict === 'REVISE' || (r.verdict === 'PASS' && refusedNow.has(`${r.revisionId}|${r.at}`))) || !activeNow.some(r => r.verdict === 'PASS' && r.reviewer.id === review.reviewer.id && r.at === review.at)) return 'independent review changed before publication';
+    const lockedReviews = rows.map(recordedReview);
+    const refusedNow = refusedPassesFrom(rows);
+    const activeNow = qualification.qualifies
+      ? checkedIndependentReviews(lockedReviews, rev, lockedCheck, refusedNow)
+      : activeIndependentReviews(lockedReviews.filter(r => r.revisionId === rev.revisionId && r.revisionDigest === rev.digest), rev.author);
+    if (activeNow.some(r => r.verdict === 'REVISE' || (r.verdict === 'PASS' && refusedNow.has(`${r.revisionId}|${r.at}`))) || !activeNow.some(r => r.verdict === 'PASS' && r.reviewer.id === review.reviewer.id && r.reviewer.kind === review.reviewer.kind && r.author.id === review.author.id && r.author.kind === review.author.kind && r.checkId === review.checkId && r.at === review.at && !refusedNow.has(`${r.revisionId}|${r.at}`))) return 'independent review changed before publication';
     await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
     return null;
   }).catch(() => 'the planning authority lock or durable publication could not be verified');
@@ -2638,7 +2713,11 @@ export async function refusedPassDefects(goalId: string, revisionId: string): Pr
 
 /** Reviews recorded as PASS that the instruction gate refused (a structurally incomplete plan approved), keyed `revisionId|at`. */
 export async function refusedPasses(goalId: string): Promise<Set<string>> {
-  return new Set((await events(goalId, PLANNING_EVENTS.review))
+  return refusedPassesFrom(await events(goalId, PLANNING_EVENTS.review));
+}
+
+function refusedPassesFrom(rows: Awaited<ReturnType<typeof events>>): Set<string> {
+  return new Set(rows
     .filter((e) => (e.detail['review'] as PlanReview | undefined)?.verdict === 'PASS' && (e.detail['intent'] as { verdict?: string } | null | undefined)?.verdict === 'REFUSE')
     .map((e) => `${(e.detail['review'] as PlanReview).revisionId}|${(e.detail['review'] as PlanReview).at}`));
 }

@@ -1,0 +1,25 @@
+--- a/server/services/planning/contactAdmission.ts
++++ b/server/services/planning/contactAdmission.ts
+@@ -91,10 +91,11 @@
+       }
+       // An execution permission read must not resume the expensive asynchronous
+       // planner; the existing continuation owns reconstruction.
+-      const { planningState, reviewCheckProblem, refusedPasses } = await import('./sessionPlanning.ts');
++      const { planningState, reviewCheckProblem, refusedPasses, checkedIndependentReviews } = await import('./sessionPlanning.ts');
+       const state = await planningState(goalId, { resumePending: false });
+       const { final, currentCheck: check } = state;
+       const review = final?.review;
++      const refused = await refusedPasses(goalId);
+       // Conditional publication is useful experimental history, not a shortcut
+       // around the exact saved check a reviewer must have judged for new effects.
+       // A same-payload recheck has a new checkId. Do not borrow a newer review
+@@ -108,7 +109,8 @@
+             r.author.id === review.author.id && r.author.kind === review.author.kind &&
+             r.reviewer.id === review.reviewer.id && r.reviewer.kind === review.reviewer.kind &&
+             !reviewCheckProblem(r, final.plan, check)) ||
+-          (await refusedPasses(goalId)).has(`${review.revisionId}|${review.at}`) ||
++          refused.has(`${review.revisionId}|${review.at}`) ||
++          checkedIndependentReviews(state.reviews, final.plan, check, refused).some(r => r.verdict === 'REVISE') ||
+           !weighedBy(final.plan).includes(input.opportunityId)) {
+         return `New ${action} held for a superseded, unchecked or excluded published opening: ${state.staleBecause.join('; ') || 'the current checked publication does not carry this opening'}. Re-plan and recheck first.`;
+       }

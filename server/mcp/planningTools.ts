@@ -401,6 +401,7 @@ const reviewTool: McpTool = {
     type: 'object',
     properties: {
       goal_id: { type: 'string' }, revision_id: { type: 'string' },
+      check_id: { type: 'string', description: 'For PASS, the exact currentCheck.checkId read from brain_planning_state and reviewed; do not substitute a newer check.' },
       reviewer_kind: { type: 'string', enum: ['APP_SESSION', 'OPERATOR', 'MODEL', 'PERSON'] }, reviewer_id: { type: 'string' }, reviewer_model: { type: 'string' },
       verdict: { type: 'string', enum: ['PASS', 'REVISE', 'UNAVAILABLE'] }, reasons: { type: 'string' }, findings: { type: 'array', items: { type: 'string' } }, resolution: { type: 'string' },
       stop_key: { type: 'string', description: 'A stop-review item only: the proposed stop (brain_planning_state continuation.stopKey) this verdict judges. PASS: nothing useful is left; REVISE: name what is.' },
@@ -449,10 +450,13 @@ const reviewTool: McpTool = {
       await authorize(principal, projectId, 'WRITE', 'queue:complete');
       if (!(await leasedReviewFor(principal.id, requiredString(args, 'revision_id')))) throw notFoundError();
     }
+    const checkId = optionalString(args, 'check_id');
+    if (requiredString(args, 'verdict') === 'PASS' && !checkId?.trim()) throw invalidInput('PASS requires check_id from the saved currentCheck you reviewed. Read planning state again.');
     return {
       projectId,
       value: await guarded(() => recordReview({
         goalId,
+        checkId,
         revisionId: requiredString(args, 'revision_id'),
         // The reviewer is the authenticated caller: its id is bound to the principal that presented the credential,
         // so a review cannot be recorded in another executor's name, and the author's own credential and session is

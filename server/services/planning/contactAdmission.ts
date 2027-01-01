@@ -91,13 +91,27 @@ async function publishedPlanNewActionHold(input: { projectId: string; opportunit
       }
       // An execution permission read must not resume the expensive asynchronous
       // planner; the existing continuation owns reconstruction.
-      const { planningState } = await import('./sessionPlanning.ts');
+      const { planningState, reviewCheckProblem, refusedPasses, checkedIndependentReviews } = await import('./sessionPlanning.ts');
       const state = await planningState(goalId, { resumePending: false });
-      if (!state.publishedIntentIdentity || !state.final?.basis || !state.currentCheck?.basis || state.currentCheck.brain?.completed !== true || state.currentCheck.brain.error !== null ||
-          ['EVALUATION_PENDING', 'EVALUATION_FAILED'].includes(state.currentCheck.brain.financial?.status ?? '') ||
-          state.currentCheck.digest !== state.final.digest ||
-          state.currentCheck.contractDigest !== state.final.contractDigest || state.currentCheck.problems.length ||
-          !weighedBy(state.final.plan).includes(input.opportunityId)) {
+      const { final, currentCheck: check } = state;
+      const review = final?.review;
+      const refused = await refusedPasses(goalId);
+      // Conditional publication is useful experimental history, not a shortcut
+      // around the exact saved check a reviewer must have judged for new effects.
+      // A same-payload recheck has a new checkId. Do not borrow a newer review
+      // for the old FINAL: require its persisted, authenticated review receipt.
+      if (!state.publishedIntentIdentity || !final?.basis || !check?.basis || check.brain?.completed !== true || check.brain.error !== null ||
+          ['EVALUATION_PENDING', 'EVALUATION_FAILED'].includes(check.brain.financial?.status ?? '') ||
+          check.digest !== final.digest ||
+          check.contractDigest !== final.contractDigest || check.problems.length ||
+          !review || review.author.kind !== final.plan.author.kind || reviewCheckProblem(review, final.plan, check) ||
+          !state.reviews.some(r => r.checkId === review.checkId && r.at === review.at &&
+            r.author.id === review.author.id && r.author.kind === review.author.kind &&
+            r.reviewer.id === review.reviewer.id && r.reviewer.kind === review.reviewer.kind &&
+            !reviewCheckProblem(r, final.plan, check)) ||
+          refused.has(`${review.revisionId}|${review.at}`) ||
+          checkedIndependentReviews(state.reviews, final.plan, check, refused).some(r => r.verdict === 'REVISE') ||
+          !weighedBy(final.plan).includes(input.opportunityId)) {
         return `New ${action} held for a superseded, unchecked or excluded published opening: ${state.staleBecause.join('; ') || 'the current checked publication does not carry this opening'}. Re-plan and recheck first.`;
       }
     }

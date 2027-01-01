@@ -102,6 +102,8 @@ export interface PlanExecutor {
 export interface PlanReview {
   revisionId: string;
   revisionDigest: string;
+  /** Immutable PLANNING_CHECK event the reviewer actually read; absent on historical/diagnostic reviews. */
+  checkId?: string | null;
   author: PlanExecutor;
   reviewer: PlanExecutor;
   verdict: 'PASS' | 'REVISE' | 'UNAVAILABLE';
