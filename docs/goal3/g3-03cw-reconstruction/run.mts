@@ -1,0 +1,12 @@
+import { evaluateGoalPortfolio } from './server/services/goals/portfolio.ts';
+import { reconstructPlan, renderReconstruction } from './server/services/goals/reconstruction.ts';
+import { reconstructionDiagnosis } from './server/services/goals/plan.ts';
+import { GOAL_10K_LIMITS, GOAL_10K_OPENINGS, GOAL_10K_RECORD } from './tests/fixtures/goal10k.ts';
+import { isDeepStrictEqual } from 'node:util';
+const p={...GOAL_10K_LIMITS,knowledge:null,measuredRates:GOAL_10K_RECORD,worlds:1000,seed:11};
+const base=evaluateGoalPortfolio({...p,openings:GOAL_10K_OPENINGS});
+const noPeriod=evaluateGoalPortfolio({...p,openings:GOAL_10K_OPENINGS,measuredRates:null});
+const r=await reconstructPlan({openings:GOAL_10K_OPENINGS,portfolio:p,baseline:base,required:.9,explore:null});
+const data={source:'Historical reduced native production Nov9 fixture; unscoped aggregate. Controlled reconstruction, no actual buyer-cohort or authenticated review.',bestEquivalent:isDeepStrictEqual(noPeriod.best,base.best),recordAuthority:base.measuredRates?.assessment.authority,challengeFinding:r.challenges[0]?.finding,asIsFloor:r.floor,basis:r.best.basis,baselineReach:r.baseline.reach,reconstructedReach:r.best.reach,renderedAsIsForecast:renderReconstruction(r).some(x=>x.includes('as-is forecast')),diagnosis:reconstructionDiagnosis(r)[0]?.cause,confidence:r.confidence.statement,measured:r.confidence.measured,vetted:r.confidence.assumed.length,limitations:r.limitationBasis?.basis};
+console.log(JSON.stringify(data,null,2));
+if(!data.bestEquivalent||data.recordAuthority!=='CONTEXT_ONLY'||data.asIsFloor!==null||!data.challengeFinding?.includes('CONTEXT_ONLY')||!data.renderedAsIsForecast||data.diagnosis!=='STRATEGY_RECONSTRUCTION')process.exitCode=1;

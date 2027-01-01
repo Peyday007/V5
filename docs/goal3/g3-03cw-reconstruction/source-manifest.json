@@ -1,0 +1,169 @@
+{
+  "head": "7ad9fd930a0c3abd9ad5d3c63e48131ae8c2329e",
+  "files": [
+    {
+      "path": "server/domain/construction.ts",
+      "gitBlob": "3302805ca525cbbe29904d82f14ea04c8cd1c1fb"
+    },
+    {
+      "path": "server/domain/factory.ts",
+      "gitBlob": "437becfb4b003f2a7ff478923e4892fab53261d0"
+    },
+    {
+      "path": "server/domain/industry.ts",
+      "gitBlob": "4733847da3bb6090bf5ff0c8f9cb4e79ed5a6893"
+    },
+    {
+      "path": "server/domain/jurisdiction.ts",
+      "gitBlob": "7299c5e447ecb5e9dff903ee22d5af98e9dc0517"
+    },
+    {
+      "path": "server/domain/operatingModel.ts",
+      "gitBlob": "0b02440a3394f986d714ecc8bf59d73dd7b1f0bf"
+    },
+    {
+      "path": "server/domain/paymentNature.ts",
+      "gitBlob": "b9cf9aa9438e573d3c0181222b14839a1bef033a"
+    },
+    {
+      "path": "server/domain/scenario.ts",
+      "gitBlob": "e3055f10881d8de40d0440707ddd9616625eb22d"
+    },
+    {
+      "path": "server/domain/types.ts",
+      "gitBlob": "fcbf0eb34b8dcc4416f071a14d95659d0d3d4cb3"
+    },
+    {
+      "path": "server/services/cash/goalScenario.ts",
+      "gitBlob": "0c5837a63e5a807f9b3b85c62d6d952de8f460b1"
+    },
+    {
+      "path": "server/services/cash/paymentTiming.ts",
+      "gitBlob": "65be46ec8bbcc37ed42982f67ce260f04fbe26c5"
+    },
+    {
+      "path": "server/services/cash/properties.ts",
+      "gitBlob": "05da5acff639b9e1181a9548cf209772f75b98f0"
+    },
+    {
+      "path": "server/services/cash/sourceFit.ts",
+      "gitBlob": "c648ce9d17858301716cf7f5db7d9a374ed50109"
+    },
+    {
+      "path": "server/services/cash/towardTarget.ts",
+      "gitBlob": "ec9ecf8a5bf8e243bbaf9341dc053e0b921c3e0c"
+    },
+    {
+      "path": "server/services/cash/volume.ts",
+      "gitBlob": "2d7c56f066c528d8753732e8c5578039dcf2a50b"
+    },
+    {
+      "path": "server/services/goals/acquisitionLevers.ts",
+      "gitBlob": "b62d929e250f616ede6ba62a1d9d4852f8bf2544"
+    },
+    {
+      "path": "server/services/goals/allocationReading.ts",
+      "gitBlob": "7c2e05fea2213e944ffb08eec705b3d7f0f92d16"
+    },
+    {
+      "path": "server/services/goals/commercialReality.ts",
+      "gitBlob": "a6f71a121df4c10651abf05816b16fd25821ce90"
+    },
+    {
+      "path": "server/services/goals/evidenceAuthority.ts",
+      "gitBlob": "a67362e9e8f697971cc3eb568865412eceae7c22"
+    },
+    {
+      "path": "server/services/goals/fulfilment.ts",
+      "gitBlob": "4303e93bbb7f1437b04dad6140a87e45142a8aa4"
+    },
+    {
+      "path": "server/services/goals/materiality.ts",
+      "gitBlob": "e287fd82b8aade08f4c0b023efff23b5da11a07c"
+    },
+    {
+      "path": "server/services/goals/pathways.ts",
+      "gitBlob": "2ee788db029cfd148de4dece357404b6f40ad7eb"
+    },
+    {
+      "path": "server/services/goals/plan.ts",
+      "gitBlob": "368a15abe6c317bf76a0d4603e237a4183aaa7c6"
+    },
+    {
+      "path": "server/services/goals/portfolio.ts",
+      "gitBlob": "53b30afc7c10d6f31178caba7f515250792896a2"
+    },
+    {
+      "path": "server/services/goals/reasoning/directions.ts",
+      "gitBlob": "5a3d53511a98a5fe9c33767f0c412c9efe3f5b9d"
+    },
+    {
+      "path": "server/services/goals/reasoning/evaluatorPool.ts",
+      "gitBlob": "d3c3c83aea33c4982beed7a175fb79111941a4ef"
+    },
+    {
+      "path": "server/services/goals/reasoning/rank.ts",
+      "gitBlob": "f223046944fcb93d91f0ccaef9c9ae881cbf7b74"
+    },
+    {
+      "path": "server/services/goals/reasoning/variables.ts",
+      "gitBlob": "ed6d7d8a5f6069f3fdbdee89968ac84576d93c53"
+    },
+    {
+      "path": "server/services/goals/reconstruction.ts",
+      "gitBlob": "d5c9d7e7082f3a94d51ea542efd17c9286adbefc"
+    },
+    {
+      "path": "server/services/quant/allocation.ts",
+      "gitBlob": "69af4b8f6a87adc0635eef7e36418c89081bbc5e"
+    },
+    {
+      "path": "server/services/quant/challenge.ts",
+      "gitBlob": "d5a306053f3d4693921e31c5037fdff8874fa826"
+    },
+    {
+      "path": "server/services/quant/deadline.ts",
+      "gitBlob": "b529025062fab8c381d7b6a6e77e0605e2c09d28"
+    },
+    {
+      "path": "server/services/quant/decompose.ts",
+      "gitBlob": "7f42bf9f510ae36b767b09222dcbe8e0ebfc1f80"
+    },
+    {
+      "path": "server/services/quant/graph.ts",
+      "gitBlob": "f69fd0e6b06136d0401d047947072bd8dafe844d"
+    },
+    {
+      "path": "server/services/quant/history.ts",
+      "gitBlob": "3068373df2ee075e94ef2c5f0bca90b03693c3d2"
+    },
+    {
+      "path": "server/services/quant/knowledge.ts",
+      "gitBlob": "d17b8f6e535619c4b4f2aa5241a99e2f8c723812"
+    },
+    {
+      "path": "server/services/quant/modelChallenge.ts",
+      "gitBlob": "5729e5f7310725fdf77e434fb82ceada5d657346"
+    },
+    {
+      "path": "server/services/quant/portfolio.ts",
+      "gitBlob": "b297de9bda3f08a705e1b7b69dfc4c575d457141"
+    },
+    {
+      "path": "server/services/scenario/random.ts",
+      "gitBlob": "53bd1c149c1bdfd53f36cd1550e2a235e7af5e6a"
+    },
+    {
+      "path": "tests/fixtures/goal10k.ts",
+      "gitBlob": "00f844bb2191cd5635ea1110a629a5dffbfc3111"
+    },
+    {
+      "path": "tests/goalPlanEconomics.test.ts",
+      "gitBlob": "1ce2a63b5caab1a9aca15ff167a45924b83baac6"
+    },
+    {
+      "path": "tests/goalReconstruction.test.ts",
+      "gitBlob": "4c316cd6124ba9789b8ebae37c1a91962289fc4c"
+    }
+  ]
+}

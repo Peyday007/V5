@@ -1,0 +1,46 @@
+{
+  "source": "Historical reduced native production Nov9 fixture; unscoped aggregate. Controlled reconstruction, no actual buyer-cohort or authenticated review.",
+  "bestEquivalent": true,
+  "recordAuthority": "CONTEXT_ONLY",
+  "asIsFloor": null,
+  "basis": "COVERAGE",
+  "baselineReach": 0.5633333333333334,
+  "reconstructedReach": 0.768,
+  "renderedAsIsForecast": true,
+  "diagnosis": "STRATEGY_RECONSTRUCTION",
+  "limitations": "MISSING_EVIDENCE",
+  "challengeIsContextOnly": true,
+  "confidenceExplicitNoProbability": true,
+  "noBuyerLevelAsIsForecast": true,
+  "historicalAggregate": {
+    "sent": 4096,
+    "replies": 15,
+    "providerOpportunities": 2,
+    "bounced": 396,
+    "uniqueEligibleMatureBuyerDenominator": null,
+    "actualSettlement": null
+  },
+  "verifiedFocusedAssertions": {
+    "checks": 6,
+    "passed": 6,
+    "exit": 0
+  },
+  "rawLocalReplaySha256": "0c1a8ededfbaa1f16e36ec60b33a707517e4228e943e460d46fd351ba0b63060",
+  "nativeExistingTests": {
+    "reconstruction": {
+      "passed": 4,
+      "skipped": 6,
+      "exit": 0,
+      "testBlob": "4c316cd6124ba9789b8ebae37c1a91962289fc4c",
+      "outputSha256": "c6df034a96a8b4dcc796b70617f413f16c3abc289226e4e6c93b560d294516e1"
+    },
+    "economicFloor": {
+      "passed": 1,
+      "skipped": 9,
+      "exit": 0,
+      "testBlob": "1ce2a63b5caab1a9aca15ff167a45924b83baac6",
+      "outputSha256": "45095fc6e8b6ae8cfc191161da76541ce63d194fc32180665071883de34a5142"
+    }
+  },
+  "assumptionDescriptionsCount": 3
+}
